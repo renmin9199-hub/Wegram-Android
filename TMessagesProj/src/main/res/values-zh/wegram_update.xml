@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="WgUpdateTitle">Wegram 兼容性提示</string>
+    <string name="WgUpdateFeature">此功能需要兼容的 Wegram 版本。请前往 Wegram 下载页查看可用版本。</string>
+    <string name="WgUpdateServiceRequirement">Telegram 服务要求使用兼容的客户端。请前往 Wegram 下载页查看可用版本。</string>
+    <string name="WgUpdateCheckRelease">请前往 Wegram 下载页查看已发布的版本。</string>
+    <string name="WgUpdateOpenDownloads">打开下载页</string>
+    <string name="WgUpdateInstalledVersion">当前版本：%1$s（%2$d）</string>
+    <string name="WgUpdateDetails">兼容性说明</string>
+    <string name="WgUpdateClose">关闭</string>
+    <string name="WgUpdateContentUnsupported">当前版本的 Wegram 无法显示此内容。</string>
+</resources>

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="WegramBackgroundConnectionChannel">背景訊息連線</string>
+    <string name="WegramBackgroundConnectionDescription">無雲端推播時保持原生訊息連線，可在通知設定中關閉。</string>
+    <string name="WegramBackgroundConnectionTitle">wegram 正在背景執行</string>
+    <string name="WegramBackgroundConnectionText">正在保持訊息連線，點選開啟 wegram。</string>
+</resources>

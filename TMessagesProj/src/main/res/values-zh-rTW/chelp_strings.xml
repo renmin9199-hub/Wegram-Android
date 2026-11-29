@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="ChelpTitle">Chelp 頻道助手</string>
+    <string name="ChelpDescription">頻道發文與管理 · @chelp</string>
+    <string name="ChelpOpenError">暫時無法開啟 @chelp，請稍後重試。</string>
+    <string name="HuweiTitle">Huwei 群組管理</string>
+    <string name="HuweiOpenError">暫時無法開啟 @huwei，請稍後重試。</string>
+</resources>

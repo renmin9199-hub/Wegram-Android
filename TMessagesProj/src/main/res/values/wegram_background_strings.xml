@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="WegramBackgroundConnectionChannel">Background message connection</string>
+    <string name="WegramBackgroundConnectionDescription">Keeps native message connections active without cloud push. You can turn this off in notification settings.</string>
+    <string name="WegramBackgroundConnectionTitle">wegram is running in the background</string>
+    <string name="WegramBackgroundConnectionText">Keeping message connections active. Tap to open wegram.</string>
+</resources>

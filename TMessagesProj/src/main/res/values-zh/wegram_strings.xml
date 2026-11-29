@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="WegramIntroDisclosure">基于 Telegram API 的非官方客户端</string>
+    <string name="WegramIntroNext">下一步</string>
+    <string name="WegramIntroLanguage">语言</string>
+    <string name="WegramIntroAppLanguage">跟随应用语言…</string>
+    <string name="WegramIntroLightTheme">切换到浅色主题</string>
+    <string name="WegramIntroDarkTheme">切换到深色主题</string>
+    <string name="WegramIntroGetStarted">开始使用</string>
+    <string name="WegramIntroPagePosition">第 %1$d 页，共 %2$d 页</string>
+    <string name="WegramIntroPage1Title">欢迎使用 Wegram</string>
+    <string name="WegramIntroPage1Subtitle">面向多账号与高效管理的 Telegram 客户端</string>
+    <string name="WegramIntroPage1Description">更灵活的消息管理，更高效的频道与群组操作体验。</string>
+    <string name="WegramIntroPage2Title">最多支持 10 个账号</string>
+    <string name="WegramIntroPage2Subtitle">一个应用，统一管理多个 Telegram 账号</string>
+    <string name="WegramIntroPage2Description">自由切换账号，可选择“全部账号通知”或“仅当前账号通知”。</string>
+    <string name="WegramIntroPage3Title">未读消息优先查看</string>
+    <string name="WegramIntroPage3Subtitle">更快处理重要会话</string>
+    <string name="WegramIntroPage3Description">将未读聊天更高效地呈现，帮助你优先处理新消息。</string>
+    <string name="WegramIntroPage4Title">文件夹与“我管理的”更清晰</string>
+    <string name="WegramIntroPage4Subtitle">快速找到你负责的频道和群组</string>
+    <string name="WegramIntroPage4Description">支持聊天文件夹开关，并提供更适合管理场景的查看方式。</string>
+    <string name="WegramIntroPage5Title">常用功能自己排</string>
+    <string name="WegramIntroPage5Subtitle">菜单排序更自由，不常用项收进“更多”</string>
+    <string name="WegramIntroPage5Description">按你的使用习惯调整功能入口，让操作更顺手。</string>
+    <string name="WegramIntroPage6Title">管理工具，一步直达</string>
+    <string name="WegramIntroPage6Subtitle">更便捷连接频道助手、群组工具与客服工具</string>
+    <string name="WegramIntroPage6Description">Wegram 是一个面向多账号与管理效率的非官方 Telegram 客户端。</string>
+    <string name="WegramApiMissing">此安装测试版尚未配置客户端 API。开发者需补入 wegram 自己的 API ID 和 API Hash 后，才能测试 Telegram 登录。</string>
+</resources>

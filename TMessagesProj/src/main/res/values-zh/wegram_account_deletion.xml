@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="WgDeleteDangerZone">危险操作</string>
+    <string name="WgDeleteAccount">永久注销账号</string>
+    <string name="WgDeletePhoneUnavailable">无法显示手机号</string>
+    <string name="WgDeleteWarning">永久删除账号将删除你的 Telegram 消息、联系人和云端数据。你将失去已创建频道和群组的创建者身份。请在删除前转移频道和群组的管理权。此操作不可撤销。其他人已经保存的副本可能仍然存在。使用同一手机号重新注册也不会恢复历史记录。</string>
+    <string name="WgDeleteContinue">继续确认</string>
+    <string name="WgDeleteConfirmTitle">确认永久注销</string>
+    <string name="WgDeleteConfirmMessage">请输入「%1$s」，确认永久注销此账号。</string>
+    <string name="WgDeleteKeyword">永久注销</string>
+    <string name="WgDeleteAccountChanged">账号或登录会话已变化。请从要注销的账号设置页重新操作。</string>
+    <string name="WgDeletePassword">两步验证密码</string>
+    <string name="WgDeletePasswordRequired">请输入此账号当前的两步验证密码，确认永久注销。</string>
+    <string name="WgDeleteUnsupportedPassword">无法完成密码验证准备。请使用最新版 Telegram 客户端重试。</string>
+    <string name="WgDeleteInProgress">此账号的注销请求正在等待服务器回应。</string>
+    <string name="WgDeleteOffline">当前网络不可用。请检查网络后重试。</string>
+    <string name="WgDeletePasswordInvalid">两步验证密码错误。如需重试，请重新确认注销。</string>
+    <string name="WgDeletePasswordChanged">密码验证已过期或发生变化。如需重试，请重新确认注销。</string>
+    <string name="WgDeleteSecurityWait">Telegram 要求等待安全验证期限。账号尚未删除。请查看应用内的安全提示，再决定是否重试。</string>
+    <string name="WgDeleteRateLimited">请求过于频繁，账号尚未删除。请稍后再试。</string>
+    <string name="WgDeleteRequestFailed">Telegram 尚未确认注销，本机仍保留该账号。请先检查网络和账号状态，再决定是否重试。</string>
+    <string name="WgDeleteMyAccount">永久删除我的账号</string>
+    <string name="WgDeleteSucceeded">账号已永久注销</string>
+    <string name="WgDeleteSecurityWaitTime">Telegram 要求等待 %1$s。账号尚未删除。</string>
+    <string name="WgDeleteRateLimitedTime">Telegram 要求等待 %1$s 后重试。账号尚未删除。</string>
+    <string name="WgDeleteWaitDuration">%1$s（%2$s）</string>
+    <string name="WgDeleteUsernameUnavailable">没有公开用户名</string>
+</resources>

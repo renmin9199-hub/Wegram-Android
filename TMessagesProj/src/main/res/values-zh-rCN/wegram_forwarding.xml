@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="WegramHideForwardSource">隐藏来源</string>
+    <string name="WegramHideForwardSourceInfo">对本次所有已选目标生效。</string>
+    <string name="WegramForwardingUnavailable">这些消息不允许转发。</string>
+    <string name="WegramHideSourceUnavailable">这些消息或此目标不支持隐藏来源。</string>
+</resources>

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="WegramHideForwardSource">Hide source</string>
+    <string name="WegramHideForwardSourceInfo">Applies to all selected destinations for this forward.</string>
+    <string name="WegramForwardingUnavailable">These messages cannot be forwarded.</string>
+    <string name="WegramHideSourceUnavailable">The source cannot be hidden for these messages or this destination.</string>
+</resources>

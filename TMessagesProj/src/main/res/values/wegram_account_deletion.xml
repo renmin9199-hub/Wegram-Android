@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="WgDeleteDangerZone">Danger zone</string>
+    <string name="WgDeleteAccount">Permanently delete account</string>
+    <string name="WgDeletePhoneUnavailable">Phone number unavailable</string>
+    <string name="WgDeleteWarning">Your Telegram messages, contacts, and cloud data will be deleted. You will lose creator access to your channels and groups. Transfer management before deleting your account. Deletion is irreversible. Copies saved by other people may remain. Registering again will not restore your history.</string>
+    <string name="WgDeleteContinue">Continue to confirmation</string>
+    <string name="WgDeleteConfirmTitle">Confirm permanent deletion</string>
+    <string name="WgDeleteConfirmMessage">Type %1$s to confirm permanent deletion of this account.</string>
+    <string name="WgDeleteKeyword">DELETE</string>
+    <string name="WgDeleteAccountChanged">The account or session changed. Open Account settings for the intended account and start again.</string>
+    <string name="WgDeletePassword">Two-Step Verification password</string>
+    <string name="WgDeletePasswordRequired">Enter the account’s current Two-Step Verification password to confirm permanent deletion.</string>
+    <string name="WgDeleteUnsupportedPassword">The password verification could not be prepared. Try again in an up-to-date Telegram client.</string>
+    <string name="WgDeleteInProgress">A deletion request for this account is already awaiting a response.</string>
+    <string name="WgDeleteOffline">You’re offline. Check your connection and try again.</string>
+    <string name="WgDeletePasswordInvalid">The Two-Step Verification password is incorrect. Start again to retry.</string>
+    <string name="WgDeletePasswordChanged">The password verification expired or changed. Start again to retry.</string>
+    <string name="WgDeleteSecurityWait">Telegram requires a security waiting period. The account has yet to be deleted. Check the in-app security notice before trying again.</string>
+    <string name="WgDeleteRateLimited">Telegram received too many requests. The account has yet to be deleted. Wait before trying again.</string>
+    <string name="WgDeleteRequestFailed">Telegram did not confirm deletion. This device still has the account. Check your connection and account state before trying again.</string>
+    <string name="WgDeleteMyAccount">Permanently delete my account</string>
+    <string name="WgDeleteSucceeded">Account permanently deleted</string>
+    <string name="WgDeleteSecurityWaitTime">Telegram requires you to wait %1$s. The account has yet to be deleted.</string>
+    <string name="WgDeleteRateLimitedTime">Telegram asks you to wait %1$s before trying again. The account has yet to be deleted.</string>
+    <string name="WgDeleteWaitDuration">%1$s (%2$s)</string>
+    <string name="WgDeleteUsernameUnavailable">No public username</string>
+</resources>

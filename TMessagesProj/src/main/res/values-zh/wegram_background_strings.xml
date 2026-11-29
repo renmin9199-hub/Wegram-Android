@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="WegramBackgroundConnectionChannel">后台消息连接</string>
+    <string name="WegramBackgroundConnectionDescription">无云推送时保持原生消息连接，可在通知设置中关闭。</string>
+    <string name="WegramBackgroundConnectionTitle">wegram 正在后台运行</string>
+    <string name="WegramBackgroundConnectionText">正在保持消息连接，点按打开 wegram。</string>
+</resources>

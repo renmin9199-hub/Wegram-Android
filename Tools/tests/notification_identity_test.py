@@ -1,0 +1,276 @@
+#!/usr/bin/env python3
+"""Runs real notification identity/receiver Java code against small host-side Android stubs.
+
+This exercises login routing and delayed callbacks; it does not emulate Android's
+NotificationManager, PendingIntent matching, SQLite, Telegram networking or push delivery.
+"""
+import argparse
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+
+
+def extract_block(source, prefix):
+    start = source.index(prefix)
+    opening = source.index('{', start)
+    depth = 0
+    for end in range(opening, len(source)):
+        depth += (source[end] == '{') - (source[end] == '}')
+        if depth == 0:
+            return source[start:end + 1]
+    raise AssertionError('Unclosed source block: ' + prefix)
+
+
+def persistence_harness(source):
+    """Execute the real session getter and the real logout invalidation block."""
+    config = (source/'UserConfig.java').read_text(encoding='utf-8')
+    getter = extract_block(config, 'public String getNotificationSessionId()')
+    selector = extract_block(config, 'public static void setSelectedAccount(int account)')
+    logout = extract_block(config, 'public void clearConfig()')
+    assert 'clearConfig(true);' in logout, 'Normal logout must invoke the shared invalidation path'
+    clear = extract_block(config, 'void clearConfig(boolean clearSharedConfigWhenLast)')
+    invalidation = extract_block(clear, 'synchronized (sync)')
+    return '''package persistence;
+import java.util.*;
+class Preferences {
+ static final Map<Integer,Map<String,String>> accounts=new HashMap<>();
+ final Map<String,String> values; Preferences(int a){values=accounts.computeIfAbsent(a,k->new HashMap<>());}
+ String getString(String k,String d){return values.getOrDefault(k,d);}
+ int getInt(String k,int d){return values.containsKey(k)?Integer.parseInt(values.get(k)):d;}
+ Preferences putInt(String k,int v){values.put(k,Integer.toString(v));return this;}
+ Preferences edit(){return this;} Preferences clear(){values.clear();return this;}
+ Preferences putString(String k,String v){values.put(k,v);return this;} boolean commit(){return true;} void apply(){}
+}
+class UserConfig {
+ final Object sync=new Object(); String notificationSessionId; final Preferences prefs;
+ static final int MAX_ACCOUNT_COUNT=10; static int selectedAccount;
+ static final UserConfig[] instances=new UserConfig[10];
+ static UserConfig getInstance(int a){if(instances[a]==null)instances[a]=new UserConfig(a);return instances[a];}
+ void loadConfig(){selectedAccount=getPreferences().getInt("selectedAccount",0);}
+ UserConfig(int a){prefs=new Preferences(a);} Preferences getPreferences(){return prefs;}
+''' + getter + '\n' + selector + '\npublic void clearConfig(){' + invalidation + '''}
+}
+public class SessionPersistenceHarness {
+ public static void main(String[] args){
+  String[] identities=new String[10];Set<String> unique=new HashSet<>();int checks=0;
+  for(int a=0;a<10;a++){
+   UserConfig c=new UserConfig(a);identities[a]=c.getNotificationSessionId();unique.add(identities[a]);
+   if(!identities[a].equals(c.getNotificationSessionId()))throw new AssertionError("unstable session");checks++;
+   if(!identities[a].equals(new UserConfig(a).getNotificationSessionId()))throw new AssertionError("restart changed session");checks++;
+  }
+  if(unique.size()!=10)throw new AssertionError("session collision");checks++;
+  UserConfig middle=new UserConfig(5);middle.clearConfig();
+  if(identities[5].equals(middle.getNotificationSessionId()))throw new AssertionError("logout did not rotate");checks++;
+  if(!middle.getNotificationSessionId().equals(new UserConfig(5).getNotificationSessionId()))throw new AssertionError("rotation not persisted");checks++;
+  for(int a=0;a<10;a++)if(a!=5){
+   if(!identities[a].equals(new UserConfig(a).getNotificationSessionId()))throw new AssertionError("another slot changed");checks++;
+  }
+  for(int a=0;a<10;a++){
+   UserConfig.setSelectedAccount(a);
+   if(new UserConfig(0).getPreferences().getInt("selectedAccount",-1)!=a)throw new AssertionError("selection not persisted immediately");checks++;
+  }
+  for(int a:new int[]{-1,10}){
+   boolean rejected=false;try{UserConfig.setSelectedAccount(a);}catch(IllegalArgumentException expected){rejected=true;}
+   if(!rejected||new UserConfig(0).getPreferences().getInt("selectedAccount",-1)!=9)throw new AssertionError("invalid selection changed stored account");checks++;
+  }
+  System.out.println("PASS "+checks+" assertions: actual UserConfig session getter/logout block and selected-account setter; ten unique sessions, process reconstruction persistence, middle-slot rotation, other-slot isolation, immediate selected-slot persistence (preferences stubbed).");
+ }
+}'''
+
+STUBS = {
+    'android/content/Intent.java': '''package android.content;
+public class Intent {
+ private final java.util.Map<String,Object> extras = new java.util.HashMap<>();
+ public Intent putExtra(String key, Object value) { extras.put(key,value); return this; }
+ public boolean hasExtra(String key) { return extras.containsKey(key); }
+ public int getIntExtra(String key,int value) { Object o=extras.get(key);return o instanceof Integer?(Integer)o:value; }
+ public long getLongExtra(String key,long value) { Object o=extras.get(key);return o instanceof Long?(Long)o:value; }
+ public String getStringExtra(String key) { return (String)extras.get(key); }
+ public byte[] getByteArrayExtra(String key) { return (byte[])extras.get(key); }
+ public int[] getIntArrayExtra(String key) { return (int[])extras.get(key); }
+ public Object get(String key) { return extras.get(key); }
+}''',
+    'android/content/Context.java': 'package android.content; public class Context {}',
+    'android/content/BroadcastReceiver.java': 'package android.content; public abstract class BroadcastReceiver { public abstract void onReceive(Context c,Intent i); }',
+    'android/app/IntentService.java': 'package android.app; public abstract class IntentService { public IntentService(String s){} protected abstract void onHandleIntent(android.content.Intent i); }',
+    'android/os/Bundle.java': '''package android.os; public class Bundle {
+ public CharSequence text; public CharSequence getCharSequence(String key) { return text; }
+}''',
+    'android/text/TextUtils.java': 'package android.text; public class TextUtils { public static boolean isEmpty(CharSequence s){return s==null||s.length()==0;} }',
+    'androidx/core/app/RemoteInput.java': 'package androidx.core.app; public class RemoteInput { public static android.os.Bundle getResultsFromIntent(android.content.Intent i){return (android.os.Bundle)i.get("remote");} }',
+    'org/telegram/tgnet/TLRPC.java': '''package org.telegram.tgnet; public class TLRPC {
+ public static class User {} public static class Chat {}
+ public static class TL_message { public String message; public int id; public Object peer_id; public TL_messageActionTopicCreate action; }
+ public static class TL_messageActionTopicCreate { public String title; }
+}''',
+    'org/telegram/messenger/Stubs.java': '''package org.telegram.messenger;
+import java.util.*; import org.telegram.tgnet.TLRPC;
+class UserConfig {
+ static final int MAX_ACCOUNT_COUNT=10; static int selectedAccount=0;
+ static final UserConfig[] accounts=new UserConfig[10];
+ static {for(int i=0;i<10;i++)accounts[i]=new UserConfig(i);}
+ boolean active=true; long userId; String session;
+ UserConfig(int a){userId=10000L+a;session="session-"+a;}
+ static UserConfig getInstance(int a){return accounts[a];}
+ static boolean isValidAccount(int a){return a>=0&&a<10&&accounts[a].active;}
+ boolean isClientActivated(){return active;} long getClientUserId(){return userId;} String getNotificationSessionId(){return session;}
+}
+class ApplicationLoader { static void postInitApplication(){} }
+class Queue { final ArrayDeque<Runnable> tasks=new ArrayDeque<>(); void postRunnable(Runnable r){tasks.add(r);} void drain(){while(!tasks.isEmpty())tasks.remove().run();} }
+class AndroidUtilities { static Queue ui=new Queue(); static void runOnUIThread(Runnable r){ui.postRunnable(r);} }
+class Utilities { static Queue globalQueue=new Queue(); }
+class DialogObject { static boolean isUserDialog(long d){return d>0;} static boolean isChatDialog(long d){return d<0;} }
+class AccountInstance {
+ final int account; final MessagesController mc; final MessagesStorage storage=new MessagesStorage(); final SendMessagesHelper sender;
+ static final AccountInstance[] all=new AccountInstance[10];
+ static {for(int i=0;i<10;i++)all[i]=new AccountInstance(i);}
+ AccountInstance(int a){account=a;mc=new MessagesController(a);sender=new SendMessagesHelper(a);}
+ static AccountInstance getInstance(int a){return all[a];} int getCurrentAccount(){return account;}
+ MessagesController getMessagesController(){return mc;} MessagesStorage getMessagesStorage(){return storage;}
+ SendMessagesHelper getSendMessagesHelper(){return sender;}
+}
+class MessagesController {
+ final int account; boolean cached=true; int reads,reactions,puts;
+ MessagesController(int a){account=a;} static MessagesController getInstance(int a){return AccountInstance.getInstance(a).mc;}
+ TLRPC.User getUser(long id){return cached?new TLRPC.User():null;} TLRPC.Chat getChat(long id){return cached?new TLRPC.Chat():null;}
+ void putUser(TLRPC.User u,boolean b){puts++;} void putChat(TLRPC.Chat c,boolean b){puts++;}
+ Object getPeer(long d){return new Object();}
+ void markDialogAsRead(long d,int m,int n,int z,boolean b,long topic,int x,boolean y,int q){reads++;}
+ void markReactionsAsRead(long d,int topic){reactions++;}
+}
+class MessagesStorage {
+ TLRPC.User getUserSync(long id){return new TLRPC.User();} TLRPC.Chat getChatSync(long id){return new TLRPC.Chat();}
+ void markVoiceMessageContentAsRead(long id,ArrayList<Integer> ids){}
+}
+class MessageObject { MessageObject(int a,TLRPC.TL_message m,boolean b,boolean c){} }
+class SendMessagesHelper {
+ final int account; int sends,callbacks; SendMessagesHelper(int a){account=a;}
+ static SendMessagesHelper getInstance(int a){return AccountInstance.getInstance(a).sender;}
+ void sendMessage(SendMessageParams p){sends++;} void sendNotificationCallback(long did,int mid,byte[] data){callbacks++;}
+ static class SendMessageParams { static SendMessageParams of(Object... args){return new SendMessageParams();} }
+}
+class NotificationsController {
+ static final String EXTRA_VOICE_REPLY="voice"; int repeats;
+ static final NotificationsController[] all=new NotificationsController[10];
+ static {for(int i=0;i<10;i++)all[i]=new NotificationsController();}
+ static NotificationsController getInstance(int a){return all[a];} void repeatNotificationMaybe(){repeats++;}
+}
+''',
+    'org/telegram/messenger/NotificationIdentityHarness.java': '''package org.telegram.messenger;
+import android.content.Intent; import android.os.Bundle;
+public class NotificationIdentityHarness {
+ static int assertions;
+ static void check(boolean b,String msg){assertions++;if(!b)throw new AssertionError(msg);}
+ static Intent notification(int a){Intent i=new Intent();NotificationAccountIdentity.attach(i,a);return i;}
+ static Intent message(int a,long did){
+  Intent i=notification(a).putExtra("dialog_id",did).putExtra("max_id",42).putExtra("mid",42).putExtra("did",did);
+  Bundle reply=new Bundle();reply.text="hello";return i.putExtra("remote",reply);
+ }
+ static void drain(){Utilities.globalQueue.drain();AndroidUtilities.ui.drain();}
+ public static void main(String[] args){
+  Intent[] actions=new Intent[10]; java.util.Set<String> keys=new java.util.HashSet<>();
+  for(int a=0;a<10;a++){
+   actions[a]=message(a,-123456L);keys.add(NotificationAccountIdentity.sessionKey(a));
+   for(int b=0;b<10;b++) check(NotificationAccountIdentity.isCurrent(actions[a],b)==(a==b),"slot identity "+a+"/"+b);
+  }
+  check(keys.size()==10,"ten independent sessions");
+  // Every high slot receives the same channel action while another slot is selected.
+  UserConfig.selectedAccount=0;
+  for(int a=5;a<10;a++){
+   new WearReplyReceiver().onReceive(null,actions[a]);
+   new AutoMessageHeardReceiver().onReceive(null,actions[a]);
+   new NotificationCallbackReceiver().onReceive(null,actions[a]);
+   check(SendMessagesHelper.getInstance(a).sends==1,"reply slot "+a);
+   check(SendMessagesHelper.getInstance(a).callbacks==1,"callback slot "+a);
+   check(MessagesController.getInstance(a).reads==2,"read slot "+a);
+  }
+  check(SendMessagesHelper.getInstance(0).sends==0,"selected account untouched");
+  // Logout and reuse the middle slot. Existing notifications must stay invalid.
+  UserConfig middle=UserConfig.getInstance(6);middle.active=false;
+  check(!NotificationAccountIdentity.isCurrent(actions[6],6),"logged-out slot rejected");
+  middle.active=true;middle.userId=20006L;middle.session="replacement-6";
+  new WearReplyReceiver().onReceive(null,actions[6]);new NotificationCallbackReceiver().onReceive(null,actions[6]);
+  check(SendMessagesHelper.getInstance(6).sends==1,"old reply cannot send as replacement");
+  check(SendMessagesHelper.getInstance(6).callbacks==1,"old callback cannot act as replacement");
+  check(NotificationAccountIdentity.isCurrent(actions[9],9),"other slot unaffected");
+  // Same user can log back in within the same second; generation still rejects the old action.
+  UserConfig last=UserConfig.getInstance(9);last.session="relogin-9";
+  check(!NotificationAccountIdentity.isCurrent(actions[9],9),"same-user relogin rejected");
+  check(NotificationAccountIdentity.isStale(actions[9]),"stale activity navigation rejected");
+  Intent fresh=message(9,-123456L);
+  check(NotificationAccountIdentity.isCurrent(fresh,9),"fresh relogin accepted");
+  check(!NotificationAccountIdentity.isStale(new Intent()),"ordinary deep links unchanged");
+  check(!NotificationAccountIdentity.isCurrent(new Intent(),0),"unscoped action rejected");
+  check(!NotificationAccountIdentity.isCurrent(fresh,-1)&&!NotificationAccountIdentity.isCurrent(fresh,10),"bounds rejected");
+  // Fetching a missing peer is asynchronous: log out after the initial check, before delivery.
+  for(long did:new long[]{123456L,-123456L}){
+   MessagesController mc=MessagesController.getInstance(8);mc.cached=false;
+   int sent=SendMessagesHelper.getInstance(8).sends,read=mc.reads,puts=mc.puts;
+   Intent delayed=message(8,did);
+   new WearReplyReceiver().onReceive(null,delayed);new AutoMessageHeardReceiver().onReceive(null,delayed);
+   UserConfig.getInstance(8).session+="-logout";drain();
+   check(SendMessagesHelper.getInstance(8).sends==sent,"late reply rejected "+did);
+   check(mc.reads==read&&mc.puts==puts,"late read/peer mutation rejected "+did);
+  }
+  Intent repeat=notification(7);new NotificationRepeat().onHandleIntent(repeat);
+  UserConfig.getInstance(7).session="replacement-7";drain();
+  check(NotificationsController.getInstance(7).repeats==0,"late repeat rejected");
+  new WearReplyReceiver().onReceive(null,null);new AutoMessageHeardReceiver().onReceive(null,null);
+  for(int a=0;a<10;a++){
+   UserConfig config=UserConfig.getInstance(a);config.userId=5000000000L+a;config.active=true;
+   check(PushAccountRouter.findAccount(Long.toString(config.userId))==a,"64-bit string push ID slot "+a);
+   check(PushAccountRouter.findAccount(config.userId)==a,"64-bit numeric push ID slot "+a);
+  }
+  check(PushAccountRouter.parseUserId(123)==123,"integer JSON value");
+  check(PushAccountRouter.parseUserId("9223372036854775807")==Long.MAX_VALUE,"maximum long");
+  for(Object invalid:new Object[]{null,new Object(),true,1.0,0,-1,-1L,"","0","-1","+12"," 12","12 ","1e4","1.0","id5000000009","5000000009x","9223372036854775808","999999999999999999999999999999999999999999999999","１２"}){
+   check(PushAccountRouter.parseUserId(invalid)==0,"invalid push ID rejected: "+invalid);
+   check(PushAccountRouter.findAccount(invalid)==-1,"invalid push ID has no selected-account fallback: "+invalid);
+  }
+  UserConfig.getInstance(5).active=false;
+  check(PushAccountRouter.findAccount("5000000005")==-1,"logged-out push ID rejected");
+  check(PushAccountRouter.findAccount("6000000000")==-1,"unknown push ID rejected");
+  UserConfig pushOwner=UserConfig.getInstance(9);String pushSession=pushOwner.session;
+  check(PushAccountRouter.isCurrent(9,pushOwner.userId,pushSession),"current push session accepted");
+  pushOwner.session="new-push-session";
+  check(!PushAccountRouter.isCurrent(9,pushOwner.userId,pushSession),"queued session-revoke from old login rejected");
+  check(!PushAccountRouter.isCurrent(9,123L,pushOwner.session),"replacement push user rejected");
+  check(!PushAccountRouter.isCurrent(5,5000000005L,UserConfig.getInstance(5).session),"inactive push session rejected");
+  System.out.println("PASS "+assertions+" assertions: ten slot identities, high-slot reply/read/callback routing, logout/reuse, same-user relogin, stale navigation, delayed reply/read/repeat rejection, strict 64-bit push account parsing/routing.");
+ }
+}'''
+}
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--javac', default='javac')
+    parser.add_argument('--java', default='java')
+    args = parser.parse_args()
+    root = Path(__file__).resolve().parents[2]
+    source = root / 'TMessagesProj/src/main/java/org/telegram/messenger'
+    with tempfile.TemporaryDirectory(prefix='notification-identity-') as temp:
+        folder = Path(temp)
+        for name, text in STUBS.items():
+            path = folder/name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text, encoding='utf-8')
+        persistence = folder/'persistence/SessionPersistenceHarness.java'
+        persistence.parent.mkdir()
+        persistence.write_text(persistence_harness(source), encoding='utf-8')
+        for name in ('NotificationAccountIdentity', 'WearReplyReceiver', 'AutoMessageHeardReceiver', 'NotificationCallbackReceiver', 'NotificationRepeat', 'PushAccountRouter'):
+            shutil.copyfile(source/(name+'.java'), folder/'org/telegram/messenger'/(name+'.java'))
+        files = [str(p) for p in folder.rglob('*.java')]
+        subprocess.run([args.javac, '-encoding', 'UTF-8', '-d', str(folder/'classes'), *files], check=True, timeout=120)
+        # Sandboxed Windows JDKs can fall back to the slow threaded seed generator.
+        # Feed only this host-test JVM an OS-generated temporary entropy source.
+        entropy = folder/'test-jvm-entropy.bin'
+        entropy.write_bytes(os.urandom(1024))
+        command = [args.java, '-Djava.security.egd=' + entropy.as_uri(), '-cp', str(folder/'classes')]
+        subprocess.run([*command, 'org.telegram.messenger.NotificationIdentityHarness'], check=True, timeout=60)
+        subprocess.run([*command, 'persistence.SessionPersistenceHarness'], check=True, timeout=60)
+    print('Limits: Android APIs/controllers are stubs; no Android PendingIntent, notification display, database, network or real-account validation.')
+
+if __name__ == '__main__':
+    main()

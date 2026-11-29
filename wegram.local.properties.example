@@ -1,0 +1,12 @@
+# Copy to wegram.local.properties. This file is local and ignored by Git.
+# Obtain CLIENT API credentials from https://my.telegram.org/apps (not a bot token).
+WEGRAM_API_ID=0
+WEGRAM_API_HASH=
+# Enable only after placing your Firebase file for app.wegram.android.beta
+# in TMessagesProj_App/google-services.json.
+WEGRAM_FIREBASE_ENABLED=false
+WEGRAM_STORE_FILE=private/wegram-test.jks
+WEGRAM_STORE_PASSWORD=
+WEGRAM_KEY_ALIAS=wegram-test
+WEGRAM_KEY_PASSWORD=
+WEGRAM_MAPS_KEY=

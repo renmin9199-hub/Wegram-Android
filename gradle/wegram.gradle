@@ -1,0 +1,35 @@
+// Local client identity. Never use Telegram's example API or signing credentials.
+def local = new Properties()
+def config = rootProject.file('wegram.local.properties')
+if (config.exists()) {
+    config.withInputStream { local.load(it) }
+}
+def read = { String key, String fallback ->
+    providers.gradleProperty(key).getOrElse(local.getProperty(key, fallback))
+}
+def apiId = read('WEGRAM_API_ID', '0')
+def apiHash = read('WEGRAM_API_HASH', '')
+if (!(apiId ==~ /\d+/) || (apiId != '0' && !(apiHash ==~ /[a-fA-F0-9]{32}/))) {
+    throw new GradleException('Invalid WEGRAM_API_ID / WEGRAM_API_HASH in wegram.local.properties')
+}
+ext.wegramApiId = Integer.parseInt(apiId)
+ext.wegramApiHash = apiHash
+ext.wegramFirebase = read('WEGRAM_FIREBASE_ENABLED', 'false').toBoolean()
+ext.wegramStoreFile = rootProject.file(read('WEGRAM_STORE_FILE', 'private/wegram-test.jks'))
+ext.wegramStorePassword = read('WEGRAM_STORE_PASSWORD', '')
+ext.wegramKeyAlias = read('WEGRAM_KEY_ALIAS', 'wegram-test')
+ext.wegramKeyPassword = read('WEGRAM_KEY_PASSWORD', wegramStorePassword)
+ext.wegramMapsKey = read('WEGRAM_MAPS_KEY', '')
+
+// A missing API is permitted only for an explicitly requested install/UI smoke build.
+gradle.taskGraph.whenReady { graph ->
+    if (providers.gradleProperty('wegramPublicBeta').orNull == 'true' &&
+            graph.hasTask(':TMessagesProj_App:packageAfatRelease') &&
+            (wegramApiId == 0 || !wegramStoreFile.isFile() || !wegramStorePassword || !wegramKeyPassword)) {
+        throw new GradleException('Configure the Wegram client API and existing distribution signing key for Public Beta.')
+    }
+    if (graph.allTasks.any { it.path == ':TMessagesProj_App:packageAfatDebug' } &&
+            wegramApiId == 0 && !read('WEGRAM_ALLOW_UNCONFIGURED_API', 'false').toBoolean()) {
+        throw new GradleException('Configure your own WEGRAM_API_ID and WEGRAM_API_HASH. For installation-only testing, pass -PWEGRAM_ALLOW_UNCONFIGURED_API=true; that APK cannot log in.')
+    }
+}

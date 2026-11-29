@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="WgInputEditMenu">输入框编辑菜单</string>
+    <string name="WgInputEditMenuSummary">选择常用编辑操作并调整顺序，其余操作收进“更多”</string>
+    <string name="WgInputEditMenuInfo">勾选的操作优先显示，其他操作收进“更多”。拖动调整顺序。</string>
+    <string name="WgInputCut">剪切</string>
+    <string name="WgInputPastePlain">粘贴为纯文本</string>
+    <string name="WgInputClearFormatting">清除格式</string>
+</resources>

@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ContactsAccountType xmlns:android="http://schemas.android.com/apk/res/android">
+    <ContactsDataKind android:icon="@drawable/wegram_launcher"
+        android:mimeType="@string/WegramContactProfileMime"
+        android:summaryColumn="data2"
+        android:detailColumn="data3"
+        android:detailSocialSummary="true"/>
+    <ContactsDataKind android:icon="@drawable/wegram_launcher"
+        android:mimeType="@string/WegramContactCallMime"
+        android:summaryColumn="data2"
+        android:detailColumn="data3"
+        android:detailSocialSummary="true"/>
+    <ContactsDataKind android:icon="@drawable/wegram_launcher"
+        android:mimeType="@string/WegramContactVideoMime"
+        android:summaryColumn="data2"
+        android:detailColumn="data3"
+        android:detailSocialSummary="true"/>
+</ContactsAccountType>

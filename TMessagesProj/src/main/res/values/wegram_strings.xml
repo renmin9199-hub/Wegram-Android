@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="WgChatListTitle" translatable="false">Wegram</string>
+    <string name="WegramIntroDisclosure">An unofficial client built with the Telegram API</string>
+    <string name="WegramIntroNext">Next</string>
+    <string name="WegramIntroLanguage">Language</string>
+    <string name="WegramIntroAppLanguage">Use app language…</string>
+    <string name="WegramIntroLightTheme">Switch to light theme</string>
+    <string name="WegramIntroDarkTheme">Switch to dark theme</string>
+    <string name="WegramIntroGetStarted">Get started</string>
+    <string name="WegramIntroPagePosition">Page %1$d of %2$d</string>
+    <string name="WegramIntroPage1Title">Welcome to Wegram</string>
+    <string name="WegramIntroPage1Subtitle">A Telegram client for multiple accounts and efficient management</string>
+    <string name="WegramIntroPage1Description">Organize messages flexibly and manage channels and groups more efficiently.</string>
+    <string name="WegramIntroPage2Title">Up to 10 accounts</string>
+    <string name="WegramIntroPage2Subtitle">Manage multiple Telegram accounts in one app</string>
+    <string name="WegramIntroPage2Description">Switch accounts freely and choose notifications from all accounts or only the current account.</string>
+    <string name="WegramIntroPage3Title">See unread chats first</string>
+    <string name="WegramIntroPage3Subtitle">Get to important conversations faster</string>
+    <string name="WegramIntroPage3Description">Keep unread chats in view so you can focus on new messages.</string>
+    <string name="WegramIntroPage4Title">Clearer folders and managed chats</string>
+    <string name="WegramIntroPage4Subtitle">Quickly find the channels and groups you manage</string>
+    <string name="WegramIntroPage4Description">Turn chat folders on or off and use views tailored to managing your conversations.</string>
+    <string name="WegramIntroPage5Title">Put your favorites first</string>
+    <string name="WegramIntroPage5Subtitle">Reorder menus and move less-used items into More</string>
+    <string name="WegramIntroPage5Description">Arrange feature shortcuts to match the way you work.</string>
+    <string name="WegramIntroPage6Title">Management tools, one tap away</string>
+    <string name="WegramIntroPage6Subtitle">Reach channel, group and customer support tools more easily</string>
+    <string name="WegramIntroPage6Description">Wegram is an unofficial Telegram client designed for multiple accounts and efficient management.</string>
+    <string name="WegramApiMissing">This installation test build has no client API configuration. The developer must configure wegram’s own API ID and API Hash before Telegram login can be tested.</string>
+</resources>

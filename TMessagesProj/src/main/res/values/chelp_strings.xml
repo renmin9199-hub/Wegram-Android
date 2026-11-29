@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="ChelpTitle">Chelp Channel Assistant</string>
+    <string name="ChelpDescription">Channel publishing and management · @chelp</string>
+    <string name="ChelpOpenError">Unable to open @chelp. Please try again.</string>
+    <string name="HuweiTitle">Huwei Group Manager</string>
+    <string name="HuweiOpenError">Unable to open @huwei. Please try again.</string>
+</resources>

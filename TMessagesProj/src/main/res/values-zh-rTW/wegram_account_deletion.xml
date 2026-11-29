@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="WgDeleteDangerZone">危險操作</string>
+    <string name="WgDeleteAccount">永久註銷帳號</string>
+    <string name="WgDeletePhoneUnavailable">無法顯示手機號碼</string>
+    <string name="WgDeleteWarning">永久刪除帳號將刪除你的 Telegram 訊息、聯絡人和雲端資料。你將失去已建立頻道和群組的建立者身分。請在刪除前轉移頻道和群組的管理權。此操作無法復原。其他人已儲存的副本可能仍然存在。使用相同手機號碼重新註冊也不會還原歷史記錄。</string>
+    <string name="WgDeleteContinue">繼續確認</string>
+    <string name="WgDeleteConfirmTitle">確認永久註銷</string>
+    <string name="WgDeleteConfirmMessage">請輸入「%1$s」，確認永久註銷此帳號。</string>
+    <string name="WgDeleteKeyword">永久註銷</string>
+    <string name="WgDeleteAccountChanged">帳號或登入工作階段已變更。請從要註銷的帳號設定頁重新操作。</string>
+    <string name="WgDeletePassword">兩步驟驗證密碼</string>
+    <string name="WgDeletePasswordRequired">請輸入此帳號目前的兩步驟驗證密碼，確認永久註銷。</string>
+    <string name="WgDeleteUnsupportedPassword">無法完成密碼驗證準備。請使用最新版 Telegram 用戶端重試。</string>
+    <string name="WgDeleteInProgress">此帳號的註銷請求正在等待伺服器回應。</string>
+    <string name="WgDeleteOffline">目前網路無法使用。請檢查網路後重試。</string>
+    <string name="WgDeletePasswordInvalid">兩步驟驗證密碼錯誤。如需重試，請重新確認註銷。</string>
+    <string name="WgDeletePasswordChanged">密碼驗證已過期或發生變更。如需重試，請重新確認註銷。</string>
+    <string name="WgDeleteSecurityWait">Telegram 要求等待安全驗證期限。帳號尚未刪除。請查看應用程式內的安全提示，再決定是否重試。</string>
+    <string name="WgDeleteRateLimited">請求過於頻繁，帳號尚未刪除。請稍後再試。</string>
+    <string name="WgDeleteRequestFailed">Telegram 尚未確認註銷，本機仍保留該帳號。請先檢查網路與帳號狀態，再決定是否重試。</string>
+    <string name="WgDeleteMyAccount">永久刪除我的帳號</string>
+    <string name="WgDeleteSucceeded">帳號已永久註銷</string>
+    <string name="WgDeleteSecurityWaitTime">Telegram 要求等待 %1$s。帳號尚未刪除。</string>
+    <string name="WgDeleteRateLimitedTime">Telegram 要求等待 %1$s 後重試。帳號尚未刪除。</string>
+    <string name="WgDeleteWaitDuration">%1$s（%2$s）</string>
+    <string name="WgDeleteUsernameUnavailable">沒有公開使用者名稱</string>
+</resources>
