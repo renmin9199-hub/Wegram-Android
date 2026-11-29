@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="WgQuickReplies">快速回覆</string>
+    <string name="WgQuickRepliesSummary">管理目前帳號的快速回覆</string>
+    <string name="WgQuickReplyAdd">新增快速回覆</string>
+    <string name="WgQuickReplyEdit">編輯快速回覆</string>
+    <string name="WgQuickReplyEmpty">儲存回覆後，在聊天輸入框中可用指令或關鍵字尋找。</string>
+    <string name="WgQuickReplyManageInfo">回覆儲存在此裝置，並依帳號區分。拖曳右側把手可調整順序。</string>
+    <string name="WgQuickReplyName">名稱</string>
+    <string name="WgQuickReplyCommand">快捷指令</string>
+    <string name="WgQuickReplyCommandHint">例如：客服。指令不能含空格，可省略 //。</string>
+    <string name="WgQuickReplyKeywords">關鍵字（選填）</string>
+    <string name="WgQuickReplyKeywordsHint">多個關鍵字以逗號分隔。</string>
+    <string name="WgQuickReplyContent">回覆內容</string>
+    <string name="WgQuickReplyFormatHint">選取文字可設定格式或加入連結。</string>
+    <string name="WgQuickReplyRequired">請填寫此項</string>
+    <string name="WgQuickReplySaveError">無法儲存這則回覆。請檢查指令後再試一次。</string>
+    <string name="WgQuickReplyChangeError">無法更新快速回覆。</string>
+    <string name="WgQuickReplyDeleteConfirm">要從快速回覆中刪除「%1$s」嗎？</string>
+</resources>

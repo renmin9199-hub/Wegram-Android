@@ -54,6 +54,7 @@ import org.telegram.ui.Components.IconBackgroundColors;
 import org.telegram.ui.Components.LayoutHelper;
 import org.telegram.ui.Components.Premium.LimitReachedBottomSheet;
 import org.telegram.ui.Components.RecyclerListView;
+import org.telegram.ui.Cells.TextDetailCell;
 import org.telegram.ui.Components.UItem;
 import org.telegram.ui.Components.UniversalAdapter;
 import org.telegram.ui.Components.UniversalFragment;
@@ -85,14 +86,19 @@ public class UserInfoActivity extends UniversalFragment implements NotificationC
     private SimpleActionBarDoneButton doneButton;
 
     public UniversalRecyclerView listView;
+    private int wegramProfileAccount;
+    private long wegramProfileOwner;
 
     @Override
     public boolean onFragmentCreate() {
+        wegramProfileAccount = currentAccount;
+        wegramProfileOwner = getUserConfig().getClientUserId();
         getNotificationCenter().addWeakObserver(this, NotificationCenter.userInfoDidLoad);
         getNotificationCenter().addWeakObserver(this, NotificationCenter.privacyRulesUpdated);
         getNotificationCenter().addWeakObserver(this, NotificationCenter.updateInterfaces);
         getNotificationCenter().addWeakObserver(this, NotificationCenter.updatedChatbot);
         NotificationCenter.getGlobalInstance().addWeakObserver(this, NotificationCenter.reloadInterface);
+        NotificationCenter.getGlobalInstance().addWeakObserver(this, NotificationCenter.wegramUserIdDisplayChanged);
         getContactsController().loadPrivacySettings();
         BusinessChatbotController.getInstance(currentAccount).load(null);
         return super.onFragmentCreate();
@@ -106,6 +112,7 @@ public class UserInfoActivity extends UniversalFragment implements NotificationC
         getNotificationCenter().removeObserver(this, NotificationCenter.updateInterfaces);
         getNotificationCenter().removeObserver(this, NotificationCenter.updatedChatbot);
         NotificationCenter.getGlobalInstance().removeObserver(this, NotificationCenter.reloadInterface);
+        NotificationCenter.getGlobalInstance().removeObserver(this, NotificationCenter.wegramUserIdDisplayChanged);
         super.onFragmentDestroy();
         if (!wasSaved) {
             processDone(false);
@@ -302,6 +309,7 @@ public class UserInfoActivity extends UniversalFragment implements NotificationC
     private static final int BUTTON_LOGOUT = 11;
     private static final int BUTTON_CLONE_SUPPORT = 12;
     private static final int BUTTON_DELETE_ACCOUNT = 13;
+    private static final int INFO_USER_ID = 14;
 
     private final ArrayList<Integer> accountNumbers = new ArrayList<>();
     private void updateAccounts() {
@@ -369,6 +377,10 @@ public class UserInfoActivity extends UniversalFragment implements NotificationC
             items.add(SettingsActivity.SettingCell.Factory.of(INFO_USERNAME, IconBackgroundColors.ORANGE.top, IconBackgroundColors.ORANGE.bottom, R.drawable.filled_chatlist_mention, "@" + UserObject.getPublicUsername(user), getString(R.string.Username)));
         } else {
             items.add(SettingsActivity.SettingCell.Factory.of(INFO_USERNAME, IconBackgroundColors.ORANGE.top, IconBackgroundColors.ORANGE.bottom, R.drawable.filled_chatlist_mention, getString(R.string.AddUsername), null));
+        }
+        long id = WegramProfileUserId.resolve(this, wegramProfileAccount, wegramProfileOwner, wegramProfileOwner, user);
+        if (id > 0) {
+            items.add(TextDetailCell.Factory.of(INFO_USER_ID, Long.toString(id), WegramUi.text(getContext(), R.string.WgProfileUserId)));
         }
         birthdayRow = items.size();
         if (birthday != null) {
@@ -552,6 +564,12 @@ public class UserInfoActivity extends UniversalFragment implements NotificationC
             presentFragment(new OpeningHoursActivity());
         } else if (item.id == BUTTON_AI) {
             presentFragment(new ChatbotsActivity());
+        } else if (item.id == INFO_USER_ID) {
+            if (view instanceof TextDetailCell && view.getId() == INFO_USER_ID) {
+                long id = WegramProfileUserId.resolve(this, wegramProfileAccount, wegramProfileOwner,
+                        wegramProfileOwner, getUserConfig().getCurrentUser());
+                WegramProfileUserId.copy(this, id, ((TextDetailCell) view).textView.getText());
+            }
         } else if (item.id == INFO_PHONE) {
             presentFragment(new ActionIntroActivity(ActionIntroActivity.ACTION_TYPE_CHANGE_PHONE_NUMBER));
         } else if (item.id == INFO_USERNAME) {
@@ -579,7 +597,7 @@ public class UserInfoActivity extends UniversalFragment implements NotificationC
             }
         } else if (id == NotificationCenter.userInfoDidLoad) {
             setValue();
-        } else if (id == NotificationCenter.updateInterfaces) {
+        } else if (id == NotificationCenter.updateInterfaces || id == NotificationCenter.wegramUserIdDisplayChanged) {
             if (listView != null) {
                 listView.adapter.update(true);
             }

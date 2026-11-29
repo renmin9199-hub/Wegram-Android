@@ -90,12 +90,21 @@ final class ComposerHistory implements TextWatcher {
         return new InputConnectionWrapper(delegate,false){
             public boolean setComposingText(CharSequence text,int pos){
                 if(!composing){begin();composing=true;}
-                return super.setComposingText(text,pos);
+                return notifyComposition(super.setComposingText(text,pos));
             }
             @android.annotation.TargetApi(33)
             public boolean setComposingText(CharSequence text,int pos,TextAttribute attributes){
                 if(!composing){begin();composing=true;}
-                return super.setComposingText(text,pos,attributes);
+                return notifyComposition(super.setComposingText(text,pos,attributes));
+            }
+            @Override
+            public boolean setComposingRegion(int start, int end) {
+                return notifyComposition(super.setComposingRegion(start, end));
+            }
+            @android.annotation.TargetApi(33)
+            @Override
+            public boolean setComposingRegion(int start, int end, TextAttribute attributes) {
+                return notifyComposition(super.setComposingRegion(start, end, attributes));
             }
             @android.annotation.TargetApi(33)
             public boolean commitText(CharSequence text,int pos,TextAttribute attributes){
@@ -105,7 +114,17 @@ final class ComposerHistory implements TextWatcher {
             public boolean commitText(CharSequence text,int pos){boolean r=super.commitText(text,pos);finishComposition();return r;}
         };
     }
-    private void finishComposition(){if(composing){composing=false;end();}}
+    private boolean notifyComposition(boolean result) {
+        field.onComposerCompositionChanged();
+        return result;
+    }
+    private void finishComposition() {
+        if (composing) {
+            composing = false;
+            end();
+        }
+        field.onComposerCompositionChanged();
+    }
     public void beforeTextChanged(CharSequence s,int start,int count,int after){
         if(applying || batch!=0)return;
         int dir=count==0 && after<=2?1:after==0 && count<=2?-1:0;

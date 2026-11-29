@@ -141,6 +141,7 @@ import org.telegram.messenger.MessageSuggestionParams;
 import org.telegram.messenger.MessagesController;
 import org.telegram.messenger.MessagesStorage;
 import org.telegram.messenger.NotificationCenter;
+import org.telegram.messenger.QuickReplyStore;
 import org.telegram.messenger.NotificationsController;
 import org.telegram.messenger.R;
 import org.telegram.messenger.SendMessagesHelper;
@@ -304,6 +305,8 @@ public class ChatActivityEnterView extends FrameLayout implements
         void onTextChanged(CharSequence text, boolean bigChange, boolean fromDraft);
 
         void onTextSelectionChanged(int start, int end);
+
+        default void onTextCompositionChanged() {}
 
         void onTextSpansChanged(CharSequence text);
 
@@ -5560,6 +5563,13 @@ public class ChatActivityEnterView extends FrameLayout implements
         }
 
         @Override
+        protected void onComposerCompositionChanged() {
+            if (delegate != null) {
+                delegate.onTextCompositionChanged();
+            }
+        }
+
+        @Override
         protected void extendActionMode(ActionMode actionMode, Menu menu) {
             if (parentFragment != null) {
                 parentFragment.extendActionMode(menu);
@@ -6017,7 +6027,7 @@ public class ChatActivityEnterView extends FrameLayout implements
                 if (innerTextChange == 1) {
                     return;
                 }
-                if (sendByEnter && !ctrlPressed && !shiftPressed && !ignoreTextChange && !isPaste && editingMessageObject == null && count > before && charSequence.length() > 0 && charSequence.length() == start + count && charSequence.charAt(charSequence.length() - 1) == '\n') {
+                if (!messageEditText.isProgrammaticComposerEdit() && sendByEnter && !ctrlPressed && !shiftPressed && !ignoreTextChange && !isPaste && editingMessageObject == null && count > before && charSequence.length() > 0 && charSequence.length() == start + count && charSequence.charAt(charSequence.length() - 1) == '\n') {
                     nextChangeIsSend = true;
                 }
                 isPaste = false;
@@ -6034,7 +6044,7 @@ public class ChatActivityEnterView extends FrameLayout implements
                         delegate.onTextChanged(charSequence, before > count + 1 || (count - before) > 2, false);
                     }
                 }
-                if (innerTextChange != 2 && (count - before) > 1) {
+                if (!messageEditText.isProgrammaticComposerEdit() && innerTextChange != 2 && (count - before) > 1) {
                     processChange = true;
                 }
                 if (editingMessageObject == null && !canWriteToChannel && message.length() != 0 && lastTypingTimeSend < System.currentTimeMillis() - 5000 && !ignoreTextChange) {
@@ -10752,6 +10762,19 @@ public class ChatActivityEnterView extends FrameLayout implements
             FileLog.e(e);
         }
         return 0;
+    }
+
+    public boolean hasComposerComposition() {
+        return messageEditText != null && messageEditText.hasComposerComposition();
+    }
+
+    public boolean replaceWithLocalQuickReply(int start, int end, QuickReplyStore.Reply reply) {
+        if (messageEditText == null || hasComposerComposition() || getSelectionLength() != 0) {
+            return false;
+        }
+        final Paint.FontMetricsInt metrics = messageEditText.getPaint().getFontMetricsInt();
+        CharSequence text = Emoji.replaceEmoji(reply.formattedText(metrics), metrics, false, null);
+        return messageEditText.replaceComposerText(start, end, text);
     }
 
     public void replaceWithText(int start, int len, CharSequence text, boolean parseEmoji) {

@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="WgQuickReplies">Quick Replies</string>
+    <string name="WgQuickRepliesSummary">Manage replies for this account</string>
+    <string name="WgQuickReplyAdd">Add Quick Reply</string>
+    <string name="WgQuickReplyEdit">Edit Quick Reply</string>
+    <string name="WgQuickReplyEmpty">Save a reply to find it by command or keyword while typing in a chat.</string>
+    <string name="WgQuickReplyManageInfo">Stored on this device for this account. Drag the handles to reorder.</string>
+    <string name="WgQuickReplyName">Name</string>
+    <string name="WgQuickReplyCommand">Command</string>
+    <string name="WgQuickReplyCommandHint">For example, support. Use one word. The // prefix is optional.</string>
+    <string name="WgQuickReplyKeywords">Keywords (optional)</string>
+    <string name="WgQuickReplyKeywordsHint">Separate keywords with commas.</string>
+    <string name="WgQuickReplyContent">Reply text</string>
+    <string name="WgQuickReplyFormatHint">Select text to format it or add a link.</string>
+    <string name="WgQuickReplyRequired">Required</string>
+    <string name="WgQuickReplySaveError">Could not save this reply. Check the command and try again.</string>
+    <string name="WgQuickReplyChangeError">Could not update Quick Replies.</string>
+    <string name="WgQuickReplyDeleteConfirm">Delete “%1$s” from Quick Replies?</string>
+</resources>

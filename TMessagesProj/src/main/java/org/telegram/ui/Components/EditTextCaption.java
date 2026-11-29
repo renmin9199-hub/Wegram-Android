@@ -149,6 +149,41 @@ public class EditTextCaption extends EditTextBoldCursor implements FloatingToolb
     private void beginHistoryEdit(){if(composerHistory!=null)composerHistory.begin();}
     private void endHistoryEdit(){if(composerHistory!=null)composerHistory.end();}
 
+    private boolean replacingComposerText;
+
+    protected void onComposerCompositionChanged() {}
+
+    boolean hasComposerComposition() {
+        Editable text = getText();
+        return (composerHistory != null && composerHistory.inComposition())
+                || (text != null && android.view.inputmethod.BaseInputConnection.getComposingSpanStart(text) >= 0);
+    }
+
+    boolean isProgrammaticComposerEdit() {
+        return replacingComposerText || (composerHistory != null && composerHistory.applying());
+    }
+
+    boolean replaceComposerText(int start, int end, CharSequence replacement) {
+        Editable text = getText();
+        if (text == null || start < 0 || start >= end || end > text.length() || hasComposerComposition()) {
+            return false;
+        }
+        int unaffectedLength = text.length() - (end - start);
+        beginHistoryEdit();
+        replacingComposerText = true;
+        try {
+            text.replace(start, end, replacement);
+            setSelection(start + text.length() - unaffectedLength);
+            invalidateQuotes(true);
+            invalidateSpoilers();
+            notifySpansChanged();
+            return true;
+        } finally {
+            replacingComposerText = false;
+            endHistoryEdit();
+        }
+    }
+
     public void setCaption(String value) {
         if ((caption == null || caption.length() == 0) && (value == null || value.length() == 0) || caption != null && caption.equals(value)) {
             return;

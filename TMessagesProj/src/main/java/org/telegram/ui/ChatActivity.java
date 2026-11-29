@@ -184,6 +184,7 @@ import org.telegram.messenger.MessageSuggestionParams;
 import org.telegram.messenger.MessagesController;
 import org.telegram.messenger.MessagesStorage;
 import org.telegram.messenger.NotificationCenter;
+import org.telegram.messenger.QuickReplyStore;
 import org.telegram.messenger.NotificationsController;
 import org.telegram.messenger.R;
 import org.telegram.messenger.RichMessageLayout;
@@ -532,6 +533,10 @@ public class ChatActivity extends BaseFragment implements
     public ChatAvatarContainer avatarContainer;
     private AnimatedTextView selectedMessagesCountTextView;
     private RecyclerListView.OnItemClickListener mentionsOnItemClickListener;
+    private int localQuickReplyAccount = -1;
+    private long localQuickReplyOwner;
+    private boolean insertingLocalQuickReply;
+    private final Runnable refreshLocalQuickReplyRunnable = this::refreshLocalQuickReplies;
     private SuggestEmojiView suggestEmojiPanel;
     private ActionBarMenuItem.Item muteItem;
     private ActionBarMenuItem.Item muteItemGap;
@@ -1469,6 +1474,120 @@ public class ChatActivity extends BaseFragment implements
         return isTopic || chatMode == MODE_SAVED || chatMode == MODE_QUICK_REPLIES || chatMode == MODE_SUGGESTIONS ? threadMessageId : 0L;
     }
 
+    public static final class LocalQuickReplyResults {
+        public final QuickReplyStore.Match match;
+        public final String trigger;
+        public final boolean command;
+        private final int account;
+        private final long owner;
+        private final long dialog;
+        private final long thread;
+        private final long topic;
+
+        private LocalQuickReplyResults(ChatActivity chat, long owner, QuickReplyStore.Match match, String trigger, boolean command) {
+            this.match = match;
+            this.trigger = trigger;
+            this.command = command;
+            account = chat.currentAccount;
+            this.owner = owner;
+            dialog = chat.getDialogId();
+            thread = chat.getThreadId();
+            topic = chat.getTopicId();
+        }
+
+        private boolean sameTrigger(LocalQuickReplyResults other) {
+            return other != null && account == other.account && owner == other.owner
+                    && dialog == other.dialog && thread == other.thread && topic == other.topic
+                    && match.start == other.match.start && match.end == other.match.end
+                    && command == other.command && trigger.equals(other.trigger);
+        }
+    }
+
+    public LocalQuickReplyResults findLocalQuickReplies(CharSequence text, int cursor) {
+        if (paused || insertingLocalQuickReply || chatMode != MODE_DEFAULT || isInPreviewMode()
+                || searchingForUser || chatActivityEnterView == null || !chatActivityEnterView.isShown()
+                || chatActivityEnterView.isEditingMessage() || chatActivityEnterView.isRecordingAudioVideo()
+                || !chatActivityEnterView.sendPlainEnabled || !canSendMessage()
+                || chatActivityEnterView.getSelectionLength() != 0 || chatActivityEnterView.hasComposerComposition()) {
+            return null;
+        }
+        if (currentAccount != localQuickReplyAccount || localQuickReplyOwner == 0
+                || localQuickReplyOwner != QuickReplyStore.owner(currentAccount)) {
+            return null;
+        }
+        if (currentChat != null && (!ChatObject.canSendMessages(currentChat) || !ChatObject.canSendPlain(currentChat)
+                || ChatObject.isChannelAndNotMegaGroup(currentChat) && !ChatObject.canPost(currentChat))) {
+            return null;
+        }
+        if (isTopic && forumTopic != null && !canSendMessageToTopic(forumTopic)) {
+            return null;
+        }
+        if ((currentUser == null && currentChat == null) || cursor != chatActivityEnterView.getCursorPosition()
+                || !TextUtils.equals(text, chatActivityEnterView.getEditText())) {
+            return null;
+        }
+        QuickReplyStore.Match match = QuickReplyStore.find(currentAccount, localQuickReplyOwner, chatActivityEnterView.getEditText(), cursor);
+        if (match == null) {
+            return null;
+        }
+        String trigger = text.subSequence(match.start, match.end).toString();
+        boolean command = trigger.startsWith("//") && cursor >= match.start + 2;
+        if (!command && !trigger.isEmpty() && "/@#:".indexOf(trigger.charAt(0)) >= 0) {
+            return null;
+        }
+        return new LocalQuickReplyResults(this, localQuickReplyOwner, match, trigger, command);
+    }
+
+    private void scheduleLocalQuickReplyRefresh() {
+        if (!paused && !insertingLocalQuickReply && mentionContainer != null) {
+            AndroidUtilities.cancelRunOnUIThread(refreshLocalQuickReplyRunnable);
+            AndroidUtilities.runOnUIThread(refreshLocalQuickReplyRunnable);
+        }
+    }
+
+    private void refreshLocalQuickReplies() {
+        if (paused || mentionContainer == null || chatActivityEnterView == null) {
+            return;
+        }
+        MentionsAdapter adapter = mentionContainer.getAdapter();
+        CharSequence text = chatActivityEnterView.getEditText();
+        int cursor = chatActivityEnterView.getCursorPosition();
+        if (adapter.getLocalQuickReplyResults() != null || findLocalQuickReplies(text, cursor) != null) {
+            adapter.searchUsernameOrHashtag(text, cursor, messages, false, false);
+        }
+    }
+
+    private void clearLocalQuickReplies() {
+        AndroidUtilities.cancelRunOnUIThread(refreshLocalQuickReplyRunnable);
+        if (mentionContainer != null) {
+            mentionContainer.getAdapter().clearLocalQuickReplies();
+        }
+    }
+
+    private void insertLocalQuickReply(View view, QuickReplyStore.Reply selected) {
+        MentionsAdapter adapter = mentionContainer.getAdapter();
+        LocalQuickReplyResults shown = adapter.getLocalQuickReplyResults();
+        if (shown == null || !adapter.isLocalQuickReplyRow(view, selected) || chatActivityEnterView == null) {
+            return;
+        }
+        LocalQuickReplyResults current = findLocalQuickReplies(chatActivityEnterView.getEditText(), chatActivityEnterView.getCursorPosition());
+        clearLocalQuickReplies();
+        if (!shown.sameTrigger(current)) {
+            return;
+        }
+        for (QuickReplyStore.Reply reply : current.match.replies) {
+            if (reply.id == selected.id) {
+                insertingLocalQuickReply = true;
+                try {
+                    chatActivityEnterView.replaceWithLocalQuickReply(current.match.start, current.match.end, reply);
+                } finally {
+                    insertingLocalQuickReply = false;
+                }
+                return;
+            }
+        }
+    }
+
     public SendMessageChatArguments getMessageChatSendParams() {
         final SendMessageChatArguments.Builder builder = new SendMessageChatArguments.Builder();
         if (chatMode == MODE_WELCOME_MESSAGES) {
@@ -2195,6 +2314,12 @@ public class ChatActivity extends BaseFragment implements
             if (suggestEmojiPanel != null) {
                 suggestEmojiPanel.onTextSelectionChanged(start, end);
             }
+            scheduleLocalQuickReplyRefresh();
+        }
+
+        @Override
+        public void onTextCompositionChanged() {
+            scheduleLocalQuickReplyRefresh();
         }
 
         @Override
@@ -2651,6 +2776,10 @@ public class ChatActivity extends BaseFragment implements
 
     @Override
     public boolean onFragmentCreate() {
+        if (localQuickReplyAccount == -1) {
+            localQuickReplyAccount = currentAccount;
+            localQuickReplyOwner = QuickReplyStore.owner(currentAccount);
+        }
         final long chatId = arguments.getLong("chat_id", 0);
         final long userId = arguments.getLong("user_id", 0);
         final int encId = arguments.getInt("enc_id", 0);
@@ -3346,6 +3475,7 @@ public class ChatActivity extends BaseFragment implements
     @Override
     public void onFragmentDestroy() {
         super.onFragmentDestroy();
+        clearLocalQuickReplies();
         if (messageMetricsView != null) {
             messageMetricsView.finish();
         }
@@ -7347,6 +7477,10 @@ public class ChatActivity extends BaseFragment implements
             }
             position--;
             Object object = mentionContainer.getAdapter().getItem(position);
+            if (object instanceof QuickReplyStore.Reply) {
+                insertLocalQuickReply(view, (QuickReplyStore.Reply) object);
+                return;
+            }
             int start = mentionContainer.getAdapter().getResultStartPosition();
             int len = mentionContainer.getAdapter().getResultLength();
             if (mentionContainer.getAdapter().isLocalHashtagHint(position)) {
@@ -31028,6 +31162,7 @@ public class ChatActivity extends BaseFragment implements
     @Override
     public void onPause() {
         super.onPause();
+        clearLocalQuickReplies();
         scrolling = false;
         if (scrimPopupWindow != null) {
             scrimPopupWindow.setPauseNotifications(false);
@@ -36077,6 +36212,7 @@ public class ChatActivity extends BaseFragment implements
     }
 
     public void setMonoForumThreadMessages(int maxInboxReadId, int maxOutboxReadId, TLRPC.TL_forumTopic forumTopic) {
+        clearLocalQuickReplies();
         threadMaxInboxReadId = maxInboxReadId;
         threadMaxOutboxReadId = maxOutboxReadId;
         replyMaxReadId = Math.max(1, maxInboxReadId);
@@ -36088,6 +36224,7 @@ public class ChatActivity extends BaseFragment implements
     }
 
     public void setThreadMessages(ArrayList<MessageObject> messageObjects, TLRPC.Chat originalChat, int originalMessage, int maxInboxReadId, int maxOutboxReadId, TLRPC.TL_forumTopic forumTopic) {
+        clearLocalQuickReplies();
         this.forumTopic = forumTopic;
         threadMessageObjects = messageObjects;
         replyingMessageObject = threadMessageObject = threadMessageObjects.get(threadMessageObjects.size() - 1);

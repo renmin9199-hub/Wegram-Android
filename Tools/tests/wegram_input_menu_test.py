@@ -108,6 +108,141 @@ public class InputMenuHarness {
 """
 
 
+DRAG_HARNESS = r"""
+package org.telegram.messenger;
+
+import java.util.ArrayList;
+import java.util.EnumSet;
+import java.util.LinkedHashSet;
+
+import org.telegram.messenger.InputMenuPreferences.Action;
+
+public class InputMenuDragHarness {
+    static final int RESTORE_ROW = 10000;
+    static final int LAYOUT_DIRECTION_RTL = 1, LAYOUT_DIRECTION_LTR = 0;
+
+    static class Build {
+        static class VERSION { static final int SDK_INT = 36; }
+    }
+    static class ViewCompat {
+        static void setElevation(View view, float elevation) {}
+    }
+    static class LocaleController {
+        static boolean isRTL;
+    }
+    static class View {
+        private Object tag;
+
+        void setTag(Object value) { tag = value; }
+        Object getTag() { return tag; }
+        void setTranslationX(float value) {}
+        void setTranslationY(float value) {}
+        void setLayoutDirection(int direction) {}
+        void invalidate() {}
+    }
+    static class CheckBox {
+        void setChecked(boolean checked, boolean animated) {}
+    }
+    static class Label {
+        void setText(CharSequence text) {}
+    }
+    static class UItem {
+        int id;
+        Object object;
+        CharSequence text;
+        boolean checked;
+
+        UItem(Action action) {
+            id = action.menuItemId;
+            object = action;
+            text = action.name();
+            checked = InputMenuPreferences.load().favorites.contains(action);
+        }
+    }
+    static class ActionCell extends View {
+        final CheckBox checkbox = new CheckBox();
+        final Label label = new Label();
+        boolean divider;
+        /* BOUND_ACTION */
+        /* CELL_BIND */
+    }
+    static class TouchHelper {
+        /* CLEAR_VIEW */
+    }
+    static class Adapter {
+        int updates;
+
+        void update(boolean animated) { updates++; }
+    }
+    static class ListView {
+        final Adapter adapter = new Adapter();
+        boolean reordering;
+
+        boolean isReordering() { return reordering; }
+    }
+
+    final ListView listView = new ListView();
+    /* ROW_CLICK */
+
+    static void expect(boolean condition, String failure) {
+        if (!condition) throw new AssertionError(failure);
+    }
+
+    public static void main(String[] args) {
+        ArrayList<Action> order = new ArrayList<>(InputMenuPreferences.catalog());
+        EnumSet<Action> favorites = EnumSet.of(Action.COPY);
+        expect(InputMenuPreferences.save(order, favorites), "Fixture must save the initial layout");
+
+        InputMenuDragHarness screen = new InputMenuDragHarness();
+        UItem moved = new UItem(Action.QUOTE);
+        ActionCell holder = new ActionCell();
+        holder.bind(moved, true);
+
+        screen.listView.reordering = true;
+        screen.onClick(moved, holder, 1, 0, 0);
+        expect(screen.listView.adapter.updates == 0, "A touch during drag must not toggle");
+
+        order.remove(Action.QUOTE);
+        order.add(0, Action.QUOTE);
+        expect(InputMenuPreferences.save(order, favorites), "Reordered rows must save");
+        new TouchHelper().clearView(holder);
+        screen.listView.reordering = false;
+        screen.onClick(moved, holder, 1, 0, 0);
+        expect(InputMenuPreferences.load().favorites.equals(EnumSet.of(Action.COPY, Action.QUOTE)),
+                "Dragged, unchecked row must toggle immediately after cleanup, with no rebind");
+        expect(InputMenuPreferences.load().order.equals(order), "Toggling must retain the dropped order");
+        expect(screen.listView.adapter.updates == 1, "Successful toggle must update the adapter");
+
+        screen.onClick(new UItem(Action.COPY), holder, 2, 0, 0);
+        expect(screen.listView.adapter.updates == 1, "A stale position for a different row must not toggle");
+
+        screen.onClick(moved, holder, 1, 0, 0);
+        expect(InputMenuPreferences.load().favorites.equals(favorites), "Same row can toggle back");
+        expect(InputMenuPreferences.load().order.equals(order), "Toggling back must retain the dropped order");
+        System.out.println("PASS dragged-row clear, immediate toggle, stale row, and saved order assertions.");
+    }
+}
+"""
+
+
+def production_method(source, start, next_method):
+    begin = source.index(start)
+    return source[begin:source.index(next_method, begin)].strip()
+
+
+def drag_harness():
+    screen = (JAVA / "ui/WegramInputEditMenuActivity.java").read_text(encoding="utf-8")
+    touch = (JAVA.parent.parent / "androidx/recyclerview/widget/ItemTouchUIUtilImpl.java").read_text(encoding="utf-8")
+    bound_action = re.search(r"(?m)^        private Action boundAction;$", screen)
+    return (
+        DRAG_HARNESS
+        .replace("/* BOUND_ACTION */", bound_action.group().strip() if bound_action else "")
+        .replace("/* CELL_BIND */", production_method(screen, "private void bind(UItem item,", "        @Override"))
+        .replace("/* CLEAR_VIEW */", production_method(touch, "public void clearView(View view)", "    @Override"))
+        .replace("/* ROW_CLICK */", production_method(screen, "protected void onClick(UItem item,", "    @Override"))
+    )
+
+
 def make_resource_stub(namespace, kinds):
     lines = [f"package {namespace}; public class R {{"]
     next_id = 1000 if namespace == "android" else 5000
@@ -150,6 +285,7 @@ def main():
         "org/telegram/messenger/FileLog.java": "package org.telegram.messenger; class FileLog { static void e(String message) {} }",
         "org/telegram/messenger/InputMenuPreferences.java": model,
         "org/telegram/messenger/InputMenuHarness.java": HARNESS,
+        "org/telegram/messenger/InputMenuDragHarness.java": drag_harness(),
     }
     with tempfile.TemporaryDirectory(prefix="wg-input-menu-") as tmp:
         output = Path(tmp)
@@ -159,8 +295,8 @@ def main():
             target.write_text(contents, encoding="utf-8")
         subprocess.run([str(args.jdk / "bin/javac"), "-encoding", "UTF-8", "-d", str(output), *map(str, output.rglob("*.java"))], check=True)
         subprocess.run([str(args.jdk / "bin/java"), "-cp", str(output), "org.telegram.messenger.InputMenuHarness"], check=True)
+        subprocess.run([str(args.jdk / "bin/java"), "-cp", str(output), "org.telegram.messenger.InputMenuDragHarness"], check=True)
 
 
 if __name__ == "__main__":
     main()
-

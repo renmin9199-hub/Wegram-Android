@@ -223,6 +223,7 @@ public class NotificationCenter {
     public static final int wegramUnreadFirstChanged = totalEvents++;
     public static final int wegramChatTabsPreferenceChanged = totalEvents++;
     public static final int wegramBirthdayDisplayChanged = totalEvents++;
+    public static final int wegramUserIdDisplayChanged = totalEvents++;
     public static final int filterSettingsUpdated = totalEvents++;
     public static final int suggestedFiltersLoaded = totalEvents++;
     public static final int updateBotMenuButton = totalEvents++;

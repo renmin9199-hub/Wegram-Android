@@ -118,7 +118,8 @@ final class WegramInputEditMenuActivity extends UniversalFragment implements Not
         if (listView.isReordering()) return;
         if (item.id == RESTORE_ROW) {
             InputMenuPreferences.reset();
-        } else if (item.object instanceof Action && view.getTag() == item.object) {
+        } else if (item.object instanceof Action && view instanceof ActionCell
+                && ((ActionCell) view).boundAction == item.object) {
             Action action = (Action) item.object;
             InputMenuPreferences.Layout layout = InputMenuPreferences.load();
             LinkedHashSet<Action> favorites = new LinkedHashSet<>(layout.favorites);
@@ -139,6 +140,7 @@ final class WegramInputEditMenuActivity extends UniversalFragment implements Not
         private final CheckBoxSquare checkbox;
         private final TextView label;
         private final ImageView dragHandle;
+        private Action boundAction;
         private boolean divider;
 
         ActionCell(Context context, Theme.ResourcesProvider theme) {
@@ -173,7 +175,8 @@ final class WegramInputEditMenuActivity extends UniversalFragment implements Not
         }
 
         private void bind(UItem item, boolean hasDivider) {
-            setTag(item.object);
+            // ItemTouchHelper uses and clears the view tag during drag cleanup.
+            boundAction = (Action) item.object;
             setLayoutDirection(LocaleController.isRTL ? LAYOUT_DIRECTION_RTL : LAYOUT_DIRECTION_LTR);
             checkbox.setChecked(item.checked, false);
             label.setText(item.text);

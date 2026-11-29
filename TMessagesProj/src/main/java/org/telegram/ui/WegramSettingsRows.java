@@ -15,7 +15,6 @@ import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.ActionBar.ThemeBind;
 import org.telegram.ui.Cells.DividerCell;
 import org.telegram.ui.Cells.HeaderCell;
-import org.telegram.ui.Cells.RadioCell;
 import org.telegram.ui.Cells.TextCheckCell;
 import org.telegram.ui.Cells.TextDetailSettingsCell;
 import org.telegram.ui.Cells.TextInfoPrivacyCell;
@@ -30,7 +29,6 @@ import static org.telegram.messenger.AndroidUtilities.dp;
 final class WegramSettingsRows {
     static {
         UItem.UItemFactory.setup(new ToggleFactory());
-        UItem.UItemFactory.setup(new RadioFactory());
         UItem.UItemFactory.setup(new DetailFactory());
         UItem.UItemFactory.setup(new HeaderFactory());
         UItem.UItemFactory.setup(new HintFactory());
@@ -41,12 +39,6 @@ final class WegramSettingsRows {
 
     static UItem toggle(int id, CharSequence text, boolean checked) {
         return makeRow(ToggleFactory.class, id, text).setChecked(checked);
-    }
-
-    static UItem radio(int id, CharSequence text, boolean checked, boolean divider) {
-        UItem item = makeRow(RadioFactory.class, id, text).setChecked(checked);
-        item.intValue = divider ? 1 : 0;
-        return item;
     }
 
     static UItem action(int id, CharSequence text, CharSequence detail) {
@@ -94,23 +86,6 @@ final class WegramSettingsRows {
             cell.setTag(item.id);
             cell.updateRTL();
             cell.setTextAndCheck(item.text, item.checked, false);
-        }
-    }
-
-    private static final class RadioFactory extends UItem.UItemFactory<RadioCell> {
-        @Override
-        public RadioCell createView(Context context, RecyclerListView listView, int account, int classGuid, Theme.ResourcesProvider theme) {
-            RadioCell cell = new RadioCell(context, theme);
-            cell.enableWrappingSettingTitle();
-            return fullWidth(cell);
-        }
-
-        @Override
-        public void bindView(View view, UItem item, boolean divider, UniversalAdapter adapter, UniversalRecyclerView listView) {
-            RadioCell cell = (RadioCell) view;
-            cell.setTag(item.id);
-            cell.updateWrappingSettingLayout();
-            cell.setText(item.text, item.checked, item.intValue != 0);
         }
     }
 
@@ -229,4 +204,3 @@ final class WegramSettingsRows {
         }
     }
 }
-

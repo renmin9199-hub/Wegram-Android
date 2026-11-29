@@ -672,6 +672,9 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
     private int userInfoRow;
     private int channelInfoRow;
     private int usernameRow;
+    private int wegramUserIdRow = -1;
+    private int wegramProfileAccount;
+    private long wegramProfileOwner;
     private int notificationsDividerRow;
     private int notificationsRow;
     private int bizHoursRow;
@@ -2088,6 +2091,8 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
     @Override
     public boolean onFragmentCreate() {
         userId = arguments.getLong("user_id", 0);
+        wegramProfileAccount = currentAccount;
+        wegramProfileOwner = getUserConfig().getClientUserId();
         chatId = arguments.getLong("chat_id", 0);
         topicId = arguments.getLong("topic_id", 0);
         saved = arguments.getBoolean("saved", false);
@@ -2137,6 +2142,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
             getNotificationCenter().addWeakObserver(this, NotificationCenter.userInfoDidLoad);
             getNotificationCenter().addWeakObserver(this, NotificationCenter.privacyRulesUpdated);
             NotificationCenter.getGlobalInstance().addWeakObserver(this, NotificationCenter.reloadInterface);
+            NotificationCenter.getGlobalInstance().addWeakObserver(this, NotificationCenter.wegramUserIdDisplayChanged);
 
             userBlocked = getMessagesController().blockePeers.indexOfKey(userId) >= 0;
             if (user.bot) {
@@ -2410,6 +2416,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
             getNotificationCenter().removeObserver(this, NotificationCenter.userInfoDidLoad);
             getNotificationCenter().removeObserver(this, NotificationCenter.privacyRulesUpdated);
             NotificationCenter.getGlobalInstance().removeObserver(this, NotificationCenter.reloadInterface);
+            NotificationCenter.getGlobalInstance().removeObserver(this, NotificationCenter.wegramUserIdDisplayChanged);
             getMessagesController().cancelLoadFullUser(userId);
         } else if (chatId != 0) {
             NotificationCenter.getGlobalInstance().removeObserver(this, NotificationCenter.uploadStoryEnd);
@@ -4473,6 +4480,10 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                 onMemberClick(participant, false, view);
             } else if (position == addMemberRow) {
                 openAddMember();
+            } else if (position == wegramUserIdRow) {
+                if (view instanceof TextDetailCell && Integer.valueOf(position).equals(view.getTag())) {
+                    WegramProfileUserId.copy(this, visibleWegramUserId(), ((TextDetailCell) view).textView.getText());
+                }
             } else if (position == usernameRow) {
                 processOnClickOrPress(position, view, x, y);
             } else if (position == linkedCommunityRow) {
@@ -9322,6 +9333,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
             int mask = (Integer) args[0];
             boolean infoChanged = (mask & MessagesController.UPDATE_MASK_AVATAR) != 0 || (mask & MessagesController.UPDATE_MASK_NAME) != 0 || (mask & MessagesController.UPDATE_MASK_STATUS) != 0 || (mask & MessagesController.UPDATE_MASK_EMOJI_STATUS) != 0;
             if (userId != 0) {
+                refreshWegramUserIdRow();
                 if (infoChanged) {
                     updateProfileData(true);
                 }
@@ -9593,6 +9605,8 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
             if (listView != null) {
                 listView.invalidateViews();
             }
+        } else if (id == NotificationCenter.wegramUserIdDisplayChanged) {
+            refreshWegramUserIdRow();
         } else if (id == NotificationCenter.reloadInterface) {
             updateListAnimated(false);
         } else if (id == NotificationCenter.newSuggestionsAvailable) {
@@ -9828,6 +9842,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
     @Override
     public void onResume() {
         super.onResume();
+        refreshWegramUserIdRow();
         if (sharedMediaLayout != null) {
             sharedMediaLayout.onResume();
         }
@@ -10823,6 +10838,20 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
         return chatId != 0;
     }
 
+    private long visibleWegramUserId() {
+        if (userId <= 0) {
+            return 0;
+        }
+        return WegramProfileUserId.resolve(this, wegramProfileAccount, wegramProfileOwner,
+                userId, getMessagesController().getUser(userId));
+    }
+
+    private void refreshWegramUserIdRow() {
+        if ((wegramUserIdRow >= 0) != (visibleWegramUserId() > 0)) {
+            updateListAnimated(false);
+        }
+    }
+
     private void updateRowsIds() {
         updateNotifications(false);
 
@@ -10902,6 +10931,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
         locationRow = -1;
         channelInfoRow = -1;
         usernameRow = -1;
+        wegramUserIdRow = -1;
         settingsTimerRow = -1;
         settingsKeyRow = -1;
         notificationsDividerRow = -1;
@@ -10996,6 +11026,8 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                 }
             }
 
+            final boolean showWegramUserId = WegramProfileUserId.resolve(this, wegramProfileAccount,
+                    wegramProfileOwner, userId, user) > 0;
             if (UserObject.isUserSelf(user) && !myProfile) {
                 if (avatarBig == null && (user.photo == null || !(user.photo.photo_big instanceof TLRPC.TL_fileLocation_layer97) && !(user.photo.photo_big instanceof TLRPC.TL_fileLocationToBeDeprecated)) && (avatarsViewPager == null || avatarsViewPager.getRealCount() == 0)) {
                     setAvatarRow = rowCount++;
@@ -11004,6 +11036,9 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                 numberSectionRow = rowCount++;
                 numberRow = rowCount++;
                 setUsernameRow = rowCount++;
+                if (showWegramUserId) {
+                    wegramUserIdRow = rowCount++;
+                }
                 bioRow = rowCount++;
 
                 settingsSectionRow = rowCount++;
@@ -11095,6 +11130,9 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                 }
                 if (user != null && username != null) {
                     usernameRow = rowCount++;
+                }
+                if (showWegramUserId) {
+                    wegramUserIdRow = rowCount++;
                 }
                 if (userInfo != null) {
                     if (userInfo.birthday != null) {
@@ -13770,6 +13808,12 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                             TLRPC.TL_channelLocation location = (TLRPC.TL_channelLocation) chatInfo.location;
                             detailCell.setTextAndValue(location.address, LocaleController.getString(R.string.AttachLocation), false);
                         }
+                    } else if (position == wegramUserIdRow) {
+                        long id = visibleWegramUserId();
+                        detailCell.setTextAndValue(id > 0 ? Long.toString(id) : "",
+                                id > 0 ? WegramUi.text(detailCell.getContext(), R.string.WgProfileUserId) : "",
+                                position < infoEndRow);
+                        detailCell.setContentDescriptionValueFirst(true);
                     } else if (position == numberRow) {
                         TLRPC.User user = UserConfig.getInstance(currentAccount).getCurrentUser();
                         String value;
@@ -14471,7 +14515,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
             if (notificationRow != -1) {
                 int position = holder.getAdapterPosition();
                 return position == notificationRow || position == numberRow || position == privacyRow ||
-                        position == languageRow || position == setUsernameRow || position == bioRow ||
+                        position == languageRow || position == setUsernameRow || position == wegramUserIdRow || position == bioRow ||
                         position == versionRow || position == dataRow || position == chatRow ||
                         position == questionRow || position == devicesRow || position == filtersRow || position == stickersRow ||
                         position == faqRow || position == policyRow || position == sendLogsRow || position == sendLastLogsRow ||
@@ -14506,7 +14550,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
             if (position == infoHeaderRow || position == membersHeaderRow || position == settingsSectionRow2 ||
                     position == numberSectionRow || position == helpHeaderRow || position == debugHeaderRow || position == botPermissionsHeader) {
                 return VIEW_TYPE_HEADER;
-            } else if (position == phoneRow || position == locationRow || position == numberRow || position == birthdayRow) {
+            } else if (position == phoneRow || position == locationRow || position == numberRow || position == birthdayRow || position == wegramUserIdRow) {
                 return VIEW_TYPE_TEXT_DETAIL;
             } else if (position == usernameRow || position == setUsernameRow) {
                 return VIEW_TYPE_TEXT_DETAIL_MULTILINE;
@@ -15885,6 +15929,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
             put(++pointer, unofficialSecurityRiskDividerRow, sparseIntArray);
             put(++pointer, linkedCommunityRow, sparseIntArray);
             put(++pointer, linkedCommunityDividerRow, sparseIntArray);
+            put(++pointer, wegramUserIdRow, sparseIntArray);
         }
 
         private void put(int id, int position, SparseIntArray sparseIntArray) {

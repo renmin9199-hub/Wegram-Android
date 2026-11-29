@@ -13,7 +13,7 @@ public final class WegramLocal {
     }
     static void clearDeletedAccountData(long userId) {
         if (userId <= 0) return;
-        for (String section : new String[]{"notes", "targets", "managed_folder", "forward_errors", "chat_behavior"}) {
+        for (String section : new String[]{"notes", "targets", "managed_folder", "forward_errors", "chat_behavior", "quick_replies"}) {
             settings(section, userId).edit().clear().apply();
         }
         settings("download", 0).edit().remove("user_" + userId).apply();

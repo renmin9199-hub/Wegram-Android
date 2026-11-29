@@ -45,6 +45,7 @@ import org.telegram.messenger.MessageObject;
 import org.telegram.messenger.MessagesController;
 import org.telegram.messenger.MessagesStorage;
 import org.telegram.messenger.NotificationCenter;
+import org.telegram.messenger.QuickReplyStore;
 import org.telegram.messenger.R;
 import org.telegram.messenger.SendMessagesHelper;
 import org.telegram.messenger.SharedConfig;
@@ -83,6 +84,7 @@ import java.util.Iterator;
 import java.util.LinkedHashMap;
 
 public class MentionsAdapter extends RecyclerListView.SelectionAdapter implements NotificationCenter.NotificationCenterDelegate {
+    private static final int VIEW_TYPE_LOCAL_QUICK_REPLY = 8;
 
     private boolean allowStickers = true;
     private boolean allowBots = true;
@@ -115,6 +117,7 @@ public class MentionsAdapter extends RecyclerListView.SelectionAdapter implement
     private ArrayList<String> searchResultCommandsHelp;
     private String quickRepliesQuery;
     private ArrayList<QuickRepliesController.QuickReply> quickReplies;
+    private ChatActivity.LocalQuickReplyResults localQuickReplyResults;
     private ArrayList<MediaDataController.KeywordResult> searchResultSuggestions;
     private String[] lastSearchKeyboardLanguage;
     private ArrayList<TLRPC.User> searchResultCommandsUsers;
@@ -464,6 +467,7 @@ public class MentionsAdapter extends RecyclerListView.SelectionAdapter implement
     }
 
     public void onDestroy() {
+        localQuickReplyResults = null;
         if (locationProvider != null) {
             locationProvider.stop();
         }
@@ -975,6 +979,13 @@ public class MentionsAdapter extends RecyclerListView.SelectionAdapter implement
             AndroidUtilities.cancelRunOnUIThread(checkAgainRunnable);
             checkAgainRunnable = null;
         }
+        final ChatActivity.LocalQuickReplyResults local = !usernameOnly && !forSearch && parentFragment != null
+                ? parentFragment.findLocalQuickReplies(charSequence, position) : null;
+        if (local != null && local.command) {
+            showLocalQuickReplies(local);
+            return;
+        }
+        clearLocalQuickReplies();
         if (TextUtils.isEmpty(text) || text.length() > MessagesController.getInstance(currentAccount).getMaxMessageLength()) {
             searchForContextBot(null, null);
             delegate.needChangePanelVisibility(false);
@@ -1244,6 +1255,10 @@ public class MentionsAdapter extends RecyclerListView.SelectionAdapter implement
             if (bottomHint != null) bottomHint.set(1, hintHashtag, currentChat);
         }
         if (foundType == -1) {
+            if (local != null) {
+                showLocalQuickReplies(local);
+                return;
+            }
             contextMedia = false;
             searchResultBotContext = null;
             delegate.needChangePanelVisibility(false);
@@ -1610,6 +1625,9 @@ public class MentionsAdapter extends RecyclerListView.SelectionAdapter implement
             }
             lastSearchKeyboardLanguage = newLanguage;
             MediaDataController.getInstance(currentAccount).getEmojiSuggestions(lastSearchKeyboardLanguage, result.toString(), false, (param, alias) -> {
+                if (localQuickReplyResults != null) {
+                    return;
+                }
                 searchResultSuggestions = param;
                 searchResultHashtags = null;
                 stickers = null;
@@ -1633,6 +1651,68 @@ public class MentionsAdapter extends RecyclerListView.SelectionAdapter implement
             quickReplies = null;
             searchResultCommandsHelp = null;
             searchResultCommandsUsers = null;
+        }
+    }
+
+    public ChatActivity.LocalQuickReplyResults getLocalQuickReplyResults() {
+        return localQuickReplyResults;
+    }
+
+    public void clearLocalQuickReplies() {
+        if (localQuickReplyResults != null) {
+            localQuickReplyResults = null;
+            notifyDataSetChanged();
+            delegate.needChangePanelVisibility(false);
+        }
+    }
+
+    private void showLocalQuickReplies(ChatActivity.LocalQuickReplyResults results) {
+        searchForContextBot(null, null);
+        lastText = null;
+        hintHashtag = null;
+        hintHashtagDivider = false;
+        searchResultBotContext = null;
+        searchResultBotContextSwitch = null;
+        searchResultBotWebViewSwitch = null;
+        searchResultUsernames = null;
+        searchResultUsernamesMap = null;
+        searchResultHashtags = null;
+        searchResultCommands = null;
+        searchResultCommandsHelp = null;
+        searchResultCommandsUsers = null;
+        searchResultCommandsEphemeral = null;
+        quickReplies = null;
+        searchResultSuggestions = null;
+        contextMedia = false;
+        localQuickReplyResults = results;
+        clearStickers();
+        delegate.needChangePanelVisibility(true);
+    }
+
+    public boolean isLocalQuickReplyRow(View view, QuickReplyStore.Reply reply) {
+        return view instanceof LocalQuickReplyCell && ((LocalQuickReplyCell) view).reply == reply;
+    }
+
+    private static final class LocalQuickReplyCell extends MentionCell {
+        private QuickReplyStore.Reply reply;
+
+        private LocalQuickReplyCell(Context context, Theme.ResourcesProvider resourcesProvider) {
+            super(context, resourcesProvider);
+        }
+
+        private void bind(QuickReplyStore.Reply reply, ChatActivity.LocalQuickReplyResults results) {
+            this.reply = reply;
+            if (reply == null) {
+                setBotCommand("", "", null, false);
+                return;
+            }
+            String preview = reply.text.replace('\n', ' ').replace('\r', ' ').replace('\t', ' ').trim();
+            int length = preview.codePointCount(0, preview.length());
+            if (length > 64) {
+                preview = preview.substring(0, preview.offsetByCodePoints(0, 64)) + "…";
+            }
+            String trigger = results.command ? "//" + reply.command : results.trigger;
+            setBotCommand(reply.name, trigger + " · " + preview, null, false);
         }
     }
 
@@ -1700,6 +1780,9 @@ public class MentionsAdapter extends RecyclerListView.SelectionAdapter implement
     }
 
     public int getItemCountInternal() {
+        if (localQuickReplyResults != null) {
+            return localQuickReplyResults.match.replies.size();
+        }
         if (foundContextBot != null && !inlineMediaEnabled) {
             return 1;
         }
@@ -1727,6 +1810,7 @@ public class MentionsAdapter extends RecyclerListView.SelectionAdapter implement
         if (safe && (channelReqId != 0 || contextQueryReqid != 0 || contextUsernameReqid != 0 || lastReqId != 0)) {
             return;
         }
+        localQuickReplyResults = null;
         foundContextBot = null;
         hintHashtag = null;
         if (stickers != null) {
@@ -1757,6 +1841,9 @@ public class MentionsAdapter extends RecyclerListView.SelectionAdapter implement
 
     @Override
     public int getItemViewType(int position) {
+        if (localQuickReplyResults != null) {
+            return VIEW_TYPE_LOCAL_QUICK_REPLY;
+        }
         if (hintHashtag != null) {
             if (position < 2) return 6;
             position -= 2;
@@ -1807,6 +1894,9 @@ public class MentionsAdapter extends RecyclerListView.SelectionAdapter implement
     }
 
     public Object getItem(int i) {
+        if (localQuickReplyResults != null) {
+            return i >= 0 && i < localQuickReplyResults.match.replies.size() ? localQuickReplyResults.match.replies.get(i) : null;
+        }
         if (hintHashtag != null) {
             if (i < 2) return null;
             i -= 2;
@@ -1925,6 +2015,11 @@ public class MentionsAdapter extends RecyclerListView.SelectionAdapter implement
     public RecyclerView.ViewHolder onCreateViewHolder(ViewGroup parent, int viewType) {
         View view;
         switch (viewType) {
+            case VIEW_TYPE_LOCAL_QUICK_REPLY:
+                LocalQuickReplyCell replyCell = new LocalQuickReplyCell(mContext, resourcesProvider);
+                replyCell.setIsDarkTheme(isDarkTheme);
+                view = replyCell;
+                break;
             case 0:
                 view = new MentionCell(mContext, resourcesProvider);
                 ((MentionCell) view).setIsDarkTheme(isDarkTheme);
@@ -1974,6 +2069,13 @@ public class MentionsAdapter extends RecyclerListView.SelectionAdapter implement
 
     @Override
     public void onBindViewHolder(RecyclerView.ViewHolder holder, int position) {
+        if (holder.getItemViewType() == VIEW_TYPE_LOCAL_QUICK_REPLY) {
+            ChatActivity.LocalQuickReplyResults results = localQuickReplyResults;
+            QuickReplyStore.Reply reply = results != null && position >= 0 && position < results.match.replies.size()
+                    ? results.match.replies.get(position) : null;
+            ((LocalQuickReplyCell) holder.itemView).bind(reply, results);
+            return;
+        }
         if (hintHashtag != null) {
             position -= 2;
 //            if (!searchResultHashtags.isEmpty()) position--;
@@ -2085,6 +2187,7 @@ public class MentionsAdapter extends RecyclerListView.SelectionAdapter implement
 
     public void setDialogId(long dialogId) {
         if (dialog_id != dialogId) {
+            clearLocalQuickReplies();
             dialog_id = dialogId;
         }
     }

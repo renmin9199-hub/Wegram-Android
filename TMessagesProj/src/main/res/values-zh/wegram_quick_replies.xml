@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="WgQuickReplies">快捷回复</string>
+    <string name="WgQuickRepliesSummary">管理当前账号的快捷回复</string>
+    <string name="WgQuickReplyAdd">添加快捷回复</string>
+    <string name="WgQuickReplyEdit">编辑快捷回复</string>
+    <string name="WgQuickReplyEmpty">保存回复后，在聊天输入框中可用指令或关键词查找。</string>
+    <string name="WgQuickReplyManageInfo">回复保存在本机，按账号隔离。拖动右侧手柄可调整顺序。</string>
+    <string name="WgQuickReplyName">名称</string>
+    <string name="WgQuickReplyCommand">快捷指令</string>
+    <string name="WgQuickReplyCommandHint">例如：客服。指令不能含空格，可省略 //。</string>
+    <string name="WgQuickReplyKeywords">关键词（可选）</string>
+    <string name="WgQuickReplyKeywordsHint">多个关键词用逗号分隔。</string>
+    <string name="WgQuickReplyContent">回复内容</string>
+    <string name="WgQuickReplyFormatHint">选中文字可设置格式或添加链接。</string>
+    <string name="WgQuickReplyRequired">请填写此项</string>
+    <string name="WgQuickReplySaveError">无法保存此回复。请检查指令后重试。</string>
+    <string name="WgQuickReplyChangeError">无法更新快捷回复。</string>
+    <string name="WgQuickReplyDeleteConfirm">要从快捷回复中删除「%1$s」吗？</string>
+</resources>

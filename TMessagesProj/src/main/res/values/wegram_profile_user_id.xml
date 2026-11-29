@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="WgProfileUserId">User ID</string>
+    <string name="WgProfileUserIdCopied">User ID copied</string>
+    <string name="WgShowUserId">Show user ID</string>
+    <string name="WgShowUserIdInfo">Show the user ID on your profile and other profiles. Tap to copy it.</string>
+</resources>

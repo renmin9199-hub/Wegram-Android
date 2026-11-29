@@ -5,10 +5,8 @@ import android.view.View;
 
 import androidx.core.graphics.ColorUtils;
 
-import org.telegram.messenger.AccountNotificationScope;
 import org.telegram.messenger.ManagedFolderPrefs;
 import org.telegram.messenger.NotificationCenter;
-import org.telegram.messenger.NotificationsController;
 import org.telegram.messenger.R;
 import org.telegram.messenger.UnreadFirstSettings;
 import org.telegram.messenger.WegramChatPreferences;
@@ -25,8 +23,6 @@ import java.util.ArrayList;
 
 public final class WegramSettingsActivity extends UniversalFragment implements NotificationCenter.NotificationCenterDelegate {
     private static final int MANAGED = 1;
-    private static final int NOTIFY_ALL = 2;
-    private static final int NOTIFY_SELECTED = 3;
     private static final int MESSAGE_MENU = 4;
     private static final int UNREAD_FIRST = 5;
     private static final int HIDE_ALL_TAB = 6;
@@ -36,6 +32,8 @@ public final class WegramSettingsActivity extends UniversalFragment implements N
     private static final int HIDE_OWN_BIRTHDAY = 10;
     private static final int HIDE_OTHER_BIRTHDAYS = 11;
     private static final int INPUT_EDIT_MENU = 12;
+    private static final int QUICK_REPLIES = 14;
+    private static final int SHOW_USER_ID = 13;
 
     private long owner;
 
@@ -141,16 +139,12 @@ public final class WegramSettingsActivity extends UniversalFragment implements N
         items.add(WegramSettingsRows.toggle(UNREAD_FIRST, text(R.string.WgUnreadFirst), UnreadFirstSettings.isEnabled()));
         items.add(WegramSettingsRows.hint(text(R.string.WgUnreadFirstInfo) + "\n" + text(R.string.WgDeviceScope)));
 
-        items.add(WegramSettingsRows.header(text(R.string.WgNotificationScope)));
-        boolean allAccounts = AccountNotificationScope.isAllAccounts();
-        items.add(WegramSettingsRows.radio(NOTIFY_ALL, text(R.string.WgNotifyAll), allAccounts, true));
-        items.add(WegramSettingsRows.radio(NOTIFY_SELECTED, text(R.string.WgNotifySelected), !allAccounts, false));
-        items.add(WegramSettingsRows.hint(text(R.string.WgNotificationScopeInfo)));
         items.add(UItem.asSpace(8));
 
         items.add(WegramSettingsRows.header(text(R.string.WgMessageActionsSection)));
         items.add(WegramSettingsRows.action(MESSAGE_MENU, text(R.string.WgMenu), text(WegramMenu.modeLabel())));
         items.add(WegramSettingsRows.action(INPUT_EDIT_MENU, text(R.string.WgInputEditMenu), text(R.string.WgInputEditMenuSummary)));
+        items.add(WegramSettingsRows.action(QUICK_REPLIES, text(R.string.WgQuickReplies), text(R.string.WgQuickRepliesSummary)));
         items.add(WegramSettingsRows.toggle(TEXT_LINK_PREVIEW, text(R.string.WgTextLinkPreview), WegramChatPreferences.isLinkPreviewEnabled()));
         items.add(WegramSettingsRows.hint(text(R.string.WgTextLinkPreviewInfo) + "\n" + text(R.string.WgDeviceScope)));
         items.add(WegramSettingsRows.divider());
@@ -158,6 +152,8 @@ public final class WegramSettingsActivity extends UniversalFragment implements N
         items.add(UItem.asSpace(20, 8));
 
         items.add(WegramSettingsRows.header(text(R.string.WgDisplayRemindersSection)));
+        items.add(WegramSettingsRows.toggle(SHOW_USER_ID, text(R.string.WgShowUserId), WegramDisplayPreferences.showUserId()));
+        items.add(WegramSettingsRows.hint(text(R.string.WgShowUserIdInfo) + "\n" + text(R.string.WgDeviceScope)));
         items.add(WegramSettingsRows.toggle(HIDE_OWN_BIRTHDAY, text(R.string.WgHideOwnBirthday), WegramDisplayPreferences.hideOwnBirthdayPrompt()));
         items.add(WegramSettingsRows.hint(text(R.string.WgHideOwnBirthdayInfo)));
         items.add(WegramSettingsRows.toggle(HIDE_OTHER_BIRTHDAYS, text(R.string.WgHideOtherBirthdays), WegramDisplayPreferences.hideOthersBirthdayReminder()));
@@ -200,18 +196,20 @@ public final class WegramSettingsActivity extends UniversalFragment implements N
             case TEXT_LINK_PREVIEW:
                 WegramChatPreferences.setLinkPreviewEnabled(!WegramChatPreferences.isLinkPreviewEnabled());
                 break;
+            case SHOW_USER_ID:
+                WegramDisplayPreferences.setShowUserId(!WegramDisplayPreferences.showUserId());
+                break;
             case HIDE_OWN_BIRTHDAY:
                 WegramDisplayPreferences.setHideOwnBirthdayPrompt(!WegramDisplayPreferences.hideOwnBirthdayPrompt());
                 break;
             case HIDE_OTHER_BIRTHDAYS:
                 WegramDisplayPreferences.setHideOthersBirthdayReminder(!WegramDisplayPreferences.hideOthersBirthdayReminder());
                 break;
-            case NOTIFY_ALL:
-            case NOTIFY_SELECTED:
-                NotificationsController.setAccountNotificationScope(item.id == NOTIFY_ALL);
-                break;
             case INPUT_EDIT_MENU:
                 presentFragment(new WegramInputEditMenuActivity(currentAccount));
+                return;
+            case QUICK_REPLIES:
+                presentFragment(new WegramQuickRepliesActivity(currentAccount));
                 return;
             case MESSAGE_MENU:
                 presentFragment(new WegramMessageMenuActivity(currentAccount));

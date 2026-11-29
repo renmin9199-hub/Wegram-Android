@@ -105,6 +105,20 @@ public class Harness {
         check(!scope.getBoolean("all_accounts", true));
         check(legacy.getBoolean("AllAccounts", false));
         check(NotificationsController.getInstance(0).visible && !NotificationsController.getInstance(7).visible);
+        for (int selected = 0; selected < UserConfig.MAX_ACCOUNT_COUNT; selected++) {
+            UserConfig.selectedAccount = selected;
+            NotificationsController.refreshAccountNotificationScope();
+            for (int i = 0; i < UserConfig.MAX_ACCOUNT_COUNT; i++) {
+                check(AccountNotificationScope.allowsAccount(i) == (i == selected));
+                check(NotificationsController.getInstance(i).visible == (i == selected));
+            }
+        }
+        NotificationsController.setAccountNotificationScope(true);
+        UserConfig.selectedAccount = 0;
+        NotificationsController.refreshAccountNotificationScope();
+        for (int i = 0; i < UserConfig.MAX_ACCOUNT_COUNT; i++) {
+            check(AccountNotificationScope.allowsAccount(i) && NotificationsController.getInstance(i).visible);
+        }
 
         // An explicit legacy true is a choice as well, regardless of matching the default.
         ApplicationLoader.applicationContext = new android.content.Context();
@@ -175,7 +189,7 @@ def main():
     menu = java_file("ui/WegramMenu.java")
     notifications = java_file("messenger/NotificationsController.java")
     methods = notifications[notifications.index("    public static void setAccountNotificationScope("):
-                            notifications.index("    public void showNotifications()")]
+                            notifications.index("    private String getPopupSession()")]
     labels = sorted(set(re.findall(r"R\.string\.(\w+)", menu)))
     codes = re.findall(r"public (?:final static|static final) int (OPTION_\w+) = (\d+);", java_file("ui/ChatActivity.java"))
     stubs = {
@@ -212,12 +226,23 @@ def main():
                 public static void loadNotificationScope() { AccountNotificationScope.migrateLegacy(); }
             }""",
         "org/telegram/messenger/AccountNotificationScope.java": java_file("messenger/AccountNotificationScope.java"),
+        "org/telegram/messenger/AndroidUtilities.java": """package org.telegram.messenger;
+            public class AndroidUtilities {
+                public static void executeOnUIThread(Runnable task) { task.run(); }
+            }""",
+        "org/telegram/messenger/NotificationCenter.java": """package org.telegram.messenger;
+            public class NotificationCenter {
+                static final int pushMessagesUpdated = 1;
+                public static NotificationCenter getGlobalInstance() { return new NotificationCenter(); }
+                public void postNotificationName(int event) {}
+            }""",
         "org/telegram/messenger/UserConfig.java": "package org.telegram.messenger; public class UserConfig { public static final int MAX_ACCOUNT_COUNT = 10; public static int selectedAccount; }",
         "org/telegram/messenger/NotificationsController.java": """package org.telegram.messenger;
             public class NotificationsController {
                 static final NotificationsController[] accounts = new NotificationsController[10];
                 static { for (int i = 0; i < 10; i++) accounts[i] = new NotificationsController(); }
                 public static NotificationsController getInstance(int i) { return accounts[i]; }
+                final java.util.ArrayList<Object> popupMessages = new java.util.ArrayList<>();
                 public boolean visible;
                 public void showNotifications() { visible = true; }
                 public void hideNotifications() { visible = false; }
@@ -227,14 +252,15 @@ def main():
     assert not any(f"BotTarget.{bot}" in settings for bot in ("CHELP", "HUWEI", "CLONE_SUPPORT"))
     assert all(text in settings for text in ("ManagedFolderPrefs.setVisible(currentAccount", "wegramManagedFolderVisibilityChanged",
                                               "new WegramMessageMenuActivity(currentAccount)", "NotificationCenter.reloadInterface"))
-    assert "AccountNotificationScope.isAllAccounts()" in settings
+    assert not any(text in settings for text in ("AccountNotificationScope", "WgNotificationScope", "WgNotifyAll", "WgNotifySelected"))
     native = java_file("ui/NotificationsSettingsActivity.java")
     assert "NotificationsController.setAccountNotificationScope(!enabled)" in native
     assert "AccountNotificationScope.isAllAccounts()" in native
     assert "position == accountsAllRow ? AccountNotificationScope.isAllAccounts() : !enabled" in native
+    assert re.search(r"MAX_ACCOUNT_COUNT\s*=\s*10\s*;", java_file("messenger/UserConfig.java"))
     assert "NotificationsController.refreshAccountNotificationScope();" in java_file("ui/LaunchActivity.java")
     assert "AccountNotificationScope.migrateLegacy();" in java_file("messenger/SharedConfig.java")
-    assert notifications.count("AccountNotificationScope.allowsAccount(currentAccount)") == 2
+    assert "AccountNotificationScope.allowsAccount(currentAccount)" in notifications
     assert "AccountNotificationScope.allowsAccount(a)" in notifications
     assert "AccountNotificationScope.allowsAccount(account)" in notifications
     assert "showNotificationsForAllAccounts" not in notifications

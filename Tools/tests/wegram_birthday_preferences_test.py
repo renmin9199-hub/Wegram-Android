@@ -1,4 +1,4 @@
-"""Test the real device-wide birthday display preferences with Android host doubles."""
+"""Test device-wide display preferences and profile ID copying with Android host doubles."""
 
 import argparse
 from pathlib import Path
@@ -101,7 +101,28 @@ public final class BirthdayPreferenceHarness {
         settingsAre(false, false);
         check(NotificationCenter.posts == 4 && device.getAll().equals(Map.of(OWN, false, OTHERS, false)),
                 "both choices can return independently to native visibility");
-        System.out.println("PASS " + assertions + " birthday preference/rollback/global refresh assertions.");
+        check(WegramDisplayPreferences.showUserId() && !device.contains("show_user_id"),
+                "show ID defaults on without writing a key");
+        WegramDisplayPreferences.setShowUserId(true);
+        check(NotificationCenter.posts == 4 && !device.contains("show_user_id"), "no-op leaves the default implicit");
+        device.failNextCommit = true;
+        WegramDisplayPreferences.setShowUserId(false);
+        check(WegramDisplayPreferences.showUserId() && NotificationCenter.posts == 4 && !device.contains("show_user_id"),
+                "failed first write restores default on with no event");
+        WegramDisplayPreferences.setShowUserId(false);
+        check(!WegramDisplayPreferences.showUserId() && NotificationCenter.posts == 5
+                && NotificationCenter.lastEvent == NotificationCenter.wegramUserIdDisplayChanged
+                && !NotificationCenter.lastDiskSnapshot.get("show_user_id"),
+                "explicit off is durable before the dedicated refresh event");
+        ApplicationLoader.applicationContext = new Context();
+        UserConfig.selectedAccount = 1;
+        check(!WegramDisplayPreferences.showUserId() && !WegramDisplayPreferences.hideOwnBirthdayPrompt()
+                && !WegramDisplayPreferences.hideOthersBirthdayReminder(),
+                "off survives restart and account selection independently of both birthday choices");
+        WegramDisplayPreferences.setShowUserId(true);
+        check(WegramDisplayPreferences.showUserId() && NotificationCenter.posts == 6,
+                "showing IDs again triggers one refresh");
+        System.out.println("PASS " + assertions + " display preference/rollback/global refresh assertions.");
     }
 }
 """
@@ -194,11 +215,15 @@ def main():
             class NotificationCenter {
                 static final NotificationCenter GLOBAL = new NotificationCenter();
                 static final int wegramBirthdayDisplayChanged = 42;
-                static int posts;
+                static final int wegramUserIdDisplayChanged = 43;
+                static int posts, lastEvent;
                 static Map<String, Boolean> lastDiskSnapshot;
                 static NotificationCenter getGlobalInstance() { return GLOBAL; }
                 void postNotificationName(int event) {
-                    if (this != GLOBAL || event != wegramBirthdayDisplayChanged) throw new AssertionError("wrong refresh");
+                    if (this != GLOBAL || (event != wegramBirthdayDisplayChanged && event != wegramUserIdDisplayChanged)) {
+                        throw new AssertionError("wrong refresh");
+                    }
+                    lastEvent = event;
                     posts++;
                     lastDiskSnapshot = ApplicationLoader.applicationContext
                         .getSharedPreferences("wegram_display_0", 0).diskSnapshot();
