@@ -6,7 +6,7 @@
 - Preserve the installed beta package identity and regular same-signer update path.
 - Retain saved settings and backfill automatic download preferences for existing eligible accounts.
 - Keep underlying notification data when hiding system notifications outside the selected account scope.
-- Exclude the optional Google GSA verification AAR from the Public Beta build.
+- Exclude the optional Google GSA verification AAR and the Google Assistant voice adapters that depend on it from Public Beta.
 
 ## 13.2.2 Public Beta candidate
 

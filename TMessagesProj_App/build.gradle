@@ -126,6 +126,11 @@ android {
     }
 
     if (wegramPublicBeta) {
+        // The optional Assistant adapters require the omitted Google verification library.
+        sourceSets.main.java.exclude(
+            'org/telegram/messenger/GoogleVoiceClientActivity.java',
+            'org/telegram/messenger/GoogleVoiceClientService.java'
+        )
         sourceSets.maybeCreate('afatRelease').with {
             manifest.srcFile 'src/publicBeta/AndroidManifest.xml'
             res.srcDir 'src/publicBeta/res'

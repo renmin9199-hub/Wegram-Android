@@ -6,5 +6,8 @@
         android:fullBackupContent="false"
         android:dataExtractionRules="@xml/wegram_public_beta_data_extraction_rules"
         tools:remove="android:backupAgent,android:restoreAnyVersion"
-        tools:replace="android:allowBackup" />
+        tools:replace="android:allowBackup">
+        <activity android:name="org.telegram.messenger.GoogleVoiceClientActivity" tools:node="remove" />
+        <service android:name="org.telegram.messenger.GoogleVoiceClientService" tools:node="remove" />
+    </application>
 </manifest>
