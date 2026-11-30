@@ -3498,7 +3498,9 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
         searchItem.setContentDescription(getString(R.string.Search));
         if (onlySelect) {
             actionBar.setBackButtonImage(R.drawable.ic_ab_back);
-            if (initialDialogsType == DIALOGS_TYPE_BOT_SELECT_VERIFY) {
+            if (groupEditor) {
+                actionBar.setTitle(WegramUi.text(context, R.string.WgEditGroup));
+            } else if (initialDialogsType == DIALOGS_TYPE_BOT_SELECT_VERIFY) {
                 actionBar.setTitle(getString(R.string.BotChooseChatToVerify));
             } else if (isReplyTo) {
                 actionBar.setTitle(LocaleController.getString(R.string.ReplyToDialog));
@@ -3610,7 +3612,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
             };
             if (onlySelect && initialDialogsType == DIALOGS_TYPE_FORWARD
                     && (groupEditor || delegate != null && delegate.supportsForwardingOptions())) {
-                TextView localAction = WegramUi.button(this, groupEditor ? R.string.WgSaveChanges : R.string.WgGroups);
+                TextView localAction = WegramUi.button(this, groupEditor ? R.string.WgSaveChanges : R.string.WgMyTargetGroups);
                 localAction.setOnClickListener(v -> showTargetGroups());
                 forwardGroups = new ForwardGroups(this);
                 if (groupEditor) {
@@ -4942,7 +4944,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
                 topPanelLayout.addView(communityPendingRequests);
                 checkCommunityPendingRequestsVisible(false);
             }
-        } else if (initialDialogsType == DIALOGS_TYPE_FORWARD || clickSelectsDialog()) {
+        } else if (!groupEditor && (initialDialogsType == DIALOGS_TYPE_FORWARD || clickSelectsDialog())) {
             chatInputViewsContainer = new ChatInputViewsContainer(context);
             chatInputViewsContainer.setClipChildren(false);
             chatInputViewsContainer.setWindowInsetsProvider(windowInsetsStateHolder);
@@ -7295,6 +7297,9 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
     @Override
     public void onResume() {
         super.onResume();
+        if (forwardGroups != null) {
+            forwardGroups.refreshChips();
+        }
         if (viewPages != null) {
             for (ViewPage page : viewPages) page.listView.clearUnreadFirstTouch();
         }
@@ -12021,26 +12026,51 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
     private ForwardGroups forwardGroups;
     private final java.util.LinkedHashSet<MessagesStorage.TopicKey> forwardTopics = new java.util.LinkedHashSet<>();
     private boolean groupEditor;
+    private ForwardGroupStore groupEditorAccount;
+    private java.util.function.Consumer<ArrayList<MessagesStorage.TopicKey>> groupEditorSave;
+
     private void showTargetGroups() {
         if (groupEditor) {
-            if (delegate != null) delegate.didSelectDialogs(this,groupSelection(),null,false,true,0,0,null);
+            if (groupEditorSave == null || groupEditorAccount == null || !groupEditorAccount.isActive()) {
+                return;
+            }
+            ArrayList<MessagesStorage.TopicKey> selection = groupSelection();
+            if (selection.isEmpty()) {
+                BulletinFactory.of(this).createErrorBulletin(WegramUi.text(getContext(), R.string.WgTargetGroupSelectionHint)).show();
+                return;
+            }
+            java.util.function.Consumer<ArrayList<MessagesStorage.TopicKey>> save = groupEditorSave;
+            groupEditorSave = null;
+            save.accept(selection);
+            finishFragment();
             return;
         }
         if (forwardGroups == null) forwardGroups = new ForwardGroups(this);
         forwardGroups.show();
     }
-    void editGroupTargets(ArrayList<MessagesStorage.TopicKey> targets, java.util.function.Consumer<ArrayList<MessagesStorage.TopicKey>> save) {
+    static void editGroupTargets(BaseFragment host, List<MessagesStorage.TopicKey> targets,
+            java.util.function.Consumer<ArrayList<MessagesStorage.TopicKey>> save) {
+        ForwardGroupStore account = new ForwardGroupStore(host.getCurrentAccount());
+        if (host.isFinished || !host.isLastFragment() || !account.isActive()) {
+            return;
+        }
         Bundle args = new Bundle();
         args.putInt("dialogsType", DIALOGS_TYPE_FORWARD);
-        args.putBoolean("onlySelect",true); args.putBoolean("canSelectTopics",true);
+        args.putBoolean("onlySelect", true);
+        args.putBoolean("canSelectTopics", true);
         DialogsActivity editor = new DialogsActivity(args);
-        editor.setCurrentAccount(currentAccount); editor.groupEditor=true;
-        for(MessagesStorage.TopicKey t:targets) editor.addGroupTarget(t);
-        editor.setDelegate((f, chosen, msg, param, notify, date, repeat, topics)->{
-            if (chosen.isEmpty()) return false;
-            save.accept(chosen); f.finishFragment(); return true;
-        });
-        presentFragment(editor);
+        editor.setCurrentAccount(account.getAccount());
+        editor.groupEditor = true;
+        editor.groupEditorAccount = account;
+        editor.groupEditorSave = selection -> {
+            if (!host.isFinished && account.isActive()) {
+                save.accept(selection);
+            }
+        };
+        for (MessagesStorage.TopicKey target : targets) {
+            editor.addGroupTarget(target);
+        }
+        host.presentFragment(editor);
     }
     ArrayList<MessagesStorage.TopicKey> groupSelection() {
         ArrayList<MessagesStorage.TopicKey> keys = new ArrayList<>();
@@ -12089,19 +12119,32 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
             if(!ChatObject.canWriteToChat(chat) || ChatObject.isChannelAndNotMegaGroup(chat) && (cantSendToChannels || hasPoll>=2)) return R.string.WgNoSend;
             if(chat.slowmode_enabled && !ChatObject.hasAdminRights(chat) && (messagesCount>1 || commentView!=null && !TextUtils.isEmpty(commentView.getFieldText()))) return R.string.Slowmode;
             if(t.topicId!=0) {
-                TLRPC.TL_forumTopic topic=getMessagesController().getTopicsController().findTopic(-did,t.topicId);
-                if(topic instanceof TLRPC.TL_forumTopicDeleted) return R.string.WgTopicGone;
-                if(topic==null || topic.topicStartMessage==null && !getMessagesController().isMonoForum(did)) return R.string.WgCheck;
-                if(topic.closed && !ChatObject.canManageTopic(currentAccount,chat,topic)) return R.string.WgTopicClosed;
+                return groupTopicError(t, chat);
             } else if(getMessagesController().isForum(did) && canSelectTopics) return R.string.WgCheck;
         } else if(DialogObject.isEncryptedDialog(did)) {
             TLRPC.EncryptedChat enc=getMessagesController().getEncryptedChat(DialogObject.getEncryptedChatId(did));
             if(enc==null) return R.string.WgCheck;
             if(!(enc instanceof TLRPC.TL_encryptedChat) || hasPoll!=0 || hasInvoice || forwardingOptions.isHideSource()) return R.string.WgNoSend;
+            if (t.topicId != 0) return R.string.WgTopicGone;
         } else {
             TLRPC.User user=getMessagesController().getUser(did);
             if(user==null || user.min) return R.string.WgCheck;
             if(user.deleted || getMessagesController().blockePeers.indexOfKey(did)>=0 || DialogObject.isPremiumBlocked(getMessagesController().isUserContactBlocked(did)) && !getUserConfig().isPremium()) return R.string.WgNoSend;
+            if (t.topicId != 0) return UserObject.isBotForum(user) ? groupTopicError(t, null) : R.string.WgTopicGone;
+        }
+        return 0;
+    }
+
+    private int groupTopicError(MessagesStorage.TopicKey target, TLRPC.Chat chat) {
+        TLRPC.TL_forumTopic topic = getMessagesController().getTopicsController().findTopic(-target.dialogId, target.topicId);
+        if (topic instanceof TLRPC.TL_forumTopicDeleted) {
+            return R.string.WgTopicGone;
+        }
+        if (topic == null || topic.topicStartMessage == null && !getMessagesController().isMonoForum(target.dialogId)) {
+            return R.string.WgCheck;
+        }
+        if (topic.closed && (chat == null || !ChatObject.canManageTopic(currentAccount, chat, topic))) {
+            return R.string.WgTopicClosed;
         }
         return 0;
     }
@@ -12150,6 +12193,9 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
     }
 
     public void didSelectResult(final long dialogId, long topicId, boolean useAlert, final boolean param, TopicsFragment topicsFragment) {
+        if (groupEditor && (groupEditorAccount == null || !groupEditorAccount.isActive())) {
+            return;
+        }
         if (!checkCanWrite(dialogId)) {
             return;
         }
@@ -12163,6 +12209,22 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
             } else { addGroupTarget(key); }
             topicsFragment.finishFragment();
             refreshGroupSelection();
+            return;
+        }
+        if (groupEditor) {
+            if (canSelectTopics && (getMessagesController().isForum(dialogId) && !isBotForumWithEmptyTopics(dialogId)
+                    || getMessagesController().isMonoForumWithManageRights(dialogId))) {
+                Bundle args = new Bundle();
+                args.putLong("chat_id", -dialogId);
+                args.putBoolean("for_select", true);
+                args.putBoolean("forward_to", true);
+                TopicsFragment topics = new TopicsFragment(args);
+                topics.setForwardFromDialogFragment(this);
+                presentFragment(topics);
+            } else {
+                addOrRemoveSelectedDialog(dialogId, null);
+                refreshGroupSelection();
+            }
             return;
         }
         if (initialDialogsType == DIALOGS_TYPE_IMPORT_HISTORY_GROUPS || initialDialogsType == DIALOGS_TYPE_IMPORT_HISTORY_USERS || initialDialogsType == DIALOGS_TYPE_IMPORT_HISTORY) {

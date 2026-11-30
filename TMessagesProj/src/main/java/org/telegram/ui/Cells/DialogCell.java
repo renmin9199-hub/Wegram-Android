@@ -4616,14 +4616,22 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
                     if (mentionLayout != null) {
                         int x = mentionLeft;
                         rect.set(x, countTop, x + mentionWidth + dp(BADGE_TEXT_PADDING * 2), countTop + dp(BADGE_SIZE));
-                        Paint paint = drawCounterMuted && folderId != 0 ? Theme.dialogs_countGrayPaint : Theme.dialogs_countPaint;
+                        boolean mutedMention = drawCounterMuted && folderId != 0;
+                        Paint paint = mutedMention ? Theme.dialogs_countGrayPaint : Theme.dialogs_countPaint;
                         canvas.drawRoundRect(rect, rect.height() / 2f, rect.height() / 2f, paint);
+                        boolean useMutedText = mutedMention && Theme.hasThemeKey(Theme.key_chats_unreadCounterMutedText);
+                        if (useMutedText) {
+                            Theme.dialogs_countTextPaint2.setColor(Theme.getColor(Theme.key_chats_unreadCounterMutedText, resourcesProvider));
+                        }
                         Theme.dialogs_countTextPaint2.setAlpha((int) ((1.0f - reorderIconProgress) * 255));
 
                         canvas.save();
                         canvas.translate(mentionLeft + dp(BADGE_TEXT_PADDING), countTop + dp(4));
                         mentionLayout.draw(canvas);
                         canvas.restore();
+                        if (useMutedText) {
+                            Theme.dialogs_countTextPaint2.setColor(Theme.getColor(Theme.key_chats_unreadCounterText));
+                        }
                     } else {
                         final Drawable drawable = Theme.dialogs_mentionDrawable;
 
@@ -5347,7 +5355,12 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
                 fillPaintAlpha = drawCounterMuted ? 30 : 40;
                 restoreCountTextPaint = true;
             } else {
-                paint = drawCounterMuted || currentDialogFolderId != 0 ? Theme.dialogs_countGrayPaint : Theme.dialogs_countPaint;
+                boolean mutedCounter = drawCounterMuted || currentDialogFolderId != 0;
+                paint = mutedCounter ? Theme.dialogs_countGrayPaint : Theme.dialogs_countPaint;
+                if (mutedCounter && Theme.hasThemeKey(Theme.key_chats_unreadCounterMutedText)) {
+                    Theme.dialogs_countTextPaint2.setColor(Theme.getColor(Theme.key_chats_unreadCounterMutedText, resourcesProvider));
+                    restoreCountTextPaint = true;
+                }
             }
 
             if (countOldLayout == null || unreadCount == 0) {

@@ -470,6 +470,12 @@ public class FilterTabsView extends FrameLayout {
                 } else {
                     counterPaint.setColor(textPaint.getColor());
                 }
+                if (Theme.hasThemeKey(Theme.key_chats_unreadCounterMutedText)) {
+                    int activeText = Theme.getColor(Theme.key_chats_unreadCounterText, resourcesProvider);
+                    int mutedText = Theme.getColor(Theme.key_chats_unreadCounterMutedText, resourcesProvider);
+                    int background = counterPaint.getColor() | 0xff000000;
+                    textCounterPaint.setColor(ColorUtils.calculateContrast(activeText, background) >= ColorUtils.calculateContrast(mutedText, background) ? activeText : mutedText);
+                }
 
                 float x;
                 float titleWidth = currentTab.titleWidth;

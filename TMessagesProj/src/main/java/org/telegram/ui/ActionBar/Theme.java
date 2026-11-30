@@ -2812,6 +2812,7 @@ public class Theme {
     public static final int key_chats_unreadCounter = colorsCount++;
     public static final int key_chats_unreadCounterMuted = colorsCount++;
     public static final int key_chats_unreadCounterText = colorsCount++;
+    public static final int key_chats_unreadCounterMutedText = colorsCount++;
     public static final int key_chats_name = colorsCount++;
     public static final int key_chats_nameArchived = colorsCount++;
     public static final int key_chats_secretName = colorsCount++;
@@ -3129,6 +3130,7 @@ public class Theme {
     public static final int key_chat_messagePanelCursor = colorsCount++;
     public static final int key_chat_messagePanelIcons = colorsCount++;
     public static final int key_chat_messagePanelSend = colorsCount++;
+    public static final int key_chat_messagePanelSendForeground = colorsCount++;
     public static final int key_chat_messagePanelVoiceLock = colorsCount++;
     public static final int key_chat_messagePanelVoiceLockBackground = colorsCount++;
     public static final int key_chat_messagePanelVoiceLockShadow = colorsCount++;
@@ -3662,6 +3664,7 @@ public class Theme {
         fallbackKeys.put(key_sharedMedia_photoPlaceholder, key_windowBackgroundGray);
         fallbackKeys.put(key_chat_attachPollBackground, key_chat_attachAudioBackground);
         fallbackKeys.put(key_chats_onlineCircle, key_windowBackgroundWhiteBlueText);
+        fallbackKeys.put(key_chats_unreadCounterMutedText, key_chats_unreadCounterText);
         fallbackKeys.put(key_windowBackgroundWhiteBlueButton, key_windowBackgroundWhiteValueText);
         fallbackKeys.put(key_windowBackgroundWhiteBlueIcon, key_windowBackgroundWhiteValueText);
         fallbackKeys.put(key_undo_background, key_chat_gifSaveHintBackground);
@@ -4139,11 +4142,11 @@ public class Theme {
         registerWegramTheme(themeConfig, TWILIGHT_ROSE_THEME_KEY, "twilight_rose.attheme", 8, true,
                 0xff25222a, 0xff39333e, 0xff493a49, 0xffb79ab3);
         registerWegramTheme(themeConfig, FROSTED_GLACIER_THEME_KEY, "frosted_glacier.attheme", 9, false,
-                0xffeaf2f7, 0xfff6f8f7, 0xffd2e2ed, 0xff4a6d88);
+                0xffeaf2f7, 0xfff6f8f7, 0xffd2e2ed, 0xff002fa7);
         registerWegramTheme(themeConfig, MORNING_AMBER_THEME_KEY, "morning_amber.attheme", 10, false,
-                0xfffff0e2, 0xfffffaf5, 0xfff6d5b5, 0xffa45229);
+                0xfffff0e2, 0xfffffaf5, 0xfff6d5b5, 0xffff8728);
         registerWegramTheme(themeConfig, SPRING_GREEN_THEME_KEY, "spring_green.attheme", 11, false,
-                0xffeaf5e7, 0xfffafcf8, 0xffcfe8c8, 0xff3b7350);
+                0xffeaf5e7, 0xfffafcf8, 0xffcfe8c8, 0xff56c76d);
 
         String themesString = themeConfig.getString("themes2", null);
 
@@ -4409,20 +4412,30 @@ public class Theme {
             FileLog.e(e);
             throw new RuntimeException(e);
         }
+        boolean hasLegacyWallpaperSettings = preferences.contains("overrideThemeWallpaper") || preferences.contains("selectedBackground2");
+        long legacyWallpaperId = hasLegacyWallpaperSettings ? preferences.getLong("selectedBackground2", 1000001) : 1000001;
+        boolean hasLegacyWallpaperOverride = legacyWallpaperId == -1 || (legacyWallpaperId != -2 && legacyWallpaperId != 1000001
+                && preferences.getBoolean("overrideThemeWallpaper", false));
         if (applyingTheme == null) {
             applyingTheme = defaultTheme;
-        } else {
-            currentDayTheme = applyingTheme;
+            if (!preferences.contains("theme")) {
+                ThemeInfo lastDay = themesDict.get(themeConfig.getString("lastDayTheme", null));
+                if (lastDay != null && !lastDay.isDark()) {
+                    applyingTheme = lastDay;
+                } else if (defaultTheme.currentAccentId == DEFALT_THEME_ACCENT_ID
+                        && defaultTheme.overrideWallpaper == null && !hasLegacyWallpaperOverride) {
+                    applyingTheme = themesDict.get(FROSTED_GLACIER_THEME_KEY);
+                }
+            }
         }
+        currentDayTheme = applyingTheme;
 
-        if (preferences.contains("overrideThemeWallpaper") || preferences.contains("selectedBackground2")) {
-            boolean override = preferences.getBoolean("overrideThemeWallpaper", false);
-            long id = preferences.getLong("selectedBackground2", 1000001);
-            if (id == -1 || override && id != -2 && id != 1000001) {
+        if (hasLegacyWallpaperSettings) {
+            if (hasLegacyWallpaperOverride) {
                 OverrideWallpaperInfo overrideWallpaper = new OverrideWallpaperInfo();
                 overrideWallpaper.color = preferences.getInt("selectedColor", 0);
                 overrideWallpaper.slug = preferences.getString("selectedBackgroundSlug", "");
-                if (id >= -100 && id <= -1 && overrideWallpaper.color != 0) {
+                if (legacyWallpaperId >= -100 && legacyWallpaperId <= -1 && overrideWallpaper.color != 0) {
                     overrideWallpaper.slug = COLOR_BACKGROUND_SLUG;
                     overrideWallpaper.fileName = "";
                     overrideWallpaper.originalFileName = "";

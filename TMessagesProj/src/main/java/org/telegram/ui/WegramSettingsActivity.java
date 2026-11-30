@@ -51,6 +51,7 @@ public final class WegramSettingsActivity extends UniversalFragment implements N
     private static final int CONTACT_US = 18;
     private static final int PRIVACY = 19;
     private static final int ABOUT = 20;
+    private static final int FORWARD_GROUPS = 21;
     private static final long CHANNEL_RESOLVE_TIMEOUT_MS = 20_000L;
 
     private long owner;
@@ -171,6 +172,7 @@ public final class WegramSettingsActivity extends UniversalFragment implements N
         items.add(WegramSettingsRows.action(MESSAGE_MENU, text(R.string.WgMenu), text(WegramMenu.modeLabel())));
         items.add(WegramSettingsRows.action(INPUT_EDIT_MENU, text(R.string.WgInputEditMenu), text(R.string.WgInputEditMenuSummary)));
         items.add(WegramSettingsRows.action(QUICK_REPLIES, text(R.string.WgQuickReplies), text(R.string.WgQuickRepliesSummary)));
+        items.add(WegramSettingsRows.action(FORWARD_GROUPS, text(R.string.WgTargetGroupManagement), text(R.string.WgTargetGroupManagementInfo)));
         items.add(WegramSettingsRows.toggle(TEXT_LINK_PREVIEW, text(R.string.WgTextLinkPreview), WegramChatPreferences.isLinkPreviewEnabled()));
         items.add(WegramSettingsRows.hint(text(R.string.WgTextLinkPreviewInfo) + "\n" + text(R.string.WgDeviceScope)));
         items.add(WegramSettingsRows.divider());
@@ -253,6 +255,9 @@ public final class WegramSettingsActivity extends UniversalFragment implements N
                 return;
             case QUICK_REPLIES:
                 presentFragment(new WegramQuickRepliesActivity(currentAccount));
+                return;
+            case FORWARD_GROUPS:
+                presentFragment(new WegramForwardGroupsActivity(currentAccount));
                 return;
             case MESSAGE_MENU:
                 presentFragment(new WegramMessageMenuActivity(currentAccount));

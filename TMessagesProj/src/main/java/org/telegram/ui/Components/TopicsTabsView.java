@@ -1244,6 +1244,11 @@ public class TopicsTabsView extends FrameLayout implements NotificationCenter.No
                         AndroidUtilities.rectTmp.set(cx - w / 2f, cy - r, cx + w / 2f, cy + r);
                         canvas.drawRoundRect(AndroidUtilities.rectTmp, r, r, backgroundPaint.setByKey(counterBackgroundColorKey, counterAlpha));
                         counterText.setBounds(AndroidUtilities.rectTmp);
+                        if (Theme.hasThemeKey(Theme.key_chats_unreadCounterMutedText)) {
+                            int counterTextKey = counterBackgroundColorKey == Theme.key_chats_unreadCounter
+                                    ? Theme.key_chats_unreadCounterText : Theme.key_chats_unreadCounterMutedText;
+                            counterText.setTextColor(Theme.getColor(counterTextKey, resourcesProvider));
+                        }
                         counterText.setAlpha((int) (0xFF * counterAlpha));
                         counterText.draw(canvas);
                         canvas.restore();
@@ -1771,11 +1776,20 @@ public class TopicsTabsView extends FrameLayout implements NotificationCenter.No
                         AndroidUtilities.rectTmp.set(0, 0, width, getHeight());
                         canvas.save();
                         canvas.scale(counterScale, counterScale, AndroidUtilities.rectTmp.centerX(), AndroidUtilities.rectTmp.centerY());
-                        canvas.drawRoundRect(AndroidUtilities.rectTmp, dp(8.33f), dp(8.33f), backgroundPaint.setByKey(counterBackgroundColorKey).blendTo(getTextColor(), selectT).multAlpha(counterAlpha));
+                        Paint badgePaint = backgroundPaint.setByKey(counterBackgroundColorKey).blendTo(getTextColor(), selectT).multAlpha(counterAlpha);
+                        canvas.drawRoundRect(AndroidUtilities.rectTmp, dp(8.33f), dp(8.33f), badgePaint);
                         // canvas.translate(0, -dp(1));
                         counterText.setBounds(AndroidUtilities.rectTmp);
                         counterText.setAlpha((int) (0xFF * counterAlpha));
-                        counterText.setTextColor(Theme.getColor(Theme.key_chats_unreadCounterText, resourcesProvider));
+                        int counterColor = Theme.getColor(Theme.key_chats_unreadCounterText, resourcesProvider);
+                        if (Theme.hasThemeKey(Theme.key_chats_unreadCounterMutedText)) {
+                            int mutedText = Theme.getColor(Theme.key_chats_unreadCounterMutedText, resourcesProvider);
+                            int background = badgePaint.getColor() | 0xff000000;
+                            if (ColorUtils.calculateContrast(mutedText, background) > ColorUtils.calculateContrast(counterColor, background)) {
+                                counterColor = mutedText;
+                            }
+                        }
+                        counterText.setTextColor(counterColor);
                         counterText.draw(canvas);
                         canvas.restore();
                     }

@@ -1,102 +1,96 @@
 package org.telegram.ui;
 
-import android.content.SharedPreferences;
-import android.widget.*;
+import android.text.TextUtils;
 import android.view.View;
-import org.json.*;
-import org.telegram.messenger.*;
+import android.widget.HorizontalScrollView;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
+
+import org.telegram.messenger.AndroidUtilities;
+import org.telegram.messenger.ForwardReceipt;
+import org.telegram.messenger.ForwardingOptions;
+import org.telegram.messenger.LocaleController;
 import org.telegram.messenger.MessagesStorage.TopicKey;
-import org.telegram.tgnet.TLRPC;
-import org.telegram.ui.ActionBar.*;
-import java.util.*;
+import org.telegram.messenger.R;
+import org.telegram.ui.ActionBar.AlertDialog;
+import org.telegram.ui.Components.BulletinFactory;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
 
 final class ForwardGroups {
-    final DialogsActivity picker;
-    final int account;
-    final long owner;
-    final String session;
-    private final SharedPreferences saved;
-    ForwardGroups(DialogsActivity f) {
-        picker=f; account=f.getCurrentAccount(); owner=WegramLocal.owner(account);
-        session=UserConfig.getInstance(account).getNotificationSessionId();
-        saved=WegramLocal.settings("targets",owner);
+    private final DialogsActivity picker;
+    private final int account;
+    private final ForwardGroupStore store;
+    private final ForwardGroupTargets application;
+
+    ForwardGroups(DialogsActivity picker) {
+        this.picker = picker;
+        account = picker.getCurrentAccount();
+        store = new ForwardGroupStore(account);
+        application = new ForwardGroupTargets(new ForwardGroupTargets.Picker() {
+            @Override public int account() { return account; }
+            @Override public boolean active() { return ForwardGroups.this.active() && picker.isLastFragment(); }
+            @Override public int error(TopicKey target) { return picker.groupTargetError(target); }
+            @Override public void select(TopicKey target) { picker.addGroupTarget(target); }
+            @Override public void refresh() { picker.refreshGroupSelection(); }
+            @Override public void report(List<String> errors) { ForwardGroups.this.report(errors); }
+            @Override public String label(int res) { return reason(res); }
+        });
     }
-    boolean active(){return owner!=0 && owner==WegramLocal.owner(account) && session.equals(UserConfig.getInstance(account).getNotificationSessionId()) && !picker.isFinished && account==UserConfig.selectedAccount;}
+
+    boolean active() { return !picker.isFinished && store.isActive(); }
     private String str(int res){return WegramUi.text(picker.getContext(),res);}
     private String s(int res){return LocaleController.getString(res);}
-    private JSONObject group(String id){
-        try{return new JSONObject(saved.getString(id,"{}"));}catch(JSONException e){throw new IllegalStateException(e);}
-    }
-    private ArrayList<TopicKey> targets(JSONObject group){
-        ArrayList<TopicKey> result=new ArrayList<>();
-        JSONArray rows=group.optJSONArray("targets");
-        if(rows!=null) for(int i=0;i<rows.length();i++){
-            JSONArray pair=rows.optJSONArray(i);
-            if(pair!=null && pair.length()==2) result.add(TopicKey.of(pair.optLong(0),pair.optLong(1)));
-        }
-        return result;
-    }
-    private boolean save(String id,String name,ArrayList<TopicKey> selection){
-        if(!active())return true;
-        for(String other:saved.getAll().keySet()) if(!other.equals(id) && group(other).optString("name").equalsIgnoreCase(name)) return false;
-        JSONArray rows=new JSONArray();
-        try{
-            for(TopicKey t:new LinkedHashSet<>(selection)) rows.put(new JSONArray().put(t.dialogId).put(t.topicId));
-            saved.edit().putString(id,new JSONObject().put("name",name).put("targets",rows).toString()).apply();
-        }catch(JSONException e){throw new IllegalStateException(e);}
-        refreshChips();
-        return true;
-    }
+    private String reason(int res) { return res == R.string.Slowmode ? s(res) : str(res); }
     private LinearLayout chips;
     View strip(TextView menu) {
         HorizontalScrollView scroll = new HorizontalScrollView(picker.getContext());
         scroll.setHorizontalScrollBarEnabled(false);
         chips = new LinearLayout(picker.getContext());
-        chips.addView(menu, AndroidUtilities.dp(92), -1);
+        chips.addView(menu, AndroidUtilities.dp(105), -1);
         scroll.addView(chips);
         refreshChips();
         return scroll;
     }
-    private void refreshChips() {
+    void refreshChips() {
         if (chips == null) return;
         while (chips.getChildCount() > 1) chips.removeViewAt(1);
-        ArrayList<String> ids = new ArrayList<>(saved.getAll().keySet());
-        ids.sort((a,b) -> group(a).optString("name").compareToIgnoreCase(group(b).optString("name")));
-        for (String id : ids) {
-            TextView chip = WegramUi.button(picker, R.string.WgGroups);
+        for (ForwardGroupStore.Group group : store.list()) {
+            TextView chip = WegramUi.button(picker, R.string.WgMyTargetGroups);
             chip.setSingleLine(true);
-            chip.setText(group(id).optString("name"));
+            chip.setText(group.name);
             int pad = AndroidUtilities.dp(8);
             chip.setPadding(pad, 0, pad, 0);
             chips.addView(chip, -2, -1);
-            chip.setOnClickListener(v -> apply(targets(group(id))));
-            chip.setOnLongClickListener(v -> { manage(id); return true; });
+            chip.setOnClickListener(v -> apply(group.id));
+            chip.setOnLongClickListener(v -> { manage(group.id); return true; });
         }
     }
     void show(){
         if(!active()) return;
         ScrollView scroll=new ScrollView(picker.getContext());
         LinearLayout rows=new LinearLayout(picker.getContext()); rows.setOrientation(LinearLayout.VERTICAL);scroll.addView(rows);
-        AlertDialog dialog=new AlertDialog.Builder(picker.getContext(),picker.getResourceProvider()).setTitle(str(R.string.WgGroups)).setView(scroll).create();
-        ArrayList<String> ids=new ArrayList<>(saved.getAll().keySet());
-        ids.sort((a,b)->group(a).optString("name").compareToIgnoreCase(group(b).optString("name")));
-        for(String id:ids){
-            JSONObject entry=group(id); TextView row=WegramUi.button(picker,R.string.WgGroups);
-            row.setText(entry.optString("name")+"  ·  "+targets(entry).size()); rows.addView(row,-1,AndroidUtilities.dp(48));
-            row.setOnClickListener(v->{dialog.dismiss();apply(targets(entry));});
-            row.setOnLongClickListener(v->{dialog.dismiss();manage(id);return true;});
+        AlertDialog dialog = new AlertDialog.Builder(picker.getContext(), picker.getResourceProvider())
+                .setTitle(str(R.string.WgMyTargetGroups)).setView(scroll).create();
+        List<ForwardGroupStore.Group> groups = store.list();
+        for (ForwardGroupStore.Group group : groups) {
+            TextView row = WegramUi.button(picker, R.string.WgMyTargetGroups);
+            row.setText(group.name + "  ·  " + group.targets.size());
+            rows.addView(row, -1, AndroidUtilities.dp(48));
+            row.setOnClickListener(v -> { dialog.dismiss(); apply(group.id); });
+            row.setOnLongClickListener(v -> { dialog.dismiss(); manage(group.id); return true; });
         }
-        ArrayList<TopicKey> selection=picker.groupSelection();
-        if(!selection.isEmpty()){
-            TextView create=WegramUi.button(picker,R.string.WgSaveGroup);
-            rows.addView(create,-1,AndroidUtilities.dp(48));
-            create.setOnClickListener(v->{
-                dialog.dismiss();if(!active())return;
-                String id=UUID.randomUUID().toString();
-                WegramUi.input(picker,R.string.WgGroupName,0,"",false,name->save(id,name,selection));
-            });
-        }else if(ids.isEmpty()){
-            TextView hint=WegramUi.button(picker,R.string.WgNoGroups);rows.addView(hint,-1,AndroidUtilities.dp(48));
+        TextView create = WegramUi.button(picker, R.string.WgNewTargetGroup);
+        rows.addView(create, -1, AndroidUtilities.dp(48));
+        create.setOnClickListener(v -> { dialog.dismiss(); create(); });
+        if (!groups.isEmpty()) {
+            TextView settings = WegramUi.button(picker, R.string.WgTargetGroupManagement);
+            rows.addView(settings, -1, AndroidUtilities.dp(48));
+            settings.setOnClickListener(v -> { dialog.dismiss(); manage(null); });
         }
         ForwardReceipt receipt = ForwardReceipt.latest(account);
         if (receipt != null) {
@@ -108,6 +102,43 @@ final class ForwardGroups {
             });
         }
         picker.showDialog(dialog);
+    }
+
+    private void create() {
+        if (!active()) {
+            return;
+        }
+        List<TopicKey> selection = picker.groupSelection();
+        String id = UUID.randomUUID().toString();
+        int hint = selection.isEmpty() ? R.string.WgTargetGroupSelectionHint : 0;
+        WegramUi.input(picker, R.string.WgGroupName, hint, "", false, name -> {
+            if (!active()) {
+                return true;
+            }
+            for (ForwardGroupStore.Group group : store.list()) {
+                if (group.name.equalsIgnoreCase(name)) {
+                    return false;
+                }
+            }
+            if (selection.isEmpty()) {
+                AndroidUtilities.runOnUIThread(() -> DialogsActivity.editGroupTargets(picker, selection,
+                        chosen -> save(id, name, chosen)));
+            } else {
+                save(id, name, selection);
+            }
+            return true;
+        });
+    }
+
+    private void save(String id, String name, List<TopicKey> selection) {
+        if (!active()) {
+            return;
+        }
+        if (store.save(id, name, selection)) {
+            refreshChips();
+        } else {
+            BulletinFactory.of(picker).createErrorBulletin(str(R.string.WgTargetGroupSaveError)).show();
+        }
     }
 
     private void showReceipt(ForwardReceipt receipt) {
@@ -169,111 +200,63 @@ final class ForwardGroups {
         picker.showDialog(new AlertDialog.Builder(picker.getContext(),picker.getResourceProvider())
             .setTitle(str(R.string.WgSavedTargets)).setView(scroll).setPositiveButton(s(R.string.OK),null).create());
     }
-    private String title(TopicKey t){
-        MessagesController mc=MessagesController.getInstance(account);
-        TLRPC.Chat c=DialogObject.isChatDialog(t.dialogId)?mc.getChat(-t.dialogId):null;
-        TLRPC.EncryptedChat enc=DialogObject.isEncryptedDialog(t.dialogId)?mc.getEncryptedChat(DialogObject.getEncryptedChatId(t.dialogId)):null;
-        TLRPC.User u=c==null?mc.getUser(enc!=null?enc.user_id:t.dialogId):null;
-        String name=c!=null?WegramLocal.title(account,c):u!=null?UserObject.getUserName(u):Long.toString(t.dialogId);
-        TLRPC.TL_forumTopic topic=t.topicId!=0?mc.getTopicsController().findTopic(-t.dialogId,t.topicId):null;
-        return t.topicId==0?name:name+" / "+(topic==null?Long.toString(t.topicId):topic.title);
+    private String title(TopicKey target) {
+        return ForwardGroupStore.title(account, target);
     }
-    private void manage(String id){
-        if(!active()) return;
-        JSONObject entry=group(id);ArrayList<TopicKey> targets=targets(entry);
-        String[] actions={s(R.string.Rename),str(R.string.WgEditGroup),s(R.string.Delete)};
-        ArrayList<String> names=new ArrayList<>();for(TopicKey t:targets) names.add(title(t));
-        picker.showDialog(new AlertDialog.Builder(picker.getContext(),picker.getResourceProvider()).setTitle(entry.optString("name"))
-            .setMessage(android.text.TextUtils.join("\n",names)).setItems(actions,(dialog,i)->{
-                if(!active()) return;
-                if(i==0) WegramUi.input(picker,R.string.WgGroupName,0,entry.optString("name"),false,name->save(id,name,targets));
-                else if(i==1){ picker.editGroupTargets(targets, chosen -> { if(active()) save(id,entry.optString("name"),chosen); }); }
-                else { saved.edit().remove(id).apply(); refreshChips(); }
-            }).create());
-    }
-    private boolean used;
-    ForwardingOptions.Snapshot checkTargets(ForwardingOptions.Snapshot input) {
-        if (!used || input == null || !active() || !input.isSessionValid()) return input;
-        ArrayList<TopicKey> chosen = input.copyTargets(), allowed = new ArrayList<>();
-        ArrayList<String> errors = new ArrayList<>();
-        for (TopicKey t : chosen) {
-            int reason = picker.groupTargetError(t);
-            if (reason == 0) allowed.add(t);
-            else errors.add(title(t) + " · " + (reason == R.string.Slowmode ? s(reason) : str(reason)));
+
+    private void manage(String id) {
+        if (active()) {
+            picker.presentFragment(new WegramForwardGroupsActivity(account, id));
         }
-        if (errors.isEmpty()) return input;
-        if (allowed.isEmpty()) report(errors);
-        else org.telegram.ui.Components.BulletinFactory.of(picker)
-            .createErrorBulletin(android.text.TextUtils.join("\n",errors)).show();
+    }
+
+    private boolean used;
+
+    private void apply(String id) {
+        if (!active()) {
+            return;
+        }
+        ForwardGroupStore.Group group = store.get(id);
+        if (group != null) {
+            used = true;
+            application.apply(group.targets);
+        }
+    }
+
+    ForwardingOptions.Snapshot checkTargets(ForwardingOptions.Snapshot input) {
+        if (!used || input == null || !active() || !input.isSessionValid()) {
+            return input;
+        }
+        ArrayList<TopicKey> allowed = new ArrayList<>();
+        ArrayList<String> errors = new ArrayList<>();
+        for (TopicKey target : input.copyTargets()) {
+            int error = picker.groupTargetError(target);
+            if (error == 0) {
+                allowed.add(target);
+            } else {
+                errors.add(title(target) + " · " + reason(error));
+            }
+        }
+        if (errors.isEmpty()) {
+            return input;
+        }
+        if (allowed.isEmpty()) {
+            report(errors);
+        } else {
+            BulletinFactory.of(picker).createErrorBulletin(TextUtils.join("\n", errors)).show();
+        }
         return input.withTargets(allowed, input.comment);
     }
-    private final Map<Long,Integer> manualChanges = new HashMap<>();
-    void manualChange(long did) {
-        Integer revision = manualChanges.get(did);
-        manualChanges.put(did, revision == null ? 1 : revision + 1);
+
+    void manualChange(long dialogId) {
+        application.manualChange(dialogId);
     }
-    private TopicKey migrated(TopicKey t) {
-        TLRPC.Chat chat = DialogObject.isChatDialog(t.dialogId) ? MessagesController.getInstance(account).getChat(-t.dialogId) : null;
-        return chat != null && chat.migrated_to != null && t.topicId == 0 ? TopicKey.of(-chat.migrated_to.channel_id, 0) : t;
-    }
-    private void apply(ArrayList<TopicKey> targets) {
-        if (!active()) return;
-        used = true;
-        Map<Long,Integer> before = new HashMap<>(manualChanges);
-        LinkedHashSet<TopicKey> waiting = new LinkedHashSet<>();
-        ArrayList<String> errors = new ArrayList<>();
-        for (TopicKey savedTarget : targets) {
-            TopicKey t = migrated(savedTarget);
-            int reason = picker.groupTargetError(t);
-            if (reason == 0) picker.addGroupTarget(t);
-            else if (reason == R.string.WgCheck) waiting.add(t);
-            else errors.add(title(t) + " · " + (reason == R.string.Slowmode ? s(reason) : str(reason)));
+
+    private void report(List<String> errors) {
+        if (!errors.isEmpty() && active()) {
+            picker.showDialog(new AlertDialog.Builder(picker.getContext(), picker.getResourceProvider())
+                    .setTitle(str(R.string.WgMyTargetGroups)).setMessage(TextUtils.join("\n", errors))
+                    .setPositiveButton(s(R.string.OK), null).create());
         }
-        picker.refreshGroupSelection();
-        if (waiting.isEmpty()) { report(errors); return; }
-        final HashSet<TopicKey> unavailableTopics = new HashSet<>();
-        final boolean[] finished = {false};
-        Runnable complete = () -> {
-            if (finished[0] || !active()) return;
-            finished[0] = true;
-            for (TopicKey old : waiting) {
-                TopicKey t = migrated(old);
-                if (!Objects.equals(before.get(t.dialogId),manualChanges.get(t.dialogId))) continue;
-                int reason = picker.groupTargetError(t);
-                if (reason == R.string.WgCheck && unavailableTopics.contains(old)) reason = R.string.WgTopicGone;
-                if (reason == 0) picker.addGroupTarget(t);
-                else errors.add(title(t) + " · " + (reason == R.string.Slowmode ? s(reason) : str(reason)));
-            }
-            picker.refreshGroupSelection();
-            report(errors);
-        };
-        int[] left = {waiting.size()};
-        Runnable done = () -> { if (--left[0] == 0) complete.run(); };
-        AndroidUtilities.runOnUIThread(complete, 4500);
-        MessagesStorage storage = MessagesStorage.getInstance(account);
-        MessagesController mc = MessagesController.getInstance(account);
-        for (TopicKey t : waiting) {
-            storage.getStorageQueue().postRunnable(() -> {
-                TLRPC.Chat c = DialogObject.isChatDialog(t.dialogId) ? storage.getChat(-t.dialogId) : null;
-                TLRPC.User u = DialogObject.isUserDialog(t.dialogId) ? storage.getUser(t.dialogId) : null;
-                AndroidUtilities.runOnUIThread(() -> {
-                    if (finished[0] || !active()) return;
-                    if (c != null) mc.putChat(c,true);
-                    if (u != null) mc.putUser(u,true);
-                    if (t.topicId != 0 && mc.getTopicsController().findTopic(-t.dialogId,t.topicId) == null)
-                        mc.getTopicsController().loadTopic(-t.dialogId,t.topicId,() -> {
-                            if (finished[0] || !active()) return;
-                            if (mc.getTopicsController().findTopic(-t.dialogId,t.topicId) == null) unavailableTopics.add(t);
-                            done.run();
-                        });
-                    else done.run();
-                });
-            });
-        }
-    }
-    private void report(ArrayList<String> errors) {
-        if (!errors.isEmpty() && active()) picker.showDialog(new AlertDialog.Builder(picker.getContext(),picker.getResourceProvider())
-            .setTitle(str(R.string.WgGroups)).setMessage(android.text.TextUtils.join("\n",errors))
-            .setPositiveButton(s(R.string.OK),null).create());
     }
 }

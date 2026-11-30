@@ -230,6 +230,7 @@ public class ThemeColors {
         defaultColors[key_chats_unreadCounter] = TELEGRAM_COLOR;
         defaultColors[key_chats_unreadCounterMuted] = 0xffBEC3C7;
         defaultColors[key_chats_unreadCounterText] = 0xffffffff;
+        defaultColors[key_chats_unreadCounterMutedText] = 0xffffffff;
         defaultColors[key_chats_archiveBackground] = TELEGRAM_COLOR;
         defaultColors[key_chats_archivePinBackground] = 0xff9faab3;
         defaultColors[key_chats_archiveIcon] = 0xffffffff;
@@ -540,6 +541,7 @@ public class ThemeColors {
         defaultColors[key_chat_recordedVoiceProgressInner] = 0xffffffff;
         defaultColors[key_chat_recordVoiceCancel] = 0xff3A95D4;
         defaultColors[key_chat_messagePanelSend] = TELEGRAM_COLOR;
+        defaultColors[key_chat_messagePanelSendForeground] = 0xffffffff;
         defaultColors[key_chat_messagePanelVoiceLock] = 0xffa4a4a4;
         defaultColors[key_chat_messagePanelVoiceLockBackground] = 0xffffffff;
         defaultColors[key_chat_messagePanelVoiceLockShadow] = 0xff000000;
@@ -1148,6 +1150,7 @@ public class ThemeColors {
         colorKeysMap.put(key_chats_unreadCounter, "chats_unreadCounter");
         colorKeysMap.put(key_chats_unreadCounterMuted, "chats_unreadCounterMuted");
         colorKeysMap.put(key_chats_unreadCounterText, "chats_unreadCounterText");
+        colorKeysMap.put(key_chats_unreadCounterMutedText, "chats_unreadCounterMutedText");
         colorKeysMap.put(key_chats_name, "chats_name");
         colorKeysMap.put(key_chats_nameArchived, "chats_nameArchived");
         colorKeysMap.put(key_chats_secretName, "chats_secretName");
@@ -1430,6 +1433,7 @@ public class ThemeColors {
         colorKeysMap.put(key_chat_messagePanelCursor, "chat_messagePanelCursor");
         colorKeysMap.put(key_chat_messagePanelIcons, "chat_messagePanelIcons");
         colorKeysMap.put(key_chat_messagePanelSend, "chat_messagePanelSend");
+        colorKeysMap.put(key_chat_messagePanelSendForeground, "chat_messagePanelSendForeground");
         colorKeysMap.put(key_chat_messagePanelVoiceLock, "key_chat_messagePanelVoiceLock");
         colorKeysMap.put(key_chat_messagePanelVoiceLockBackground, "key_chat_messagePanelVoiceLockBackground");
         colorKeysMap.put(key_chat_messagePanelVoiceLockShadow, "key_chat_messagePanelVoiceLockShadow");

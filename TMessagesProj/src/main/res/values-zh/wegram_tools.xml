@@ -62,4 +62,17 @@
     <string name="WgTextLinkPreview">文本链接预览</string>
     <string name="WgTextLinkPreviewInfo">控制发送包含链接的文本消息时，是否默认生成链接预览。</string>
     <string name="WgHiddenFoldersInfo">长按底部的「聊天」即可打开聊天文件夹。</string>
+    <string name="WgMyTargetGroups">我的目标组</string>
+    <string name="WgTargetGroupManagement">转发目标组管理</string>
+    <string name="WgTargetGroupManagementInfo">管理当前账号的已保存目标组</string>
+    <string name="WgNewTargetGroup">新建目标组</string>
+    <string name="WgTargetGroupSelectionHint">至少选择一个聊天或话题。保存目标组不会发送消息。</string>
+    <string name="WgEditTargetGroup">编辑目标组</string>
+    <string name="WgTargetGroupTopicConflict">同一个聊天只能选择整个聊天或其中的话题。</string>
+    <string name="WgTargetGroupCount">%1$d 个目标</string>
+    <string name="WgTargetGroupDeleteConfirm">删除目标组「%1$s」？</string>
+    <string name="WgTargetGroupSaved">目标组已保存</string>
+    <string name="WgTargetGroupSaveError">无法保存此目标组。</string>
+    <string name="WgTargetGroupDeleted">目标组已删除</string>
+    <string name="WgTargetGroupDeleteError">无法删除此目标组。</string>
 </resources>

@@ -62,4 +62,17 @@
     <string name="WgTextLinkPreview">Text link previews</string>
     <string name="WgTextLinkPreviewInfo">Choose whether text messages with links generate a preview by default.</string>
     <string name="WgHiddenFoldersInfo">Touch and hold Chats in the bottom bar to open your folders.</string>
+    <string name="WgMyTargetGroups">My target groups</string>
+    <string name="WgTargetGroupManagement">Forward target group management</string>
+    <string name="WgTargetGroupManagementInfo">Manage saved groups for this account</string>
+    <string name="WgNewTargetGroup">New target group</string>
+    <string name="WgTargetGroupSelectionHint">Select at least one chat or topic. Saving a group does not send a message.</string>
+    <string name="WgEditTargetGroup">Edit target group</string>
+    <string name="WgTargetGroupTopicConflict">Choose the whole chat or its topics for the same chat.</string>
+    <string name="WgTargetGroupCount">Targets: %1$d</string>
+    <string name="WgTargetGroupDeleteConfirm">Delete “%1$s” from your target groups?</string>
+    <string name="WgTargetGroupSaved">Target group saved</string>
+    <string name="WgTargetGroupSaveError">Could not save this target group.</string>
+    <string name="WgTargetGroupDeleted">Target group deleted</string>
+    <string name="WgTargetGroupDeleteError">Could not delete this target group.</string>
 </resources>

@@ -62,4 +62,17 @@
     <string name="WgTextLinkPreview">文字連結預覽</string>
     <string name="WgTextLinkPreviewInfo">控制傳送含有連結的文字訊息時，是否預設產生連結預覽。</string>
     <string name="WgHiddenFoldersInfo">長按底部的「聊天」即可開啟聊天資料夾。</string>
+    <string name="WgMyTargetGroups">我的目標組</string>
+    <string name="WgTargetGroupManagement">轉傳目標組管理</string>
+    <string name="WgTargetGroupManagementInfo">管理目前帳號的已儲存目標組</string>
+    <string name="WgNewTargetGroup">新增目標組</string>
+    <string name="WgTargetGroupSelectionHint">至少選取一個聊天或話題。儲存目標組不會傳送訊息。</string>
+    <string name="WgEditTargetGroup">編輯目標組</string>
+    <string name="WgTargetGroupTopicConflict">同一個聊天只能選取整個聊天或其中的話題。</string>
+    <string name="WgTargetGroupCount">%1$d 個目標</string>
+    <string name="WgTargetGroupDeleteConfirm">刪除目標組「%1$s」？</string>
+    <string name="WgTargetGroupSaved">已儲存目標組</string>
+    <string name="WgTargetGroupSaveError">無法儲存此目標組。</string>
+    <string name="WgTargetGroupDeleted">已刪除目標組</string>
+    <string name="WgTargetGroupDeleteError">無法刪除此目標組。</string>
 </resources>

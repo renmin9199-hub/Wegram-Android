@@ -31,6 +31,7 @@ import android.graphics.drawable.Drawable;
 import android.net.Uri;
 import android.os.Build;
 import android.text.Editable;
+import android.text.InputFilter;
 import android.text.SpannableStringBuilder;
 import android.text.Spanned;
 import android.text.TextPaint;
@@ -48,6 +49,7 @@ import android.view.accessibility.AccessibilityNodeInfo;
 import android.view.animation.DecelerateInterpolator;
 import android.widget.Button;
 import android.widget.FrameLayout;
+import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
@@ -83,6 +85,7 @@ import org.telegram.messenger.MediaDataController;
 import org.telegram.messenger.MessageObject;
 import org.telegram.messenger.MessagesController;
 import org.telegram.messenger.MessagesStorage;
+import org.telegram.messenger.MessagesStorage.TopicKey;
 import org.telegram.messenger.NotificationCenter;
 import org.telegram.messenger.R;
 import org.telegram.messenger.SendMessagesHelper;
@@ -125,10 +128,13 @@ import org.telegram.utils.glass.source.GlassSourceColor;
 import org.telegram.utils.glass.source.GlassSourceRenderNode;
 import org.telegram.ui.Components.blur3.utils.Blur3Utils;
 import org.telegram.ui.DialogsActivity;
+import org.telegram.ui.ForwardGroupStore;
+import org.telegram.ui.ForwardGroupTargets;
 import org.telegram.ui.LaunchActivity;
 import org.telegram.ui.MessageStatisticActivity;
 import org.telegram.ui.PhotoViewer;
 import org.telegram.ui.PremiumPreviewFragment;
+import org.telegram.ui.WegramForwardGroupsActivity;
 import org.telegram.ui.Stories.DarkThemeResourceProvider;
 import org.telegram.utils.glass.GlassEngine;
 import org.telegram.utils.glass.positions.GlassPositionsArray;
@@ -137,9 +143,12 @@ import org.telegram.utils.glass.positions.GlassPositionsMerger;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.Iterator;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
 
 import me.vkryl.core.BitwiseUtils;
@@ -180,6 +189,9 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
     private AnimatorSet[] shadowAnimation = new AnimatorSet[2];
     protected LongSparseArray<TLRPC.Dialog> selectedDialogs = new LongSparseArray<>();
     protected Map<TLRPC.Dialog, TLRPC.TL_forumTopic> selectedDialogTopics = new HashMap<>();
+    private final ForwardGroupStore targetGroupStore;
+    private final ForwardGroupTargets targetGroupPicker;
+    private final LinkedHashSet<Long> groupAddedDialogs = new LinkedHashSet<>();
     private SwitchView switchView;
     private int containerViewTop = -1;
     private boolean fullyShown = false;
@@ -452,6 +464,55 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
         iBlur3SourceColor.setColor(getThemedColor(Theme.key_windowBackgroundWhite));
 
         parentFragment = fragment;
+        if (fragment != null) {
+            currentAccount = fragment.getCurrentAccount();
+        }
+        if (fragment != null && messages != null && !messages.isEmpty() && !forCall) {
+            targetGroupStore = new ForwardGroupStore(currentAccount);
+            targetGroupPicker = new ForwardGroupTargets(new ForwardGroupTargets.Picker() {
+                @Override
+                public int account() {
+                    return currentAccount;
+                }
+
+                @Override
+                public boolean active() {
+                    return canUseTargetGroups();
+                }
+
+                @Override
+                public int error(TopicKey target) {
+                    TopicKey selected = selectedTarget(target.dialogId);
+                    if (selected != null && !selected.equals(target)) {
+                        return R.string.WgTargetGroupTopicConflict;
+                    }
+                    return checkGroupTarget(target);
+                }
+
+                @Override
+                public void select(TopicKey target) {
+                    selectGroupTarget(target);
+                }
+
+                @Override
+                public void refresh() {
+                    refreshGroupSelection();
+                }
+
+                @Override
+                public void report(List<String> errors) {
+                    reportGroupErrors(errors);
+                }
+
+                @Override
+                public String label(int resourceId) {
+                    return targetGroupText(resourceId);
+                }
+            });
+        } else {
+            targetGroupStore = null;
+            targetGroupPicker = null;
+        }
         shadowDrawable = context.getResources().getDrawable(R.drawable.sheet_shadow_round).mutate();
         int backgroundColor = getThemedColor(behindKeyboardColorKey = Theme.key_dialogBackground);
         shadowDrawable.setColorFilter(new PorterDuffColorFilter(backgroundColor, PorterDuff.Mode.MULTIPLY));
@@ -690,6 +751,9 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
 
                 int size = Math.max(searchAdapter.getItemCount(), listAdapter.getItemCount() - 1);
                 int contentSize = dp(103) + dp(48) + Math.max(2, (int) Math.ceil(size / 4.0f)) * dp(103) + backgroundPaddingTop;
+                if (hasTargetGroupHeader() && !searchAdapter.isSearching()) {
+                    contentSize += dp(44);
+                }
                 if (topicsGridView.getVisibility() != View.GONE) {
                     int topicsSize = dp(103) + dp(48) + Math.max(2, (int) Math.ceil((shareTopicsAdapter.getItemCount() - 1) / 4.0f)) * dp(103) + backgroundPaddingTop;
                     if (topicsSize > contentSize) {
@@ -1944,6 +2008,321 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
         bulletin.show();
     }
 
+    private boolean hasTargetGroupHeader() {
+        return targetGroupStore != null && targetGroupStore.isActive();
+    }
+
+    private boolean canUseTargetGroups() {
+        return hasTargetGroupHeader() && !parentFragment.isFinished && isShowing() && !isDismissed();
+    }
+
+    private String targetGroupText(int id) {
+        return WegramStrings.getString(getContext(), id);
+    }
+
+    private TopicKey selectedTarget(long dialogId) {
+        TLRPC.Dialog dialog = selectedDialogs.get(dialogId);
+        if (dialog == null) {
+            return null;
+        }
+        TLRPC.TL_forumTopic topic = selectedDialogTopics.get(dialog);
+        return TopicKey.of(dialogId, topic == null ? 0 : topic.id);
+    }
+
+    private ArrayList<TopicKey> currentGroupSelection() {
+        ArrayList<TopicKey> result = new ArrayList<>();
+        for (int i = 0; i < selectedDialogs.size(); i++) {
+            result.add(selectedTarget(selectedDialogs.keyAt(i)));
+        }
+        return result;
+    }
+
+    private int checkGroupTarget(TopicKey target) {
+        MessagesController controller = MessagesController.getInstance(currentAccount);
+        long dialogId = target.dialogId;
+        TLRPC.Chat chat = null;
+        boolean needsTopic = false;
+        boolean monoForum = false;
+        if (DialogObject.isChatDialog(dialogId)) {
+            chat = controller.getChat(-dialogId);
+            if (chat == null || chat.min) {
+                return R.string.WgCheck;
+            }
+            if (ChatObject.isNotInChat(chat) || ChatObject.isKickedFromChat(chat) || chat.migrated_to != null) {
+                return R.string.WgLeft;
+            }
+            boolean broadcast = ChatObject.isChannelAndNotMegaGroup(chat);
+            if (!ChatObject.canWriteToChat(chat) || broadcast && (hasPoll == 2 || hasPoll == 3)
+                    || chat.gigagroup && !ChatObject.hasAdminRights(chat)
+                    || !canSendGroupContent(chat)) {
+                return R.string.WgNoSend;
+            }
+            monoForum = ChatObject.isMonoForum(chat);
+            needsTopic = ChatObject.isForum(chat) || monoForum && ChatObject.canManageMonoForum(currentAccount, chat);
+            if (needsTopic && target.topicId == 0) {
+                return R.string.WgTopicGone;
+            }
+        } else if (DialogObject.isEncryptedDialog(dialogId)) {
+            TLRPC.EncryptedChat encrypted = controller.getEncryptedChat(DialogObject.getEncryptedChatId(dialogId));
+            if (encrypted == null) {
+                return R.string.WgCheck;
+            }
+            if (!(encrypted instanceof TLRPC.TL_encryptedChat) || hasPoll != 0 || forwardingOptions.isHideSource()) {
+                return R.string.WgNoSend;
+            }
+        } else if (DialogObject.isUserDialog(dialogId) && dialogId != Long.MAX_VALUE) {
+            final TLRPC.User user = controller.getUser(dialogId);
+            if (user == null || user.min) {
+                return R.string.WgCheck;
+            }
+            if (user.deleted || controller.blockePeers.indexOfKey(dialogId) >= 0
+                    || DialogObject.isPremiumBlocked(controller.isUserContactBlocked(dialogId))
+                    && !UserConfig.getInstance(currentAccount).isPremium()) {
+                return R.string.WgNoSend;
+            }
+            needsTopic = UserObject.isBotForum(user);
+        } else {
+            return R.string.WgNoSend;
+        }
+
+        if (target.topicId != 0) {
+            if (!needsTopic) {
+                return R.string.WgTopicGone;
+            }
+            TLRPC.TL_forumTopic topic = controller.getTopicsController().findTopic(-dialogId, target.topicId);
+            if (topic instanceof TLRPC.TL_forumTopicDeleted) {
+                return R.string.WgTopicGone;
+            }
+            if (topic == null || topic.topicStartMessage == null && !monoForum) {
+                return R.string.WgCheck;
+            }
+            if (topic.closed && (chat == null || !ChatObject.canManageTopic(currentAccount, chat, topic))) {
+                return R.string.WgTopicClosed;
+            }
+        }
+        return 0;
+    }
+
+    private boolean canSendGroupContent(TLRPC.Chat chat) {
+        if (commentTextView != null && commentTextView.length() > 0 && !ChatObject.canSendPlain(chat)) {
+            return false;
+        }
+        return DialogsActivity.canForwardGroupContent(chat, sendingMessageObjects);
+    }
+
+    private void selectGroupTarget(TopicKey target) {
+        if (selectedDialogs.indexOfKey(target.dialogId) >= 0) {
+            return;
+        }
+        TLRPC.Dialog dialog = listAdapter.dialogsMap.get(target.dialogId);
+        if (dialog == null) {
+            dialog = new TLRPC.TL_dialog();
+            dialog.id = target.dialogId;
+            listAdapter.includeSelectedDialog(dialog);
+        }
+        selectedDialogs.put(target.dialogId, dialog);
+        if (target.topicId != 0) {
+            TLRPC.TL_forumTopic topic = MessagesController.getInstance(currentAccount).getTopicsController()
+                    .findTopic(-target.dialogId, target.topicId);
+            selectedDialogTopics.put(dialog, topic);
+        }
+        groupAddedDialogs.add(target.dialogId);
+    }
+
+    private void manualGroupTargetChange(long dialogId) {
+        if (targetGroupPicker != null) {
+            targetGroupPicker.manualChange(dialogId);
+            groupAddedDialogs.remove(dialogId);
+        }
+    }
+
+    @SuppressLint("NotifyDataSetChanged")
+    private void refreshGroupSelection() {
+        listAdapter.notifyDataSetChanged();
+        searchAdapter.notifyDataSetChanged();
+        updateSelectedCount(2);
+    }
+
+    private void reportGroupErrors(List<String> errors) {
+        if (canUseTargetGroups() && !errors.isEmpty()) {
+            new AlertDialog.Builder(getContext(), resourcesProvider)
+                    .setTitle(targetGroupText(R.string.WgMyTargetGroups))
+                    .setMessage(TextUtils.join("\n", errors))
+                    .setPositiveButton(LocaleController.getString(R.string.OK), null)
+                    .show();
+        }
+    }
+
+    private boolean recheckGroupSelection() {
+        if (groupAddedDialogs.isEmpty()) {
+            return true;
+        }
+        if (!canUseTargetGroups()) {
+            return false;
+        }
+        ArrayList<String> errors = new ArrayList<>();
+        for (Iterator<Long> it = groupAddedDialogs.iterator(); it.hasNext(); ) {
+            long dialogId = it.next();
+            TopicKey target = selectedTarget(dialogId);
+            if (target == null) {
+                it.remove();
+                continue;
+            }
+            int error = checkGroupTarget(target);
+            if (error != 0) {
+                errors.add(ForwardGroupStore.title(currentAccount, target) + " · " + targetGroupText(error));
+                selectedDialogTopics.remove(selectedDialogs.get(dialogId));
+                selectedDialogs.remove(dialogId);
+                it.remove();
+            } else if (target.topicId != 0) {
+                TLRPC.TL_forumTopic topic = MessagesController.getInstance(currentAccount).getTopicsController()
+                        .findTopic(-dialogId, target.topicId);
+                selectedDialogTopics.put(selectedDialogs.get(dialogId), topic);
+            }
+        }
+        if (!errors.isEmpty()) {
+            refreshGroupSelection();
+            reportGroupErrors(errors);
+            return false;
+        }
+        return true;
+    }
+
+    private void openTargetGroups(String groupId) {
+        if (canUseTargetGroups() && parentFragment.presentFragment(new WegramForwardGroupsActivity(currentAccount, groupId))
+                && !isDismissed()) {
+            dismiss();
+        }
+    }
+
+    private void saveTargetGroup() {
+        if (!canUseTargetGroups()) {
+            return;
+        }
+        ArrayList<TopicKey> selection = currentGroupSelection();
+        if (selection.isEmpty()) {
+            return;
+        }
+        final Context context = getContext();
+        FrameLayout fieldContainer = new FrameLayout(context);
+        EditTextBoldCursor name = new EditTextBoldCursor(context);
+        name.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18);
+        name.setTextColor(getThemedColor(Theme.key_dialogTextBlack));
+        name.setHintTextColor(getThemedColor(Theme.key_dialogTextHint));
+        name.setHint(targetGroupText(R.string.WgGroupName));
+        name.setSingleLine();
+        name.setFilters(new InputFilter[] {new InputFilter.LengthFilter(64)});
+        fieldContainer.addView(name, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 48, Gravity.TOP, 24, 0, 24, 0));
+        AlertDialog dialog = new AlertDialog.Builder(context, resourcesProvider)
+                .setTitle(targetGroupText(R.string.WgSaveGroup))
+                .setView(fieldContainer)
+                .setNegativeButton(LocaleController.getString(R.string.Cancel), null)
+                .setPositiveButton(LocaleController.getString(R.string.Save), null)
+                .create();
+        dialog.show();
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+            if (!canUseTargetGroups()) {
+                dialog.dismiss();
+                return;
+            }
+            String value = name.getText().toString().trim();
+            if (value.isEmpty()) {
+                name.setError(targetGroupText(R.string.WgGroupName));
+                return;
+            }
+            if (!targetGroupStore.save(UUID.randomUUID().toString(), value, selection)) {
+                boolean duplicate = false;
+                for (ForwardGroupStore.Group group : targetGroupStore.list()) {
+                    if (group.name.equalsIgnoreCase(value)) {
+                        duplicate = true;
+                        break;
+                    }
+                }
+                name.setError(duplicate ? targetGroupText(R.string.WgDuplicate) : LocaleController.getString(R.string.ErrorOccurred));
+                return;
+            }
+            dialog.dismiss();
+            refreshGroupSelection();
+        });
+        name.requestFocus();
+        AndroidUtilities.runOnUIThread(() -> {
+            if (dialog.isShowing() && canUseTargetGroups()) {
+                AndroidUtilities.showKeyboard(name);
+            }
+        }, 100);
+    }
+
+    private class TargetGroupsHeader extends LinearLayout {
+        private final HorizontalScrollView chipsScroll;
+        private final LinearLayout chips;
+        private final TextView save;
+
+        TargetGroupsHeader(Context context) {
+            super(context);
+            setOrientation(VERTICAL);
+            setLayoutParams(new RecyclerView.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
+            addView(new View(context), LayoutParams.MATCH_PARENT, dp(darkTheme && linkToCopy[1] != null ? 109 : 56));
+
+            LinearLayout strip = new LinearLayout(context);
+            strip.setGravity(Gravity.CENTER_VERTICAL);
+            strip.setPadding(dp(12), 0, dp(12), 0);
+            addView(strip, new LayoutParams(LayoutParams.MATCH_PARENT, dp(44)));
+
+            chipsScroll = new HorizontalScrollView(context);
+            chipsScroll.setHorizontalScrollBarEnabled(false);
+            strip.addView(chipsScroll, new LayoutParams(0, LayoutParams.MATCH_PARENT, 1));
+            chips = new LinearLayout(context);
+            chips.setGravity(Gravity.CENTER_VERTICAL);
+            chipsScroll.addView(chips, new FrameLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.MATCH_PARENT));
+
+            save = createAction(targetGroupText(R.string.WgSaveGroup));
+            save.setOnClickListener(v -> saveTargetGroup());
+            strip.addView(save, LayoutParams.WRAP_CONTENT, dp(40));
+        }
+
+        private TextView createAction(String name) {
+            TextView action = new TextView(getContext());
+            action.setText(name);
+            action.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+            action.setGravity(Gravity.CENTER);
+            action.setSingleLine();
+            action.setMaxWidth(dp(154));
+            action.setEllipsize(TextUtils.TruncateAt.END);
+            action.setPadding(dp(10), 0, dp(10), 0);
+            action.setTextColor(getThemedColor(Theme.key_windowBackgroundWhiteBlueText));
+            action.setBackground(Theme.createSelectorDrawable(getThemedColor(Theme.key_listSelector), 2));
+            return action;
+        }
+
+        void bind() {
+            int scrollPosition = chipsScroll.getScrollX();
+            chips.removeAllViews();
+            TextView manage = createAction(targetGroupText(R.string.WgMyTargetGroups));
+            manage.setOnClickListener(v -> openTargetGroups(null));
+            chips.addView(manage, LayoutParams.WRAP_CONTENT, dp(40));
+            for (ForwardGroupStore.Group group : targetGroupStore.list()) {
+                TextView item = createAction(group.name);
+                item.setOnClickListener(v -> {
+                    if (canUseTargetGroups()) {
+                        ForwardGroupStore.Group current = targetGroupStore.get(group.id);
+                        if (current != null) {
+                            targetGroupPicker.apply(current.targets);
+                        }
+                    }
+                });
+                item.setOnLongClickListener(v -> {
+                    openTargetGroups(group.id);
+                    return true;
+                });
+                chips.addView(item, LayoutParams.WRAP_CONTENT, dp(40));
+            }
+            save.setVisibility(selectedDialogs.size() > 0 ? VISIBLE : GONE);
+            if (scrollPosition > 0) {
+                chipsScroll.post(() -> chipsScroll.scrollTo(scrollPosition, 0));
+            }
+        }
+    }
+
     private int shiftDp = 4;
     private void selectDialog(View cell, TLRPC.Dialog dialog) {
         if (dialog instanceof ShareDialogsAdapter.MyStoryDialog) {
@@ -1999,8 +2378,9 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
             return;
         }
         if (selectedDialogs.indexOfKey(dialog.id) >= 0) {
+            manualGroupTargetChange(dialog.id);
+            selectedDialogTopics.remove(selectedDialogs.get(dialog.id));
             selectedDialogs.remove(dialog.id);
-            selectedDialogTopics.remove(dialog);
             if (cell instanceof ProfileSearchCell) {
                 ((ProfileSearchCell) cell).setChecked(false, true);
             } else if (cell instanceof ShareDialogCell) {
@@ -2095,6 +2475,7 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
                 return;
             }
 
+            manualGroupTargetChange(dialog.id);
             selectedDialogs.put(dialog.id, dialog);
             if (cell instanceof ProfileSearchCell) {
                 ((ProfileSearchCell) cell).setChecked(true, true);
@@ -2436,6 +2817,9 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
     }
 
     protected void sendInternal(boolean withSound) {
+        if (!recheckGroupSelection()) {
+            return;
+        }
         final int currentAccount = this.currentAccount;
         final LongSparseArray<TLRPC.Dialog> selectedDialogs = this.selectedDialogs.clone();
         final Map<TLRPC.Dialog, TLRPC.TL_forumTopic> selectedDialogTopics = new HashMap<>(this.selectedDialogTopics);
@@ -2921,6 +3305,12 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
     }
 
     public void updateSelectedCount(int animated) {
+        if (hasTargetGroupHeader()) {
+            listAdapter.notifyItemChanged(0);
+            if (!searchAdapter.isSearching()) {
+                searchAdapter.notifyItemChanged(0);
+            }
+        }
         if (selectedDialogs.size() == 0) {
             showCommentTextView(false);
         } else {
@@ -3031,13 +3421,23 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
                         break;
                 }
             }
+            for (int i = 0; targetGroupStore != null && i < selectedDialogs.size(); i++) {
+                includeSelectedDialog(selectedDialogs.valueAt(i));
+            }
             notifyDataSetChanged();
+        }
+
+        private void includeSelectedDialog(TLRPC.Dialog dialog) {
+            if (dialogsMap.get(dialog.id) == null) {
+                dialogsMap.put(dialog.id, dialog);
+                dialogs.add(dialog);
+            }
         }
 
         @Override
         public int getItemCount() {
             int count = dialogs.size();
-            if (count != 0) {
+            if (count != 0 || hasTargetGroupHeader()) {
                 count++;
             }
             return count;
@@ -3053,10 +3453,7 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
 
         @Override
         public boolean isEnabled(RecyclerView.ViewHolder holder) {
-            if (holder.getItemViewType() == 1) {
-                return false;
-            }
-            return true;
+            return holder.getItemViewType() == 0;
         }
 
         @Override
@@ -3076,6 +3473,9 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
                     view.setLayoutParams(new RecyclerView.LayoutParams(RecyclerView.LayoutParams.MATCH_PARENT, dp(100)));
                     break;
                 }
+                case 2:
+                    view = new TargetGroupsHeader(context);
+                    break;
                 case 1:
                 default: {
                     view = new View(context);
@@ -3093,15 +3493,17 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
                 TLRPC.Dialog dialog = getItem(position);
                 if (dialog == null) return;
 
-                cell.setTopic(selectedDialogTopics.get(dialog), MessagesController.getInstance(currentAccount).isMonoForum(dialog.id), false);
+                cell.setTopic(selectedDialogTopics.get(selectedDialogs.get(dialog.id)), MessagesController.getInstance(currentAccount).isMonoForum(dialog.id), false);
                 cell.setDialog(dialog.id, selectedDialogs.indexOfKey(dialog.id) >= 0, null);
+            } else if (holder.itemView instanceof TargetGroupsHeader) {
+                ((TargetGroupsHeader) holder.itemView).bind();
             }
         }
 
         @Override
         public int getItemViewType(int position) {
             if (position == 0) {
-                return 1;
+                return hasTargetGroupHeader() ? 2 : 1;
             }
             return 0;
         }
@@ -3622,7 +4024,7 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
 
         @Override
         public boolean isEnabled(RecyclerView.ViewHolder holder) {
-            if (holder.getItemViewType() == 1 || holder.getItemViewType() == 4) {
+            if (holder.getItemViewType() == 1 || holder.getItemViewType() == 4 || holder.getItemViewType() == 6) {
                 return false;
             }
             return true;
@@ -3633,6 +4035,10 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
         public RecyclerView.ViewHolder onCreateViewHolder(ViewGroup parent, int viewType) {
             View view;
             switch (viewType) {
+                case 6: {
+                    view = new TargetGroupsHeader(context);
+                    break;
+                }
                 case 5: {
                     view = new ShareDialogCell(context, ShareDialogCell.TYPE_SHARE, resourcesProvider);
                     view.setLayoutParams(new RecyclerView.LayoutParams(RecyclerView.LayoutParams.MATCH_PARENT, dp(100)));
@@ -3751,6 +4157,10 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
 
         @Override
         public void onBindViewHolder(RecyclerView.ViewHolder holder, int position) {
+            if (holder.itemView instanceof TargetGroupsHeader) {
+                ((TargetGroupsHeader) holder.itemView).bind();
+                return;
+            }
             if (holder.getItemViewType() == 0 || holder.getItemViewType() == 5) {
 //                ShareDialogCell cell = (ShareDialogCell) holder.itemView;
 //                ProfileSearchCell cell = (ProfileSearchCell) holder.itemView;
@@ -3794,6 +4204,9 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
                     if (holder.itemView instanceof ProfileSearchCell) {
                         ((ProfileSearchCell) holder.itemView).setData(object, ec, name, null, false, false);
                         ((ProfileSearchCell) holder.itemView).useSeparator = position < getItemCount() - 2;
+                        if (targetGroupStore != null) {
+                            ((ProfileSearchCell) holder.itemView).setChecked(selectedDialogs.indexOfKey(id) >= 0, false);
+                        }
                     } else if (holder.itemView instanceof ShareDialogCell) {
                         ((ShareDialogCell) holder.itemView).setDialog(id, selectedDialogs.indexOfKey(id) >= 0, name);
                     }
@@ -3831,7 +4244,12 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
                     ((ProfileSearchCell) holder.itemView).setData(object, ec, name, null, false, false);
                     ((ProfileSearchCell) holder.itemView).useSeparator = position < getItemCount() - 2;
                 } else if (holder.itemView instanceof ShareDialogCell) {
-                    ((ShareDialogCell) holder.itemView).setDialog(id, selectedDialogs.indexOfKey(id) >= 0, name);
+                    ShareDialogCell cell = (ShareDialogCell) holder.itemView;
+                    if (targetGroupStore != null) {
+                        cell.setTopic(selectedDialogTopics.get(selectedDialogs.get(id)),
+                                MessagesController.getInstance(currentAccount).isMonoForum(id), false);
+                    }
+                    cell.setDialog(id, selectedDialogs.indexOfKey(id) >= 0, name);
                 }
             } else if (holder.getItemViewType() == 2) {
                 ((RecyclerListView) holder.itemView).getAdapter().notifyDataSetChanged();
@@ -3844,7 +4262,7 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
             if (position == lastFilledItem) {
                 return 4;
             } else if (position == firstEmptyViewCell) {
-                return 1;
+                return hasTargetGroupHeader() && !isSearching() ? 6 : 1;
             } else if (position == hintsCell) {
                 return 2;
             } else if (position == resentTitleCell) {
@@ -3980,6 +4398,7 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
         final boolean mono = MessagesController.getInstance(currentAccount).isMonoForum(dialogId);
         TLRPC.Dialog dialog = selectedTopicDialog;
 
+        manualGroupTargetChange(dialogId);
         selectedDialogs.put(dialogId, dialog);
         selectedDialogTopics.put(dialog, topic);
         updateSelectedCount(2);
@@ -4018,6 +4437,7 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
         long dialogId = selectedTopicDialog.id;
         TLRPC.Dialog dialog = selectedTopicDialog;
 
+        manualGroupTargetChange(dialogId);
         selectedDialogs.put(dialogId, dialog);
         selectedDialogTopics.remove(dialog);
         updateSelectedCount(2);
