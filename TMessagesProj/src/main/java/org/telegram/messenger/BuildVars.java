@@ -31,7 +31,7 @@ public class BuildVars {
 
     // SafetyNet key for Google Identity SDK, set it to empty to disable
     public static String SAFETYNET_KEY = "";
-    public static final String WEGRAM_DOWNLOAD_URL = "https://wegram.tech/#download";
+    public static final String WEGRAM_DOWNLOAD_URL = WegramLinks.DOWNLOAD;
     public static String PLAYSTORE_APP_URL = "https://play.google.com/store/apps/details?id=org.telegram.messenger";
     public static String HUAWEI_STORE_URL = "https://appgallery.huawei.com/app/C101184875";
     public static String GOOGLE_AUTH_CLIENT_ID = "";

@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="WgAboutAndSupport">About &amp; Support</string>
+    <string name="WgSupportWebsite">Official Website</string>
+    <string name="WgOfficialChannel">Official Channel</string>
+    <string name="WgOpenSource">GitHub Source Code</string>
+    <string name="WgContactUs">Contact Us</string>
+    <string name="WgSupportPrivacyPolicy">Privacy Policy</string>
+    <string name="WgAboutWegram">About Wegram</string>
+    <string name="WgAboutVersion">Version %1$s (%2$s)</string>
+    <string name="WgAboutVersionUnavailable">Version information unavailable</string>
+    <string name="WgAboutDeveloper">Developer</string>
+    <string name="WgAboutLicense">Open-source license</string>
+    <string name="WgAboutGplNotice">Wegram is released under GPL-2.0. Its source code is available on GitHub.</string>
+    <string name="WgAboutTelegramDisclaimer">Wegram uses the Telegram API and is independent of Telegram.</string>
+    <string name="WgOfficialChannelUnavailable">Unable to open the official Wegram channel. Try again later.</string>
+</resources>

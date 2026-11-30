@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="WgAboutAndSupport">关于与支持</string>
+    <string name="WgSupportWebsite">官方网站</string>
+    <string name="WgOfficialChannel">官方频道</string>
+    <string name="WgOpenSource">GitHub 开源</string>
+    <string name="WgContactUs">联系我们</string>
+    <string name="WgSupportPrivacyPolicy">隐私政策</string>
+    <string name="WgAboutWegram">关于 Wegram</string>
+    <string name="WgAboutVersion">版本 %1$s（%2$s）</string>
+    <string name="WgAboutVersionUnavailable">暂时无法读取版本信息</string>
+    <string name="WgAboutDeveloper">开发者</string>
+    <string name="WgAboutLicense">开源许可</string>
+    <string name="WgAboutGplNotice">Wegram 按 GPL-2.0 许可证发布，源代码可在 GitHub 查看。</string>
+    <string name="WgAboutTelegramDisclaimer">Wegram 使用 Telegram API，与 Telegram 官方无隶属关系。</string>
+    <string name="WgOfficialChannelUnavailable">暂时无法打开 Wegram 官方频道，请稍后再试。</string>
+</resources>

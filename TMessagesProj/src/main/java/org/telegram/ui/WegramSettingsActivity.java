@@ -1,20 +1,31 @@
 package org.telegram.ui;
 
 import android.content.Context;
+import android.os.Bundle;
+import android.text.TextUtils;
 import android.view.View;
 
 import androidx.core.graphics.ColorUtils;
 
+import org.telegram.messenger.AndroidUtilities;
+import org.telegram.messenger.ChatObject;
 import org.telegram.messenger.ManagedFolderPrefs;
 import org.telegram.messenger.NotificationCenter;
 import org.telegram.messenger.R;
 import org.telegram.messenger.UnreadFirstSettings;
+import org.telegram.messenger.UserConfig;
 import org.telegram.messenger.WegramChatPreferences;
 import org.telegram.messenger.WegramDisplayPreferences;
+import org.telegram.messenger.WegramLinks;
+import org.telegram.messenger.browser.Browser;
+import org.telegram.tgnet.ConnectionsManager;
+import org.telegram.tgnet.TLRPC;
 import org.telegram.ui.ActionBar.ActionBar;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.ActionBar.ThemeBind;
 import org.telegram.ui.Cells.TextCheckCell;
+import org.telegram.ui.Components.BulletinFactory;
+import org.telegram.ui.Components.IconBackgroundColors;
 import org.telegram.ui.Components.UItem;
 import org.telegram.ui.Components.UniversalAdapter;
 import org.telegram.ui.Components.UniversalFragment;
@@ -34,8 +45,16 @@ public final class WegramSettingsActivity extends UniversalFragment implements N
     private static final int INPUT_EDIT_MENU = 12;
     private static final int QUICK_REPLIES = 14;
     private static final int SHOW_USER_ID = 13;
+    private static final int WEBSITE = 15;
+    private static final int OFFICIAL_CHANNEL = 16;
+    private static final int OPEN_SOURCE = 17;
+    private static final int CONTACT_US = 18;
+    private static final int PRIVACY = 19;
+    private static final int ABOUT = 20;
+    private static final long CHANNEL_RESOLVE_TIMEOUT_MS = 20_000L;
 
     private long owner;
+    private ChannelOpen pendingChannel;
 
     public WegramSettingsActivity(int account) {
         setCurrentAccount(account);
@@ -52,6 +71,7 @@ public final class WegramSettingsActivity extends UniversalFragment implements N
 
     @Override
     public void onFragmentDestroy() {
+        cancelChannelOpen();
         NotificationCenter.getGlobalInstance().removeObserver(this, NotificationCenter.reloadInterface);
         getNotificationCenter().removeObserver(this, NotificationCenter.wegramManagedFolderVisibilityChanged);
         super.onFragmentDestroy();
@@ -61,6 +81,12 @@ public final class WegramSettingsActivity extends UniversalFragment implements N
     public void onResume() {
         super.onResume();
         refreshSettings(false);
+    }
+
+    @Override
+    public void onPause() {
+        cancelChannelOpen();
+        super.onPause();
     }
 
     @Override
@@ -158,12 +184,29 @@ public final class WegramSettingsActivity extends UniversalFragment implements N
         items.add(WegramSettingsRows.hint(text(R.string.WgHideOwnBirthdayInfo)));
         items.add(WegramSettingsRows.toggle(HIDE_OTHER_BIRTHDAYS, text(R.string.WgHideOtherBirthdays), WegramDisplayPreferences.hideOthersBirthdayReminder()));
         items.add(WegramSettingsRows.hint(text(R.string.WgHideOtherBirthdaysInfo) + "\n" + text(R.string.WgDeviceScope)));
+
+        items.add(UItem.asSpace(8));
+        items.add(WegramSettingsRows.header(text(R.string.WgAboutAndSupport)));
+        items.add(WegramAboutActivity.infoLink(WEBSITE, IconBackgroundColors.BLUE, R.drawable.msg_openin,
+                text(R.string.WgSupportWebsite), WegramLinks.SITE));
+        items.add(WegramAboutActivity.infoLink(OFFICIAL_CHANNEL, IconBackgroundColors.BLUE_DEEP, R.drawable.msg_channel,
+                text(R.string.WgOfficialChannel), "@" + WegramLinks.CHANNEL_USERNAME));
+        items.add(WegramAboutActivity.infoLink(OPEN_SOURCE, IconBackgroundColors.GREEN, R.drawable.msg_link,
+                text(R.string.WgOpenSource), null));
+        if (!TextUtils.isEmpty(WegramLinks.SUPPORT)) {
+            items.add(WegramAboutActivity.infoLink(CONTACT_US, IconBackgroundColors.ORANGE, R.drawable.msg_help,
+                    text(R.string.WgContactUs), null));
+        }
+        items.add(WegramAboutActivity.infoLink(PRIVACY, IconBackgroundColors.PURPLE, R.drawable.settings_privacy,
+                text(R.string.WgSupportPrivacyPolicy), null));
+        items.add(WegramAboutActivity.infoLink(ABOUT, IconBackgroundColors.CYAN, R.drawable.msg_info,
+                text(R.string.WgAboutWegram), null));
     }
 
     @Override
     protected void onClick(UItem item, View view, int position, float x, float y) {
-        if (owner == 0 || owner != getUserConfig().getClientUserId()
-                || !Integer.valueOf(item.id).equals(view.getTag())) {
+        boolean bound = Integer.valueOf(item.id).equals(view.getTag()) || WegramAboutActivity.isBoundLink(item, view);
+        if (owner == 0 || owner != getUserConfig().getClientUserId() || !bound) {
             return;
         }
         switch (item.id) {
@@ -214,10 +257,146 @@ public final class WegramSettingsActivity extends UniversalFragment implements N
             case MESSAGE_MENU:
                 presentFragment(new WegramMessageMenuActivity(currentAccount));
                 return;
+            case WEBSITE:
+                openExternalLink(WegramLinks.SITE);
+                return;
+            case OFFICIAL_CHANNEL:
+                openOfficialChannel();
+                return;
+            case OPEN_SOURCE:
+                openExternalLink(WegramLinks.SOURCE);
+                return;
+            case CONTACT_US:
+                openExternalLink(WegramLinks.SUPPORT);
+                return;
+            case PRIVACY:
+                openExternalLink(WegramLinks.PRIVACY);
+                return;
+            case ABOUT:
+                presentFragment(new WegramAboutActivity(currentAccount));
+                return;
             default:
                 return;
         }
         refreshSettings(true);
+    }
+
+    private void openExternalLink(String url) {
+        if (!TextUtils.isEmpty(url) && getParentActivity() != null) {
+            Browser.openInExternalBrowser(getParentActivity(), url, false);
+        }
+    }
+
+    private void openOfficialChannel() {
+        if (pendingChannel != null || UserConfig.selectedAccount != currentAccount || !getUserConfig().isClientActivated()) {
+            return;
+        }
+        ChannelOpen open = new ChannelOpen(currentAccount, owner, getUserConfig().loginTime,
+                getUserConfig().getNotificationSessionId());
+        if (!canOpenChannel(open)) {
+            return;
+        }
+        pendingChannel = open;
+        open.timeout = () -> {
+            if (pendingChannel != open) {
+                return;
+            }
+            cancelChannelOpen();
+            if (canOpenChannel(open)) {
+                showChannelError();
+            }
+        };
+        AndroidUtilities.runOnUIThread(open.timeout, CHANNEL_RESOLVE_TIMEOUT_MS);
+        TLRPC.TL_contacts_resolveUsername request = new TLRPC.TL_contacts_resolveUsername();
+        request.username = WegramLinks.CHANNEL_USERNAME;
+        open.requestId = open.connections.sendRequest(request, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
+            if (pendingChannel != open) {
+                return;
+            }
+            open.requestId = 0;
+            cancelChannelOpen();
+            if (!canOpenChannel(open)) {
+                return;
+            }
+            if (error != null || !(response instanceof TLRPC.TL_contacts_resolvedPeer)) {
+                showChannelError();
+                return;
+            }
+            TLRPC.TL_contacts_resolvedPeer peer = (TLRPC.TL_contacts_resolvedPeer) response;
+            TLRPC.Chat channel = findBroadcastChannel(peer);
+            if (channel == null) {
+                showChannelError();
+                return;
+            }
+            getMessagesController().putUsers(peer.users, false);
+            getMessagesController().putChats(peer.chats, false);
+            getMessagesStorage().putUsersAndChats(peer.users, peer.chats, false, true);
+            Bundle args = new Bundle();
+            args.putLong("chat_id", channel.id);
+            if (getMessagesController().checkCanOpenChat(args, this)) {
+                ChatActivity chat = new ChatActivity(args);
+                chat.setCurrentAccount(open.account);
+                if (!presentFragment(chat)) {
+                    showChannelError();
+                }
+            }
+        }), ConnectionsManager.RequestFlagFailOnServerErrors);
+        open.connections.bindRequestToGuid(open.requestId, getClassGuid());
+    }
+
+    private static TLRPC.Chat findBroadcastChannel(TLRPC.TL_contacts_resolvedPeer peer) {
+        if (!(peer.peer instanceof TLRPC.TL_peerChannel)) {
+            return null;
+        }
+        for (TLRPC.Chat chat : peer.chats) {
+            if (chat.id == peer.peer.channel_id && chat.broadcast && ChatObject.isChannelAndNotMegaGroup(chat)
+                    && !(chat instanceof TLRPC.TL_channelForbidden)
+                    && ChatObject.hasPublicLink(chat, WegramLinks.CHANNEL_USERNAME)) {
+                return chat;
+            }
+        }
+        return null;
+    }
+
+    private boolean canOpenChannel(ChannelOpen open) {
+        UserConfig config = UserConfig.getInstance(open.account);
+        return !isFinished && !isPaused() && isLastFragment() && getParentActivity() != null
+                && currentAccount == open.account && UserConfig.selectedAccount == open.account
+                && config.isClientActivated() && open.userId == config.getClientUserId()
+                && open.loginTime == config.loginTime && open.session.equals(config.getNotificationSessionId());
+    }
+
+    private void showChannelError() {
+        BulletinFactory.of(this).createErrorBulletin(text(R.string.WgOfficialChannelUnavailable)).show();
+    }
+
+    private void cancelChannelOpen() {
+        ChannelOpen open = pendingChannel;
+        pendingChannel = null;
+        if (open != null) {
+            AndroidUtilities.cancelRunOnUIThread(open.timeout);
+            if (open.requestId != 0) {
+                open.connections.cancelRequest(open.requestId, true);
+            }
+        }
+    }
+
+    private static final class ChannelOpen {
+        final int account;
+        final long userId;
+        final int loginTime;
+        final String session;
+        final ConnectionsManager connections;
+        int requestId;
+        Runnable timeout;
+
+        ChannelOpen(int account, long userId, int loginTime, String session) {
+            this.account = account;
+            this.userId = userId;
+            this.loginTime = loginTime;
+            this.session = session;
+            connections = ConnectionsManager.getInstance(account);
+        }
     }
 
     @Override

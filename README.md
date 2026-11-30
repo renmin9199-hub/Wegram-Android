@@ -16,6 +16,6 @@ The release source snapshot must match the distributed APK and include the relev
 
 ## Privacy and support
 
-The project domain is [wegram.tech](https://wegram.tech/). See the [Wegram privacy notice](https://wegram.tech/privacy/). Use [GitHub Issues](https://github.com/renmin9199-hub/Wegram-Android/issues) for reproducible technical problems. Report privacy concerns through a private contact published on the project site when available. Telegram account and messaging services are subject to [Telegram’s privacy policy](https://telegram.org/privacy). Each bot has its own operator and service terms.
+The project domain is [wegram.cc](https://wegram.cc/). See the [Wegram privacy notice](https://wegram.cc/privacy/). See [Wegram help](https://wegram.cc/#help). Use [GitHub Issues](https://github.com/renmin9199-hub/Wegram-Android/issues) for reproducible technical problems. Report privacy concerns through a private contact published on the project site when available. Telegram account and messaging services are subject to [Telegram’s privacy policy](https://telegram.org/privacy). Each bot has its own operator and service terms.
 
 The [upstream and source inventory](UPSTREAM.md) records the bundled source revisions. This is the client repository. Chelp, Huwei and Sixin server software belong to separate projects.
