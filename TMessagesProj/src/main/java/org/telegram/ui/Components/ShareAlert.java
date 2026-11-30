@@ -49,7 +49,6 @@ import android.view.accessibility.AccessibilityNodeInfo;
 import android.view.animation.DecelerateInterpolator;
 import android.widget.Button;
 import android.widget.FrameLayout;
-import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
@@ -116,6 +115,7 @@ import org.telegram.ui.Cells.HintDialogCell;
 import org.telegram.ui.Cells.ProfileSearchCell;
 import org.telegram.ui.Cells.ShareDialogCell;
 import org.telegram.ui.Cells.ShareTopicCell;
+import org.telegram.ui.Cells.TextCell;
 import org.telegram.ui.ChatActivity;
 import org.telegram.ui.Components.Forum.ForumUtilities;
 import org.telegram.ui.Components.blur3.BlurredBackgroundDrawableViewFactory;
@@ -130,12 +130,12 @@ import org.telegram.ui.Components.blur3.utils.Blur3Utils;
 import org.telegram.ui.DialogsActivity;
 import org.telegram.ui.ForwardGroupStore;
 import org.telegram.ui.ForwardGroupTargets;
+import org.telegram.ui.ForwardGroups;
 import org.telegram.ui.LaunchActivity;
 import org.telegram.ui.MessageStatisticActivity;
 import org.telegram.ui.PhotoViewer;
 import org.telegram.ui.PremiumPreviewFragment;
 import org.telegram.ui.WegramForwardGroupsActivity;
-import org.telegram.ui.WegramForwardGroupEditActivity;
 import org.telegram.ui.Stories.DarkThemeResourceProvider;
 import org.telegram.utils.glass.GlassEngine;
 import org.telegram.utils.glass.positions.GlassPositionsArray;
@@ -155,6 +155,8 @@ import java.util.concurrent.atomic.AtomicReference;
 import me.vkryl.core.BitwiseUtils;
 
 public class ShareAlert extends BottomSheet implements NotificationCenter.NotificationCenterDelegate {
+
+    private static final int TARGET_GROUP_ENTRY_HEIGHT = 50;
 
     private FrameLayout frameLayout;
     private FrameLayout frameLayout2;
@@ -468,7 +470,7 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
         if (fragment != null) {
             currentAccount = fragment.getCurrentAccount();
         }
-        if (fragment != null && messages != null && !messages.isEmpty() && !forCall) {
+        if (fragment != null && messages != null && !messages.isEmpty() && text == null && text2 == null && !forCall) {
             targetGroupStore = new ForwardGroupStore(currentAccount);
             targetGroupPicker = new ForwardGroupTargets(new ForwardGroupTargets.Picker() {
                 @Override
@@ -752,8 +754,8 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
 
                 int size = Math.max(searchAdapter.getItemCount(), listAdapter.getItemCount() - 1);
                 int contentSize = dp(103) + dp(48) + Math.max(2, (int) Math.ceil(size / 4.0f)) * dp(103) + backgroundPaddingTop;
-                if (hasTargetGroupHeader() && !searchAdapter.isSearching()) {
-                    contentSize += dp(44);
+                if (hasTargetGroupEntry() && !searchAdapter.isSearching()) {
+                    contentSize += dp(TARGET_GROUP_ENTRY_HEIGHT);
                 }
                 if (topicsGridView.getVisibility() != View.GONE) {
                     int topicsSize = dp(103) + dp(48) + Math.max(2, (int) Math.ceil((shareTopicsAdapter.getItemCount() - 1) / 4.0f)) * dp(103) + backgroundPaddingTop;
@@ -2009,12 +2011,12 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
         bulletin.show();
     }
 
-    private boolean hasTargetGroupHeader() {
+    private boolean hasTargetGroupEntry() {
         return targetGroupStore != null && targetGroupStore.isActive();
     }
 
     private boolean canUseTargetGroups() {
-        return hasTargetGroupHeader() && !parentFragment.isFinished && isShowing() && !isDismissed();
+        return hasTargetGroupEntry() && !parentFragment.isFinished && isShowing() && !isDismissed();
     }
 
     private String targetGroupText(int id) {
@@ -2189,15 +2191,43 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
         return true;
     }
 
-    private void openTargetGroups(String groupId) {
+    private void showTargetGroups() {
         if (!canUseTargetGroups()) {
             return;
         }
-        BaseFragment screen = groupId == null ? new WegramForwardGroupsActivity(currentAccount)
-                : new WegramForwardGroupEditActivity(currentAccount, groupId, null);
-        if (parentFragment.presentFragment(screen) && !isDismissed()) {
-            dismiss();
+
+        List<ForwardGroupStore.Group> groups = targetGroupStore.list();
+        ArrayList<CharSequence> labels = new ArrayList<>();
+        boolean canSave = !currentGroupSelection().isEmpty();
+        int[] icons = new int[groups.size() + (canSave ? 2 : 1)];
+        for (ForwardGroupStore.Group group : groups) {
+            icons[labels.size()] = R.drawable.msg_folders;
+            labels.add(group.name + "  ·  " + group.targets.size());
         }
+        int saveIndex = canSave ? labels.size() : -1;
+        if (canSave) {
+            icons[labels.size()] = R.drawable.msg_addfolder;
+            labels.add(targetGroupText(R.string.WgSaveGroup));
+        }
+        icons[labels.size()] = R.drawable.msg_settings_old;
+        labels.add(targetGroupText(R.string.WgTargetGroupManagement));
+
+        ForwardGroups.createPickerSheet(getContext(), resourcesProvider, targetGroupText(R.string.WgMyTargetGroups),
+                labels.toArray(new CharSequence[0]), icons, index -> {
+                    if (!canUseTargetGroups()) {
+                        return;
+                    }
+                    if (index < groups.size()) {
+                        ForwardGroupStore.Group group = targetGroupStore.get(groups.get(index).id);
+                        if (group != null) {
+                            targetGroupPicker.apply(group.targets);
+                        }
+                    } else if (index == saveIndex) {
+                        saveTargetGroup();
+                    } else if (parentFragment.presentFragment(new WegramForwardGroupsActivity(currentAccount))) {
+                        dismiss();
+                    }
+                }).show();
     }
 
     private void saveTargetGroup() {
@@ -2257,75 +2287,19 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
         }, 100);
     }
 
-    private class TargetGroupsHeader extends LinearLayout {
-        private final HorizontalScrollView chipsScroll;
-        private final LinearLayout chips;
-        private final TextView save;
+    private View createTargetGroupEntry(Context context) {
+        LinearLayout header = new LinearLayout(context);
+        header.setOrientation(LinearLayout.VERTICAL);
+        header.setLayoutParams(new RecyclerView.LayoutParams(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+        header.addView(new View(context), LayoutHelper.MATCH_PARENT, dp(darkTheme && linkToCopy[1] != null ? 109 : 56));
 
-        TargetGroupsHeader(Context context) {
-            super(context);
-            setOrientation(VERTICAL);
-            setLayoutParams(new RecyclerView.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
-            addView(new View(context), LayoutParams.MATCH_PARENT, dp(darkTheme && linkToCopy[1] != null ? 109 : 56));
-
-            LinearLayout strip = new LinearLayout(context);
-            strip.setGravity(Gravity.CENTER_VERTICAL);
-            strip.setPadding(dp(12), 0, dp(12), 0);
-            addView(strip, new LayoutParams(LayoutParams.MATCH_PARENT, dp(44)));
-
-            chipsScroll = new HorizontalScrollView(context);
-            chipsScroll.setHorizontalScrollBarEnabled(false);
-            strip.addView(chipsScroll, new LayoutParams(0, LayoutParams.MATCH_PARENT, 1));
-            chips = new LinearLayout(context);
-            chips.setGravity(Gravity.CENTER_VERTICAL);
-            chipsScroll.addView(chips, new FrameLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.MATCH_PARENT));
-
-            save = createAction(targetGroupText(R.string.WgSaveGroup));
-            save.setOnClickListener(v -> saveTargetGroup());
-            strip.addView(save, LayoutParams.WRAP_CONTENT, dp(40));
-        }
-
-        private TextView createAction(String name) {
-            TextView action = new TextView(getContext());
-            action.setText(name);
-            action.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
-            action.setGravity(Gravity.CENTER);
-            action.setSingleLine();
-            action.setMaxWidth(dp(154));
-            action.setEllipsize(TextUtils.TruncateAt.END);
-            action.setPadding(dp(10), 0, dp(10), 0);
-            action.setTextColor(getThemedColor(Theme.key_windowBackgroundWhiteBlueText));
-            action.setBackground(Theme.createSelectorDrawable(getThemedColor(Theme.key_listSelector), 2));
-            return action;
-        }
-
-        void bind() {
-            int scrollPosition = chipsScroll.getScrollX();
-            chips.removeAllViews();
-            TextView manage = createAction(targetGroupText(R.string.WgMyTargetGroups));
-            manage.setOnClickListener(v -> openTargetGroups(null));
-            chips.addView(manage, LayoutParams.WRAP_CONTENT, dp(40));
-            for (ForwardGroupStore.Group group : targetGroupStore.list()) {
-                TextView item = createAction(group.name);
-                item.setOnClickListener(v -> {
-                    if (canUseTargetGroups()) {
-                        ForwardGroupStore.Group current = targetGroupStore.get(group.id);
-                        if (current != null) {
-                            targetGroupPicker.apply(current.targets);
-                        }
-                    }
-                });
-                item.setOnLongClickListener(v -> {
-                    openTargetGroups(group.id);
-                    return true;
-                });
-                chips.addView(item, LayoutParams.WRAP_CONTENT, dp(40));
-            }
-            save.setVisibility(selectedDialogs.size() > 0 ? VISIBLE : GONE);
-            if (scrollPosition > 0) {
-                chipsScroll.post(() -> chipsScroll.scrollTo(scrollPosition, 0));
-            }
-        }
+        TextCell entry = new TextCell(context, resourcesProvider);
+        entry.heightDp = TARGET_GROUP_ENTRY_HEIGHT;
+        entry.setTextAndIcon(targetGroupText(R.string.WgMyTargetGroups), R.drawable.msg_folders, false);
+        entry.setBackground(Theme.getSelectorDrawable(false, resourcesProvider));
+        entry.setOnClickListener(v -> showTargetGroups());
+        header.addView(entry, LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT);
+        return header;
     }
 
     private int shiftDp = 4;
@@ -3310,12 +3284,6 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
     }
 
     public void updateSelectedCount(int animated) {
-        if (hasTargetGroupHeader()) {
-            listAdapter.notifyItemChanged(0);
-            if (!searchAdapter.isSearching()) {
-                searchAdapter.notifyItemChanged(0);
-            }
-        }
         if (selectedDialogs.size() == 0) {
             showCommentTextView(false);
         } else {
@@ -3442,7 +3410,7 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
         @Override
         public int getItemCount() {
             int count = dialogs.size();
-            if (count != 0 || hasTargetGroupHeader()) {
+            if (count != 0 || hasTargetGroupEntry()) {
                 count++;
             }
             return count;
@@ -3479,7 +3447,7 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
                     break;
                 }
                 case 2:
-                    view = new TargetGroupsHeader(context);
+                    view = createTargetGroupEntry(context);
                     break;
                 case 1:
                 default: {
@@ -3500,15 +3468,13 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
 
                 cell.setTopic(selectedDialogTopics.get(selectedDialogs.get(dialog.id)), MessagesController.getInstance(currentAccount).isMonoForum(dialog.id), false);
                 cell.setDialog(dialog.id, selectedDialogs.indexOfKey(dialog.id) >= 0, null);
-            } else if (holder.itemView instanceof TargetGroupsHeader) {
-                ((TargetGroupsHeader) holder.itemView).bind();
             }
         }
 
         @Override
         public int getItemViewType(int position) {
             if (position == 0) {
-                return hasTargetGroupHeader() ? 2 : 1;
+                return hasTargetGroupEntry() ? 2 : 1;
             }
             return 0;
         }
@@ -4041,7 +4007,7 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
             View view;
             switch (viewType) {
                 case 6: {
-                    view = new TargetGroupsHeader(context);
+                    view = createTargetGroupEntry(context);
                     break;
                 }
                 case 5: {
@@ -4162,10 +4128,6 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
 
         @Override
         public void onBindViewHolder(RecyclerView.ViewHolder holder, int position) {
-            if (holder.itemView instanceof TargetGroupsHeader) {
-                ((TargetGroupsHeader) holder.itemView).bind();
-                return;
-            }
             if (holder.getItemViewType() == 0 || holder.getItemViewType() == 5) {
 //                ShareDialogCell cell = (ShareDialogCell) holder.itemView;
 //                ProfileSearchCell cell = (ProfileSearchCell) holder.itemView;
@@ -4267,7 +4229,7 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
             if (position == lastFilledItem) {
                 return 4;
             } else if (position == firstEmptyViewCell) {
-                return hasTargetGroupHeader() && !isSearching() ? 6 : 1;
+                return hasTargetGroupEntry() && !isSearching() ? 6 : 1;
             } else if (position == hintsCell) {
                 return 2;
             } else if (position == resentTitleCell) {

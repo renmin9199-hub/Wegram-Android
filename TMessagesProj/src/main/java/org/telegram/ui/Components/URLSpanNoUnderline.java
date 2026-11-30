@@ -59,7 +59,7 @@ public class URLSpanNoUnderline extends URLSpan {
         if (style != null) {
             style.applyStyle(p);
         }
-        p.setUnderlineText(!forceNoUnderline && (l == c || Theme.isSpringGreenTheme()));
+        p.setUnderlineText(!forceNoUnderline && (l == c || Theme.hasWegramLightLinkPalette()));
     }
 
     public void setObject(TLObject spanObject) {

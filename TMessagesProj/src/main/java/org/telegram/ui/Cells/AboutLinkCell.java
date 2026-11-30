@@ -198,9 +198,14 @@ public class AboutLinkCell extends FrameLayout implements Theme.Colorable {
 
     private int lastRippleColor;
 
+    private int getLinkColor() {
+        final int color = Theme.getColor(Theme.key_chat_messageLinkIn, resourcesProvider);
+        return Theme.hasWegramLightLinkPalette() ? color : processColor(color);
+    }
+
     @Override
     public void updateColors() {
-        Theme.profile_aboutTextPaint.linkColor = processColor(Theme.getColor(Theme.key_chat_messageLinkIn, resourcesProvider));
+        Theme.profile_aboutTextPaint.linkColor = getLinkColor();
         try {
             final int rippleColor = Theme.getColor(Theme.key_listSelector, resourcesProvider);
             if (rippleBackground != null && rippleColor != lastRippleColor) { // recoloring a RippleDrawable allocates a ColorStateList
@@ -309,7 +314,7 @@ public class AboutLinkCell extends FrameLayout implements Theme.Colorable {
         canvas.translate(0, textY = dp(8));
 
         try {
-            Theme.profile_aboutTextPaint.linkColor = processColor(Theme.getColor(Theme.key_chat_messageLinkIn, resourcesProvider));
+            Theme.profile_aboutTextPaint.linkColor = getLinkColor();
             if (firstThreeLinesLayout == null || !shouldExpand) {
                 if (textLayout != null) {
                     textLayout.draw(canvas);

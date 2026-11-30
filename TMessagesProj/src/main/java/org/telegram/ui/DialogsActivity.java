@@ -3500,6 +3500,13 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
             actionBar.setBackButtonImage(R.drawable.ic_ab_back);
             if (groupEditor) {
                 actionBar.setTitle(WegramUi.text(context, R.string.WgEditGroup));
+                forwardGroups = new ForwardGroups(this);
+                ActionBarMenuItem targetsItem = menu.addItem(FORWARD_GROUP_TARGETS_ITEM, R.drawable.msg_folders);
+                targetsItem.setContentDescription(WegramUi.text(context, R.string.WgSavedTargets));
+                targetsItem.setOnClickListener(v -> forwardGroups.editorTargets());
+                ActionBarMenuItem saveGroupItem = menu.addItem(FORWARD_GROUP_SAVE_ITEM, getString(R.string.Save));
+                saveGroupItem.setContentDescription(WegramUi.text(context, R.string.WgSaveChanges));
+                saveGroupItem.setOnClickListener(v -> showTargetGroups());
             } else if (initialDialogsType == DIALOGS_TYPE_BOT_SELECT_VERIFY) {
                 actionBar.setTitle(getString(R.string.BotChooseChatToVerify));
             } else if (isReplyTo) {
@@ -3538,6 +3545,10 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
                 actionBar.setTitle(getString(R.string.ChooseGroup));
             } else {
                 actionBar.setTitle(getString(R.string.SelectChat));
+            }
+            if (canShowForwardGroups()) {
+                menu.addItem(FORWARD_GROUP_PICKER_ITEM, WegramUi.text(context, R.string.WgMyTargetGroups))
+                        .setOnClickListener(v -> showTargetGroups());
             }
             ThemeBind.backgroundColor(actionBar, Theme.key_windowBackgroundWhite, getResourceProvider());
         } else {
@@ -3610,22 +3621,6 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
                     }
                 }
             };
-            if (onlySelect && initialDialogsType == DIALOGS_TYPE_FORWARD
-                    && (groupEditor || delegate != null && delegate.supportsForwardingOptions())) {
-                TextView localAction = WegramUi.button(this, groupEditor ? R.string.WgSaveChanges : R.string.WgMyTargetGroups);
-                localAction.setOnClickListener(v -> showTargetGroups());
-                forwardGroups = new ForwardGroups(this);
-                if (groupEditor) {
-                    android.widget.LinearLayout editActions = new android.widget.LinearLayout(getContext());
-                    TextView targets = WegramUi.button(this, R.string.WgSavedTargets);
-                    targets.setOnClickListener(v -> forwardGroups.editorTargets());
-                    editActions.addView(targets, dp(78), -1);
-                    editActions.addView(localAction, dp(94), -1);
-                    filterTabsView.setLocalAction(editActions, 172);
-                } else {
-                    filterTabsView.setLocalAction(forwardGroups.strip(localAction), 146);
-                }
-            }
             filterTabsView.setVisibility(View.GONE);
             canShowFilterTabsView = false;
             animatorFilterTabsVisible.setValue(false, false);
@@ -7297,9 +7292,6 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
     @Override
     public void onResume() {
         super.onResume();
-        if (forwardGroups != null) {
-            forwardGroups.refreshChips();
-        }
         if (viewPages != null) {
             for (ViewPage page : viewPages) page.listView.clearUnreadFirstTouch();
         }
@@ -12023,11 +12015,21 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
         this.initialSearchType = type;
     }
 
+    private static final int FORWARD_GROUP_PICKER_ITEM = 63;
+    private static final int FORWARD_GROUP_TARGETS_ITEM = 64;
+    private static final int FORWARD_GROUP_SAVE_ITEM = 65;
+
     private ForwardGroups forwardGroups;
     private final java.util.LinkedHashSet<MessagesStorage.TopicKey> forwardTopics = new java.util.LinkedHashSet<>();
     private boolean groupEditor;
     private ForwardGroupStore groupEditorAccount;
     private java.util.function.Consumer<ArrayList<MessagesStorage.TopicKey>> groupEditorSave;
+
+    private boolean canShowForwardGroups() {
+        return onlySelect && initialDialogsType == DIALOGS_TYPE_FORWARD
+                && !groupEditor && !isReplyTo && !isQuote
+                && delegate != null && delegate.supportsForwardingOptions();
+    }
 
     private void showTargetGroups() {
         if (groupEditor) {
@@ -12043,6 +12045,9 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
             groupEditorSave = null;
             save.accept(selection);
             finishFragment();
+            return;
+        }
+        if (!canShowForwardGroups()) {
             return;
         }
         if (forwardGroups == null) forwardGroups = new ForwardGroups(this);

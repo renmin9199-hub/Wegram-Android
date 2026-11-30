@@ -54,7 +54,7 @@ public class URLSpanReplacement extends URLSpan {
         super.updateDrawState(p);
         if (style != null) {
             style.applyStyle(p);
-            p.setUnderlineText(p.linkColor == color || Theme.isSpringGreenTheme());
+            p.setUnderlineText(p.linkColor == color || Theme.hasWegramLightLinkPalette());
         }
     }
 }

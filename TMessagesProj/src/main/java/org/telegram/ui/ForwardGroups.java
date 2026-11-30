@@ -1,8 +1,7 @@
 package org.telegram.ui;
 
+import android.content.Context;
 import android.text.TextUtils;
-import android.view.View;
-import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -15,13 +14,17 @@ import org.telegram.messenger.MessagesStorage.TopicKey;
 import org.telegram.messenger.R;
 import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.ActionBar.BottomSheet;
+import org.telegram.ui.ActionBar.Theme;
+import org.telegram.ui.Cells.HeaderCell;
+import org.telegram.ui.Components.BottomSheetLayouted;
 import org.telegram.ui.Components.BulletinFactory;
 
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.function.IntConsumer;
 
-final class ForwardGroups {
+public final class ForwardGroups {
     private final DialogsActivity picker;
     private final int account;
     private final ForwardGroupStore store;
@@ -46,32 +49,43 @@ final class ForwardGroups {
     private String str(int res){return WegramUi.text(picker.getContext(),res);}
     private String s(int res){return LocaleController.getString(res);}
     private String reason(int res) { return res == R.string.Slowmode ? s(res) : str(res); }
-    private LinearLayout chips;
-    View strip(TextView menu) {
-        HorizontalScrollView scroll = new HorizontalScrollView(picker.getContext());
-        scroll.setHorizontalScrollBarEnabled(false);
-        chips = new LinearLayout(picker.getContext());
-        chips.addView(menu, AndroidUtilities.dp(105), -1);
-        scroll.addView(chips);
-        refreshChips();
-        return scroll;
-    }
-    void refreshChips() {
-        if (chips == null) return;
-        while (chips.getChildCount() > 1) chips.removeViewAt(1);
-        for (ForwardGroupStore.Group group : store.list()) {
-            TextView chip = WegramUi.button(picker, R.string.WgMyTargetGroups);
-            chip.setSingleLine(true);
-            chip.setText(group.name);
-            int pad = AndroidUtilities.dp(8);
-            chip.setPadding(pad, 0, pad, 0);
-            chips.addView(chip, -2, -1);
-            chip.setOnClickListener(v -> apply(group.id));
-            chip.setOnLongClickListener(v -> { manage(group.id); return true; });
+
+    public static BottomSheet createPickerSheet(Context context, Theme.ResourcesProvider resourcesProvider,
+                                                CharSequence title, CharSequence[] labels, int[] icons,
+                                                IntConsumer onSelect) {
+        final int[] selection = {-1};
+        BottomSheetLayouted sheet = new BottomSheetLayouted(context, resourcesProvider) {
+            @Override
+            public void dismissInternal() {
+                super.dismissInternal();
+                final int index = selection[0];
+                selection[0] = -1;
+                if (index >= 0) {
+                    AndroidUtilities.runOnUIThread(() -> onSelect.accept(index));
+                }
+            }
+        };
+        sheet.setTitle(title);
+        HeaderCell header = new HeaderCell(context, resourcesProvider);
+        header.setText(title);
+        sheet.layout.addView(header, LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        for (int i = 0; i < labels.length; i++) {
+            final int index = i;
+            BottomSheet.BottomSheetCell cell = new BottomSheet.BottomSheetCell(context, 0, resourcesProvider);
+            cell.setTextAndIcon(labels[index], icons[index]);
+            cell.setOnClickListener(v -> {
+                if (!sheet.isDismissed()) {
+                    selection[0] = index;
+                    sheet.dismiss();
+                }
+            });
+            sheet.layout.addView(cell, LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         }
+        return sheet;
     }
+
     void show() {
-        if (!active()) return;
+        if (!active() || !picker.isLastFragment()) return;
         List<ForwardGroupStore.Group> groups = store.list();
         ArrayList<CharSequence> rows = new ArrayList<>();
         ArrayList<Integer> icons = new ArrayList<>();
@@ -87,7 +101,7 @@ final class ForwardGroups {
         if (!groups.isEmpty()) {
             rows.add(str(R.string.WgTargetGroupManagement));
             icons.add(R.drawable.msg_settings_old);
-            actions.add(() -> manage(null));
+            actions.add(() -> picker.presentFragment(new WegramForwardGroupsActivity(account)));
         }
         ForwardReceipt receipt = ForwardReceipt.latest(account);
         if (receipt != null) {
@@ -99,10 +113,12 @@ final class ForwardGroups {
         for (int i = 0; i < icons.size(); i++) {
             rowIcons[i] = icons.get(i);
         }
-        picker.showDialog(new BottomSheet.Builder(picker.getContext(), false, picker.getResourceProvider())
-                .setTitle(str(R.string.WgMyTargetGroups))
-                .setItems(rows.toArray(new CharSequence[0]), rowIcons, (dialog, index) -> actions.get(index).run())
-                .create());
+        picker.showDialog(createPickerSheet(picker.getContext(), picker.getResourceProvider(), str(R.string.WgMyTargetGroups),
+                rows.toArray(new CharSequence[0]), rowIcons, index -> {
+                    if (active() && picker.isLastFragment()) {
+                        actions.get(index).run();
+                    }
+                }));
     }
 
     private void create() {
@@ -172,17 +188,6 @@ final class ForwardGroups {
     }
     private String title(TopicKey target) {
         return ForwardGroupStore.title(account, target);
-    }
-
-    private void manage(String id) {
-        if (!active()) {
-            return;
-        }
-        if (id == null) {
-            picker.presentFragment(new WegramForwardGroupsActivity(account));
-        } else {
-            picker.presentFragment(new WegramForwardGroupEditActivity(account, id, null));
-        }
     }
 
     private boolean used;

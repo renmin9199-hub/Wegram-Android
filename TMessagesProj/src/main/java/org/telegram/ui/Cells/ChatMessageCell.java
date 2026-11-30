@@ -14123,7 +14123,7 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
                     blockSpoilersColor = quoteLine.getColor();
 
                     int quoteLinkColor = currentMessageObject.isOutOwner() ? Theme.getColor(Theme.key_chat_messageLinkOut, resourcesProvider)
-                            : (Theme.isSpringGreenTheme() ? getThemedColor(Theme.key_chat_messageLinkIn) : quoteLine.getColor());
+                            : (Theme.hasWegramLightLinkPalette() ? getThemedColor(Theme.key_chat_messageLinkIn) : quoteLine.getColor());
                     Theme.chat_msgGameTextPaint.linkColor =
                     Theme.chat_replyTextPaint.linkColor =
                     Theme.chat_quoteTextPaint.linkColor =
@@ -19983,6 +19983,10 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
                         Theme.chat_replyTextPaint.linkColor = ColorUtils.blendARGB(color, Theme.adaptHue(color, Theme.chat_replyNamePaint.getColor()), Utilities.clamp(blendPressed * 2, 1f, 0f));
                     }
                 }
+            }
+            if (Theme.hasWegramLightLinkPalette() && !currentMessageObject.shouldDrawWithoutBackground() && !currentMessageObject.isReplyToStory()) {
+                Theme.chat_replyTextPaint.linkColor = getThemedColor(currentMessageObject.isOutOwner()
+                        ? Theme.key_chat_messageLinkOut : Theme.key_chat_messageLinkIn);
             }
             Theme.chat_quoteTextPaint.setColor(Theme.chat_replyTextPaint.getColor());
             Theme.chat_quoteTextPaint.linkColor = Theme.chat_replyTextPaint.linkColor;

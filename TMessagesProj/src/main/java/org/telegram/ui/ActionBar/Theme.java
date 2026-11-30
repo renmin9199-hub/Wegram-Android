@@ -4136,13 +4136,13 @@ public class Theme {
         themesDict.put("Night", themeInfo);
 
         registerWegramTheme(themeConfig, SOFT_COMFORT_THEME_KEY, "soft_comfort.attheme", 6, false,
-                0xffeae6de, 0xfffaf8f3, 0xffdfeaf1, 0xff466d94);
+                0xfffffdf9, 0xfffffefb, 0xfff5e6cc, 0xff3473a5);
         registerWegramTheme(themeConfig, MIDNIGHT_SOFT_THEME_KEY, "midnight_soft.attheme", 7, true,
                 0xff20262e, 0xff303740, 0xff354453, 0xff829cb7);
         registerWegramTheme(themeConfig, TWILIGHT_ROSE_THEME_KEY, "twilight_rose.attheme", 8, true,
                 0xff25222a, 0xff39333e, 0xff493a49, 0xffb79ab3);
         registerWegramTheme(themeConfig, FROSTED_GLACIER_THEME_KEY, "frosted_glacier.attheme", 9, false,
-                0xffeaf2f7, 0xfff6f8f7, 0xffd2e2ed, 0xff002fa7);
+                0xfff2f9ff, 0xfffdfeff, 0xffdbedff, 0xff002fa7);
         registerWegramTheme(themeConfig, MORNING_AMBER_THEME_KEY, "morning_amber.attheme", 10, false,
                 0xfffff0e2, 0xfffffaf5, 0xfff6d5b5, 0xffff8728);
         registerWegramTheme(themeConfig, SPRING_GREEN_THEME_KEY, "spring_green.attheme", 11, false,
@@ -6595,8 +6595,13 @@ public class Theme {
         return currentDayTheme != null ? currentDayTheme : defaultTheme;
     }
 
-    public static boolean isSpringGreenTheme() {
-        return currentTheme != null && SPRING_GREEN_THEME_KEY.equals(currentTheme.getKey());
+    public static boolean hasWegramLightLinkPalette() {
+        if (currentTheme == null) {
+            return false;
+        }
+        final String key = currentTheme.getKey();
+        return FROSTED_GLACIER_THEME_KEY.equals(key) || MORNING_AMBER_THEME_KEY.equals(key)
+                || SPRING_GREEN_THEME_KEY.equals(key) || SOFT_COMFORT_THEME_KEY.equals(key);
     }
 
     public static ArrayList<ThemeInfo> getWegramBuiltInThemes() {
@@ -9465,8 +9470,10 @@ public class Theme {
             return null;
         }
         if ((key == key_chat_outSiteNameText || key == key_chat_outPreviewInstantText
-                || key == key_chat_outInstant || key == key_chat_outInstantSelected) && isSpringGreenTheme()) {
-            // Spring's link roles have their own colors even in compact chat mode.
+                || key == key_chat_outInstant || key == key_chat_outInstantSelected
+                || key == key_chat_outForwardedNameText || key == key_chat_outViaBotNameText
+                || key == key_chat_outReplyNameText) && hasWegramLightLinkPalette()) {
+            // Keep the built-in light palettes' link colors separate from compact control accents.
             return null;
         }
         final int entry = getCompactColorMap()[key];
