@@ -89,6 +89,8 @@ public class ThemePreviewMessagesCell extends LinearLayout {
     @SuppressLint("ClickableViewAccessibility")
     public ThemePreviewMessagesCell(Context context, INavigationLayout layout, int type, long dialogId, Theme.ResourcesProvider resourcesProvider) {
         super(context);
+        // A settings deep link can display this preview before any chat has been opened.
+        Theme.createChatResources(context, false);
         this.type = type;
         int currentAccount = UserConfig.selectedAccount;
         parentLayout = layout;
