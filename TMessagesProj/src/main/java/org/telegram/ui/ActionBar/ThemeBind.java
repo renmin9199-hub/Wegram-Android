@@ -150,7 +150,12 @@ public final class ThemeBind {
         }
 
         int resolve() {
-            return ThemeBind.resolve(key, key2, op, value, providerStrong != null ? providerStrong : providerRef != null ? providerRef.get() : null);
+            return resolve(false);
+        }
+
+        int resolve(boolean text) {
+            final Theme.ResourcesProvider provider = providerStrong != null ? providerStrong : providerRef != null ? providerRef.get() : null;
+            return ThemeBind.resolve(text ? Theme.getButtonLabelColorKey(key, provider) : key, key2, op, value, provider);
         }
     }
 
@@ -249,7 +254,7 @@ public final class ThemeBind {
     }
 
     private static void bindText(View view, int key, int key2, int op, float value, Theme.ResourcesProvider resourcesProvider) {
-        final int color = resolve(key, key2, op, value, resourcesProvider);
+        final int color = resolve(Theme.getButtonLabelColorKey(key, resourcesProvider), key2, op, value, resourcesProvider);
         if (view instanceof TextView) {
             ((TextView) view).setTextColor(color);
         } else if (view instanceof SimpleTextView) {
@@ -941,7 +946,7 @@ public final class ThemeBind {
 
     private static void apply(View view, int slot, Binding b) {
         if (b.providerGone()) return;
-        final int color = b.resolve();
+        final int color = b.resolve(slot == TEXT);
         switch (slot) {
             case TEXT: {
                 if (view instanceof TextView) {

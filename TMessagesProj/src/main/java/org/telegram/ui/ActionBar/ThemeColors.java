@@ -922,6 +922,9 @@ public class ThemeColors {
         defaultColors[key_botKeyboard_button_danger] = 0xFFdb4646;
         defaultColors[key_botKeyboard_button_primary] = TELEGRAM_COLOR;
         defaultColors[key_botKeyboard_button_success] = 0xFF40b135;
+        defaultColors[key_wegram_inlineBotButtonBackground] = 0xFFF2F9FF;
+        defaultColors[key_wegram_inlineBotButtonText] = 0xFF172B3B;
+        defaultColors[key_wegram_inlineBotButtonBorder] = 0xFFD7E8F6;
 
         defaultColors[key_telegram_color_dialogsLogo] = 0xFF168bdb;
         defaultColors[key_telegram_color] = TELEGRAM_COLOR;
@@ -1796,6 +1799,9 @@ public class ThemeColors {
         colorKeysMap.put(key_botKeyboard_button_danger, "botKeyboard_button_danger");
         colorKeysMap.put(key_botKeyboard_button_primary, "botKeyboard_button_primary");
         colorKeysMap.put(key_botKeyboard_button_success, "botKeyboard_button_success");
+        colorKeysMap.put(key_wegram_inlineBotButtonBackground, "wegram_inlineBotButtonBackground");
+        colorKeysMap.put(key_wegram_inlineBotButtonText, "wegram_inlineBotButtonText");
+        colorKeysMap.put(key_wegram_inlineBotButtonBorder, "wegram_inlineBotButtonBorder");
         colorKeysMap.put(key_telegram_color, "telegram_color");
         colorKeysMap.put(key_telegram_color_text, "telegram_color_text");
         colorKeysMap.put(key_telegram_color_dialogsLogo, "telegram_color_dialogsLogo");

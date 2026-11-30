@@ -1236,7 +1236,7 @@ public class CacheControlActivity extends BaseFragment implements NotificationCe
 
         actionMode = simpleActionBar.createActionMode();
         final SimpleActionBarMenuItem clearItem = actionMode.addItem(delete_id, LocaleController.getString(R.string.CacheClear));
-        clearItem.getTextView().setTextColor(Theme.getColor(Theme.key_featuredStickers_addButton));
+        clearItem.getTextView().setTextColor(Theme.getColor(Theme.getButtonLabelColorKey(Theme.key_featuredStickers_addButton, null)));
 
         ActionBarMenuItem otherItem = simpleActionBar.createMenu().addItem(other_id, R.drawable.ic_ab_other);
         clearDatabaseItem = otherItem.addSubItem(clear_database_id, R.drawable.msg_delete, LocaleController.getString(R.string.ClearLocalDatabase));

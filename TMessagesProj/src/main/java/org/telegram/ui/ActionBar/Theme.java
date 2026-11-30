@@ -2220,6 +2220,10 @@ public class Theme {
         default boolean isCompactMode() {
             return SharedConfig.compactMode;
         }
+
+        default boolean usesAppThemeForInlineBotButtons() {
+            return true;
+        }
     }
 
     public static boolean isCompactMode(ResourcesProvider resourcesProvider) {
@@ -3542,6 +3546,10 @@ public class Theme {
     public static final int key_wallet_out_commentBorder = colorsCount++;
     public static final int key_wallet_inputCurrency = colorsCount++;
 
+    public static final int key_wegram_inlineBotButtonBackground = colorsCount++;
+    public static final int key_wegram_inlineBotButtonText = colorsCount++;
+    public static final int key_wegram_inlineBotButtonBorder = colorsCount++;
+
     public static final String key_drawable_botInline = "drawableBotInline";
     public static final String key_drawable_botLink = "drawableBotLink";
     public static final String key_drawable_botWebView = "drawableBotWebView";
@@ -4142,7 +4150,7 @@ public class Theme {
         registerWegramTheme(themeConfig, TWILIGHT_ROSE_THEME_KEY, "twilight_rose.attheme", 8, true,
                 0xff25222a, 0xff39333e, 0xff493a49, 0xffb79ab3);
         registerWegramTheme(themeConfig, FROSTED_GLACIER_THEME_KEY, "frosted_glacier.attheme", 9, false,
-                0xfff2f9ff, 0xfffdfeff, 0xffdbedff, 0xff002fa7);
+                0xfff2f9ff, 0xfffdfeff, 0xffdbedff, 0xff165b91);
         registerWegramTheme(themeConfig, MORNING_AMBER_THEME_KEY, "morning_amber.attheme", 10, false,
                 0xfffff0e2, 0xfffffaf5, 0xfff6d5b5, 0xffff8728);
         registerWegramTheme(themeConfig, SPRING_GREEN_THEME_KEY, "spring_green.attheme", 11, false,
@@ -6599,6 +6607,26 @@ public class Theme {
         return currentTheme != null && currentTheme.isWegramBuiltIn();
     }
 
+    public static boolean hasWegramInlineBotButtonPalette(ResourcesProvider provider) {
+        final ThemeInfo theme = getActiveTheme();
+        return theme != null && (theme == getTheme(FROSTED_GLACIER_THEME_KEY)
+                || theme == getTheme(MORNING_AMBER_THEME_KEY) || theme == getTheme(SPRING_GREEN_THEME_KEY))
+                && (provider == null || provider.usesAppThemeForInlineBotButtons());
+    }
+
+    public static int getButtonLabelColorKey(int key, ResourcesProvider provider) {
+        if (key == key_featuredStickers_addButton && isFrostedGlacierActive()
+                && (provider == null || provider.usesAppThemeForInlineBotButtons())) {
+            return key_windowBackgroundWhiteBlueButton;
+        }
+        return key;
+    }
+
+    private static boolean isFrostedGlacierActive() {
+        final ThemeInfo theme = getActiveTheme();
+        return theme != null && theme == getTheme(FROSTED_GLACIER_THEME_KEY);
+    }
+
     public static ArrayList<ThemeInfo> getWegramBuiltInThemes() {
         ArrayList<ThemeInfo> result = new ArrayList<>(6);
         result.add(getTheme(SOFT_COMFORT_THEME_KEY));
@@ -8184,7 +8212,8 @@ public class Theme {
         setDrawableColorByKey(dialogs_unmuteDrawable, key_chats_muteIcon);
         setDrawableColorByKey(dialogs_hiddenDrawable, key_chats_muteIcon);
 
-        setDrawableColorByKey(dialogs_mentionDrawable, key_chats_unreadCounter);
+        setDrawableColorByKey(dialogs_mentionDrawable, isFrostedGlacierActive()
+                ? key_chats_mentionIcon : key_chats_unreadCounter);
         setDrawableColorByKey(dialogs_reactionsMentionDrawable, key_dialogReactionMentionBackground);
         setDrawableColorByKey(dialogs_pollMentionDrawable, key_color_purple);
 

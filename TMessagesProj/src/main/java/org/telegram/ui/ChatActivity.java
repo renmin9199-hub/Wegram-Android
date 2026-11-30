@@ -44483,6 +44483,11 @@ public class ChatActivity extends BaseFragment implements
             return ChatActivity.this.isCompactMode();
         }
 
+        @Override
+        public boolean usesAppThemeForInlineBotButtons() {
+            return chatTheme == null;
+        }
+
         // a compact chat in a non-compact app draws its bubbles and service elements with its own resources
         private boolean ownCompactResources;
 
