@@ -303,14 +303,20 @@ public class FiltersSetupActivity extends BaseFragment implements NotificationCe
             addView(messageTextView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.TOP | Gravity.CENTER_HORIZONTAL, 40, 121, 40, 24));
         }
 
+        void setText(CharSequence text) {
+            messageTextView.setText(text);
+        }
+
         @Override
         protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
             super.onMeasure(MeasureSpec.makeMeasureSpec(MeasureSpec.getSize(widthMeasureSpec), MeasureSpec.EXACTLY), heightMeasureSpec);
         }
     }
 
-    public class FilterCell extends FrameLayout implements Theme.Colorable {
+    public static class FilterCell extends FrameLayout implements Theme.Colorable {
 
+        private final FiltersSetupActivity folderSettings;
+        private final Theme.ResourcesProvider resourceProvider;
         private final SimpleTextView textView;
         private final TextView valueTextView;
         private final ImageView moveImageView;
@@ -336,8 +342,18 @@ public class FiltersSetupActivity extends BaseFragment implements NotificationCe
 
         private MessagesController.DialogFilter currentFilter;
 
-        public FilterCell(Context context) {
+        private FilterCell(Context context, FiltersSetupActivity folderSettings) {
+            this(context, folderSettings.getResourceProvider(), folderSettings);
+        }
+
+        FilterCell(Context context, Theme.ResourcesProvider resourceProvider) {
+            this(context, resourceProvider, null);
+        }
+
+        private FilterCell(Context context, Theme.ResourcesProvider resourceProvider, FiltersSetupActivity folderSettings) {
             super(context);
+            this.folderSettings = folderSettings;
+            this.resourceProvider = resourceProvider;
             setWillNotDraw(false);
 
             moveImageView = new ImageView(context);
@@ -415,17 +431,17 @@ public class FiltersSetupActivity extends BaseFragment implements NotificationCe
             ThemeBind.colorFilter(shareImageView, Theme.key_stickers_menu, PorterDuff.Mode.MULTIPLY);
             addView(shareImageView, LayoutHelper.createFrame(40, 40, (LocaleController.isRTL ? Gravity.LEFT : Gravity.RIGHT) | Gravity.CENTER_VERTICAL, LocaleController.isRTL ? 52 : 6, 0, LocaleController.isRTL ? 6 : 52, 0));
             shareImageView.setOnClickListener(e -> {
-                if (shareLoading && !shareLoadingDrawable.isDisappeared() || currentFilter == null) {
+                if (folderSettings == null || currentFilter == null || shareLoading && !shareLoadingDrawable.isDisappeared()) {
                     return;
                 }
                 shareLoading = true;
                 shareLoadingDrawable.reset();
                 shareLoadingDrawable.resetDisappear();
                 shareImageView.invalidate();
-                FilterCreateActivity.FilterInvitesBottomSheet.show(FiltersSetupActivity.this, currentFilter, () -> {
+                FilterCreateActivity.FilterInvitesBottomSheet.show(folderSettings, currentFilter, () -> {
                     shareLoadingDrawable.disappear();
                     shareImageView.invalidate();
-                    updateRows(true);
+                    folderSettings.updateRows(true);
                 });
             });
 
@@ -446,15 +462,23 @@ public class FiltersSetupActivity extends BaseFragment implements NotificationCe
 
         private ValueAnimator moveImageViewAnimator;
 
-        public void setFilter(MessagesController.DialogFilter filter, boolean divider, int position) {
+        void setLocalGroup(CharSequence name, boolean divider) {
+            textView.setText(Emoji.replaceEmoji(name, textView.getPaint().getFontMetricsInt(), false));
+            needDivider = divider;
+            invalidate();
+        }
+
+        private void setFilter(MessagesController.DialogFilter filter, boolean divider, int position) {
             int oldId = currentFilter == null ? -1 : currentFilter.id;
             currentFilter = filter;
             int newId = currentFilter == null ? -1 : currentFilter.id;
             boolean animated = oldId != newId;
 
-            final int color = getMessagesController().folderTags ? filter.color : -1;
+            final int color = folderSettings.getMessagesController().folderTags ? filter.color : -1;
             if (color >= 0 && filter.color != lastAppliedColor) {
-                ThemeBind.fillBackground(colorImageView, Theme.createCircleDrawable(dp(22), getThemedColor(Theme.keys_avatar_nameInMessage[(lastAppliedColor = color) % Theme.keys_avatar_nameInMessage.length])), ThemeBind.of(Theme.keys_avatar_nameInMessage[(lastAppliedColor = color) % Theme.keys_avatar_nameInMessage.length]), FiltersSetupActivity.this.getResourceProvider());
+                lastAppliedColor = color;
+                final int colorKey = Theme.keys_avatar_nameInMessage[color % Theme.keys_avatar_nameInMessage.length];
+                ThemeBind.fillBackground(colorImageView, Theme.createCircleDrawable(dp(22), folderSettings.getThemedColor(colorKey)), ThemeBind.of(colorKey), resourceProvider);
             }
             if (color != lastColor) {
                 if (moveImageViewAnimator != null) {
@@ -473,7 +497,7 @@ public class FiltersSetupActivity extends BaseFragment implements NotificationCe
                     });
                     moveImageViewAnimator.setInterpolator(CubicBezierInterpolator.EASE_OUT_QUINT);
                     moveImageViewAnimator.setDuration(340);
-                    moveImageViewAnimator.setStartDelay(color >= 0 ? Math.max(0, filtersSectionEnd - position) * 27L : Math.max(0, position - filtersSectionStart) * 27L);
+                    moveImageViewAnimator.setStartDelay(color >= 0 ? Math.max(0, folderSettings.filtersSectionEnd - position) * 27L : Math.max(0, position - folderSettings.filtersSectionStart) * 27L);
                     moveImageViewAnimator.start();
                 } else {
                     moveImageView.setScaleX(color >= 0 ? 0.5f : 1f);
@@ -1013,7 +1037,7 @@ public class FiltersSetupActivity extends BaseFragment implements NotificationCe
                     view = new HintInnerCell(mContext, R.raw.filters, AndroidUtilities.replaceTags(LocaleController.formatString(R.string.CreateNewFilterInfo)));
                     break;
                 case VIEW_TYPE_FILTER:
-                    FilterCell filterCell = new FilterCell(mContext);
+                    FilterCell filterCell = new FilterCell(mContext, FiltersSetupActivity.this);
                     filterCell.setOnReorderButtonTouchListener((v, event) -> {
                         if (event.getAction() == MotionEvent.ACTION_DOWN) {
                             itemTouchHelper.startDrag(listView.getChildViewHolder(filterCell));

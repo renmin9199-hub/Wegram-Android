@@ -71,6 +71,7 @@
     <string name="WgTargetGroupTopicConflict">同一個聊天只能選取整個聊天或其中的話題。</string>
     <string name="WgTargetGroupCount">%1$d 個目標</string>
     <string name="WgTargetGroupDeleteConfirm">刪除目標組「%1$s」？</string>
+    <string name="WgTargetGroupRemoveConfirm">從此目標組移除「%1$s」？</string>
     <string name="WgTargetGroupSaved">已儲存目標組</string>
     <string name="WgTargetGroupSaveError">無法儲存此目標組。</string>
     <string name="WgTargetGroupDeleted">已刪除目標組</string>

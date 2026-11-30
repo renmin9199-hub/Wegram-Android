@@ -14,12 +14,12 @@ import org.telegram.messenger.LocaleController;
 import org.telegram.messenger.MessagesStorage.TopicKey;
 import org.telegram.messenger.R;
 import org.telegram.ui.ActionBar.AlertDialog;
+import org.telegram.ui.ActionBar.BottomSheet;
 import org.telegram.ui.Components.BulletinFactory;
 
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
-import java.util.UUID;
 
 final class ForwardGroups {
     private final DialogsActivity picker;
@@ -70,74 +70,44 @@ final class ForwardGroups {
             chip.setOnLongClickListener(v -> { manage(group.id); return true; });
         }
     }
-    void show(){
-        if(!active()) return;
-        ScrollView scroll=new ScrollView(picker.getContext());
-        LinearLayout rows=new LinearLayout(picker.getContext()); rows.setOrientation(LinearLayout.VERTICAL);scroll.addView(rows);
-        AlertDialog dialog = new AlertDialog.Builder(picker.getContext(), picker.getResourceProvider())
-                .setTitle(str(R.string.WgMyTargetGroups)).setView(scroll).create();
+    void show() {
+        if (!active()) return;
         List<ForwardGroupStore.Group> groups = store.list();
+        ArrayList<CharSequence> rows = new ArrayList<>();
+        ArrayList<Integer> icons = new ArrayList<>();
+        ArrayList<Runnable> actions = new ArrayList<>();
         for (ForwardGroupStore.Group group : groups) {
-            TextView row = WegramUi.button(picker, R.string.WgMyTargetGroups);
-            row.setText(group.name + "  ·  " + group.targets.size());
-            rows.addView(row, -1, AndroidUtilities.dp(48));
-            row.setOnClickListener(v -> { dialog.dismiss(); apply(group.id); });
-            row.setOnLongClickListener(v -> { dialog.dismiss(); manage(group.id); return true; });
+            rows.add(group.name + "  ·  " + group.targets.size());
+            icons.add(R.drawable.msg_folders);
+            actions.add(() -> apply(group.id));
         }
-        TextView create = WegramUi.button(picker, R.string.WgNewTargetGroup);
-        rows.addView(create, -1, AndroidUtilities.dp(48));
-        create.setOnClickListener(v -> { dialog.dismiss(); create(); });
+        rows.add(str(R.string.WgNewTargetGroup));
+        icons.add(R.drawable.msg_addfolder);
+        actions.add(this::create);
         if (!groups.isEmpty()) {
-            TextView settings = WegramUi.button(picker, R.string.WgTargetGroupManagement);
-            rows.addView(settings, -1, AndroidUtilities.dp(48));
-            settings.setOnClickListener(v -> { dialog.dismiss(); manage(null); });
+            rows.add(str(R.string.WgTargetGroupManagement));
+            icons.add(R.drawable.msg_settings_old);
+            actions.add(() -> manage(null));
         }
         ForwardReceipt receipt = ForwardReceipt.latest(account);
         if (receipt != null) {
-            TextView detail = WegramUi.button(picker, R.string.WgReceipt);
-            rows.addView(detail, -1, AndroidUtilities.dp(48));
-            detail.setOnClickListener(v -> {
-                dialog.dismiss();
-                receipt.sync(() -> { if (active()) showReceipt(receipt); });
-            });
+            rows.add(str(R.string.WgReceipt));
+            icons.add(R.drawable.msg_folders_read);
+            actions.add(() -> receipt.sync(() -> { if (active()) showReceipt(receipt); }));
         }
-        picker.showDialog(dialog);
+        int[] rowIcons = new int[icons.size()];
+        for (int i = 0; i < icons.size(); i++) {
+            rowIcons[i] = icons.get(i);
+        }
+        picker.showDialog(new BottomSheet.Builder(picker.getContext(), false, picker.getResourceProvider())
+                .setTitle(str(R.string.WgMyTargetGroups))
+                .setItems(rows.toArray(new CharSequence[0]), rowIcons, (dialog, index) -> actions.get(index).run())
+                .create());
     }
 
     private void create() {
-        if (!active()) {
-            return;
-        }
-        List<TopicKey> selection = picker.groupSelection();
-        String id = UUID.randomUUID().toString();
-        int hint = selection.isEmpty() ? R.string.WgTargetGroupSelectionHint : 0;
-        WegramUi.input(picker, R.string.WgGroupName, hint, "", false, name -> {
-            if (!active()) {
-                return true;
-            }
-            for (ForwardGroupStore.Group group : store.list()) {
-                if (group.name.equalsIgnoreCase(name)) {
-                    return false;
-                }
-            }
-            if (selection.isEmpty()) {
-                AndroidUtilities.runOnUIThread(() -> DialogsActivity.editGroupTargets(picker, selection,
-                        chosen -> save(id, name, chosen)));
-            } else {
-                save(id, name, selection);
-            }
-            return true;
-        });
-    }
-
-    private void save(String id, String name, List<TopicKey> selection) {
-        if (!active()) {
-            return;
-        }
-        if (store.save(id, name, selection)) {
-            refreshChips();
-        } else {
-            BulletinFactory.of(picker).createErrorBulletin(str(R.string.WgTargetGroupSaveError)).show();
+        if (active()) {
+            picker.presentFragment(new WegramForwardGroupEditActivity(account, null, picker.groupSelection()));
         }
     }
 
@@ -205,8 +175,13 @@ final class ForwardGroups {
     }
 
     private void manage(String id) {
-        if (active()) {
-            picker.presentFragment(new WegramForwardGroupsActivity(account, id));
+        if (!active()) {
+            return;
+        }
+        if (id == null) {
+            picker.presentFragment(new WegramForwardGroupsActivity(account));
+        } else {
+            picker.presentFragment(new WegramForwardGroupEditActivity(account, id, null));
         }
     }
 

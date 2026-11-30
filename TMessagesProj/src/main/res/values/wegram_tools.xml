@@ -71,6 +71,7 @@
     <string name="WgTargetGroupTopicConflict">Choose the whole chat or its topics for the same chat.</string>
     <string name="WgTargetGroupCount">Targets: %1$d</string>
     <string name="WgTargetGroupDeleteConfirm">Delete “%1$s” from your target groups?</string>
+    <string name="WgTargetGroupRemoveConfirm">Remove “%1$s” from this target group?</string>
     <string name="WgTargetGroupSaved">Target group saved</string>
     <string name="WgTargetGroupSaveError">Could not save this target group.</string>
     <string name="WgTargetGroupDeleted">Target group deleted</string>

@@ -135,6 +135,7 @@ import org.telegram.ui.MessageStatisticActivity;
 import org.telegram.ui.PhotoViewer;
 import org.telegram.ui.PremiumPreviewFragment;
 import org.telegram.ui.WegramForwardGroupsActivity;
+import org.telegram.ui.WegramForwardGroupEditActivity;
 import org.telegram.ui.Stories.DarkThemeResourceProvider;
 import org.telegram.utils.glass.GlassEngine;
 import org.telegram.utils.glass.positions.GlassPositionsArray;
@@ -2189,8 +2190,12 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
     }
 
     private void openTargetGroups(String groupId) {
-        if (canUseTargetGroups() && parentFragment.presentFragment(new WegramForwardGroupsActivity(currentAccount, groupId))
-                && !isDismissed()) {
+        if (!canUseTargetGroups()) {
+            return;
+        }
+        BaseFragment screen = groupId == null ? new WegramForwardGroupsActivity(currentAccount)
+                : new WegramForwardGroupEditActivity(currentAccount, groupId, null);
+        if (parentFragment.presentFragment(screen) && !isDismissed()) {
             dismiss();
         }
     }

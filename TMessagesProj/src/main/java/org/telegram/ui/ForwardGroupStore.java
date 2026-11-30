@@ -18,6 +18,7 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -26,6 +27,7 @@ import java.util.UUID;
 /** Device-local forward groups. The file and record format are shared with older Wegram builds. */
 public final class ForwardGroupStore {
     private static final Object WRITE_LOCK = new Object();
+    private static final String ORDER_KEY = "group_order";
     private static final Comparator<Group> BY_NAME = Comparator
             .comparing((Group group) -> group.name, String.CASE_INSENSITIVE_ORDER)
             .thenComparing(group -> group.id);
@@ -68,6 +70,14 @@ public final class ForwardGroupStore {
     }
 
     public boolean save(String id, String name, Collection<TopicKey> targets) {
+        return save(id, name, targets, false);
+    }
+
+    public boolean update(String id, String name, Collection<TopicKey> targets) {
+        return save(id, name, targets, true);
+    }
+
+    private boolean save(String id, String name, Collection<TopicKey> targets, boolean mustExist) {
         if (!validId(id) || name == null || name.trim().isEmpty() || targets == null || targets.isEmpty()) {
             return false;
         }
@@ -87,14 +97,29 @@ public final class ForwardGroupStore {
             if (!isActive()) {
                 return false;
             }
-            for (Group group : readGroups(preferences.getAll())) {
+            Map<String, ?> saved = preferences.getAll();
+            Group existing = readGroup(id, saved.get(id));
+            if (mustExist && existing == null) {
+                return false;
+            }
+            List<Group> groups = readGroups(saved);
+            for (Group group : groups) {
                 if (!group.id.equals(id) && group.name.equalsIgnoreCase(cleanedName)) {
                     return false;
                 }
             }
             try {
                 final String entry = new JSONObject().put("name", cleanedName).put("targets", rows).toString();
-                return isActive() && preferences.edit().putString(id, entry).commit();
+                SharedPreferences.Editor editor = preferences.edit().putString(id, entry);
+                if (existing == null && saved.containsKey(ORDER_KEY)) {
+                    JSONArray order = new JSONArray();
+                    for (Group group : groups) {
+                        order.put(group.id);
+                    }
+                    order.put(id);
+                    editor.putString(ORDER_KEY, order.toString());
+                }
+                return isActive() && editor.commit();
             } catch (JSONException error) {
                 return false;
             }
@@ -103,8 +128,48 @@ public final class ForwardGroupStore {
 
     public boolean remove(String id) {
         synchronized (WRITE_LOCK) {
-            return isActive() && validId(id) && preferences.contains(id)
-                    && preferences.edit().remove(id).commit();
+            if (!isActive() || !validId(id) || !preferences.contains(id)) {
+                return false;
+            }
+            SharedPreferences.Editor editor = preferences.edit().remove(id);
+            if (preferences.contains(ORDER_KEY)) {
+                List<Group> groups = readGroups(preferences.getAll());
+                JSONArray order = new JSONArray();
+                for (Group group : groups) {
+                    if (!group.id.equals(id)) {
+                        order.put(group.id);
+                    }
+                }
+                editor.putString(ORDER_KEY, order.toString());
+            }
+            return isActive() && editor.commit();
+        }
+    }
+
+    public boolean reorder(List<String> groupIds) {
+        if (groupIds == null) {
+            return false;
+        }
+        synchronized (WRITE_LOCK) {
+            if (!isActive()) {
+                return false;
+            }
+            List<Group> groups = readGroups(preferences.getAll());
+            LinkedHashSet<String> remaining = new LinkedHashSet<>();
+            for (Group group : groups) {
+                remaining.add(group.id);
+            }
+            JSONArray order = new JSONArray();
+            for (String id : groupIds) {
+                if (!remaining.remove(id)) {
+                    return false;
+                }
+                order.put(id);
+            }
+            if (order.length() == 0 || !remaining.isEmpty()) {
+                return false;
+            }
+            return isActive() && preferences.edit().putString(ORDER_KEY, order.toString()).commit();
         }
     }
 
@@ -130,8 +195,28 @@ public final class ForwardGroupStore {
                 groups.add(group);
             }
         }
-        groups.sort(BY_NAME);
+        Map<String, Integer> order = readOrder(saved.get(ORDER_KEY));
+        groups.sort(Comparator.comparingInt((Group group) -> order.getOrDefault(group.id, Integer.MAX_VALUE))
+                .thenComparing(BY_NAME));
         return groups;
+    }
+
+    private static Map<String, Integer> readOrder(Object saved) {
+        Map<String, Integer> result = new HashMap<>();
+        if (saved instanceof String) {
+            try {
+                JSONArray order = new JSONArray((String) saved);
+                for (int index = 0; index < order.length(); index++) {
+                    String id = order.optString(index, null);
+                    if (validId(id)) {
+                        result.putIfAbsent(id, index);
+                    }
+                }
+            } catch (JSONException ignored) {
+                // Older or damaged preferences use the original alphabetical order.
+            }
+        }
+        return result;
     }
 
     private static Group readGroup(String id, Object saved) {
