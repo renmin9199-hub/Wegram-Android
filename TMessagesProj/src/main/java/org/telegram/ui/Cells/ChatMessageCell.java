@@ -14122,10 +14122,12 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
 
                     blockSpoilersColor = quoteLine.getColor();
 
+                    int quoteLinkColor = currentMessageObject.isOutOwner() ? Theme.getColor(Theme.key_chat_messageLinkOut, resourcesProvider)
+                            : (Theme.isSpringGreenTheme() ? getThemedColor(Theme.key_chat_messageLinkIn) : quoteLine.getColor());
                     Theme.chat_msgGameTextPaint.linkColor =
                     Theme.chat_replyTextPaint.linkColor =
                     Theme.chat_quoteTextPaint.linkColor =
-                    Theme.chat_msgTextPaint.linkColor = currentMessageObject.isOutOwner() ? Theme.getColor(Theme.key_chat_messageLinkOut, resourcesProvider) : quoteLine.getColor();
+                    Theme.chat_msgTextPaint.linkColor = quoteLinkColor;
 
                     if (block.quoteCollapse && block.height > block.collapsedHeight) {
                         collapsed = block.collapsed(transitionParams);

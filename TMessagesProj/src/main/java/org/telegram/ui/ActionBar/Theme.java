@@ -6595,6 +6595,10 @@ public class Theme {
         return currentDayTheme != null ? currentDayTheme : defaultTheme;
     }
 
+    public static boolean isSpringGreenTheme() {
+        return currentTheme != null && SPRING_GREEN_THEME_KEY.equals(currentTheme.getKey());
+    }
+
     public static ArrayList<ThemeInfo> getWegramBuiltInThemes() {
         ArrayList<ThemeInfo> result = new ArrayList<>(6);
         result.add(getTheme(SOFT_COMFORT_THEME_KEY));
@@ -9458,6 +9462,11 @@ public class Theme {
 
     public static Integer getCompactColor(int key, ResourcesProvider resourcesProvider) {
         if (!isCompactMode(resourcesProvider) || key < 0 || key >= colorsCount) {
+            return null;
+        }
+        if ((key == key_chat_outSiteNameText || key == key_chat_outPreviewInstantText
+                || key == key_chat_outInstant || key == key_chat_outInstantSelected) && isSpringGreenTheme()) {
+            // Spring's link roles have their own colors even in compact chat mode.
             return null;
         }
         final int entry = getCompactColorMap()[key];
