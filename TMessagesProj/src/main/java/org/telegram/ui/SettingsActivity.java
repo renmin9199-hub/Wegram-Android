@@ -1391,6 +1391,10 @@ public class SettingsActivity extends BaseFragment implements NotificationCenter
             updateColors();
         }
 
+        CharSequence getTitle() {
+            return titleView.getText();
+        }
+
         public void setValue(CharSequence value) {
             valueView.setVisibility(!TextUtils.isEmpty(value) ? View.VISIBLE : View.GONE);
             valueView.setText(value);

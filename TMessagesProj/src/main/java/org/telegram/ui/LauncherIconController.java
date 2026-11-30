@@ -6,46 +6,84 @@ import android.content.pm.PackageManager;
 
 import org.telegram.messenger.ApplicationLoader;
 import org.telegram.messenger.R;
+import org.telegram.utils.localization.WegramStrings;
+
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.List;
 
 public class LauncherIconController {
+    private static final List<LauncherIcon> SELECTABLE_ICONS = Collections.unmodifiableList(Arrays.asList(
+            LauncherIcon.DEFAULT, LauncherIcon.VINTAGE, LauncherIcon.AQUA, LauncherIcon.TURBO, LauncherIcon.CRYSTAL));
+
+    public static List<LauncherIcon> getSelectableIcons() {
+        return SELECTABLE_ICONS;
+    }
+
     public static void tryFixLauncherIconIfNeeded() {
+        if (getEnabledAlias() == null) {
+            setIcon(LauncherIcon.DEFAULT);
+        }
+    }
+
+    private static LauncherIcon getEnabledAlias() {
+        Context context = ApplicationLoader.applicationContext;
+        PackageManager packageManager = context.getPackageManager();
+        LauncherIcon defaultAlias = null;
         for (LauncherIcon icon : LauncherIcon.values()) {
-            if (isEnabled(icon)) {
-                return;
+            int state = packageManager.getComponentEnabledSetting(icon.getComponentName(context));
+            if (state == PackageManager.COMPONENT_ENABLED_STATE_ENABLED) {
+                return icon;
+            }
+            if (state == PackageManager.COMPONENT_ENABLED_STATE_DEFAULT && icon == LauncherIcon.DEFAULT) {
+                defaultAlias = icon;
             }
         }
-
-        setIcon(LauncherIcon.DEFAULT);
+        return defaultAlias;
     }
 
     public static boolean isEnabled(LauncherIcon icon) {
-        Context ctx = ApplicationLoader.applicationContext;
-        int i = ctx.getPackageManager().getComponentEnabledSetting(icon.getComponentName(ctx));
-        return i == PackageManager.COMPONENT_ENABLED_STATE_ENABLED || i == PackageManager.COMPONENT_ENABLED_STATE_DEFAULT && icon == LauncherIcon.DEFAULT;
+        LauncherIcon alias = getEnabledAlias();
+        return alias != null && alias.selectableIcon() == icon;
     }
 
     public static void setIcon(LauncherIcon icon) {
-        Context ctx = ApplicationLoader.applicationContext;
-        PackageManager pm = ctx.getPackageManager();
-        for (LauncherIcon i : LauncherIcon.values()) {
-            pm.setComponentEnabledSetting(i.getComponentName(ctx), i == icon ? PackageManager.COMPONENT_ENABLED_STATE_ENABLED :
-                    PackageManager.COMPONENT_ENABLED_STATE_DISABLED, PackageManager.DONT_KILL_APP);
+        Context context = ApplicationLoader.applicationContext;
+        PackageManager packageManager = context.getPackageManager();
+        LauncherIcon selectableIcon = icon.selectableIcon();
+        packageManager.setComponentEnabledSetting(selectableIcon.getComponentName(context),
+                PackageManager.COMPONENT_ENABLED_STATE_ENABLED, PackageManager.DONT_KILL_APP);
+        for (LauncherIcon alias : LauncherIcon.values()) {
+            if (alias != selectableIcon) {
+                packageManager.setComponentEnabledSetting(alias.getComponentName(context),
+                        PackageManager.COMPONENT_ENABLED_STATE_DISABLED, PackageManager.DONT_KILL_APP);
+            }
         }
     }
 
     public enum LauncherIcon {
-        DEFAULT("DefaultIcon", R.color.wegram_launcher_background, R.drawable.wegram_launcher_foreground, R.string.AppIconDefault),
-        VINTAGE("VintageIcon", R.color.wegram_launcher_classic_background, R.drawable.wegram_launcher_classic_foreground, R.string.AppIconVintage),
-        AQUA("AquaIcon", R.color.wegram_launcher_classic_background, R.drawable.wegram_launcher_classic_foreground, R.string.AppIconAqua),
-        PREMIUM("PremiumIcon", R.color.wegram_launcher_classic_background, R.drawable.wegram_launcher_classic_foreground, R.string.AppIconPremium, true),
-        TURBO("TurboIcon", R.color.wegram_launcher_classic_background, R.drawable.wegram_launcher_classic_foreground, R.string.AppIconTurbo, true),
-        NOX("NoxIcon", R.color.wegram_launcher_classic_background, R.drawable.wegram_launcher_classic_foreground, R.string.AppIconNox, true);
+        DEFAULT("DefaultIcon", R.color.wegram_launcher_background, R.drawable.wegram_launcher_foreground,
+                R.drawable.wegram_icon_water_preview, R.string.WgLauncherIconWater, false),
+        VINTAGE("VintageIcon", R.color.wegram_launcher_classic_background, R.drawable.wegram_launcher_classic_foreground,
+                R.drawable.wegram_icon_gold_preview, R.string.WgLauncherIconLuxury, false),
+        AQUA("AquaIcon", R.color.wegram_launcher_classic_background, R.drawable.wegram_launcher_classic_foreground,
+                R.drawable.wegram_icon_purple_preview, R.string.WgLauncherIconViolet, false),
+        PREMIUM("PremiumIcon", R.color.wegram_launcher_classic_background, R.drawable.wegram_launcher_classic_foreground,
+                R.drawable.wegram_icon_gold_preview, R.string.WgLauncherIconLuxury, true),
+        TURBO("TurboIcon", R.color.wegram_launcher_classic_background, R.drawable.wegram_launcher_classic_foreground,
+                R.drawable.wegram_icon_space_preview, R.string.WgLauncherIconStarrySky, true),
+        NOX("NoxIcon", R.color.wegram_launcher_classic_background, R.drawable.wegram_launcher_classic_foreground,
+                R.drawable.wegram_icon_space_preview, R.string.WgLauncherIconStarrySky, true),
+        CRYSTAL("CrystalIcon", R.color.wegram_launcher_classic_background, R.drawable.wegram_launcher_classic_foreground,
+                R.drawable.wegram_icon_crystal_preview, R.string.WgLauncherIconCrystal, false);
 
         public final String key;
+        // Existing Telegram Premium showcase artwork metadata.
         public final int background;
         public final int foreground;
         public final int title;
         public final boolean premium;
+        public final int preview;
 
         private ComponentName componentName;
 
@@ -56,14 +94,25 @@ public class LauncherIconController {
             return componentName;
         }
 
-        LauncherIcon(String key, int background, int foreground, int title) {
-            this(key, background, foreground, title, false);
+        private LauncherIcon selectableIcon() {
+            if (this == PREMIUM) {
+                return VINTAGE;
+            }
+            if (this == NOX) {
+                return TURBO;
+            }
+            return this;
         }
 
-        LauncherIcon(String key, int background, int foreground, int title, boolean premium) {
+        public String getDisplayName(Context context) {
+            return WegramStrings.getString(context, title);
+        }
+
+        LauncherIcon(String key, int background, int foreground, int preview, int title, boolean premium) {
             this.key = key;
             this.background = background;
             this.foreground = foreground;
+            this.preview = preview;
             this.title = title;
             this.premium = premium;
         }

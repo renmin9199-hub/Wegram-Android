@@ -1,7 +1,6 @@
 package org.telegram.ui.Cells;
 
 import android.animation.ValueAnimator;
-import android.annotation.SuppressLint;
 import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Color;
@@ -9,8 +8,6 @@ import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.Rect;
 import android.graphics.drawable.Drawable;
-import android.text.Spannable;
-import android.text.SpannableString;
 import android.util.DisplayMetrics;
 import android.util.TypedValue;
 import android.view.Gravity;
@@ -29,37 +26,25 @@ import androidx.recyclerview.widget.RecyclerView;
 
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.FileLog;
-import org.telegram.messenger.LocaleController;
-import org.telegram.messenger.MessagesController;
 import org.telegram.messenger.NotificationCenter;
-import org.telegram.messenger.R;
-import org.telegram.messenger.UserConfig;
-import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.ActionBar.ThemeBind;
 import org.telegram.ui.Components.Bulletin;
-import org.telegram.ui.Components.ColoredImageSpan;
 import org.telegram.ui.Components.Easings;
 import org.telegram.ui.Components.LayoutHelper;
-import org.telegram.ui.Components.Premium.PremiumFeatureBottomSheet;
 import org.telegram.ui.Components.RecyclerListView;
 import org.telegram.ui.LauncherIconController;
-import org.telegram.ui.PremiumPreviewFragment;
 
-import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.List;
 
-public class AppIconsSelectorCell extends RecyclerListView implements NotificationCenter.NotificationCenterDelegate {
+public class AppIconsSelectorCell extends RecyclerListView {
     public final static float ICONS_ROUND_RADIUS = 18;
 
-    private List<LauncherIconController.LauncherIcon> availableIcons = new ArrayList<>();
-    private LinearLayoutManager linearLayoutManager;
-    private int currentAccount;
+    private final List<LauncherIconController.LauncherIcon> availableIcons = LauncherIconController.getSelectableIcons();
+    private final LinearLayoutManager linearLayoutManager;
 
-    public AppIconsSelectorCell(Context context, BaseFragment fragment, int currentAccount) {
+    public AppIconsSelectorCell(Context context) {
         super(context);
-        this.currentAccount = currentAccount;
         setPadding(0, AndroidUtilities.dp(12), 0, AndroidUtilities.dp(12));
 
         setFocusable(false);
@@ -81,7 +66,6 @@ public class AppIconsSelectorCell extends RecyclerListView implements Notificati
                 LauncherIconController.LauncherIcon icon = availableIcons.get(position);
                 holderView.bind(icon);
                 ThemeBind.selectorBackground(holderView.iconView, Theme.createSimpleSelectorRoundRectDrawable(AndroidUtilities.dp(ICONS_ROUND_RADIUS), Color.TRANSPARENT, Theme.getColor(Theme.key_listSelector), Color.BLACK), null, ThemeBind.of(Theme.key_listSelector));
-                holderView.iconView.setForeground(icon.foreground);
             }
 
             @Override
@@ -101,7 +85,7 @@ public class AppIconsSelectorCell extends RecyclerListView implements Notificati
                 } else {
                     int itemCount = getAdapter().getItemCount();
                     if (itemCount == 4) {
-                        outRect.right = (getWidth() - AndroidUtilities.dp(36) - AndroidUtilities.dp(58) * itemCount) / (itemCount - 1);
+                        outRect.right = Math.max(0, (getWidth() - AndroidUtilities.dp(36) - AndroidUtilities.dp(58) * itemCount) / (itemCount - 1));
                     } else {
                         outRect.right = AndroidUtilities.dp(24);
                     }
@@ -111,11 +95,6 @@ public class AppIconsSelectorCell extends RecyclerListView implements Notificati
         setOnItemClickListener((view, position) -> {
             IconHolderView holderView = (IconHolderView) view;
             LauncherIconController.LauncherIcon icon = availableIcons.get(position);
-            if (icon.premium && !UserConfig.hasPremiumOnAccounts()) {
-                fragment.showDialog(new PremiumFeatureBottomSheet(fragment, PremiumPreviewFragment.PREMIUM_FEATURE_APPLICATION_ICONS, true));
-                return;
-            }
-
             if (LauncherIconController.isEnabled(icon)) {
                 return;
             }
@@ -146,24 +125,6 @@ public class AppIconsSelectorCell extends RecyclerListView implements Notificati
 
             NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.showBulletin, Bulletin.TYPE_APP_ICON, icon);
         });
-        updateIconsVisibility();
-    }
-
-    @SuppressLint("NotifyDataSetChanged")
-    private void updateIconsVisibility() {
-        availableIcons.clear();
-        availableIcons.addAll(Arrays.asList(LauncherIconController.LauncherIcon.values()));
-        if (MessagesController.getInstance(currentAccount).premiumFeaturesBlocked()) {
-            for (int i = 0; i < availableIcons.size(); i++) {
-                if (availableIcons.get(i).premium) {
-                    availableIcons.remove(i);
-                    i--;
-                }
-            }
-        }
-        getAdapter().notifyDataSetChanged();
-        invalidateItemDecorations();
-
         for (int i = 0; i < availableIcons.size(); i++) {
             LauncherIconController.LauncherIcon icon = availableIcons.get(i);
             if (LauncherIconController.isEnabled(icon)) {
@@ -183,27 +144,6 @@ public class AppIconsSelectorCell extends RecyclerListView implements Notificati
     @Override
     protected void onMeasure(int widthSpec, int heightSpec) {
         super.onMeasure(MeasureSpec.makeMeasureSpec(MeasureSpec.getSize(widthSpec), MeasureSpec.EXACTLY), heightSpec);
-    }
-
-    @Override
-    protected void onAttachedToWindow() {
-        super.onAttachedToWindow();
-
-        NotificationCenter.getGlobalInstance().addWeakObserver(this, NotificationCenter.premiumStatusChangedGlobal);
-    }
-
-    @Override
-    protected void onDetachedFromWindow() {
-        super.onDetachedFromWindow();
-
-        NotificationCenter.getGlobalInstance().removeObserver(this, NotificationCenter.premiumStatusChangedGlobal);
-    }
-
-    @Override
-    public void didReceivedNotification(int id, int account, Object... args) {
-        if (id == NotificationCenter.premiumStatusChangedGlobal) {
-            updateIconsVisibility();
-        }
     }
 
     private final static class IconHolderView extends LinearLayout implements Theme.Colorable {
@@ -288,29 +228,17 @@ public class AppIconsSelectorCell extends RecyclerListView implements Notificati
         }
 
         private void bind(LauncherIconController.LauncherIcon icon) {
-            iconView.setImageResource(icon.background);
-
-            MarginLayoutParams params = (MarginLayoutParams) titleView.getLayoutParams();
-            if (icon.premium && !UserConfig.hasPremiumOnAccounts()) {
-                SpannableString str = new SpannableString("d " + LocaleController.getString(icon.title));
-                ColoredImageSpan span = new ColoredImageSpan(R.drawable.msg_mini_premiumlock);
-                span.setTopOffset(1);
-                span.setSize(AndroidUtilities.dp(13));
-                str.setSpan(span, 0, 1, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
-
-                params.rightMargin = AndroidUtilities.dp(4);
-                titleView.setText(str);
-            } else {
-                params.rightMargin = 0;
-                titleView.setText(LocaleController.getString(icon.title));
-            }
+            iconView.setComposedPreview(icon.preview);
+            titleView.setText(icon.getDisplayName(getContext()));
             setSelected(LauncherIconController.isEnabled(icon), false);
         }
     }
 
     public static class AdaptiveIconImageView extends ImageView {
         private Drawable foreground;
-        private Path path = new Path();
+        private Drawable composedPreview;
+        private final Path path = new Path();
+        private final Path composedClip = new Path();
         private int outerPadding = AndroidUtilities.dp(5);
         private int backgroundOuterPadding = AndroidUtilities.dp(42);
 
@@ -320,6 +248,12 @@ public class AppIconsSelectorCell extends RecyclerListView implements Notificati
 
         public void setForeground(int res) {
             foreground = ContextCompat.getDrawable(getContext(), res);
+            composedPreview = null;
+            invalidate();
+        }
+
+        public void setComposedPreview(int res) {
+            composedPreview = ContextCompat.getDrawable(getContext(), res);
             invalidate();
         }
 
@@ -343,6 +277,23 @@ public class AppIconsSelectorCell extends RecyclerListView implements Notificati
 
         @Override
         public void draw(Canvas canvas) {
+            if (composedPreview != null) {
+                int side = Math.min(getWidth(), getHeight());
+                int inset = Math.min(AndroidUtilities.dp(5), Math.round(side * .09f));
+                int left = (getWidth() - side) / 2 + inset;
+                int top = (getHeight() - side) / 2 + inset;
+                int previewSide = side - 2 * inset;
+                float radius = Math.min(AndroidUtilities.dp(10), previewSide * .23f);
+                composedClip.rewind();
+                composedClip.addRoundRect(left, top, left + previewSide, top + previewSide, radius, radius, Path.Direction.CW);
+                canvas.save();
+                canvas.clipPath(composedClip);
+                composedPreview.setBounds(left, top, left + previewSide, top + previewSide);
+                composedPreview.draw(canvas);
+                canvas.restore();
+                super.draw(canvas);
+                return;
+            }
             canvas.save();
             canvas.clipPath(path);
             canvas.scale(1f + backgroundOuterPadding / (float) getWidth(), 1f + backgroundOuterPadding / (float) getHeight(), getWidth() / 2f, getHeight() / 2f);

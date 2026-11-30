@@ -48,8 +48,8 @@
             android:enabled="false"
             android:name="org.telegram.messenger.VintageIcon"
             android:targetActivity="org.telegram.ui.LaunchActivity"
-            android:icon="@drawable/wegram_launcher_classic"
-            android:roundIcon="@drawable/wegram_launcher_classic"
+            android:icon="@mipmap/wegram_icon_gold"
+            android:roundIcon="@mipmap/wegram_icon_gold_round"
             android:exported="true"
             tools:node="replace">
 
@@ -64,8 +64,8 @@
             android:enabled="false"
             android:name="org.telegram.messenger.AquaIcon"
             android:targetActivity="org.telegram.ui.LaunchActivity"
-            android:icon="@drawable/wegram_launcher_classic"
-            android:roundIcon="@drawable/wegram_launcher_classic"
+            android:icon="@mipmap/wegram_icon_purple"
+            android:roundIcon="@mipmap/wegram_icon_purple_round"
             android:exported="true"
             tools:node="replace">
 
@@ -80,8 +80,8 @@
             android:enabled="false"
             android:name="org.telegram.messenger.PremiumIcon"
             android:targetActivity="org.telegram.ui.LaunchActivity"
-            android:icon="@drawable/wegram_launcher_classic"
-            android:roundIcon="@drawable/wegram_launcher_classic"
+            android:icon="@mipmap/wegram_icon_gold"
+            android:roundIcon="@mipmap/wegram_icon_gold_round"
             android:exported="true"
             tools:node="replace">
 
@@ -96,8 +96,8 @@
             android:enabled="false"
             android:name="org.telegram.messenger.TurboIcon"
             android:targetActivity="org.telegram.ui.LaunchActivity"
-            android:icon="@drawable/wegram_launcher_classic"
-            android:roundIcon="@drawable/wegram_launcher_classic"
+            android:icon="@mipmap/wegram_icon_space"
+            android:roundIcon="@mipmap/wegram_icon_space_round"
             android:exported="true"
             tools:node="replace">
 
@@ -112,8 +112,8 @@
             android:enabled="false"
             android:name="org.telegram.messenger.NoxIcon"
             android:targetActivity="org.telegram.ui.LaunchActivity"
-            android:icon="@drawable/wegram_launcher_classic"
-            android:roundIcon="@drawable/wegram_launcher_classic"
+            android:icon="@mipmap/wegram_icon_space"
+            android:roundIcon="@mipmap/wegram_icon_space_round"
             android:exported="true"
             tools:node="replace">
 

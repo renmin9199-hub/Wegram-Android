@@ -54,7 +54,6 @@ import org.telegram.ui.Components.IconBackgroundColors;
 import org.telegram.ui.Components.LayoutHelper;
 import org.telegram.ui.Components.Premium.LimitReachedBottomSheet;
 import org.telegram.ui.Components.RecyclerListView;
-import org.telegram.ui.Cells.TextDetailCell;
 import org.telegram.ui.Components.UItem;
 import org.telegram.ui.Components.UniversalAdapter;
 import org.telegram.ui.Components.UniversalFragment;
@@ -380,7 +379,9 @@ public class UserInfoActivity extends UniversalFragment implements NotificationC
         }
         long id = WegramProfileUserId.resolve(this, wegramProfileAccount, wegramProfileOwner, wegramProfileOwner, user);
         if (id > 0) {
-            items.add(TextDetailCell.Factory.of(INFO_USER_ID, Long.toString(id), WegramUi.text(getContext(), R.string.WgProfileUserId)));
+            items.add(SettingsActivity.SettingCell.Factory.of(INFO_USER_ID, IconBackgroundColors.CYAN.top,
+                    IconBackgroundColors.CYAN.bottom, R.drawable.menu_hashtag, Long.toString(id),
+                    WegramUi.text(getContext(), R.string.WgProfileUserId)));
         }
         birthdayRow = items.size();
         if (birthday != null) {
@@ -565,10 +566,10 @@ public class UserInfoActivity extends UniversalFragment implements NotificationC
         } else if (item.id == BUTTON_AI) {
             presentFragment(new ChatbotsActivity());
         } else if (item.id == INFO_USER_ID) {
-            if (view instanceof TextDetailCell && view.getId() == INFO_USER_ID) {
+            if (view instanceof SettingsActivity.SettingCell) {
                 long id = WegramProfileUserId.resolve(this, wegramProfileAccount, wegramProfileOwner,
                         wegramProfileOwner, getUserConfig().getCurrentUser());
-                WegramProfileUserId.copy(this, id, ((TextDetailCell) view).textView.getText());
+                WegramProfileUserId.copy(this, id, ((SettingsActivity.SettingCell) view).getTitle());
             }
         } else if (item.id == INFO_PHONE) {
             presentFragment(new ActionIntroActivity(ActionIntroActivity.ACTION_TYPE_CHANGE_PHONE_NUMBER));
