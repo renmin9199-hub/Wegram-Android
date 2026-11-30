@@ -438,6 +438,7 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
         public boolean verified;
         public boolean isMedia;
         public int sent = -1;
+        private Drawable actionIcon;
     }
 
     private int paintIndex;
@@ -840,6 +841,21 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
         checkGroupCall();
         checkChatTheme();
         checkTtl();
+    }
+
+    public void setActionRow(String title, int iconRes) {
+        CustomDialog action = new CustomDialog();
+        action.name = title;
+        action.message = "";
+        action.actionIcon = Theme.getThemedDrawableByKey(getContext(), iconRes, Theme.key_avatar_text, resourcesProvider);
+        ThemeBind.drawableColorFilter(this, action.actionIcon, Theme.key_avatar_text, resourcesProvider, PorterDuff.Mode.MULTIPLY);
+        setContentDescription(title);
+        setDialog(action);
+        checkHeight();
+    }
+
+    private boolean isActionRow() {
+        return customDialog != null && customDialog.actionIcon != null;
     }
 
     private void checkOnline() {
@@ -1348,7 +1364,7 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
         nameLayoutEllipsizeByGradient = false;
         int offsetName = 0;
         boolean showChecks = !UserObject.isUserSelf(user) && !useMeForMyMessages;
-        boolean drawTime = true;
+        boolean drawTime = !isActionRow();
         printingStringType = -1;
         int printingStringReplaceIndex = -1;
         if (!isForumCell()) {
@@ -1453,7 +1469,9 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
                 }
             }
 
-            timeString = LocaleController.stringForMessageListDate(customDialog.date);
+            if (drawTime) {
+                timeString = LocaleController.stringForMessageListDate(customDialog.date);
+            }
 
             if (customDialog.unread_count != 0) {
                 drawCount = true;
@@ -3292,6 +3310,10 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
             hasUnmutedTopics = false;
             hasUnmutedCommunityDialogs = false;
             avatarDrawable.setInfo(customDialog.id, customDialog.name, null);
+            if (isActionRow()) {
+                avatarDrawable.setAvatarType(AvatarDrawable.AVATAR_TYPE_SAVED);
+                avatarDrawable.setCustomIcon(customDialog.actionIcon);
+            }
             if (isShareToStoryCell) {
                 avatarImage.setImage(null, "50_50", repostStoryDrawable, null, 0);
             } else {
@@ -5580,6 +5602,10 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
     @Override
     public void onInitializeAccessibilityNodeInfo(AccessibilityNodeInfo info) {
         super.onInitializeAccessibilityNodeInfo(info);
+        if (isActionRow()) {
+            info.setClassName(android.widget.Button.class.getName());
+            return;
+        }
         if (isFolderCell() && archivedChatsDrawable != null && SharedConfig.archiveHidden && archivedChatsDrawable.getPullProgress() == 0.0f) {
             info.setVisibleToUser(false);
         } else {
@@ -5599,6 +5625,9 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
     @Override
     public void onPopulateAccessibilityEvent(AccessibilityEvent event) {
         super.onPopulateAccessibilityEvent(event);
+        if (isActionRow()) {
+            return;
+        }
         StringBuilder sb = new StringBuilder();
         if (titleOverride != null) {
             sb.append(titleOverride);
@@ -6182,6 +6211,9 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
 
     @Override
     public boolean dispatchTouchEvent(MotionEvent ev) {
+        if (isActionRow()) {
+            return super.dispatchTouchEvent(ev);
+        }
         if (!isTopic && !isShareToStoryCell && ev.getAction() == MotionEvent.ACTION_UP || ev.getAction() == MotionEvent.ACTION_CANCEL) {
             storyParams.checkOnTouchEvent(ev, this);
         }
@@ -6190,6 +6222,9 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
 
     @Override
     public boolean onTouchEvent(MotionEvent event) {
+        if (isActionRow()) {
+            return super.onTouchEvent(event);
+        }
         if (rightFragmentOpenedProgress == 0 && !isTopic && !isShareToStoryCell && storyParams.checkOnTouchEvent(event, this)) {
             return true;
         }

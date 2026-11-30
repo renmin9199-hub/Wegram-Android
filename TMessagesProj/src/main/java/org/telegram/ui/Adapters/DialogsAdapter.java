@@ -26,7 +26,6 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.FrameLayout;
-import android.widget.LinearLayout;
 import android.widget.TextView;
 
 import androidx.recyclerview.widget.DiffUtil;
@@ -68,7 +67,6 @@ import org.telegram.ui.Cells.GraySectionCell;
 import org.telegram.ui.Cells.HeaderCell;
 import org.telegram.ui.Cells.ProfileSearchCell;
 import org.telegram.ui.Cells.RequestPeerRequirementsCell;
-import org.telegram.ui.Cells.ShareDialogCell;
 import org.telegram.ui.Cells.ShadowSectionCell;
 import org.telegram.ui.Cells.TextCell;
 import org.telegram.ui.Cells.TextInfoPrivacyCell;
@@ -120,8 +118,6 @@ public class DialogsAdapter extends RecyclerListView.SelectionAdapter implements
             VIEW_TYPE_HEADER_3 = 22,
             VIEW_TYPE_DIALOG_COMMUNITY = 23,
             VIEW_TYPE_FORWARD_GROUPS = 24;
-
-    private static final int FORWARD_GROUPS_TILE_HEIGHT = 103;
 
     private Context mContext;
     private ArchiveHintCell archiveHintCell;
@@ -743,12 +739,18 @@ public class DialogsAdapter extends RecyclerListView.SelectionAdapter implements
         View view;
         switch (viewType) {
             case VIEW_TYPE_FORWARD_GROUPS: {
-                LinearLayout row = new LinearLayout(mContext);
-                ShareDialogCell tile = new ShareDialogCell(mContext, ShareDialogCell.TYPE_ACTION, parentFragment.getResourceProvider());
-                tile.setAction(WegramUi.text(mContext, R.string.WgMyTargetGroups), R.drawable.msg_folders);
-                tile.setOnClickListener(v -> forwardGroupsAction.run());
-                row.addView(tile, new LinearLayout.LayoutParams(0, AndroidUtilities.dp(FORWARD_GROUPS_TILE_HEIGHT), 1f));
-                row.addView(new View(mContext), new LinearLayout.LayoutParams(0, 0, 3f));
+                // Keep the shortcut out of the recycler's dialog-selection handlers.
+                FrameLayout row = new FrameLayout(mContext);
+                Theme.ResourcesProvider resourcesProvider = parentFragment.getResourceProvider();
+                DialogCell action = new DialogCell(null, mContext, false, false, currentAccount, resourcesProvider);
+                ThemeBind.selectorBackground(action, Theme.createRadSelectorDrawable(Theme.getColor(Theme.key_listSelector, resourcesProvider), 2, 2),
+                        null, ThemeBind.of(Theme.key_listSelector), resourcesProvider);
+                action.setOnClickListener(v -> {
+                    if (forwardGroupsAction != null) {
+                        forwardGroupsAction.run();
+                    }
+                });
+                row.addView(action, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
                 view = row;
                 break;
             }
@@ -1001,6 +1003,11 @@ public class DialogsAdapter extends RecyclerListView.SelectionAdapter implements
     @Override
     public void onBindViewHolder(RecyclerView.ViewHolder holder, int i) {
         switch (holder.getItemViewType()) {
+            case VIEW_TYPE_FORWARD_GROUPS: {
+                DialogCell action = (DialogCell) ((FrameLayout) holder.itemView).getChildAt(0);
+                action.setActionRow(WegramUi.text(mContext, R.string.WgMyTargetGroups).toString(), R.drawable.msg_folders);
+                break;
+            }
             case VIEW_TYPE_FORWARD_TO_STORIES_CELL: {
                 TLRPC.Dialog nextDialog = (TLRPC.Dialog) getItem(i + 1);
 
@@ -1980,10 +1987,8 @@ public class DialogsAdapter extends RecyclerListView.SelectionAdapter implements
     }
 
     public int getItemHeight(int position) {
-        if (itemInternals.get(position).viewType == VIEW_TYPE_FORWARD_GROUPS) {
-            return AndroidUtilities.dp(FORWARD_GROUPS_TILE_HEIGHT);
-        }
-        if (itemInternals.get(position).viewType == VIEW_TYPE_DIALOG) {
+        int viewType = itemInternals.get(position).viewType;
+        if (viewType == VIEW_TYPE_DIALOG || viewType == VIEW_TYPE_FORWARD_GROUPS) {
             if (itemInternals.get(position).isForumCell && !collapsedView) {
                 return AndroidUtilities.dp(SharedConfig.useThreeLinesLayout ? 86 : 91) + 1;
             } else {
