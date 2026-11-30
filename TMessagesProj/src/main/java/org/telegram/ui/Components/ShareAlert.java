@@ -115,7 +115,6 @@ import org.telegram.ui.Cells.HintDialogCell;
 import org.telegram.ui.Cells.ProfileSearchCell;
 import org.telegram.ui.Cells.ShareDialogCell;
 import org.telegram.ui.Cells.ShareTopicCell;
-import org.telegram.ui.Cells.TextCell;
 import org.telegram.ui.ChatActivity;
 import org.telegram.ui.Components.Forum.ForumUtilities;
 import org.telegram.ui.Components.blur3.BlurredBackgroundDrawableViewFactory;
@@ -155,8 +154,6 @@ import java.util.concurrent.atomic.AtomicReference;
 import me.vkryl.core.BitwiseUtils;
 
 public class ShareAlert extends BottomSheet implements NotificationCenter.NotificationCenterDelegate {
-
-    private static final int TARGET_GROUP_ENTRY_HEIGHT = 50;
 
     private FrameLayout frameLayout;
     private FrameLayout frameLayout2;
@@ -754,9 +751,6 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
 
                 int size = Math.max(searchAdapter.getItemCount(), listAdapter.getItemCount() - 1);
                 int contentSize = dp(103) + dp(48) + Math.max(2, (int) Math.ceil(size / 4.0f)) * dp(103) + backgroundPaddingTop;
-                if (hasTargetGroupEntry() && !searchAdapter.isSearching()) {
-                    contentSize += dp(TARGET_GROUP_ENTRY_HEIGHT);
-                }
                 if (topicsGridView.getVisibility() != View.GONE) {
                     int topicsSize = dp(103) + dp(48) + Math.max(2, (int) Math.ceil((shareTopicsAdapter.getItemCount() - 1) / 4.0f)) * dp(103) + backgroundPaddingTop;
                     if (topicsSize > contentSize) {
@@ -2287,21 +2281,6 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
         }, 100);
     }
 
-    private View createTargetGroupEntry(Context context) {
-        LinearLayout header = new LinearLayout(context);
-        header.setOrientation(LinearLayout.VERTICAL);
-        header.setLayoutParams(new RecyclerView.LayoutParams(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
-        header.addView(new View(context), LayoutHelper.MATCH_PARENT, dp(darkTheme && linkToCopy[1] != null ? 109 : 56));
-
-        TextCell entry = new TextCell(context, resourcesProvider);
-        entry.heightDp = TARGET_GROUP_ENTRY_HEIGHT;
-        entry.setTextAndIcon(targetGroupText(R.string.WgMyTargetGroups), R.drawable.msg_folders, false);
-        entry.setBackground(Theme.getSelectorDrawable(false, resourcesProvider));
-        entry.setOnClickListener(v -> showTargetGroups());
-        header.addView(entry, LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT);
-        return header;
-    }
-
     private int shiftDp = 4;
     private void selectDialog(View cell, TLRPC.Dialog dialog) {
         if (dialog instanceof ShareDialogsAdapter.MyStoryDialog) {
@@ -3320,6 +3299,8 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
 
     private class ShareDialogsAdapter extends RecyclerListView.SelectionAdapter {
 
+        private static final int VIEW_TYPE_TARGET_GROUPS = 2;
+
         private class MyStoryDialog extends TLRPC.Dialog {
             { id = Long.MAX_VALUE; }
         }
@@ -3409,15 +3390,27 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
 
         @Override
         public int getItemCount() {
-            int count = dialogs.size();
-            if (count != 0 || hasTargetGroupEntry()) {
-                count++;
+            int count = dialogs.size() + (hasTargetGroupEntry() ? 1 : 0);
+            return count == 0 ? 0 : count + 1;
+        }
+
+        private int targetGroupsPosition() {
+            if (!hasTargetGroupEntry()) {
+                return RecyclerView.NO_POSITION;
             }
-            return count;
+            // Retain the native slots for My Story and Saved Messages when present.
+            int firstChat = includeStory ? 1 : 0;
+            long selfId = UserConfig.getInstance(currentAccount).clientUserId;
+            boolean hasSavedMessages = firstChat < dialogs.size() && dialogs.get(firstChat).id == selfId;
+            return 1 + firstChat + (hasSavedMessages ? 1 : 0);
         }
 
         public TLRPC.Dialog getItem(int position) {
-            position--;
+            final int action = targetGroupsPosition();
+            if (position == action) {
+                return null;
+            }
+            position -= action != RecyclerView.NO_POSITION && position > action ? 2 : 1;
             if (position < 0 || position >= dialogs.size()) {
                 return null;
             }
@@ -3426,7 +3419,7 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
 
         @Override
         public boolean isEnabled(RecyclerView.ViewHolder holder) {
-            return holder.getItemViewType() == 0;
+            return holder.getItemViewType() == 0 || holder.getItemViewType() == VIEW_TYPE_TARGET_GROUPS;
         }
 
         @Override
@@ -3446,8 +3439,10 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
                     view.setLayoutParams(new RecyclerView.LayoutParams(RecyclerView.LayoutParams.MATCH_PARENT, dp(100)));
                     break;
                 }
-                case 2:
-                    view = createTargetGroupEntry(context);
+                case VIEW_TYPE_TARGET_GROUPS:
+                    view = new ShareDialogCell(context, ShareDialogCell.TYPE_ACTION, resourcesProvider);
+                    view.setLayoutParams(new RecyclerView.LayoutParams(RecyclerView.LayoutParams.MATCH_PARENT, dp(100)));
+                    view.setOnClickListener(v -> showTargetGroups());
                     break;
                 case 1:
                 default: {
@@ -3461,7 +3456,9 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
 
         @Override
         public void onBindViewHolder(RecyclerView.ViewHolder holder, int position) {
-            if (holder.getItemViewType() == 0) {
+            if (holder.getItemViewType() == VIEW_TYPE_TARGET_GROUPS) {
+                ((ShareDialogCell) holder.itemView).setAction(targetGroupText(R.string.WgMyTargetGroups), R.drawable.msg_folders);
+            } else if (holder.getItemViewType() == 0) {
                 ShareDialogCell cell = (ShareDialogCell) holder.itemView;
                 TLRPC.Dialog dialog = getItem(position);
                 if (dialog == null) return;
@@ -3474,9 +3471,9 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
         @Override
         public int getItemViewType(int position) {
             if (position == 0) {
-                return hasTargetGroupEntry() ? 2 : 1;
+                return 1;
             }
-            return 0;
+            return position == targetGroupsPosition() ? VIEW_TYPE_TARGET_GROUPS : 0;
         }
     }
 
@@ -3995,7 +3992,7 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
 
         @Override
         public boolean isEnabled(RecyclerView.ViewHolder holder) {
-            if (holder.getItemViewType() == 1 || holder.getItemViewType() == 4 || holder.getItemViewType() == 6) {
+            if (holder.getItemViewType() == 1 || holder.getItemViewType() == 4) {
                 return false;
             }
             return true;
@@ -4006,10 +4003,6 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
         public RecyclerView.ViewHolder onCreateViewHolder(ViewGroup parent, int viewType) {
             View view;
             switch (viewType) {
-                case 6: {
-                    view = createTargetGroupEntry(context);
-                    break;
-                }
                 case 5: {
                     view = new ShareDialogCell(context, ShareDialogCell.TYPE_SHARE, resourcesProvider);
                     view.setLayoutParams(new RecyclerView.LayoutParams(RecyclerView.LayoutParams.MATCH_PARENT, dp(100)));
@@ -4229,7 +4222,7 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
             if (position == lastFilledItem) {
                 return 4;
             } else if (position == firstEmptyViewCell) {
-                return hasTargetGroupEntry() && !isSearching() ? 6 : 1;
+                return 1;
             } else if (position == hintsCell) {
                 return 2;
             } else if (position == resentTitleCell) {

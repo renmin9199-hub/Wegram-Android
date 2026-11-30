@@ -3546,10 +3546,6 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
             } else {
                 actionBar.setTitle(getString(R.string.SelectChat));
             }
-            if (canShowForwardGroups()) {
-                menu.addItem(FORWARD_GROUP_PICKER_ITEM, WegramUi.text(context, R.string.WgMyTargetGroups))
-                        .setOnClickListener(v -> showTargetGroups());
-            }
             ThemeBind.backgroundColor(actionBar, Theme.key_windowBackgroundWhite, getResourceProvider());
         } else {
             if (searchString != null || folderId != 0 || communityId != 0) {
@@ -4759,6 +4755,9 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
             };
             viewPage.dialogsAdapter.setRecyclerListView(viewPage.listView);
             viewPage.dialogsAdapter.setForceShowEmptyCell(afterSignup);
+            if (canShowForwardGroups()) {
+                viewPage.dialogsAdapter.setForwardGroupsAction(this::showTargetGroups);
+            }
             if (viewPage.dialogsType == DIALOGS_TYPE_FORWARD) {
                 viewPage.dialogsAdapter.setAllowForwardAsStories(getMessagesController().storiesEnabled() && delegate != null && delegate.canSelectStories());
             }
@@ -12015,7 +12014,6 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
         this.initialSearchType = type;
     }
 
-    private static final int FORWARD_GROUP_PICKER_ITEM = 63;
     private static final int FORWARD_GROUP_TARGETS_ITEM = 64;
     private static final int FORWARD_GROUP_SAVE_ITEM = 65;
 

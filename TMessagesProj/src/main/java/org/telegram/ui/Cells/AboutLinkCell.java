@@ -200,7 +200,7 @@ public class AboutLinkCell extends FrameLayout implements Theme.Colorable {
 
     private int getLinkColor() {
         final int color = Theme.getColor(Theme.key_chat_messageLinkIn, resourcesProvider);
-        return Theme.hasWegramLightLinkPalette() ? color : processColor(color);
+        return Theme.hasWegramLinkPalette() ? color : processColor(color);
     }
 
     @Override

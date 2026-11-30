@@ -90,6 +90,7 @@ public class ShareDialogCell extends FrameLayout implements NotificationCenter.N
 
     public static final int TYPE_SHARE = 0;
     public static final int TYPE_CREATE = 2;
+    public static final int TYPE_ACTION = 3;
 
     private final AnimatedFloat premiumBlockedT = new AnimatedFloat(this, 0, 350, CubicBezierInterpolator.EASE_OUT_QUINT);
     private boolean premiumBlocked;
@@ -167,19 +168,28 @@ public class ShareDialogCell extends FrameLayout implements NotificationCenter.N
         });
         addView(checkBox, LayoutHelper.createFrame(24, 24, Gravity.CENTER_HORIZONTAL | Gravity.TOP, 19, currentType == TYPE_CREATE ? -40 : 42, 0, 0));
 
+        if (currentType == TYPE_ACTION) {
+            checkBox.setVisibility(INVISIBLE);
+            nameTextView.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
+        }
+
         ThemeBind.selectorBackground(this, Theme.createRadSelectorDrawable(Theme.getColor(Theme.key_listSelector, resourcesProvider), dp(2), dp(2)), null, ThemeBind.of(Theme.key_listSelector), resourcesProvider);
     }
 
     @Override
     protected void onAttachedToWindow() {
         super.onAttachedToWindow();
-        NotificationCenter.getInstance(currentAccount).addWeakObserver(this, NotificationCenter.userIsPremiumBlockedUpadted);
+        if (currentType != TYPE_ACTION) {
+            NotificationCenter.getInstance(currentAccount).addWeakObserver(this, NotificationCenter.userIsPremiumBlockedUpadted);
+        }
     }
 
     @Override
     protected void onDetachedFromWindow() {
         super.onDetachedFromWindow();
-        NotificationCenter.getInstance(currentAccount).removeObserver(this, NotificationCenter.userIsPremiumBlockedUpadted);
+        if (currentType != TYPE_ACTION) {
+            NotificationCenter.getInstance(currentAccount).removeObserver(this, NotificationCenter.userIsPremiumBlockedUpadted);
+        }
     }
 
     @Override
@@ -203,6 +213,14 @@ public class ShareDialogCell extends FrameLayout implements NotificationCenter.N
 
     protected String repostToCustomName() {
         return LocaleController.getString(R.string.FwdMyStory);
+    }
+
+    public void setAction(CharSequence name, @DrawableRes int iconRes) {
+        nameTextView.setText(name);
+        setContentDescription(name);
+        avatarDrawable.setAvatarType(AvatarDrawable.AVATAR_TYPE_SAVED);
+        avatarDrawable.setCustomIcon(Theme.getThemedDrawableByKey(getContext(), iconRes, Theme.key_avatar_text, resourcesProvider));
+        imageView.setImage(null, null, avatarDrawable, null);
     }
 
     public void setDialog(long uid, boolean checked, CharSequence name) {
@@ -446,6 +464,10 @@ public class ShareDialogCell extends FrameLayout implements NotificationCenter.N
 
     @Override
     protected void onDraw(Canvas canvas) {
+        if (currentType == TYPE_ACTION) {
+            super.onDraw(canvas);
+            return;
+        }
         int cx = imageView.getLeft() + imageView.getMeasuredWidth() / 2;
         int cy = imageView.getTop() + imageView.getMeasuredHeight() / 2;
         Theme.checkboxSquare_checkPaint.setColor(getThemedColor(Theme.key_dialogRoundCheckBox));
@@ -463,7 +485,9 @@ public class ShareDialogCell extends FrameLayout implements NotificationCenter.N
     @Override
     public void onInitializeAccessibilityNodeInfo(AccessibilityNodeInfo info) {
         super.onInitializeAccessibilityNodeInfo(info);
-        if (checkBox.isChecked()) {
+        if (currentType == TYPE_ACTION) {
+            info.setClassName(android.widget.Button.class.getName());
+        } else if (checkBox.isChecked()) {
             info.setSelected(true);
         }
     }

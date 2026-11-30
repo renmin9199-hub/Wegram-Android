@@ -26,6 +26,7 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.FrameLayout;
+import android.widget.LinearLayout;
 import android.widget.TextView;
 
 import androidx.recyclerview.widget.DiffUtil;
@@ -67,6 +68,7 @@ import org.telegram.ui.Cells.GraySectionCell;
 import org.telegram.ui.Cells.HeaderCell;
 import org.telegram.ui.Cells.ProfileSearchCell;
 import org.telegram.ui.Cells.RequestPeerRequirementsCell;
+import org.telegram.ui.Cells.ShareDialogCell;
 import org.telegram.ui.Cells.ShadowSectionCell;
 import org.telegram.ui.Cells.TextCell;
 import org.telegram.ui.Cells.TextInfoPrivacyCell;
@@ -80,6 +82,7 @@ import org.telegram.ui.Components.ListView.AdapterWithDiffUtils;
 import org.telegram.ui.Components.PullForegroundDrawable;
 import org.telegram.ui.Components.RecyclerListView;
 import org.telegram.ui.DialogsActivity;
+import org.telegram.ui.WegramUi;
 import org.telegram.ui.Stories.DialogStoriesCell;
 import org.telegram.ui.Stories.StoriesController;
 import org.telegram.ui.Stories.StoriesListPlaceProvider;
@@ -115,7 +118,10 @@ public class DialogsAdapter extends RecyclerListView.SelectionAdapter implements
             VIEW_TYPE_GRAY_SECTION = 20,
             VIEW_TYPE_FORWARD_TO_STORIES_CELL = 21,
             VIEW_TYPE_HEADER_3 = 22,
-            VIEW_TYPE_DIALOG_COMMUNITY = 23;
+            VIEW_TYPE_DIALOG_COMMUNITY = 23,
+            VIEW_TYPE_FORWARD_GROUPS = 24;
+
+    private static final int FORWARD_GROUPS_TILE_HEIGHT = 103;
 
     private Context mContext;
     private ArchiveHintCell archiveHintCell;
@@ -126,6 +132,7 @@ public class DialogsAdapter extends RecyclerListView.SelectionAdapter implements
     private int prevDialogsCount;
     private int dialogsType;
     private boolean allowForwardAsStories;
+    private Runnable forwardGroupsAction;
     private int folderId;
     private long openedDialogId;
     private int currentCount;
@@ -219,6 +226,10 @@ public class DialogsAdapter extends RecyclerListView.SelectionAdapter implements
 
     public void setAllowForwardAsStories(boolean allowForwardAsStories) {
         this.allowForwardAsStories = allowForwardAsStories;
+    }
+
+    public void setForwardGroupsAction(Runnable action) {
+        forwardGroupsAction = action;
     }
 
     public boolean isAllowForwardAsStories() {
@@ -694,7 +705,7 @@ public class DialogsAdapter extends RecyclerListView.SelectionAdapter implements
         return viewType != VIEW_TYPE_FLICKER && viewType != VIEW_TYPE_EMPTY && viewType != VIEW_TYPE_DIVIDER &&
                 viewType != VIEW_TYPE_SHADOW && viewType != VIEW_TYPE_HEADER &&
                 viewType != VIEW_TYPE_LAST_EMPTY && viewType != VIEW_TYPE_NEW_CHAT_HINT && viewType != VIEW_TYPE_CONTACTS_FLICKER &&
-                viewType != VIEW_TYPE_REQUIREMENTS && viewType != VIEW_TYPE_REQUIRED_EMPTY && viewType != VIEW_TYPE_STORIES && viewType != VIEW_TYPE_ARCHIVE_FULLSCREEN && viewType != VIEW_TYPE_GRAY_SECTION;
+                viewType != VIEW_TYPE_REQUIREMENTS && viewType != VIEW_TYPE_REQUIRED_EMPTY && viewType != VIEW_TYPE_STORIES && viewType != VIEW_TYPE_ARCHIVE_FULLSCREEN && viewType != VIEW_TYPE_GRAY_SECTION && viewType != VIEW_TYPE_FORWARD_GROUPS;
     }
 
     private static final int SLOT_SHADOW_BACKGROUND = 101;
@@ -731,6 +742,16 @@ public class DialogsAdapter extends RecyclerListView.SelectionAdapter implements
     public RecyclerView.ViewHolder onCreateViewHolder(ViewGroup viewGroup, int viewType) {
         View view;
         switch (viewType) {
+            case VIEW_TYPE_FORWARD_GROUPS: {
+                LinearLayout row = new LinearLayout(mContext);
+                ShareDialogCell tile = new ShareDialogCell(mContext, ShareDialogCell.TYPE_ACTION, parentFragment.getResourceProvider());
+                tile.setAction(WegramUi.text(mContext, R.string.WgMyTargetGroups), R.drawable.msg_folders);
+                tile.setOnClickListener(v -> forwardGroupsAction.run());
+                row.addView(tile, new LinearLayout.LayoutParams(0, AndroidUtilities.dp(FORWARD_GROUPS_TILE_HEIGHT), 1f));
+                row.addView(new View(mContext), new LinearLayout.LayoutParams(0, 0, 3f));
+                view = row;
+                break;
+            }
             case VIEW_TYPE_DIALOG_COMMUNITY:
                 DialogCell dialogCell2 = new DialogCell(parentFragment, mContext, true, false, currentAccount, null);
                 if (communityId != 0) {
@@ -1910,6 +1931,10 @@ public class DialogsAdapter extends RecyclerListView.SelectionAdapter implements
             itemInternals.add(new ItemInternal(VIEW_TYPE_TEXT));
         }
 
+        if (forwardGroupsAction != null) {
+            itemInternals.add(new ItemInternal(VIEW_TYPE_FORWARD_GROUPS));
+        }
+
         if (allowForwardAsStories && dialogsType == DialogsActivity.DIALOGS_TYPE_FORWARD) {
             itemInternals.add(new ItemInternal(VIEW_TYPE_FORWARD_TO_STORIES_CELL));
         }
@@ -1955,6 +1980,9 @@ public class DialogsAdapter extends RecyclerListView.SelectionAdapter implements
     }
 
     public int getItemHeight(int position) {
+        if (itemInternals.get(position).viewType == VIEW_TYPE_FORWARD_GROUPS) {
+            return AndroidUtilities.dp(FORWARD_GROUPS_TILE_HEIGHT);
+        }
         if (itemInternals.get(position).viewType == VIEW_TYPE_DIALOG) {
             if (itemInternals.get(position).isForumCell && !collapsedView) {
                 return AndroidUtilities.dp(SharedConfig.useThreeLinesLayout ? 86 : 91) + 1;

@@ -14,7 +14,6 @@ import android.text.style.URLSpan;
 import android.view.View;
 
 import org.telegram.messenger.browser.Browser;
-import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.LaunchActivity;
 
 public class URLSpanReplacement extends URLSpan {
@@ -54,7 +53,7 @@ public class URLSpanReplacement extends URLSpan {
         super.updateDrawState(p);
         if (style != null) {
             style.applyStyle(p);
-            p.setUnderlineText(p.linkColor == color || Theme.hasWegramLightLinkPalette());
+            p.setUnderlineText(p.linkColor == color);
         }
     }
 }

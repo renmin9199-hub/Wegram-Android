@@ -6595,13 +6595,8 @@ public class Theme {
         return currentDayTheme != null ? currentDayTheme : defaultTheme;
     }
 
-    public static boolean hasWegramLightLinkPalette() {
-        if (currentTheme == null) {
-            return false;
-        }
-        final String key = currentTheme.getKey();
-        return FROSTED_GLACIER_THEME_KEY.equals(key) || MORNING_AMBER_THEME_KEY.equals(key)
-                || SPRING_GREEN_THEME_KEY.equals(key) || SOFT_COMFORT_THEME_KEY.equals(key);
+    public static boolean hasWegramLinkPalette() {
+        return currentTheme != null && currentTheme.isWegramBuiltIn();
     }
 
     public static ArrayList<ThemeInfo> getWegramBuiltInThemes() {
@@ -9469,11 +9464,11 @@ public class Theme {
         if (!isCompactMode(resourcesProvider) || key < 0 || key >= colorsCount) {
             return null;
         }
-        if ((key == key_chat_outSiteNameText || key == key_chat_outPreviewInstantText
-                || key == key_chat_outInstant || key == key_chat_outInstantSelected
-                || key == key_chat_outForwardedNameText || key == key_chat_outViaBotNameText
-                || key == key_chat_outReplyNameText) && hasWegramLightLinkPalette()) {
-            // Keep the built-in light palettes' link colors separate from compact control accents.
+        if (hasWegramLinkPalette() && (key == key_chat_outSiteNameText || key == key_chat_outForwardedNameText
+                || key == key_chat_outViaBotNameText || key == key_chat_outReplyNameText
+                || !currentTheme.isDark() && (key == key_chat_outPreviewInstantText || key == key_chat_outInstant
+                || key == key_chat_outInstantSelected))) {
+            // Keep clickable text in the theme's link palette when compact mode is active.
             return null;
         }
         final int entry = getCompactColorMap()[key];
