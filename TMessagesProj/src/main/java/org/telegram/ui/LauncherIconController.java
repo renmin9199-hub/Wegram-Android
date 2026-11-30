@@ -14,7 +14,8 @@ import java.util.List;
 
 public class LauncherIconController {
     private static final List<LauncherIcon> SELECTABLE_ICONS = Collections.unmodifiableList(Arrays.asList(
-            LauncherIcon.DEFAULT, LauncherIcon.VINTAGE, LauncherIcon.AQUA, LauncherIcon.TURBO, LauncherIcon.CRYSTAL));
+            LauncherIcon.DEFAULT, LauncherIcon.WATER, LauncherIcon.LUXURY, LauncherIcon.AQUA,
+            LauncherIcon.SPRING_GREEN, LauncherIcon.WARM_ORANGE, LauncherIcon.TURBO, LauncherIcon.CRYSTAL));
 
     public static List<LauncherIcon> getSelectableIcons() {
         return SELECTABLE_ICONS;
@@ -62,10 +63,10 @@ public class LauncherIconController {
     }
 
     public enum LauncherIcon {
-        DEFAULT("DefaultIcon", R.color.wegram_launcher_background, R.drawable.wegram_launcher_foreground,
-                R.drawable.wegram_icon_water_preview, R.string.WgLauncherIconWater, false),
+        DEFAULT("DefaultIcon", R.color.wegram_launcher_classic_background, R.drawable.wegram_launcher_classic_foreground,
+                R.drawable.wegram_icon_classic_preview, R.string.WgLauncherIconClassic, false),
         VINTAGE("VintageIcon", R.color.wegram_launcher_classic_background, R.drawable.wegram_launcher_classic_foreground,
-                R.drawable.wegram_icon_gold_preview, R.string.WgLauncherIconLuxury, false),
+                R.drawable.wegram_icon_classic_preview, R.string.WgLauncherIconClassic, false),
         AQUA("AquaIcon", R.color.wegram_launcher_classic_background, R.drawable.wegram_launcher_classic_foreground,
                 R.drawable.wegram_icon_purple_preview, R.string.WgLauncherIconViolet, false),
         PREMIUM("PremiumIcon", R.color.wegram_launcher_classic_background, R.drawable.wegram_launcher_classic_foreground,
@@ -75,7 +76,15 @@ public class LauncherIconController {
         NOX("NoxIcon", R.color.wegram_launcher_classic_background, R.drawable.wegram_launcher_classic_foreground,
                 R.drawable.wegram_icon_space_preview, R.string.WgLauncherIconStarrySky, true),
         CRYSTAL("CrystalIcon", R.color.wegram_launcher_classic_background, R.drawable.wegram_launcher_classic_foreground,
-                R.drawable.wegram_icon_crystal_preview, R.string.WgLauncherIconCrystal, false);
+                R.drawable.wegram_icon_crystal_preview, R.string.WgLauncherIconCrystal, false),
+        WATER("WaterIcon", R.color.wegram_launcher_classic_background, R.drawable.wegram_launcher_classic_foreground,
+                R.drawable.wegram_icon_water_preview, R.string.WgLauncherIconWater, false),
+        LUXURY("LuxuryIcon", R.color.wegram_launcher_classic_background, R.drawable.wegram_launcher_classic_foreground,
+                R.drawable.wegram_icon_gold_preview, R.string.WgLauncherIconLuxury, false),
+        SPRING_GREEN("SpringGreenIcon", R.color.wegram_launcher_classic_background, R.drawable.wegram_launcher_classic_foreground,
+                R.drawable.wegram_icon_spring_green_preview, R.string.WgLauncherIconSpringGreen, false),
+        WARM_ORANGE("WarmOrangeIcon", R.color.wegram_launcher_classic_background, R.drawable.wegram_launcher_classic_foreground,
+                R.drawable.wegram_icon_warm_orange_preview, R.string.WgLauncherIconWarmOrange, false);
 
         public final String key;
         // Existing Telegram Premium showcase artwork metadata.
@@ -95,8 +104,11 @@ public class LauncherIconController {
         }
 
         private LauncherIcon selectableIcon() {
+            if (this == VINTAGE) {
+                return DEFAULT;
+            }
             if (this == PREMIUM) {
-                return VINTAGE;
+                return LUXURY;
             }
             if (this == NOX) {
                 return TURBO;

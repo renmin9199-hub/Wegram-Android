@@ -1,8 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="WgLauncherIconClassic">经典</string>
     <string name="WgLauncherIconWater">水色</string>
     <string name="WgLauncherIconLuxury">奢华</string>
     <string name="WgLauncherIconViolet">幽紫</string>
     <string name="WgLauncherIconStarrySky">星空</string>
     <string name="WgLauncherIconCrystal">水晶</string>
+    <string name="WgLauncherIconSpringGreen">春绿</string>
+    <string name="WgLauncherIconWarmOrange">暖橙</string>
 </resources>

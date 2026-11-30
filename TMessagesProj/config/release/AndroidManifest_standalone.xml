@@ -48,8 +48,8 @@
             android:enabled="false"
             android:name="org.telegram.messenger.VintageIcon"
             android:targetActivity="org.telegram.ui.LaunchActivity"
-            android:icon="@mipmap/wegram_icon_gold"
-            android:roundIcon="@mipmap/wegram_icon_gold_round"
+            android:icon="@drawable/wegram_launcher"
+            android:roundIcon="@drawable/wegram_launcher_round"
             android:exported="true"
             tools:node="replace">
 

@@ -1,8 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="WgLauncherIconClassic">Classic</string>
     <string name="WgLauncherIconWater">Water</string>
     <string name="WgLauncherIconLuxury">Luxury</string>
     <string name="WgLauncherIconViolet">Violet</string>
     <string name="WgLauncherIconStarrySky">Starry Sky</string>
     <string name="WgLauncherIconCrystal">Crystal</string>
+    <string name="WgLauncherIconSpringGreen">Spring Green</string>
+    <string name="WgLauncherIconWarmOrange">Warm Orange</string>
 </resources>
