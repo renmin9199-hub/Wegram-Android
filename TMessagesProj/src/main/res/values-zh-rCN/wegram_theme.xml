@@ -3,4 +3,7 @@
     <string name="WgThemeSoftComfort">柔和护眼</string>
     <string name="WgThemeMidnightSoft">深夜柔光</string>
     <string name="WgThemeTwilightRose">暮光玫瑰</string>
+    <string name="WgThemeFrostedGlacier">雾面冰川</string>
+    <string name="WgThemeMorningAmber">晨曦暖橙</string>
+    <string name="WgThemeSpringGreen">初春新绿</string>
 </resources>

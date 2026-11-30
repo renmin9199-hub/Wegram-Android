@@ -3,4 +3,7 @@
     <string name="WgThemeSoftComfort">Soft Comfort</string>
     <string name="WgThemeMidnightSoft">Midnight Soft</string>
     <string name="WgThemeTwilightRose">Twilight Rose</string>
+    <string name="WgThemeFrostedGlacier">Frosted Glacier</string>
+    <string name="WgThemeMorningAmber">Morning Amber</string>
+    <string name="WgThemeSpringGreen">Spring Green</string>
 </resources>

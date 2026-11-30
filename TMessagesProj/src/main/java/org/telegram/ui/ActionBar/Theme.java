@@ -1355,6 +1355,9 @@ public class Theme {
     private static final String SOFT_COMFORT_THEME_KEY = "wegram_soft_comfort";
     private static final String MIDNIGHT_SOFT_THEME_KEY = "wegram_midnight_soft";
     private static final String TWILIGHT_ROSE_THEME_KEY = "wegram_twilight_rose";
+    private static final String FROSTED_GLACIER_THEME_KEY = "wegram_frosted_glacier";
+    private static final String MORNING_AMBER_THEME_KEY = "wegram_morning_amber";
+    private static final String SPRING_GREEN_THEME_KEY = "wegram_spring_green";
 
     public static class ThemeInfo implements NotificationCenter.NotificationCenterDelegate {
         public String name;
@@ -1574,6 +1577,12 @@ public class Theme {
                 return WegramStrings.getString(null, R.string.WgThemeMidnightSoft);
             } else if (TWILIGHT_ROSE_THEME_KEY.equals(name)) {
                 return WegramStrings.getString(null, R.string.WgThemeTwilightRose);
+            } else if (FROSTED_GLACIER_THEME_KEY.equals(name)) {
+                return WegramStrings.getString(null, R.string.WgThemeFrostedGlacier);
+            } else if (MORNING_AMBER_THEME_KEY.equals(name)) {
+                return WegramStrings.getString(null, R.string.WgThemeMorningAmber);
+            } else if (SPRING_GREEN_THEME_KEY.equals(name)) {
+                return WegramStrings.getString(null, R.string.WgThemeSpringGreen);
             }
             return info != null ? info.title : name;
         }
@@ -1688,7 +1697,9 @@ public class Theme {
 
         public boolean isWegramBuiltIn() {
             return pathToFile == null && (SOFT_COMFORT_THEME_KEY.equals(name)
-                    || MIDNIGHT_SOFT_THEME_KEY.equals(name) || TWILIGHT_ROSE_THEME_KEY.equals(name));
+                    || MIDNIGHT_SOFT_THEME_KEY.equals(name) || TWILIGHT_ROSE_THEME_KEY.equals(name)
+                    || FROSTED_GLACIER_THEME_KEY.equals(name) || MORNING_AMBER_THEME_KEY.equals(name)
+                    || SPRING_GREEN_THEME_KEY.equals(name));
         }
 
         public int getPreviewSelectionColor() {
@@ -4127,6 +4138,12 @@ public class Theme {
                 0xff20262e, 0xff303740, 0xff354453, 0xff829cb7);
         registerWegramTheme(themeConfig, TWILIGHT_ROSE_THEME_KEY, "twilight_rose.attheme", 8, true,
                 0xff25222a, 0xff39333e, 0xff493a49, 0xffb79ab3);
+        registerWegramTheme(themeConfig, FROSTED_GLACIER_THEME_KEY, "frosted_glacier.attheme", 9, false,
+                0xffeaf2f7, 0xfff6f8f7, 0xffd2e2ed, 0xff4a6d88);
+        registerWegramTheme(themeConfig, MORNING_AMBER_THEME_KEY, "morning_amber.attheme", 10, false,
+                0xfffff0e2, 0xfffffaf5, 0xfff6d5b5, 0xffa45229);
+        registerWegramTheme(themeConfig, SPRING_GREEN_THEME_KEY, "spring_green.attheme", 11, false,
+                0xffeaf5e7, 0xfffafcf8, 0xffcfe8c8, 0xff3b7350);
 
         String themesString = themeConfig.getString("themes2", null);
 
@@ -6566,10 +6583,13 @@ public class Theme {
     }
 
     public static ArrayList<ThemeInfo> getWegramBuiltInThemes() {
-        ArrayList<ThemeInfo> result = new ArrayList<>(3);
+        ArrayList<ThemeInfo> result = new ArrayList<>(6);
         result.add(getTheme(SOFT_COMFORT_THEME_KEY));
         result.add(getTheme(MIDNIGHT_SOFT_THEME_KEY));
         result.add(getTheme(TWILIGHT_ROSE_THEME_KEY));
+        result.add(getTheme(FROSTED_GLACIER_THEME_KEY));
+        result.add(getTheme(MORNING_AMBER_THEME_KEY));
+        result.add(getTheme(SPRING_GREEN_THEME_KEY));
         return result;
     }
 
