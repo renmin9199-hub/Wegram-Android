@@ -577,6 +577,10 @@ public class IntroActivity extends BaseFragment {
 
     private class SlideContent extends IntroColumn {
         private final ImageView artwork;
+        private final TextView title;
+        private final TextView subtitle;
+        private final TextView description;
+        private boolean compactTypography;
 
         SlideContent(Context context, Slide slide) {
             super(context);
@@ -608,16 +612,17 @@ public class IntroActivity extends BaseFragment {
             artwork.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
             addView(artwork, flowWidth(ViewGroup.LayoutParams.MATCH_PARENT, 10));
 
-            final TextView title = textView(context, 29, Color.WHITE, true);
+            title = textView(context, 29, Color.WHITE, true);
             title.setText(localizedContext.getString(slide.title));
             ViewCompat.setAccessibilityHeading(title, true);
             addView(title, flowWidth(ViewGroup.LayoutParams.MATCH_PARENT, 9));
 
-            final TextView subtitle = textView(context, 16, SUBTITLE_COLOR, true);
+            subtitle = textView(context, 16, SUBTITLE_COLOR, true);
             subtitle.setText(localizedContext.getString(slide.subtitle));
+            subtitle.setLineSpacing(dp(2), 1);
             addView(subtitle, flowWidth(ViewGroup.LayoutParams.MATCH_PARENT, 10));
 
-            final TextView description = textView(context, 15, BODY_COLOR, false);
+            description = textView(context, 15, BODY_COLOR, false);
             description.setText(localizedContext.getString(slide.description));
             description.setLineSpacing(dp(2), 1);
             addView(description, flowWidth(ViewGroup.LayoutParams.MATCH_PARENT, 8));
@@ -627,12 +632,14 @@ public class IntroActivity extends BaseFragment {
         protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
             final int innerWidth = Math.max(0, Math.min(dp(MAX_CONTENT_WIDTH_DP), MeasureSpec.getSize(widthMeasureSpec))
                     - getPaddingLeft() - getPaddingRight());
+            final int viewport = pager.getMeasuredHeight();
+            updateTypography(innerWidth < dp(320) || (viewport > 0 && viewport < dp(430)));
+
             final int preferredHeight = Math.min(dp(315), (innerWidth * 7) / 8);
             final ViewGroup.LayoutParams artworkParams = artwork.getLayoutParams();
             artworkParams.height = preferredHeight;
             super.onMeasure(widthMeasureSpec, MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED));
 
-            final int viewport = pager.getMeasuredHeight();
             final int minimumHeight = Math.min(preferredHeight, dp(114));
             if (viewport > 0 && getMeasuredHeight() > viewport) {
                 final int excess = getMeasuredHeight() - viewport;
@@ -641,6 +648,19 @@ public class IntroActivity extends BaseFragment {
             if (artworkParams.height != preferredHeight || MeasureSpec.getMode(heightMeasureSpec) != MeasureSpec.UNSPECIFIED) {
                 super.onMeasure(widthMeasureSpec, heightMeasureSpec);
             }
+        }
+
+        private void updateTypography(boolean compact) {
+            if (compactTypography == compact) {
+                return;
+            }
+            compactTypography = compact;
+            title.setTextSize(TypedValue.COMPLEX_UNIT_SP, compact ? 26 : 29);
+            subtitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, compact ? 15 : 16);
+            description.setTextSize(TypedValue.COMPLEX_UNIT_SP, compact ? 14 : 15);
+            final int lineSpacing = dp(compact ? 1 : 2);
+            subtitle.setLineSpacing(lineSpacing, 1);
+            description.setLineSpacing(lineSpacing, 1);
         }
     }
 }
