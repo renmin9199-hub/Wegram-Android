@@ -32,6 +32,7 @@ import org.telegram.ui.ActionBar.EmojiThemes;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.ActionBar.ThemeBind;
 import org.telegram.ui.Cells.TextCell;
+import org.telegram.ui.Cells.ThemesHorizontalListCell;
 import org.telegram.ui.Components.ChatThemeBottomSheet;
 import org.telegram.ui.Components.FlickerLoadingView;
 import org.telegram.ui.Components.LayoutHelper;
@@ -54,6 +55,7 @@ public class DefaultThemesPreviewCell extends LinearLayout implements Theme.Colo
     RLottieDrawable darkThemeDrawable;
     TextCell dayNightCell;
     TextCell browseThemesCell;
+    private ThemesHorizontalListCell wegramThemes;
     private ValueAnimator navBarAnimator;
     private int navBarColor;
 
@@ -157,6 +159,12 @@ public class DefaultThemesPreviewCell extends LinearLayout implements Theme.Colo
         recyclerView.setAnimateEmptyView(true, RecyclerListView.EMPTY_VIEW_ANIMATION_TYPE_ALPHA);
 
         if (currentType == ThemeActivity.THEME_TYPE_BASIC) {
+            wegramThemes = new ThemesHorizontalListCell(context, parentFragment, type,
+                    Theme.getWegramBuiltInThemes(), new ArrayList<>());
+            wegramThemes.setNestedScrollingEnabled(false);
+            wegramThemes.setFocusable(false);
+            addView(wegramThemes, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 148));
+
             darkThemeDrawable = new RLottieDrawable(R.raw.sun_outline, AndroidUtilities.dp(28), AndroidUtilities.dp(28), true, null);
             darkThemeDrawable.setPlayInDirectionOfCustomEndFrame(true);
             darkThemeDrawable.beginApplyLayerColors();
@@ -446,6 +454,9 @@ public class DefaultThemesPreviewCell extends LinearLayout implements Theme.Colo
     /** also called on every theme update (Theme.Colorable) */
     @Override
     public void updateColors() {
+        if (wegramThemes != null) {
+            wegramThemes.refreshThemeChecks();
+        }
         if (adapter != null && previewsTheme != null && (previewsTheme != Theme.getActiveTheme() || previewsDay != Theme.isCurrentThemeDay())) {
             // switched by anything but this cell's own button (other switches, automatic night mode): previews follow
             updateDayNightMode();

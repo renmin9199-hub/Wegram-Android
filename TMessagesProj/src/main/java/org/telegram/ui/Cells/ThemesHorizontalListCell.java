@@ -452,7 +452,7 @@ public class ThemesHorizontalListCell extends RecyclerListView implements Notifi
         @Override
         protected void onAttachedToWindow() {
             super.onAttachedToWindow();
-            Theme.ThemeInfo t = currentType == ThemeActivity.THEME_TYPE_NIGHT ? Theme.getCurrentNightTheme() : Theme.getCurrentTheme();
+            Theme.ThemeInfo t = getSelectedTheme();
             button.setChecked(themeInfo == t, false);
             if (themeInfo != null && themeInfo.info != null && !themeInfo.themeLoaded) {
                 String name = FileLoader.getAttachFileName(themeInfo.info.document);
@@ -466,7 +466,7 @@ public class ThemesHorizontalListCell extends RecyclerListView implements Notifi
         }
 
         public void updateCurrentThemeCheck() {
-            Theme.ThemeInfo t = currentType == ThemeActivity.THEME_TYPE_NIGHT ? Theme.getCurrentNightTheme() : Theme.getCurrentTheme();
+            Theme.ThemeInfo t = getSelectedTheme();
             button.setChecked(themeInfo == t, true);
         }
 
@@ -580,7 +580,10 @@ public class ThemesHorizontalListCell extends RecyclerListView implements Notifi
 
                 button.setColor(0x66ffffff, 0xffffffff);
 
-                if (themeInfo.accentBaseColor != 0) {
+                if (themeInfo.isWegramBuiltIn()) {
+                    int selectionColor = themeInfo.getPreviewSelectionColor();
+                    button.setColor(selectionColor, selectionColor);
+                } else if (themeInfo.accentBaseColor != 0) {
                     if ("Day".equals(themeInfo.name) || "Arctic Blue".equals(themeInfo.name)) {
                         button.setColor(0xffb3b3b3, blend(oldCheckColor, checkColor));
                         Theme.chat_instantViewRectPaint.setColor(0x2bb0b5ba);
@@ -731,6 +734,12 @@ public class ThemesHorizontalListCell extends RecyclerListView implements Notifi
 
     /** @param from the tapped item the theme switch reveal starts from (null: top middle of the screen) */
     public void selectTheme(Theme.ThemeInfo themeInfo, View from) {
+        if (themeInfo.isWegramBuiltIn()) {
+            Theme.selectWegramTheme(themeInfo, currentType == ThemeActivity.THEME_TYPE_NIGHT, fragment, from);
+            updateRows();
+            refreshThemeChecks();
+            return;
+        }
         if (themeInfo.info != null) {
             if (!themeInfo.themeLoaded) {
                 return;
@@ -763,17 +772,22 @@ public class ThemesHorizontalListCell extends RecyclerListView implements Notifi
         }
         updateRows();
 
+        refreshThemeChecks();
+
+        EmojiThemes.saveCustomTheme(themeInfo, themeInfo.currentAccentId);
+
+        if (currentType != ThemeActivity.THEME_TYPE_NIGHT) {
+            Theme.turnOffAutoNight(fragment);
+        }
+    }
+
+    public void refreshThemeChecks() {
         int count = getChildCount();
         for (int a = 0; a < count; a++) {
             View child = getChildAt(a);
             if (child instanceof InnerThemeView) {
                 ((InnerThemeView) child).updateCurrentThemeCheck();
             }
-        }
-        EmojiThemes.saveCustomTheme(themeInfo, themeInfo.currentAccentId);
-
-        if (currentType != ThemeActivity.THEME_TYPE_NIGHT) {
-            Theme.turnOffAutoNight(fragment);
         }
     }
 
@@ -897,7 +911,13 @@ public class ThemesHorizontalListCell extends RecyclerListView implements Notifi
     }
 
     protected void showOptionsForTheme(Theme.ThemeInfo themeInfo) {
+    }
 
+    private Theme.ThemeInfo getSelectedTheme() {
+        if (currentType == ThemeActivity.THEME_TYPE_NIGHT) {
+            return Theme.getCurrentNightTheme();
+        }
+        return currentType == ThemeActivity.THEME_TYPE_BASIC ? Theme.getActiveTheme() : Theme.getCurrentTheme();
     }
 
     protected void updateRows() {

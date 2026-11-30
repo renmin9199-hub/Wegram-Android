@@ -129,6 +129,7 @@ import org.telegram.ui.LaunchActivity;
 import org.telegram.ui.RoundVideoProgressShadow;
 import org.telegram.ui.ThemeActivity;
 import org.telegram.ui.ThemePreviewActivity;
+import org.telegram.utils.localization.WegramStrings;
 
 import java.io.File;
 import java.io.FileInputStream;
@@ -1351,6 +1352,10 @@ public class Theme {
         }
     }
 
+    private static final String SOFT_COMFORT_THEME_KEY = "wegram_soft_comfort";
+    private static final String MIDNIGHT_SOFT_THEME_KEY = "wegram_midnight_soft";
+    private static final String TWILIGHT_ROSE_THEME_KEY = "wegram_twilight_rose";
+
     public static class ThemeInfo implements NotificationCenter.NotificationCenterDelegate {
         public String name;
         public String pathToFile;
@@ -1384,6 +1389,7 @@ public class Theme {
         public int previewWallpaperOffset;
         private int previewInColor;
         private int previewOutColor;
+        private int previewSelectionColor;
         public boolean firstAccentIsDefault;
         public boolean previewParsed;
         public boolean themeLoaded = true;
@@ -1446,6 +1452,8 @@ public class Theme {
             this.previewWallpaperOffset = other.previewWallpaperOffset;
             this.previewInColor = other.previewInColor;
             this.previewOutColor = other.previewOutColor;
+            this.previewSelectionColor = other.previewSelectionColor;
+            this.isDark = other.isDark;
             this.firstAccentIsDefault = other.firstAccentIsDefault;
             this.previewParsed = other.previewParsed;
             this.themeLoaded = other.themeLoaded;
@@ -1560,6 +1568,12 @@ public class Theme {
                 return getString(R.string.ThemeDay);
             } else if ("Night".equals(name)) {
                 return getString(R.string.ThemeNight);
+            } else if (SOFT_COMFORT_THEME_KEY.equals(name)) {
+                return WegramStrings.getString(null, R.string.WgThemeSoftComfort);
+            } else if (MIDNIGHT_SOFT_THEME_KEY.equals(name)) {
+                return WegramStrings.getString(null, R.string.WgThemeMidnightSoft);
+            } else if (TWILIGHT_ROSE_THEME_KEY.equals(name)) {
+                return WegramStrings.getString(null, R.string.WgThemeTwilightRose);
             }
             return info != null ? info.title : name;
         }
@@ -1670,6 +1684,15 @@ public class Theme {
 
         public boolean hasAccentColors() {
             return defaultAccentCount != 0;
+        }
+
+        public boolean isWegramBuiltIn() {
+            return pathToFile == null && (SOFT_COMFORT_THEME_KEY.equals(name)
+                    || MIDNIGHT_SOFT_THEME_KEY.equals(name) || TWILIGHT_ROSE_THEME_KEY.equals(name));
+        }
+
+        public int getPreviewSelectionColor() {
+            return previewSelectionColor;
         }
 
         public boolean isDark() {
@@ -4098,6 +4121,13 @@ public class Theme {
         themes.add(themeInfo);
         themesDict.put("Night", themeInfo);
 
+        registerWegramTheme(themeConfig, SOFT_COMFORT_THEME_KEY, "soft_comfort.attheme", 6, false,
+                0xffeae6de, 0xfffaf8f3, 0xffdfeaf1, 0xff466d94);
+        registerWegramTheme(themeConfig, MIDNIGHT_SOFT_THEME_KEY, "midnight_soft.attheme", 7, true,
+                0xff20262e, 0xff303740, 0xff354453, 0xff829cb7);
+        registerWegramTheme(themeConfig, TWILIGHT_ROSE_THEME_KEY, "twilight_rose.attheme", 8, true,
+                0xff25222a, 0xff39333e, 0xff493a49, 0xffb79ab3);
+
         String themesString = themeConfig.getString("themes2", null);
 
         int remoteVersion = themeConfig.getInt("remote_version", 0);
@@ -4404,6 +4434,22 @@ public class Theme {
         }
         applyTheme(applyingTheme, false, false, switchToTheme == 2);
         AndroidUtilities.runOnUIThread(Theme::checkAutoNightThemeConditions);
+    }
+
+    private static void registerWegramTheme(SharedPreferences themeConfig, String key, String asset,
+            int order, boolean dark, int background, int incoming, int outgoing, int selection) {
+        ThemeInfo theme = new ThemeInfo();
+        theme.name = key;
+        theme.assetName = asset;
+        theme.previewBackgroundColor = background;
+        theme.previewInColor = incoming;
+        theme.previewOutColor = outgoing;
+        theme.previewSelectionColor = selection;
+        theme.isDark = dark ? ThemeInfo.DARK : ThemeInfo.LIGHT;
+        theme.sortIndex = order;
+        theme.loadWallpapers(themeConfig);
+        themes.add(theme);
+        themesDict.put(key, theme);
     }
 
     private static void sortAccents(ThemeInfo info) {
@@ -5838,7 +5884,7 @@ public class Theme {
             FileLog.e(e);
         }
         BlurSettingsBottomSheet.onThemeApplyed();
-        if (previousTheme == null && save && !switchingNightTheme) {
+        if (previousTheme == null && save && !switchingNightTheme && !themeInfo.isWegramBuiltIn()) {
             MessagesController.getInstance(themeInfo.account).saveTheme(themeInfo, themeInfo.getAccent(false), nightTheme, false);
         }
     }
@@ -5949,7 +5995,7 @@ public class Theme {
                     } catch (Exception e) {
                         FileLog.e(e);
                     }
-                    if (previousTheme == null && save && !switchingNightTheme) {
+                    if (previousTheme == null && save && !switchingNightTheme && !themeInfo.isWegramBuiltIn()) {
                         MessagesController.getInstance(themeInfo.account).saveTheme(themeInfo, themeInfo.getAccent(false), nightTheme, false);
                     }
                     if (onDone != null) {
@@ -6519,6 +6565,45 @@ public class Theme {
         return currentDayTheme != null ? currentDayTheme : defaultTheme;
     }
 
+    public static ArrayList<ThemeInfo> getWegramBuiltInThemes() {
+        ArrayList<ThemeInfo> result = new ArrayList<>(3);
+        result.add(getTheme(SOFT_COMFORT_THEME_KEY));
+        result.add(getTheme(MIDNIGHT_SOFT_THEME_KEY));
+        result.add(getTheme(TWILIGHT_ROSE_THEME_KEY));
+        return result;
+    }
+
+    public static void selectWegramTheme(ThemeInfo theme, boolean nightPicker, BaseFragment fragment, View from) {
+        ApplicationLoader.applicationContext.getSharedPreferences("themeconfig", Activity.MODE_PRIVATE).edit()
+                .putString(theme.isDark() ? "lastDarkTheme" : "lastDayTheme", theme.getKey()).apply();
+        if (theme.isDark()) {
+            if (nightPicker) {
+                setCurrentNightTheme(theme);
+                saveAutoNightThemeConfig();
+            } else {
+                currentNightTheme = theme;
+                if (selectedAutoNightType == AUTO_NIGHT_TYPE_NONE) {
+                    saveAutoNightThemeConfig();
+                } else {
+                    turnOffAutoNight(fragment);
+                }
+                if (currentTheme != theme || currentDayTheme != theme) {
+                    switchThemeWithReveal(theme, false, -1, from);
+                }
+            }
+            return;
+        }
+        int autoChoice = needSwitchToTheme();
+        if (autoChoice == 2 || (autoChoice == 0 && selectedAutoNightType != AUTO_NIGHT_TYPE_NONE && isCurrentThemeNight())) {
+            // The chosen light theme takes effect when the existing auto-night mode returns to day.
+            currentDayTheme = theme;
+            MessagesController.getGlobalMainSettings().edit().putString("theme", theme.getKey()).apply();
+            checkAutoNightThemeConditions();
+        } else if (currentTheme != theme) {
+            switchThemeWithReveal(theme, false, -1, from);
+        }
+    }
+
     public static ThemeInfo getCurrentNightTheme() {
         return currentNightTheme;
     }
@@ -6725,6 +6810,15 @@ public class Theme {
             }
         }
         cancelAutoNightThemeCallbacks();
+        if (selectedAutoNightType != AUTO_NIGHT_TYPE_NONE && currentDayTheme != null
+                && currentDayTheme.isWegramBuiltIn() && currentDayTheme.isDark()) {
+            // Manual dark selection uses the native primary theme key. When automation is
+            // enabled again, restore the user’s last light theme as the daytime half.
+            SharedPreferences prefs = ApplicationLoader.applicationContext.getSharedPreferences("themeconfig", Activity.MODE_PRIVATE);
+            ThemeInfo lastDay = getTheme(prefs.getString("lastDayTheme", null));
+            currentDayTheme = lastDay != null && !lastDay.isDark() ? lastDay : defaultTheme;
+            MessagesController.getGlobalMainSettings().edit().putString("theme", currentDayTheme.getKey()).apply();
+        }
         int switchToTheme = needSwitchToTheme();
         if (switchToTheme != 0) {
             applyDayNightThemeMaybe(switchToTheme == 2);
@@ -6740,7 +6834,9 @@ public class Theme {
         }
 
         if (night) {
-            if (currentTheme != currentNightTheme && (currentTheme == null || currentNightTheme != null &&  currentTheme.isDark() != currentNightTheme.isDark())) {
+            if (currentNightTheme != null && currentTheme != currentNightTheme
+                    && (currentTheme == null || currentTheme.isDark() != currentNightTheme.isDark()
+                        || currentTheme.isWegramBuiltIn() || currentNightTheme.isWegramBuiltIn())) {
                 isInNigthMode = true;
                 lastThemeSwitchTime = SystemClock.elapsedRealtime();
                 switchingNightTheme = true;
