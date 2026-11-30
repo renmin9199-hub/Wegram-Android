@@ -26,5 +26,8 @@
     <string name="WegramIntroPage6Title">不止聊天，更有自己的风格</string>
     <string name="WegramIntroPage6Subtitle">多款 Wegram 特色主题</string>
     <string name="WegramIntroPage6Description">柔和配色，舒适阅读</string>
+    <string name="WegramIntroArtworkAccounts">10 个账号</string>
+    <string name="WegramIntroArtworkLocalNotes">本地备注</string>
+    <string name="WegramIntroArtworkFavorites">常用菜单</string>
     <string name="WegramApiMissing">此安装测试版尚未配置客户端 API。开发者需补入 wegram 自己的 API ID 和 API Hash 后，才能测试 Telegram 登录。</string>
 </resources>

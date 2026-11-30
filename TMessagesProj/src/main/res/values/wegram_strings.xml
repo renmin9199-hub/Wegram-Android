@@ -27,5 +27,8 @@
     <string name="WegramIntroPage6Title">More than chat, in your own style</string>
     <string name="WegramIntroPage6Subtitle">Choose from Wegram’s distinctive themes</string>
     <string name="WegramIntroPage6Description">Enjoy soft colors for comfortable reading</string>
+    <string name="WegramIntroArtworkAccounts">10 accounts</string>
+    <string name="WegramIntroArtworkLocalNotes">Local notes</string>
+    <string name="WegramIntroArtworkFavorites">Favorite actions</string>
     <string name="WegramApiMissing">This installation test build has no client API configuration. The developer must configure wegram’s own API ID and API Hash before Telegram login can be tested.</string>
 </resources>

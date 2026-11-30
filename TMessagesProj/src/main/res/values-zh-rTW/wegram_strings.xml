@@ -26,5 +26,8 @@
     <string name="WegramIntroPage6Title">不只聊天，更有自己的風格</string>
     <string name="WegramIntroPage6Subtitle">多款 Wegram 特色主題</string>
     <string name="WegramIntroPage6Description">柔和配色，舒適閱讀</string>
+    <string name="WegramIntroArtworkAccounts">10 個帳號</string>
+    <string name="WegramIntroArtworkLocalNotes">本機備註</string>
+    <string name="WegramIntroArtworkFavorites">常用選單</string>
     <string name="WegramApiMissing">此安裝測試版尚未設定用戶端 API。開發者需補入 wegram 自己的 API ID 和 API Hash 後，才能測試 Telegram 登入。</string>
 </resources>
