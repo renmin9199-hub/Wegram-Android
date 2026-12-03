@@ -240,11 +240,13 @@ public class ActionBar extends FrameLayout implements FactorAnimator.Target, The
 
         glassDrawableBack = factory.create(this)
                 .setColorProvider(colorProvider)
+                .setCrystalRim(resourcesProvider, .86f)
                 .setRadius(dp(23))
                 .setPadding(dp(6));
 
         glassDrawableMenu = factory.create(this)
                 .setColorProvider(colorProvider)
+                .setCrystalRim(resourcesProvider, .86f)
                 .setRadius(dp(23))
                 .setPadding(dp(6));
 
@@ -2324,6 +2326,10 @@ public class ActionBar extends FrameLayout implements FactorAnimator.Target, The
         setBackground(null);
     }
 
+    protected boolean shouldDrawBlurBackdrop() {
+        return true;
+    }
+
     private boolean doNotDrawChild;
 
     public void setSkipDrawChild(boolean skip) {
@@ -2526,7 +2532,7 @@ public class ActionBar extends FrameLayout implements FactorAnimator.Target, The
             glassDrawableMenu.draw(canvas);
         }
 
-        if (blurredBackground && actionBarColor != Color.TRANSPARENT) {
+        if (blurredBackground && actionBarColor != Color.TRANSPARENT && shouldDrawBlurBackdrop()) {
             rectTmp.set(0, 0, getMeasuredWidth(), getMeasuredHeight());
             blurScrimPaint.setColor(actionBarColor);
             if (adaptiveBackground) {

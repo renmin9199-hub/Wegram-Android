@@ -598,21 +598,8 @@ public class MessageDrawable extends Drawable {
         }
 
         int padding = dp(2);
-        int rad;
-        int nearRad;
-        if (overrideRoundRadius != 0) {
-            rad = overrideRoundRadius;
-            nearRad = overrideRoundRadius;
-        } else if (overrideRounding > 0) {
-            rad = AndroidUtilities.lerp(dp(SharedConfig.bubbleRadius), Math.min(bounds.width(), bounds.height()) / 2, overrideRounding);
-            nearRad = AndroidUtilities.lerp(dp(Math.min(6, SharedConfig.bubbleRadius)), Math.min(bounds.width(), bounds.height()) / 2, overrideRounding);
-        } else if (currentType == TYPE_PREVIEW) {
-            rad = dp(6);
-            nearRad = dp(6);
-        } else {
-            rad = dp(SharedConfig.bubbleRadius);
-            nearRad = dp(Math.min(6, SharedConfig.bubbleRadius));
-        }
+        int rad = getPathRadius(bounds, false);
+        int nearRad = getPathRadius(bounds, true);
         int smallRad = dp(6);
 
         Paint p = paintToUse == null ? paint : paintToUse;
@@ -661,21 +648,8 @@ public class MessageDrawable extends Drawable {
     public Path makePath(PathDrawParams pathDrawCacheParams) {
         Rect bounds = getBounds();
         int padding = dp(2);
-        int rad;
-        int nearRad;
-        if (overrideRoundRadius != 0) {
-            rad = overrideRoundRadius;
-            nearRad = overrideRoundRadius;
-        } else if (overrideRounding > 0) {
-            rad = AndroidUtilities.lerp(dp(SharedConfig.bubbleRadius), Math.min(bounds.width(), bounds.height()) / 2, overrideRounding);
-            nearRad = AndroidUtilities.lerp(dp(Math.min(6, SharedConfig.bubbleRadius)), Math.min(bounds.width(), bounds.height()) / 2, overrideRounding);
-        } else if (currentType == TYPE_PREVIEW) {
-            rad = dp(6);
-            nearRad = dp(6);
-        } else {
-            rad = dp(SharedConfig.bubbleRadius);
-            nearRad = dp(Math.min(6, SharedConfig.bubbleRadius));
-        }
+        int rad = getPathRadius(bounds, false);
+        int nearRad = getPathRadius(bounds, true);
         int smallRad = dp(6);
         int top = Math.max(bounds.top, 0);
         boolean drawFullBottom, drawFullTop;
@@ -699,6 +673,46 @@ public class MessageDrawable extends Drawable {
             generatePath(path, bounds, padding, rad, smallRad, nearRad, top, drawFullBottom, drawFullTop, true);
         }
         return path;
+    }
+
+    private int getPathRadius(Rect bounds, boolean near) {
+        if (overrideRoundRadius != 0) {
+            return overrideRoundRadius;
+        }
+        int radius = dp(near ? Math.min(6, SharedConfig.bubbleRadius) : SharedConfig.bubbleRadius);
+        if (overrideRounding > 0) {
+            return AndroidUtilities.lerp(radius, Math.min(bounds.width(), bounds.height()) / 2, overrideRounding);
+        }
+        return currentType == TYPE_PREVIEW ? dp(6) : radius;
+    }
+
+    /** Returns the native body bounds and its TL, TR, BR, BL corner radii in canvas coordinates. */
+    public void getGlassLensGeometry(RectF body, float[] radii) {
+        Rect bounds = getBounds();
+        int padding = dp(2);
+        int rad = Math.min(getPathRadius(bounds, false), (bounds.height() - padding) >> 1);
+        int near = getPathRadius(bounds, true);
+        boolean tail = hasGlassLensTail();
+        body.set(bounds.left + (!isOut && tail ? dp(8) : padding), bounds.top + padding,
+                bounds.right - (isOut && tail ? dp(8) : padding), bounds.bottom - padding);
+        int topNear = isTopNear ? near : rad;
+        int bottomNear = isBottomNear ? near : rad;
+        int buttonNear = botButtonsBottom ? near : rad;
+        if (isOut) {
+            radii[0] = rad;
+            radii[1] = topNear;
+            radii[2] = tail ? 0 : bottomNear;
+            radii[3] = buttonNear;
+        } else {
+            radii[0] = topNear;
+            radii[1] = rad;
+            radii[2] = buttonNear;
+            radii[3] = tail ? 0 : botButtonsBottom ? near : bottomNear;
+        }
+    }
+
+    public boolean hasGlassLensTail() {
+        return currentType != TYPE_MEDIA;
     }
 
     private void generatePath(Path path, Rect bounds, int padding, int rad, int smallRad, int nearRad, int top, boolean drawFullBottom, boolean drawFullTop, boolean customPaint) {

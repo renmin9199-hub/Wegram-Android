@@ -42,6 +42,7 @@ import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.ActionBar.BackDrawable;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.Theme;
+import org.telegram.ui.Components.glass.CrystalGlassSurface;
 import org.telegram.ui.ActionBar.ThemeBind;
 import org.telegram.ui.Cells.HeaderCell;
 import org.telegram.ui.Cells.ShadowSectionCell;
@@ -169,6 +170,7 @@ public class SaveToGallerySettingsActivity extends BaseFragment {
         recyclerListView = new RecyclerListView(context);
         recyclerListView.setSections();
         recyclerListView.setSectionsDrawBackground(true);
+        WegramSettingsRows.useCrystalNativeSettingsSurface(frameLayout, recyclerListView, getResourceProvider());
 
         DefaultItemAnimator defaultItemAnimator = new DefaultItemAnimator();
         defaultItemAnimator.setDurations(400);
@@ -386,18 +388,15 @@ public class SaveToGallerySettingsActivity extends BaseFragment {
                     }
                     userCell2.setData(object, null, null, 0);
                     view = userCell2;
-                    ThemeBind.backgroundColor(view, Theme.key_windowBackgroundWhite, SaveToGallerySettingsActivity.this.getResourceProvider());
                     break;
                 case VIEW_TYPE_CHAT:
                     view = new UserCell(parent.getContext(), 4, 0, false, false);
-                    ThemeBind.backgroundColor(view, Theme.key_windowBackgroundWhite);
                     break;
                 case VIEW_TYPE_ADD_EXCEPTION:
                     TextCell textCell = new TextCell(parent.getContext());
                     textCell.setTextAndIcon(LocaleController.getString(R.string.NotificationsAddAnException), R.drawable.msg_contact_add, true);
                     textCell.setColors(Theme.key_windowBackgroundWhiteBlueIcon, Theme.key_windowBackgroundWhiteBlueButton);
                     view = textCell;
-                    ThemeBind.backgroundColor(view, Theme.key_windowBackgroundWhite);
                     break;
                 case VIEW_TYPE_DIVIDER_LAST:
                     view = new ShadowSectionCell(parent.getContext());
@@ -410,17 +409,14 @@ public class SaveToGallerySettingsActivity extends BaseFragment {
                     textCell.setText(LocaleController.getString(R.string.NotificationsDeleteAllException), false);
                     textCell.setColors(-1, Theme.key_text_RedRegular);
                     view = textCell;
-                    ThemeBind.backgroundColor(view, Theme.key_windowBackgroundWhite);
                     break;
                 case VIEW_TYPE_HEADER:
                     HeaderCell headerCell = new HeaderCell(parent.getContext());
                     view = headerCell;
-                    ThemeBind.backgroundColor(view, Theme.key_windowBackgroundWhite);
                     break;
                 case VIEW_TYPE_TOGGLE:
                     TextCheckCell textCheckCell = new TextCheckCell(parent.getContext());
                     view = textCheckCell;
-                    ThemeBind.backgroundColor(view, Theme.key_windowBackgroundWhite);
                     break;
                 case VIEW_TYPE_DIVIDER_INFO:
                     TextInfoPrivacyCell textInfoPrivacyCell = new TextInfoPrivacyCell(parent.getContext());
@@ -521,8 +517,11 @@ public class SaveToGallerySettingsActivity extends BaseFragment {
                     slideChooseView.delegate.onSeekBarDrag(false, slideChooseView.getProgress());
 
                     view = linearLayout;
-                    ThemeBind.backgroundColor(view, Theme.key_windowBackgroundWhite);
                     break;
+            }
+            if (viewType != VIEW_TYPE_DIVIDER && viewType != VIEW_TYPE_DIVIDER_LAST && viewType != VIEW_TYPE_DIVIDER_INFO) {
+                view.setBackground(CrystalGlassSurface.revealPageBackground(
+                        viewType == VIEW_TYPE_USER_INFO ? getResourceProvider() : null, Theme.key_windowBackgroundWhite));
             }
             view.setLayoutParams(new RecyclerView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
             return new RecyclerListView.Holder(view);

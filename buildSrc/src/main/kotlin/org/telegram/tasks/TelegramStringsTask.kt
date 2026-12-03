@@ -27,7 +27,17 @@ abstract class TelegramStringsTask : DefaultTask() {
     companion object {
         private val GENERATED_EXCLUSIONS = setOf(
             "AppName",
-            "AppNameBeta"
+            "AppNameBeta",
+            // The Chinese settings home reads these Android resources in the selected app locale.
+            "SettingsAccount",
+            "SettingsChat",
+            "SettingsPrivacySecurity",
+            "SettingsNotifications",
+            "SettingsData",
+            "SettingsFolders",
+            "SettingsDevices",
+            "SettingsPowerSaving",
+            "SettingsLanguage"
         )
 
         private val STABLE_IDS_EXCLUSIONS = setOf(

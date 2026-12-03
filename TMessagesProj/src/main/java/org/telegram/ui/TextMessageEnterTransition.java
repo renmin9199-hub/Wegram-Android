@@ -502,23 +502,24 @@ public class TextMessageEnterTransition implements MessageEnterTransitionContain
         if (drawable != null) {
             messageView.setBackgroundTopY(container.getTop() - listView.getTop());
             Drawable shadowDrawable = drawable.getShadowDrawable();
-
-            if (alphaProgress != 1f && fromMessageDrawable != null) {
-                fromMessageDrawable.setBounds((int) drawableX, (int) drawableTop, drawableRight, (int) drawableBottom);
-                fromMessageDrawable.draw(canvas);
-            }
-
-            if (shadowDrawable != null) {
-                shadowDrawable.setAlpha((int) (255 * progressX));
-                shadowDrawable.setBounds((int) drawableX, (int) drawableTop, drawableRight, (int) drawableBottom);
-                shadowDrawable.draw(canvas);
-                shadowDrawable.setAlpha(255);
-            }
-
-            drawable.setAlpha((int) (255 * alphaProgress));
             drawable.setBounds((int) drawableX, (int) drawableTop, drawableRight, (int) drawableBottom);
             drawable.setDrawFullBubble(true);
-            drawable.draw(canvas);
+            if (!messageView.drawEnteringCrystalBubble(canvas, container, drawable)) {
+                if (alphaProgress != 1f && fromMessageDrawable != null) {
+                    fromMessageDrawable.setBounds(drawable.getBounds());
+                    fromMessageDrawable.draw(canvas);
+                }
+
+                if (shadowDrawable != null) {
+                    shadowDrawable.setAlpha((int) (255 * progressX));
+                    shadowDrawable.setBounds(drawable.getBounds());
+                    shadowDrawable.draw(canvas);
+                    shadowDrawable.setAlpha(255);
+                }
+
+                drawable.setAlpha((int) (255 * alphaProgress));
+                drawable.draw(canvas);
+            }
             drawable.setDrawFullBubble(false);
             drawable.setAlpha(255);
         }

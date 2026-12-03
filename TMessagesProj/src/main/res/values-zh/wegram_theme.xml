@@ -6,4 +6,13 @@
     <string name="WgThemeFrostedGlacier">雾面冰川</string>
     <string name="WgThemeMorningAmber">晨曦暖橙</string>
     <string name="WgThemeSpringGreen">初春新绿</string>
+    <string name="WgThemeCrystalGlass">液态玻璃</string>
+    <string name="WgCrystalGlassCustomTransparency">自定义透明度</string>
+    <string name="WgCrystalGlassLivePreview">实时预览</string>
+    <string name="WgCrystalGlassNavigationTransparency">底部导航栏透明度</string>
+    <string name="WgCrystalGlassButtonTransparency">水晶按钮透明度</string>
+    <string name="WgCrystalGlassCardTransparency">水晶卡片透明度</string>
+    <string name="WgCrystalGlassRestoreDefaults">恢复默认</string>
+    <string name="WgCrystalGlassBubbleTransparency">消息气泡透明度</string>
+    <string name="WgCrystalGlassTransparencyHelp">透明度设置在使用「液态玻璃」主题时生效。打开聊天即可查看气泡变化。</string>
 </resources>

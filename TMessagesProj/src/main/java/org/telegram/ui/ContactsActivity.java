@@ -20,7 +20,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
-import android.graphics.Paint;
+import android.graphics.PorterDuff;
 import android.graphics.drawable.Drawable;
 import android.net.Uri;
 import android.os.Build;
@@ -39,6 +39,8 @@ import android.view.ViewGroup;
 import android.view.inputmethod.EditorInfo;
 import android.widget.EditText;
 import android.widget.FrameLayout;
+import android.widget.ImageView;
+import android.widget.TextView;
 
 import androidx.annotation.Keep;
 import androidx.annotation.NonNull;
@@ -57,6 +59,7 @@ import org.telegram.messenger.ChatObject;
 import org.telegram.messenger.ContactsController;
 import org.telegram.messenger.FileLog;
 import org.telegram.messenger.LocaleController;
+import org.telegram.messenger.MessageObject;
 import org.telegram.messenger.MessagesController;
 import org.telegram.messenger.MessagesStorage;
 import org.telegram.messenger.NotificationCenter;
@@ -66,6 +69,7 @@ import org.telegram.messenger.SharedConfig;
 import org.telegram.messenger.UserConfig;
 import org.telegram.messenger.UserObject;
 import org.telegram.messenger.Utilities;
+import org.telegram.messenger.WegramContactFolders;
 import org.telegram.tgnet.TLRPC;
 import org.telegram.ui.ActionBar.ActionBar;
 import org.telegram.utils.glass.BaseFragmentSimpleGlass;
@@ -79,6 +83,7 @@ import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.ActionBar.ThemeBind;
 import org.telegram.ui.ActionBar.ThemeDescription;
+import org.telegram.ui.Adapters.ContactHistorySearchAdapter;
 import org.telegram.ui.Adapters.ContactsAdapter;
 import org.telegram.ui.Adapters.SearchAdapter;
 import org.telegram.ui.Cells.GraySectionCell;
@@ -92,6 +97,7 @@ import org.telegram.ui.Components.BulletinFactory;
 import org.telegram.ui.Components.ContactsEmptyView;
 import org.telegram.ui.Components.CubicBezierInterpolator;
 import org.telegram.ui.Components.EditTextBoldCursor;
+import org.telegram.ui.Components.FilterTabsView;
 import org.telegram.ui.Components.FlickerLoadingView;
 import org.telegram.ui.Components.FragmentFloatingButton;
 import org.telegram.ui.Components.LayoutHelper;
@@ -99,15 +105,24 @@ import org.telegram.ui.Components.RecyclerAnimationScrollHelper;
 import org.telegram.ui.Components.RecyclerListView;
 import org.telegram.ui.Components.SizeNotifierFrameLayout;
 import org.telegram.ui.Components.StickerEmptyView;
+import org.telegram.ui.Components.blur3.BlurredBackgroundDrawableViewFactory;
+import org.telegram.ui.Components.blur3.drawable.BlurredBackgroundDrawable;
+import org.telegram.ui.Components.blur3.drawable.color.impl.BlurredBackgroundProviderImpl;
+import org.telegram.ui.Components.glass.CrystalGlassSurface;
 import org.telegram.ui.Components.inset.WindowAnimatedInsetsProvider;
+import org.telegram.utils.localization.WegramStrings;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashSet;
+import java.util.List;
 
 import me.vkryl.android.animator.FactorAnimator;
 
 public class ContactsActivity extends BaseFragment implements FactorAnimator.Target, NotificationCenter.NotificationCenterDelegate, MainTabsActivity.TabFragmentDelegate, WindowAnimatedInsetsProvider.Listener {
     private static final int ANIMATOR_ID_SECTION_LETTERS = 0;
+    private static final int FOLDER_ASSIGN = 101;
+    private static final int FOLDER_TAB_HEIGHT = DialogsActivity.FILTER_TABS_HEIGHT + 7 + 7;
 
     /** Section letters appear after the list fades in with the name sorting. */
     private final FactorAnimator animatorSectionLetters = new FactorAnimator(ANIMATOR_ID_SECTION_LETTERS,
@@ -122,8 +137,18 @@ public class ContactsActivity extends BaseFragment implements FactorAnimator.Tar
     private RecyclerAnimationScrollHelper scrollHelper;
     private LinearLayoutManager layoutManager;
     private SearchAdapter searchListViewAdapter;
+    private ContactHistorySearchAdapter contactHistorySearchAdapter;
 
     private SimpleActionBarMenuItem sortItem;
+    private SimpleActionBarMenuItem folderAssignItem;
+    private FilterTabsView contactFolderTabs;
+    private TextView contactFolderEmptyView;
+    private FolderContactsAdapter folderContactsAdapter;
+    private WegramContactFolders contactFolderStore;
+    private List<WegramContactFolders.Folder> contactFolders = Collections.emptyList();
+    private long selectedContactFolderId;
+    private long displayedContactFolderAccount;
+    private final HashSet<Long> requestedContactFolderUsers = new HashSet<>();
     private boolean sortByName;
 
     private FragmentFloatingButton floatingButton;
@@ -225,6 +250,9 @@ public class ContactsActivity extends BaseFragment implements FactorAnimator.Tar
 
     @Override
     public void onFragmentDestroy() {
+        if (contactHistorySearchAdapter != null) {
+            contactHistorySearchAdapter.search(null);
+        }
         super.onFragmentDestroy();
         NotificationCenter.getInstance(currentAccount).removeObserver(this, NotificationCenter.contactsDidLoad);
         NotificationCenter.getInstance(currentAccount).removeObserver(this, NotificationCenter.updateInterfaces);
@@ -267,6 +295,11 @@ public class ContactsActivity extends BaseFragment implements FactorAnimator.Tar
 
         final SimpleActionBarMenu actionMode = simpleActionBar.createActionMode();
         actionMode.addItemWithWidth(delete, R.drawable.msg_delete, dp(54), getString(R.string.Delete));
+        if (hasMainTabs) {
+            folderAssignItem = actionMode.addItemWithWidth(FOLDER_ASSIGN, R.drawable.msg_folders, dp(54),
+                    WegramStrings.getString(context, R.string.WgContactFolderAssign));
+            folderAssignItem.setShown(false, false);
+        }
         simpleActionBar.setActionBarMenuOnItemClick(new ActionBar.ActionBarMenuOnItemClick() {
             @Override
             public void onItemClick(int id) {
@@ -278,6 +311,8 @@ public class ContactsActivity extends BaseFragment implements FactorAnimator.Tar
                     }
                 } else if (id == delete) {
                     performSelectedContactsDelete();
+                } else if (id == FOLDER_ASSIGN && selectedContacts.size() == 1) {
+                    showContactFolderAssignment(selectedContacts.valueAt(0));
                 } else if (id == sort_button) {
                     toggleSort();
                 }
@@ -291,26 +326,29 @@ public class ContactsActivity extends BaseFragment implements FactorAnimator.Tar
             @Override
             public void onSearchExpand() {
                 searching = true;
+                if (contactFolderTabs != null) {
+                    applyContactsAdapter();
+                    updateContactFolderTabsVisibility();
+                }
                 checkUi_floatingButtonVisible();
             }
 
             @Override
             public void onSearchCollapse() {
-                searchListViewAdapter.searchDialogs(null);
+                searchContactResults(null);
                 searchQuery = null;
                 searching = false;
                 searchWas = false;
-                listView.setAdapter(listViewAdapter);
-                listView.setSectionsType(RecyclerListView.SECTIONS_TYPE_STICKY_HEADERS);
+                applyContactsAdapter();
                 listViewAdapter.notifyDataSetChanged();
-                listView.setFastScrollVisible(true);
-                listView.setVerticalScrollBarEnabled(false);
+                updateContactFolderTabsVisibility();
                 checkUi_floatingButtonVisible();
             }
 
             @Override
             public void onTextChanged(EditText editText) {
-                if (searchListViewAdapter == null) {
+                final RecyclerView.Adapter<?> resultsAdapter = getContactsSearchAdapter();
+                if (resultsAdapter == null) {
                     return;
                 }
                 String text = editText.getText().toString();
@@ -318,22 +356,20 @@ public class ContactsActivity extends BaseFragment implements FactorAnimator.Tar
                 if (!text.isEmpty()) {
                     searchWas = true;
                     if (listView != null) {
-                        listView.setAdapter(searchListViewAdapter);
+                        setContactsEmptyView(emptyView);
+                        listView.setAdapter(resultsAdapter);
                         listView.setSectionsType(RecyclerListView.SECTIONS_TYPE_SIMPLE);
-                        searchListViewAdapter.notifyDataSetChanged();
+                        resultsAdapter.notifyDataSetChanged();
                         listView.setFastScrollVisible(false);
                         listView.setVerticalScrollBarEnabled(true);
                     }
                     emptyView.showProgress(true, true);
-                    searchListViewAdapter.searchDialogs(text);
+                    searchContactResults(text);
                 } else {
                     searchWas = false;
-                    searchListViewAdapter.searchDialogs(null);
+                    searchContactResults(null);
                     if (listView != null) {
-                        listView.setAdapter(listViewAdapter);
-                        listView.setSectionsType(RecyclerListView.SECTIONS_TYPE_STICKY_HEADERS);
-                        listView.setFastScrollVisible(true);
-                        listView.setVerticalScrollBarEnabled(false);
+                        applyContactsAdapter();
                     }
                 }
             }
@@ -344,15 +380,28 @@ public class ContactsActivity extends BaseFragment implements FactorAnimator.Tar
         }
 
         listView = new RecyclerListView(context);
-        searchListViewAdapter = new SearchAdapter(listView, context, ignoreUsers, selectedContacts, allowUsernameSearch, false, false, allowBots, allowSelf, true, 0, resourceProvider) {
-            @Override
-            protected void onSearchProgressChanged() {
-                if (!searchInProgress() && getItemCount() == 0) {
-                    emptyView.showProgress(false, true);
-                }
+        if (hasMainTabs && !createSecretChat && !returnAsResult && chatId == 0 && channelId == 0) {
+            if (contactHistorySearchAdapter != null) {
+                contactHistorySearchAdapter.search(null);
             }
-        };
-        searchListViewAdapter.includeSearch = false;
+            searchListViewAdapter = null;
+            contactHistorySearchAdapter = new ContactHistorySearchAdapter(context, currentAccount, classGuid, resourceProvider, selectedContacts, () -> {
+                if (listView.getAdapter() == contactHistorySearchAdapter && contactHistorySearchAdapter.getItemCount() == 0) {
+                    emptyView.showProgress(contactHistorySearchAdapter.isLoading(), true);
+                }
+            });
+        } else {
+            contactHistorySearchAdapter = null;
+            searchListViewAdapter = new SearchAdapter(listView, context, ignoreUsers, selectedContacts, allowUsernameSearch, false, false, allowBots, allowSelf, true, 0, resourceProvider) {
+                @Override
+                protected void onSearchProgressChanged() {
+                    if (!searchInProgress() && getItemCount() == 0) {
+                        emptyView.showProgress(false, true);
+                    }
+                }
+            };
+            searchListViewAdapter.includeSearch = false;
+        }
         int inviteViaLink;
         if (chatId != 0) {
             TLRPC.Chat chat = getMessagesController().getChat(chatId);
@@ -398,6 +447,11 @@ public class ContactsActivity extends BaseFragment implements FactorAnimator.Tar
             protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
                 measureChildWithMargins(simpleActionBar, widthMeasureSpec, 0, heightMeasureSpec, 0);
                 ((MarginLayoutParams) emptyView.getLayoutParams()).topMargin = simpleActionBar.getMeasuredHeight();
+                if (contactFolderTabs != null) {
+                    ((MarginLayoutParams) contactFolderTabs.getLayoutParams()).topMargin = simpleActionBar.getMeasuredHeight();
+                    ((MarginLayoutParams) contactFolderEmptyView.getLayoutParams()).topMargin = simpleActionBar.getMeasuredHeight() + dp(FOLDER_TAB_HEIGHT);
+                    checkUi_listViewPadding();
+                }
                 super.onMeasure(widthMeasureSpec, heightMeasureSpec);
             }
 
@@ -411,7 +465,8 @@ public class ContactsActivity extends BaseFragment implements FactorAnimator.Tar
             }
         };
         listView.setSections();
-        ThemeBind.backgroundColor(contentView, Theme.key_windowBackgroundGray, getResourceProvider());
+        listView.setCrystalGlassSurfaceSections();
+        contentView.setBackground(CrystalGlassSurface.pageBackground(getResourceProvider(), Theme.key_windowBackgroundGray));
 
         FlickerLoadingView flickerLoadingView = new FlickerLoadingView(context);
         flickerLoadingView.setViewType(FlickerLoadingView.PROFILE_SEARCH_CELL);
@@ -441,8 +496,15 @@ public class ContactsActivity extends BaseFragment implements FactorAnimator.Tar
 
         listView.setEmptyView(emptyView);
         listView.setAnimateEmptyView(true, RecyclerListView.EMPTY_VIEW_ANIMATION_TYPE_ALPHA);
+        if (hasMainTabs) {
+            createContactFolderTabs(context);
+        }
         listView.setOnItemClickListener((view, position, x, y) -> {
-            if (listView.getAdapter() == searchListViewAdapter) {
+            if (listView.getAdapter() == folderContactsAdapter) {
+                openFolderContact(position, view);
+            } else if (contactHistorySearchAdapter != null && listView.getAdapter() == contactHistorySearchAdapter) {
+                openContactHistorySearchResult(view, position);
+            } else if (listView.getAdapter() == searchListViewAdapter) {
                 if (searchListViewAdapter.includeSearch) {
                     if (position == 0) return;
                     position--;
@@ -640,6 +702,18 @@ public class ContactsActivity extends BaseFragment implements FactorAnimator.Tar
             }
         });
         listView.setOnItemLongClickListener((view, position) -> {
+            if (listView.getAdapter() == folderContactsAdapter) {
+                final TLRPC.User user = folderContactsAdapter.getUser(position);
+                if (user == null || !(view instanceof UserCell) || ((UserCell) view).getDialogId() != user.id) {
+                    return false;
+                }
+                if (user.contact) {
+                    showOrUpdateActionMode(view);
+                } else if (selectedContacts.isEmpty()) {
+                    showContactFolderAssignment(user);
+                }
+                return true;
+            }
             if (listView.getAdapter() == listViewAdapter) {
                 int section = listViewAdapter.getSectionForPosition(position);
                 int row = listViewAdapter.getPositionInSectionForPosition(position);
@@ -748,6 +822,16 @@ public class ContactsActivity extends BaseFragment implements FactorAnimator.Tar
 
             @Override
             public void onScrolled(@NonNull RecyclerView recyclerView, int dx, int dy) {
+                final ContactHistorySearchAdapter results = contactHistorySearchAdapter;
+                if (dy > 0 && results != null && recyclerView.getAdapter() == results
+                        && recyclerView.getLayoutManager() instanceof LinearLayoutManager) {
+                    final int position = ((LinearLayoutManager) recyclerView.getLayoutManager()).findLastVisibleItemPosition();
+                    recyclerView.post(() -> {
+                        if (recyclerView.getAdapter() == results) {
+                            results.maybeLoadMore(position);
+                        }
+                    });
+                }
                 if (floatingButton != null && !searching) {
                     boolean goingDown = dy > 0;
                     if (dy != 0 && scrollUpdated && (goingDown || scrollingManually)) {
@@ -761,6 +845,7 @@ public class ContactsActivity extends BaseFragment implements FactorAnimator.Tar
 
         if (!createSecretChat && !returnAsResult) {
             floatingButton = new FragmentFloatingButton(context, resourceProvider);
+            floatingButton.setImageResource(R.drawable.msg_contact_add);
             contentView.addView(floatingButton, FragmentFloatingButton.createDefaultLayoutParams());
             floatingButton.setOnClickListener(v -> {
                 if (MessagesController.getInstance(currentAccount).isFrozen()) {
@@ -770,8 +855,6 @@ public class ContactsActivity extends BaseFragment implements FactorAnimator.Tar
                 new NewContactBottomSheet(ContactsActivity.this, getContext()).show();
             });
 
-            floatingButton.setAnimation(R.raw.write_contacts_fab_icon, 44);
-            floatingButton.imageView.getAnimatedDrawable().setCurrentFrame(floatingButton.imageView.getAnimatedDrawable().getFramesCount() - 1);
             floatingButton.setContentDescription(getString(R.string.CreateNewContact));
         }
 
@@ -831,6 +914,322 @@ public class ContactsActivity extends BaseFragment implements FactorAnimator.Tar
         return false;
     }
 
+    private void createContactFolderTabs(Context context) {
+        folderContactsAdapter = new FolderContactsAdapter();
+        contactFolderEmptyView = new TextView(context);
+        contactFolderEmptyView.setText(WegramStrings.getString(context, R.string.WgContactFolderEmpty));
+        contactFolderEmptyView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+        contactFolderEmptyView.setGravity(Gravity.CENTER);
+        contactFolderEmptyView.setPadding(dp(24), 0, dp(24), 0);
+        ThemeBind.textColor(contactFolderEmptyView, Theme.key_windowBackgroundWhiteGrayText, getResourceProvider());
+        contactFolderEmptyView.setVisibility(View.GONE);
+        contentView.addView(contactFolderEmptyView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT,
+                Gravity.FILL, 0, 0, 0, 0));
+
+        contactFolderTabs = new FilterTabsView(context, getResourceProvider(), currentAccount);
+        contactFolderTabs.setLayoutDirection(LocaleController.isRTL ? View.LAYOUT_DIRECTION_RTL : View.LAYOUT_DIRECTION_LTR);
+        contactFolderTabs.setDefaultTabTitle(WegramStrings.getString(context, R.string.WgContactFolderAll));
+        contactFolderTabs.setDelegate(new FilterTabsView.FilterTabsViewDelegate() {
+            @Override
+            public void onPageSelected(FilterTabsView.Tab tab, boolean forward) {
+                if (tab.id < 0 || tab.id > contactFolders.size()) return;
+                selectedContactFolderId = tab.id == 0 ? 0 : contactFolders.get(tab.id - 1).id;
+                updateFolderContacts();
+                applyContactsAdapter();
+                listView.scrollToPosition(0);
+            }
+
+            @Override
+            public void onPageScrolled(float progress) {}
+
+            @Override
+            public void onSamePageSelected() {
+                onParentScrollToTop();
+            }
+
+            @Override
+            public int getTabCounter(int tabId) {
+                return 0;
+            }
+
+            @Override
+            public boolean didSelectTab(FilterTabsView.TabView tabView, boolean selected) {
+                return openContactFolderManager();
+            }
+
+            @Override
+            public boolean isTabMenuVisible() {
+                return false;
+            }
+
+            @Override
+            public void onDeletePressed(int id) {}
+
+            @Override
+            public void onPageReorder(int fromId, int toId) {}
+
+            @Override
+            public boolean canPerformActions() {
+                return isContactFolderAccountActive() && !searching && !simpleActionBar.isActionModeShowed();
+            }
+        });
+
+        BlurredBackgroundDrawableViewFactory factory = getBaseSimpleGlass().factory;
+        factory.setCrystalGlassMaterial(getResourceProvider());
+        BlurredBackgroundDrawable background = factory.create(contactFolderTabs, BlurredBackgroundProviderImpl.folderTabs(getResourceProvider()));
+        background.setRadius(dp(18));
+        background.setPadding(dp(6.666f));
+        contactFolderTabs.setPadding(0, dp(7), 0, dp(7));
+        contactFolderTabs.setBlurredBackground(background, factory);
+
+        ImageView addFolder = new ImageView(context);
+        addFolder.setImageResource(R.drawable.msg_add);
+        addFolder.setScaleType(ImageView.ScaleType.CENTER);
+        addFolder.setBackground(Theme.getSelectorDrawable(false, getResourceProvider()));
+        addFolder.setContentDescription(WegramStrings.getString(context, R.string.WgContactFolders));
+        addFolder.setOnClickListener(v -> openContactFolderManager());
+        ThemeBind.colorFilter(addFolder, Theme.key_windowBackgroundWhiteBlueIcon, getResourceProvider(), PorterDuff.Mode.SRC_IN);
+        contactFolderTabs.setLocalAction(addFolder, 48);
+        contentView.addView(contactFolderTabs, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, FOLDER_TAB_HEIGHT, Gravity.TOP, 4, 0, 4, 0));
+        refreshContactFolders();
+    }
+
+    private void refreshContactFolders() {
+        if (contactFolderTabs == null) return;
+        contactFolderStore = WegramContactFolders.forAccount(currentAccount);
+        long userId = contactFolderStore != null ? getUserConfig().getClientUserId() : 0;
+        if (displayedContactFolderAccount != userId) {
+            selectedContactFolderId = 0;
+            requestedContactFolderUsers.clear();
+            displayedContactFolderAccount = userId;
+        }
+        contactFolders = contactFolderStore != null ? contactFolderStore.getFolders() : Collections.emptyList();
+        if (selectedContactFolderId != 0 && getSelectedContactFolder() == null) {
+            selectedContactFolderId = 0;
+        }
+        rebuildContactFolderTabs();
+        updateFolderContacts();
+        if (!searchWas) {
+            applyContactsAdapter();
+        }
+        updateContactFolderTabsVisibility();
+    }
+
+    private boolean isContactFolderAccountActive() {
+        return contactFolderStore != null && contactFolderStore.isActive();
+    }
+
+    private boolean openContactFolderManager() {
+        return isContactFolderAccountActive() && presentFragment(new WegramContactFoldersActivity(currentAccount));
+    }
+
+    private WegramContactFolders.Folder getSelectedContactFolder() {
+        for (WegramContactFolders.Folder folder : contactFolders) {
+            if (folder.id == selectedContactFolderId) return folder;
+        }
+        return null;
+    }
+
+    private void rebuildContactFolderTabs() {
+        contactFolderTabs.removeTabs();
+        contactFolderTabs.addTab(0, 0, WegramStrings.getString(getContext(), R.string.WgContactFolderAll), null, false, true, false);
+        int selectedTabId = 0;
+        for (int i = 0; i < contactFolders.size(); i++) {
+            WegramContactFolders.Folder folder = contactFolders.get(i);
+            int tabId = i + 1;
+            contactFolderTabs.addTab(tabId, tabId, folder.name, null, false, false, false);
+            if (folder.id == selectedContactFolderId) {
+                selectedTabId = tabId;
+            }
+        }
+        contactFolderTabs.setPageTab(selectedTabId);
+        contactFolderTabs.finishAddingTabs(false);
+    }
+
+    private void updateContactFolderTabsVisibility() {
+        if (contactFolderTabs == null) return;
+        contactFolderTabs.setVisibility(isContactFolderAccountActive() && !searching && !simpleActionBar.isActionModeShowed() ? View.VISIBLE : View.GONE);
+        checkUi_listViewPadding();
+    }
+
+    private RecyclerView.Adapter<?> getContactsSearchAdapter() {
+        return contactHistorySearchAdapter != null ? contactHistorySearchAdapter : searchListViewAdapter;
+    }
+
+    private void searchContactResults(String query) {
+        if (contactHistorySearchAdapter != null) {
+            contactHistorySearchAdapter.search(query);
+        } else if (searchListViewAdapter != null) {
+            searchListViewAdapter.searchDialogs(query);
+        }
+    }
+
+    private void openContactHistorySearchResult(View view, int position) {
+        if (contactHistorySearchAdapter.isMoreRow(position)) {
+            contactHistorySearchAdapter.loadMore();
+            return;
+        }
+        if (!selectedContacts.isEmpty()) {
+            if (view instanceof ProfileSearchCell) {
+                final ProfileSearchCell contact = (ProfileSearchCell) view;
+                if (contact.getUser() != null && contact.getUser().contact) {
+                    showOrUpdateActionMode(contact);
+                }
+            }
+            return;
+        }
+        final Object item = contactHistorySearchAdapter.getItem(position);
+        final Bundle args = new Bundle();
+        if (item instanceof MessageObject) {
+            final MessageObject message = (MessageObject) item;
+            if (!getContactsController().contactsDict.containsKey(message.getDialogId())) {
+                return;
+            }
+            args.putLong("user_id", message.getDialogId());
+            args.putInt("message_id", message.getId());
+        } else if (item instanceof TLRPC.User) {
+            final TLRPC.User user = (TLRPC.User) item;
+            args.putLong("user_id", user.id);
+        } else {
+            return;
+        }
+        if (getMessagesController().checkCanOpenChat(args, this)) {
+            final ChatActivity chat = new ChatActivity(args);
+            chat.setCurrentAccount(currentAccount);
+            presentFragment(chat, needFinishFragment);
+        }
+    }
+
+    private void setContactsEmptyView(View desired) {
+        View previous = listView.getEmptyView();
+        if (previous != desired) {
+            if (previous != null) previous.setVisibility(View.GONE);
+            listView.setEmptyView(desired);
+        }
+    }
+
+    private void applyContactsAdapter() {
+        final boolean showingFolder = isContactFolderAccountActive() && selectedContactFolderId != 0 && !searching;
+        setContactsEmptyView(showingFolder ? contactFolderEmptyView : emptyView);
+        RecyclerView.Adapter<?> adapter = showingFolder ? folderContactsAdapter : listViewAdapter;
+        if (listView.getAdapter() != adapter) listView.setAdapter(adapter);
+        listView.setSectionsType(showingFolder ? RecyclerListView.SECTIONS_TYPE_SIMPLE : RecyclerListView.SECTIONS_TYPE_STICKY_HEADERS);
+        listView.setFastScrollVisible(!showingFolder);
+        listView.setVerticalScrollBarEnabled(false);
+        checkUi_sortItem();
+    }
+
+    private void updateFolderContacts() {
+        if (folderContactsAdapter == null) return;
+        final WegramContactFolders.Folder folder = isContactFolderAccountActive() ? getSelectedContactFolder() : null;
+        final ArrayList<TLRPC.User> users = new ArrayList<>();
+        final ArrayList<Long> missing = new ArrayList<>();
+        if (folder != null) {
+            for (long id : folder.userIds) {
+                TLRPC.User user = getMessagesController().getUser(id);
+                if (user == null) {
+                    if (requestedContactFolderUsers.add(id)) missing.add(id);
+                } else if (canAssignContactFolder(user)) {
+                    users.add(user);
+                }
+            }
+        }
+        folderContactsAdapter.setUsers(users);
+        if (!missing.isEmpty()) {
+            final int account = currentAccount;
+            final long userId = displayedContactFolderAccount;
+            final WegramContactFolders store = contactFolderStore;
+            final MessagesStorage storage = MessagesStorage.getInstance(account);
+            storage.getStorageQueue().postRunnable(() -> {
+                final ArrayList<TLRPC.User> loaded = storage.getUsers(missing);
+                AndroidUtilities.runOnUIThread(() -> {
+                    if (isFinished || currentAccount != account || !store.isActive() || displayedContactFolderAccount != userId) return;
+                    getMessagesController().putUsers(loaded, true);
+                    updateFolderContacts();
+                });
+            });
+        }
+    }
+
+    private boolean canAssignContactFolder(TLRPC.User user) {
+        return user != null && user.id > 0 && !user.bot && !UserObject.isDeleted(user) && !UserObject.isUserSelf(user)
+                && user.id != getUserConfig().getClientUserId();
+    }
+
+    private void showContactFolderAssignment(TLRPC.User user) {
+        if (!isContactFolderAccountActive() || !canAssignContactFolder(user)) return;
+        WegramContactFoldersActivity.showAssignment(this, user.id, () -> {
+            if (simpleActionBar.isActionModeShowed()) hideActionMode();
+            refreshContactFolders();
+        });
+    }
+
+    private void openFolderContact(int position, View view) {
+        final TLRPC.User user = folderContactsAdapter.getUser(position);
+        if (!isContactFolderAccountActive() || user == null || !(view instanceof UserCell) || ((UserCell) view).getDialogId() != user.id) return;
+        if (!selectedContacts.isEmpty()) {
+            if (user.contact) showOrUpdateActionMode(view);
+            return;
+        }
+        final Bundle args = new Bundle();
+        args.putLong("user_id", user.id);
+        if (getMessagesController().checkCanOpenChat(args, this)) {
+            final ChatActivity chat = new ChatActivity(args);
+            chat.setCurrentAccount(currentAccount);
+            presentFragment(chat, needFinishFragment);
+        }
+    }
+
+    private class FolderContactsAdapter extends RecyclerListView.SelectionAdapter {
+        private final ArrayList<TLRPC.User> users = new ArrayList<>();
+
+        FolderContactsAdapter() {
+            setHasStableIds(true);
+        }
+
+        void setUsers(List<TLRPC.User> value) {
+            users.clear();
+            users.addAll(value);
+            notifyDataSetChanged();
+        }
+
+        TLRPC.User getUser(int position) {
+            return position >= 0 && position < users.size() ? users.get(position) : null;
+        }
+
+        @Override
+        public long getItemId(int position) {
+            return users.get(position).id;
+        }
+
+        @Override
+        public int getItemCount() {
+            return users.size();
+        }
+
+        @Override
+        public boolean isEnabled(RecyclerView.ViewHolder holder) {
+            return true;
+        }
+
+        @NonNull
+        @Override
+        public RecyclerView.ViewHolder onCreateViewHolder(@NonNull ViewGroup parent, int viewType) {
+            UserCell cell = new UserCell(parent.getContext(), 8, 1, false, getResourceProvider());
+            cell.setLayoutParams(new RecyclerView.LayoutParams(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+            cell.avatarImageView.getImageReceiver().setCurrentAccount(currentAccount);
+            return new RecyclerListView.Holder(cell);
+        }
+
+        @Override
+        public void onBindViewHolder(@NonNull RecyclerView.ViewHolder holder, int position) {
+            TLRPC.User user = users.get(position);
+            UserCell cell = (UserCell) holder.itemView;
+            cell.setData(user, null, null, 0, position + 1 < users.size());
+            cell.setChecked(selectedContacts.indexOfKey(user.id) >= 0, false);
+        }
+    }
+
     private void showOrUpdateActionMode(Object cell) {
         boolean checked;
         if (cell instanceof UserCell) {
@@ -855,6 +1254,10 @@ public class ContactsActivity extends BaseFragment implements FactorAnimator.Tar
         }
 
         simpleActionBar.setActionModeCount(selectedContacts.size(), updateAnimated);
+        if (folderAssignItem != null) {
+            folderAssignItem.setShown(selectedContacts.size() == 1 && canAssignContactFolder(selectedContacts.valueAt(0)), false);
+            updateContactFolderTabsVisibility();
+        }
     }
 
     private void hideActionMode() {
@@ -875,6 +1278,10 @@ public class ContactsActivity extends BaseFragment implements FactorAnimator.Tar
             }
         }
         selectedContacts.clear();
+        if (folderAssignItem != null) {
+            folderAssignItem.setShown(false, false);
+            updateContactFolderTabsVisibility();
+        }
     }
 
     private ViewPropertyAnimator sortAnimator;
@@ -1069,6 +1476,7 @@ public class ContactsActivity extends BaseFragment implements FactorAnimator.Tar
         if (listViewAdapter != null) {
             listViewAdapter.notifyDataSetChanged();
         }
+        refreshContactFolders();
     }
 
     @Override
@@ -1191,8 +1599,10 @@ public class ContactsActivity extends BaseFragment implements FactorAnimator.Tar
                 }
                 listViewAdapter.notifyDataSetChanged();
             }
-            if (searchListViewAdapter != null && listView.getAdapter() == searchListViewAdapter) {
-                searchListViewAdapter.searchDialogs(searchQuery);
+            updateFolderContacts();
+            final RecyclerView.Adapter<?> resultsAdapter = getContactsSearchAdapter();
+            if (resultsAdapter != null && listView != null && listView.getAdapter() == resultsAdapter) {
+                searchContactResults(searchQuery);
             }
         } else if (id == NotificationCenter.updateInterfaces) {
             int mask = (Integer) args[0];
@@ -1265,7 +1675,7 @@ public class ContactsActivity extends BaseFragment implements FactorAnimator.Tar
         ThemeDescription.ThemeDescriptionDelegate cellDelegate = this::cellDelegateThemeColors;
 
         if (!hasMainTabs) {
-            themeDescriptions.add(new ThemeDescription(fragmentView, ThemeDescription.FLAG_BACKGROUND, null, null, null, null, Theme.key_windowBackgroundWhite));
+            themeDescriptions.add(new ThemeDescription(fragmentView, 0, null, null, null, null, Theme.key_windowBackgroundGray));
         }
         themeDescriptions.add(new ThemeDescription(listView, ThemeDescription.FLAG_LISTGLOWCOLOR, null, null, null, null, Theme.key_actionBarDefault));
 
@@ -1304,6 +1714,11 @@ public class ContactsActivity extends BaseFragment implements FactorAnimator.Tar
 
     @Override
     public boolean canParentTabsSlide(MotionEvent ev, boolean forward) {
+        if (contactFolderTabs != null && contactFolderTabs.getVisibility() == View.VISIBLE
+                && ev.getY() >= contactFolderTabs.getTop() && ev.getY() < contactFolderTabs.getBottom()
+                && ev.getX() >= contactFolderTabs.getLeft() && ev.getX() < contactFolderTabs.getRight()) {
+            return false;
+        }
         if (listView != null && listView.getFastScroll() != null && listView.getFastScroll().isPressed()) {
             return false;
         }
@@ -1366,7 +1781,11 @@ public class ContactsActivity extends BaseFragment implements FactorAnimator.Tar
     private int statusBarInset;
 
     private void checkUi_listViewPadding() {
-        BaseFragmentSimpleGlass.setListViewParams(listView, statusBarInset, navigationBarHeight, ActionBar.getCurrentActionBarHeight(), additionNavigationBarHeight);
+        int headerHeight = ActionBar.getCurrentActionBarHeight();
+        if (contactFolderTabs != null && contactFolderTabs.getVisibility() == View.VISIBLE) {
+            headerHeight = Math.max(headerHeight, simpleActionBar.getMeasuredHeight() - statusBarInset) + dp(FOLDER_TAB_HEIGHT);
+        }
+        BaseFragmentSimpleGlass.setListViewParams(listView, statusBarInset, navigationBarHeight, headerHeight, additionNavigationBarHeight);
     }
 
     private boolean lastIsEmpty;
@@ -1386,7 +1805,8 @@ public class ContactsActivity extends BaseFragment implements FactorAnimator.Tar
 
     private void checkUi_sortItem() {
         if (sortItem != null) {
-            sortItem.setShown(listViewAdapter != null && !listViewAdapter.isEmpty(), true);
+            sortItem.setShown(listViewAdapter != null && !listViewAdapter.isEmpty() &&
+                    (folderContactsAdapter == null || listView.getAdapter() != folderContactsAdapter), true);
         }
     }
 
@@ -1454,6 +1874,13 @@ public class ContactsActivity extends BaseFragment implements FactorAnimator.Tar
         try {
             if (listView != null) {
                 listView.updateFastScrollColors();
+                listView.invalidate();
+            }
+            if (contentView != null) {
+                contentView.invalidate();
+            }
+            if (contactFolderTabs != null) {
+                contactFolderTabs.updateColors();
             }
         } catch (Exception e) {
             FileLog.e(e);
@@ -1494,6 +1921,7 @@ public class ContactsActivity extends BaseFragment implements FactorAnimator.Tar
         keys.add(Theme.key_actionBarDefaultTitle);
         keys.add(Theme.key_actionBarDefaultIcon);
         keys.add(Theme.key_actionBarDefault);
+        keys.add(Theme.key_windowBackgroundGray);
         keys.add(Theme.key_windowBackgroundWhite);
     }
 }

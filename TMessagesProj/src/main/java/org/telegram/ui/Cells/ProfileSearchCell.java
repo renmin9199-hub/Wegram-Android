@@ -100,7 +100,7 @@ public class ProfileSearchCell extends BaseCell implements NotificationCenter.No
 
     public boolean useSeparator;
 
-    private int currentAccount = UserConfig.selectedAccount;
+    private final int currentAccount;
 
     private int nameLeft;
     private int nameTop;
@@ -155,10 +155,16 @@ public class ProfileSearchCell extends BaseCell implements NotificationCenter.No
     }
 
     public ProfileSearchCell(Context context, Theme.ResourcesProvider resourcesProvider) {
+        this(context, UserConfig.selectedAccount, resourcesProvider);
+    }
+
+    public ProfileSearchCell(Context context, int account, Theme.ResourcesProvider resourcesProvider) {
         super(context);
+        currentAccount = account;
         this.resourcesProvider = resourcesProvider;
 
         avatarImage = new ImageReceiver(this);
+        avatarImage.setCurrentAccount(account);
         avatarImage.setRoundRadius(dp(23));
         avatarDrawable = new AvatarDrawable();
 

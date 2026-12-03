@@ -1,6 +1,10 @@
 # Upstream and corresponding source
 
-Wegram is based on [Telegram Android](https://github.com/TelegramMessenger/Telegram-Android/tree/21f7d109da6ab3506c9e9577f98c6a38771ab335) at revision 21f7d109da6ab3506c9e9577f98c6a38771ab335. The reviewed client and vendor files are tracked in this clean repository. See [LICENSE](LICENSE) and [third-party notices](THIRD_PARTY_NOTICES.md).
+Wegram is based on [Telegram Android 13.2.2 (7303)](https://github.com/TelegramMessenger/Telegram-Android/commit/21f7d109da6ab3506c9e9577f98c6a38771ab335) at revision `21f7d109da6ab3506c9e9577f98c6a38771ab335`. The current Git history starts with the vendored Wegram 13.2.2 (73209) source snapshot `25c3166ceeac37a7c817ac0835b98f906e63a9da`. The [source manifest](WEGRAM_SOURCE_MANIFEST.json) records the upstream provenance and vendor revisions.
+
+The verified Wegram 13.2.2 (73669) ARM64 developer preview was built from commit `a72ad3f399e7a80bd5f04266d4a5001878777c0e` and tree `8bafa852319d068f1dcc8613d90f987f4cbd7fa9`, as recorded in its build receipt.
+
+On 2026-12-02, the official public Android `master` head was [13.4.0 (7371)](https://github.com/TelegramMessenger/Telegram-Android/commit/378037ad3c81fe838d8e16fbf3af0b4b58e9f0df) at `378037ad3c81fe838d8e16fbf3af0b4b58e9f0df`. The [upstream sync workflow](docs/WEGRAM_DEV_WORKFLOW.md#同步-telegram-官方源码) describes how to verify the release channel and incorporate a new baseline. See [LICENSE](LICENSE) and [third-party notices](THIRD_PARTY_NOTICES.md).
 
 ## Bundled upstream revisions
 

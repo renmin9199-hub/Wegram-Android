@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="SettingsAccount">帳號</string>
+    <string name="SettingsChat">外觀</string>
+    <string name="SettingsPrivacySecurity">隱私</string>
+    <string name="SettingsNotifications">通知</string>
+    <string name="SettingsData">資料</string>
+    <string name="SettingsFolders">分組</string>
+    <string name="SettingsDevices">裝置</string>
+    <string name="SettingsPowerSaving">省電</string>
+    <string name="SettingsLanguage">語言</string>
+</resources>

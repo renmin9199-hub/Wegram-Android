@@ -18388,16 +18388,7 @@ public class MessagesStorage extends BaseController {
             String savedMessages2 = "saved messages";
             String replies = LocaleController.getString(R.string.RepliesTitle).toLowerCase();
             String replies2 = "replies";
-            String search2 = LocaleController.getInstance().getTranslitString(search1);
-            if (search1.equals(search2) || search2.length() == 0) {
-                search2 = null;
-            }
-            String[] search = new String[1 + (search2 != null ? 1 : 0)];
-            search[0] = search1;
-            if (search2 != null) {
-                search[1] = search2;
-            }
-
+            String[] search = localSearchVariants(search1);
             ArrayList<Long> usersToLoad = new ArrayList<>();
             ArrayList<Long> chatsToLoad = new ArrayList<>();
             ArrayList<Integer> encryptedToLoad = new ArrayList<>();
@@ -18704,50 +18695,7 @@ public class MessagesStorage extends BaseController {
             }
 
             if (dialogsType != DialogsActivity.DIALOGS_TYPE_ADD_USERS_TO && dialogsType != DialogsActivity.DIALOGS_TYPE_BOT_REQUEST_PEER && dialogsType != DialogsActivity.DIALOGS_TYPE_GROUPS_ONLY && dialogsType != DialogsActivity.DIALOGS_TYPE_CHANNELS_ONLY) {
-                cursor = getDatabase().queryFinalized("SELECT u.data, u.status, u.name, u.uid FROM users as u INNER JOIN contacts as c ON u.uid = c.uid");
-                while (cursor.next()) {
-                    long uid = cursor.longValue(3);
-                    if (dialogsResult.indexOfKey(uid) >= 0) {
-                        continue;
-                    }
-                    String name = cursor.stringValue(2);
-                    String tName = LocaleController.getInstance().getTranslitString(name);
-                    if (name.equals(tName)) {
-                        tName = null;
-                    }
-                    String username = null;
-                    int usernamePos = name.lastIndexOf(";;;");
-                    if (usernamePos != -1) {
-                        username = name.substring(usernamePos + 3);
-                    }
-                    int found = 0;
-                    for (String q : search) {
-                        if (name.startsWith(q) || name.contains(" " + q) || tName != null && (tName.startsWith(q) || tName.contains(" " + q))) {
-                            found = 1;
-                        } else if (username != null && username.startsWith(q)) {
-                            found = 2;
-                        }
-                        if (found != 0) {
-                            NativeByteBuffer data = cursor.byteBufferValue(0);
-                            if (data != null) {
-                                TLRPC.User user = TLRPC.User.TLdeserialize(data, data.readInt32(false), false);
-                                data.reuse();
-                                if (user.status != null) {
-                                    user.status.expires = cursor.intValue(1);
-                                }
-                                if (found == 1) {
-                                    resultArrayNames.add(AndroidUtilities.generateSearchName(user.first_name, user.last_name, q));
-                                } else {
-                                    resultArrayNames.add(AndroidUtilities.generateSearchName("@" + UserObject.getPublicUsername(user), null, "@" + q));
-                                }
-                                resultArray.add(user);
-                            }
-                            break;
-                        }
-                    }
-                }
-                cursor.dispose();
-                cursor = null;
+                addLocalContactMatches(search, false, dialogsResult, 0, resultArray, resultArrayNames);
             }
         } catch (Exception e) {
             checkSQLException(e);
@@ -18755,6 +18703,87 @@ public class MessagesStorage extends BaseController {
             if (cursor != null) {
                 cursor.dispose();
             }
+        }
+    }
+
+    /** Runs on this account's storage queue. Only users in its registered Telegram contacts are searched. */
+    public void localSearchContacts(String query, ArrayList<Object> resultArray, ArrayList<CharSequence> resultArrayNames) {
+        String search = query.trim();
+        final boolean usernameOnly = search.startsWith("@");
+        if (usernameOnly) {
+            search = search.substring(1).trim().toLowerCase(Locale.ROOT);
+        } else {
+            search = search.toLowerCase();
+        }
+        if (TextUtils.isEmpty(search)) {
+            return;
+        }
+        try {
+            addLocalContactMatches(localSearchVariants(search), usernameOnly, null,
+                    UserConfig.getInstance(currentAccount).getClientUserId(), resultArray, resultArrayNames);
+        } catch (Exception e) {
+            checkSQLException(e);
+        }
+    }
+
+    private static String[] localSearchVariants(String query) {
+        final String transliterated = LocaleController.getInstance().getTranslitString(query);
+        return query.equals(transliterated) || transliterated.length() == 0
+                ? new String[]{query} : new String[]{query, transliterated};
+    }
+
+    private void addLocalContactMatches(String[] search, boolean usernameOnly,
+                                        LongSparseArray<DialogsSearchAdapter.DialogSearchResult> dialogsResult,
+                                        long skipUserId, ArrayList<Object> resultArray,
+                                        ArrayList<CharSequence> resultArrayNames) throws SQLiteException {
+        final SQLiteCursor cursor = getDatabase().queryFinalized(
+                "SELECT u.data, u.status, u.name, u.uid FROM users as u INNER JOIN contacts as c ON u.uid = c.uid");
+        try {
+            while (cursor.next()) {
+                final long userId = cursor.longValue(3);
+                if (userId == skipUserId || dialogsResult != null && dialogsResult.indexOfKey(userId) >= 0) {
+                    continue;
+                }
+                final String name = cursor.stringValue(2);
+                if (name == null) {
+                    continue;
+                }
+                String transliteratedName = usernameOnly ? null : LocaleController.getInstance().getTranslitString(name);
+                if (name.equals(transliteratedName)) {
+                    transliteratedName = null;
+                }
+                final int usernamePos = name.lastIndexOf(";;;");
+                final String username = usernamePos < 0 ? null : name.substring(usernamePos + 3);
+                for (String q : search) {
+                    final boolean nameMatches = !usernameOnly && (name.startsWith(q) || name.contains(" " + q)
+                            || transliteratedName != null && (transliteratedName.startsWith(q) || transliteratedName.contains(" " + q)));
+                    final boolean usernameMatches = username != null && username.startsWith(q);
+                    if (!nameMatches && !usernameMatches) {
+                        continue;
+                    }
+                    final NativeByteBuffer data = cursor.byteBufferValue(0);
+                    if (data != null) {
+                        final TLRPC.User user;
+                        try {
+                            user = TLRPC.User.TLdeserialize(data, data.readInt32(false), false);
+                        } finally {
+                            data.reuse();
+                        }
+                        if (user != null) {
+                            if (user.status != null) {
+                                user.status.expires = cursor.intValue(1);
+                            }
+                            resultArrayNames.add(nameMatches
+                                    ? AndroidUtilities.generateSearchName(user.first_name, user.last_name, q)
+                                    : AndroidUtilities.generateSearchName("@" + UserObject.getPublicUsername(user), null, "@" + q));
+                            resultArray.add(user);
+                        }
+                    }
+                    break;
+                }
+            }
+        } finally {
+            cursor.dispose();
         }
     }
 

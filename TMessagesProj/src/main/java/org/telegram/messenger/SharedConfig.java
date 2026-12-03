@@ -41,6 +41,7 @@ import org.telegram.ui.Components.SwipeGestureSettingsView;
 import org.telegram.ui.LaunchActivity;
 
 import java.io.File;
+import java.io.IOException;
 import java.io.RandomAccessFile;
 import java.lang.annotation.Retention;
 import java.lang.annotation.RetentionPolicy;
@@ -52,6 +53,7 @@ import java.util.Iterator;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
+import java.util.regex.Pattern;
 
 public class SharedConfig {
     /**
@@ -1052,6 +1054,10 @@ public class SharedConfig {
     }
 
     public static void checkLogsToDelete() {
+        if (BuildConfig.WEGRAM_PUBLIC_BETA) {
+            removeLegacyDiagnosticLogsOnce();
+            return;
+        }
         if (!BuildVars.LOGS_ENABLED) {
             return;
         }
@@ -1076,6 +1082,48 @@ public class SharedConfig {
             editor.putInt("lastLogsCheckTime", lastLogsCheckTime);
             editor.apply();
         });
+    }
+
+    private static void removeLegacyDiagnosticLogsOnce() {
+        final String key = "wegram_legacy_diagnostic_logs_removed_v1";
+        final SharedPreferences preferences = MessagesController.getGlobalMainSettings();
+        if (preferences.getBoolean(key, false)) return;
+        Utilities.cacheClearQueue.postRunnable(() -> {
+            if (preferences.getBoolean(key, false)) return;
+            final Context context = ApplicationLoader.applicationContext;
+            if (context == null) return;
+            try {
+                final String timestamp = "[0-9]{2}_[0-9]{2}_[0-9]{4}_[0-9]{2}_[0-9]{2}_[0-9]{2}";
+                final Pattern diagnostics = Pattern.compile("logs\\.zip|" + timestamp
+                        + "(?:(?:_(?:mtproto|net))?\\.txt|(?:\\.[0-9]{3})?_(?:tonlib\\.txt|heap\\.hprof)"
+                        + "|_voip[A-Za-z0-9_-]+\\.txt(?:\\.gzip)?)");
+                final Pattern calls = Pattern.compile("[A-Za-z0-9_-]+\\.log(?:\\.gzip)?");
+                final File cache = context.getCacheDir();
+                boolean completed = removeLegacyDiagnosticFiles(cache, "logs", diagnostics);
+                completed &= removeLegacyDiagnosticFiles(context.getFilesDir(), "logs", diagnostics);
+                completed &= removeLegacyDiagnosticFiles(cache, "voip_logs", calls);
+                completed &= removeLegacyDiagnosticFiles(context.getExternalFilesDir(null), "logs", diagnostics);
+                if (completed) preferences.edit().putBoolean(key, true).apply();
+            } catch (IOException | SecurityException ignored) {
+                // Retry during a later launch if an app-owned cache directory was inaccessible.
+            }
+        });
+    }
+
+    private static boolean removeLegacyDiagnosticFiles(File root, String subdirectory, Pattern names) throws IOException {
+        if (root == null) return false;
+        final File directory = new File(root, subdirectory);
+        if (!directory.exists()) return true;
+        if (!new File(root.getCanonicalFile(), subdirectory).equals(directory.getCanonicalFile())) return false;
+        final File[] files = directory.listFiles();
+        if (files == null) return false;
+        boolean completed = true;
+        for (File file : files) {
+            if (file.isFile() && names.matcher(file.getName()).matches() && !file.delete() && file.exists()) {
+                completed = false;
+            }
+        }
+        return completed;
     }
 
     public static void toggleDisableVoiceAudioEffects() {

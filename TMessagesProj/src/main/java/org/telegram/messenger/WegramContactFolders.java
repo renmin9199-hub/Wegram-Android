@@ -1,0 +1,397 @@
+package org.telegram.messenger;
+
+import android.content.ContentValues;
+import android.content.Context;
+import android.database.Cursor;
+import android.database.DatabaseUtils;
+import android.database.sqlite.SQLiteDatabase;
+import android.database.sqlite.SQLiteOpenHelper;
+
+import org.json.JSONArray;
+import org.json.JSONException;
+import org.json.JSONObject;
+
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Collections;
+import java.util.LinkedHashSet;
+import java.util.List;
+
+/** On-device contact groups. Contact membership and sync on Telegram are independent of these rows. */
+public final class WegramContactFolders {
+    private static final String DATABASE_NAME = "wegram_contact_folders.db";
+    private static final String FOLDERS = "contact_folders";
+    private static final String MEMBERS = "contact_folder_members";
+    private static final String OWNED_FOLDER = "_id = ? AND owner_id = ?";
+    private static final int BACKUP_VERSION = 1;
+    public static final int MAX_BACKUP_CHARS = 2 * 1024 * 1024;
+
+    public static final class Folder {
+        public final long id;
+        public final String name;
+        public final List<Long> userIds;
+
+        private Folder(long id, String name, List<Long> userIds) {
+            this.id = id;
+            this.name = name;
+            this.userIds = Collections.unmodifiableList(userIds);
+        }
+    }
+
+    private static final class Database extends SQLiteOpenHelper {
+        private Database(Context context) {
+            super(context, DATABASE_NAME, null, 1);
+        }
+
+        @Override
+        public void onConfigure(SQLiteDatabase db) {
+            db.setForeignKeyConstraintsEnabled(true);
+        }
+
+        @Override
+        public void onCreate(SQLiteDatabase db) {
+            db.execSQL("CREATE TABLE " + FOLDERS + " (_id INTEGER PRIMARY KEY AUTOINCREMENT, "
+                    + "owner_id INTEGER NOT NULL CHECK(owner_id > 0), name TEXT NOT NULL, sort_order INTEGER NOT NULL)");
+            db.execSQL("CREATE INDEX contact_folders_owner_order ON " + FOLDERS + " (owner_id, sort_order, _id)");
+            db.execSQL("CREATE TABLE " + MEMBERS + " (folder_id INTEGER NOT NULL, "
+                    + "user_id INTEGER NOT NULL CHECK(user_id > 0), member_order INTEGER NOT NULL, "
+                    + "PRIMARY KEY(folder_id, user_id), FOREIGN KEY(folder_id) REFERENCES " + FOLDERS + "(_id) ON DELETE CASCADE)");
+        }
+
+        @Override
+        public void onUpgrade(SQLiteDatabase db, int oldVersion, int newVersion) {
+            // Future versions should migrate these rows in place.
+            throw new IllegalStateException("Unsupported contact folders schema upgrade");
+        }
+    }
+
+    private static final class DatabaseHolder {
+        private static final Database INSTANCE = new Database(ApplicationLoader.applicationContext);
+    }
+
+    private final int account;
+    private final long ownerId;
+
+    private WegramContactFolders(int account, long ownerId) {
+        this.account = account;
+        this.ownerId = ownerId;
+    }
+
+    /** Capture the account identity once for the lifetime of a screen or picker operation. */
+    public static WegramContactFolders forAccount(int account) {
+        if (ApplicationLoader.applicationContext == null || account != UserConfig.selectedAccount
+                || account < 0 || account >= UserConfig.MAX_ACCOUNT_COUNT) {
+            return null;
+        }
+        long ownerId = UserConfig.getInstance(account).getClientUserId();
+        return ownerId > 0 && account == UserConfig.selectedAccount ? new WegramContactFolders(account, ownerId) : null;
+    }
+
+    public boolean isActive() {
+        return account == UserConfig.selectedAccount && UserConfig.getInstance(account).getClientUserId() == ownerId;
+    }
+
+    public List<Folder> getFolders() {
+        List<Folder> folders = readFolders(0);
+        return folders != null ? folders : Collections.emptyList();
+    }
+
+    public Folder getFolder(long id) {
+        if (id <= 0) return null;
+        List<Folder> folders = readFolders(id);
+        return folders != null && !folders.isEmpty() ? folders.get(0) : null;
+    }
+
+    public long createFolder(String name, Collection<Long> userIds) {
+        String normalized = normalizeName(name);
+        LinkedHashSet<Long> members = contactIds(userIds);
+        if (normalized == null || members == null) return 0;
+        long[] created = new long[1];
+        return write(db -> {
+            created[0] = insertFolder(db, normalized, members, nextFolderOrder(db));
+            return true;
+        }) ? created[0] : 0;
+    }
+
+    public boolean updateFolder(long id, String name, Collection<Long> userIds) {
+        String normalized = normalizeName(name);
+        LinkedHashSet<Long> members = contactIds(userIds);
+        if (id <= 0 || normalized == null || members == null) return false;
+        return write(db -> {
+            ContentValues values = new ContentValues();
+            values.put("name", normalized);
+            if (db.update(FOLDERS, values, OWNED_FOLDER, ownedFolderArgs(id)) != 1) return false;
+            db.delete(MEMBERS, "folder_id = ?", new String[]{decimal(id)});
+            int position = 0;
+            for (long member : members) {
+                insertMember(db, id, member, position++);
+            }
+            return true;
+        });
+    }
+
+    public boolean deleteFolder(long id) {
+        return id > 0 && write(db -> db.delete(FOLDERS, OWNED_FOLDER, ownedFolderArgs(id)) == 1);
+    }
+
+    public boolean reorderFolders(List<Long> orderedIds) {
+        LinkedHashSet<Long> ids = positiveIds(orderedIds);
+        if (ids == null || ids.size() != orderedIds.size()) return false;
+        return write(db -> {
+            if (!loadOwnedFolderIds(db).equals(ids)) return false;
+            ContentValues values = new ContentValues();
+            int position = 0;
+            for (long id : ids) {
+                values.put("sort_order", position++);
+                if (db.update(FOLDERS, values, OWNED_FOLDER, ownedFolderArgs(id)) != 1) return false;
+            }
+            return true;
+        });
+    }
+
+    public boolean addMembers(long id, Collection<Long> userIds) {
+        LinkedHashSet<Long> members = contactIds(userIds);
+        if (id <= 0 || members == null) return false;
+        return write(db -> {
+            if (!owns(db, id)) return false;
+            long position = nextMemberOrder(db, id);
+            for (long member : members) {
+                if (insertMember(db, id, member, position) != -1) position++;
+            }
+            return true;
+        });
+    }
+
+    public boolean removeMembers(long id, Collection<Long> userIds) {
+        LinkedHashSet<Long> members = contactIds(userIds);
+        if (id <= 0 || members == null) return false;
+        return write(db -> {
+            if (!owns(db, id)) return false;
+            for (long member : members) removeMember(db, id, member);
+            return true;
+        });
+    }
+
+    /** Commit the complete folder checklist for one contact, keeping unaffected member order. */
+    public boolean setFoldersForMember(long userId, Collection<Long> folderIds) {
+        LinkedHashSet<Long> desired = positiveIds(folderIds);
+        if (userId <= 0 || userId == ownerId || desired == null) return false;
+        return write(db -> {
+            if (!loadOwnedFolderIds(db).containsAll(desired)) return false;
+            LinkedHashSet<Long> previous = new LinkedHashSet<>();
+            try (Cursor cursor = db.rawQuery("SELECT m.folder_id FROM " + MEMBERS + " m JOIN " + FOLDERS
+                    + " f ON f._id = m.folder_id WHERE f.owner_id = ? AND m.user_id = ?",
+                    new String[]{decimal(ownerId), decimal(userId)})) {
+                while (cursor.moveToNext()) previous.add(cursor.getLong(0));
+            }
+            for (long id : previous) {
+                if (!desired.contains(id)) removeMember(db, id, userId);
+            }
+            for (long id : desired) {
+                if (!previous.contains(id)) insertMember(db, id, userId, nextMemberOrder(db, id));
+            }
+            return true;
+        });
+    }
+
+    /** Portable metadata only, with decimal strings for 64-bit IDs. No account session data. */
+    public String exportBackup() {
+        List<Folder> folders = readFolders(0);
+        if (folders == null) return null;
+        try {
+            JSONArray result = new JSONArray();
+            for (Folder folder : folders) {
+                JSONArray members = new JSONArray();
+                for (long userId : folder.userIds) members.put(decimal(userId));
+                result.put(new JSONObject().put("name", folder.name).put("userIds", members));
+            }
+            String json = new JSONObject().put("version", BACKUP_VERSION)
+                    .put("ownerId", decimal(ownerId)).put("folders", result).toString();
+            return isActive() && json.length() <= MAX_BACKUP_CHARS ? json : null;
+        } catch (JSONException e) {
+            return null;
+        }
+    }
+
+    /** Restore after explicit user selection. Imported folders append without replacing existing ones. */
+    public boolean restoreBackup(String json) {
+        if (!isActive() || json == null || json.length() > MAX_BACKUP_CHARS) return false;
+        ArrayList<Folder> imported = new ArrayList<>();
+        try {
+            JSONObject backup = new JSONObject(json);
+            if (!Integer.valueOf(BACKUP_VERSION).equals(backup.get("version"))
+                    || !decimal(ownerId).equals(backup.get("ownerId"))) return false;
+            JSONArray folders = backup.getJSONArray("folders");
+            for (int i = 0; i < folders.length(); i++) {
+                JSONObject folder = folders.getJSONObject(i);
+                Object rawName = folder.get("name");
+                String name = rawName instanceof String ? normalizeName((String) rawName) : null;
+                if (name == null) return false;
+                JSONArray users = folder.getJSONArray("userIds");
+                ArrayList<Long> members = new ArrayList<>(users.length());
+                for (int k = 0; k < users.length(); k++) {
+                    Object value = users.get(k);
+                    if (!(value instanceof String)) return false;
+                    long member = Long.parseLong((String) value);
+                    if (member <= 0 || member == ownerId || !decimal(member).equals(value)) return false;
+                    members.add(member);
+                }
+                if (new LinkedHashSet<>(members).size() != members.size()) return false;
+                imported.add(new Folder(0, name, members));
+            }
+        } catch (JSONException | NumberFormatException e) {
+            // The malformed backup can contain personal labels and IDs. Do not log its contents.
+            return false;
+        }
+        return write(db -> {
+            List<Folder> existing = queryFolders(db, 0);
+            long order = nextFolderOrder(db);
+            for (Folder folder : imported) {
+                int duplicate = -1;
+                for (int i = 0; i < existing.size(); i++) {
+                    Folder other = existing.get(i);
+                    if (other.name.equals(folder.name) && other.userIds.equals(folder.userIds)) {
+                        duplicate = i;
+                        break;
+                    }
+                }
+                if (duplicate < 0) {
+                    insertFolder(db, folder.name, folder.userIds, order++);
+                } else {
+                    // A backup can contain identical but distinct folders. Match each local one only once.
+                    existing.remove(duplicate);
+                }
+            }
+            return true;
+        });
+    }
+
+    private List<Folder> readFolders(long id) {
+        if (!isActive()) return null;
+        try {
+            List<Folder> folders = queryFolders(DatabaseHolder.INSTANCE.getReadableDatabase(), id);
+            return isActive() ? Collections.unmodifiableList(folders) : null;
+        } catch (RuntimeException e) {
+            FileLog.e("Wegram contact folders read failed: " + e.getClass().getSimpleName());
+            return null;
+        }
+    }
+
+    private List<Folder> queryFolders(SQLiteDatabase db, long id) {
+        ArrayList<Folder> folders = new ArrayList<>();
+        String sql = "SELECT f._id, f.name, m.user_id FROM " + FOLDERS + " f LEFT JOIN " + MEMBERS
+                + " m ON f._id = m.folder_id WHERE f.owner_id = ?" + (id == 0 ? "" : " AND f._id = ?")
+                + " ORDER BY f.sort_order, f._id, m.member_order, m.user_id";
+        String[] args = id == 0 ? new String[]{decimal(ownerId)} : new String[]{decimal(ownerId), decimal(id)};
+        try (Cursor cursor = db.rawQuery(sql, args)) {
+            long current = 0;
+            ArrayList<Long> members = null;
+            while (cursor.moveToNext()) {
+                if (cursor.getLong(0) != current) {
+                    current = cursor.getLong(0);
+                    members = new ArrayList<>();
+                    folders.add(new Folder(current, cursor.getString(1), members));
+                }
+                if (members != null && !cursor.isNull(2)) members.add(cursor.getLong(2));
+            }
+        }
+        return folders;
+    }
+
+    private interface Mutation {
+        boolean run(SQLiteDatabase db);
+    }
+
+    private boolean write(Mutation mutation) {
+        if (!isActive()) return false;
+        try {
+            SQLiteDatabase db = DatabaseHolder.INSTANCE.getWritableDatabase();
+            db.beginTransaction();
+            try {
+                if (!isActive() || !mutation.run(db) || !isActive()) return false;
+                db.setTransactionSuccessful();
+            } finally {
+                db.endTransaction();
+            }
+            return true;
+        } catch (RuntimeException e) {
+            FileLog.e("Wegram contact folders write failed: " + e.getClass().getSimpleName());
+            return false;
+        }
+    }
+
+    private long insertFolder(SQLiteDatabase db, String name, Collection<Long> members, long order) {
+        ContentValues values = new ContentValues();
+        values.put("owner_id", ownerId);
+        values.put("name", name);
+        values.put("sort_order", order);
+        long id = db.insertOrThrow(FOLDERS, null, values);
+        int position = 0;
+        for (long userId : members) insertMember(db, id, userId, position++);
+        return id;
+    }
+
+    private static long insertMember(SQLiteDatabase db, long id, long userId, long order) {
+        ContentValues values = new ContentValues();
+        values.put("folder_id", id);
+        values.put("user_id", userId);
+        values.put("member_order", order);
+        return db.insertWithOnConflict(MEMBERS, null, values, SQLiteDatabase.CONFLICT_IGNORE);
+    }
+
+    private static void removeMember(SQLiteDatabase db, long id, long userId) {
+        db.delete(MEMBERS, "folder_id = ? AND user_id = ?", new String[]{decimal(id), decimal(userId)});
+    }
+
+    private long nextFolderOrder(SQLiteDatabase db) {
+        return DatabaseUtils.longForQuery(db, "SELECT COALESCE(MAX(sort_order), -1) + 1 FROM " + FOLDERS
+                + " WHERE owner_id = ?", new String[]{decimal(ownerId)});
+    }
+
+    private static long nextMemberOrder(SQLiteDatabase db, long id) {
+        return DatabaseUtils.longForQuery(db, "SELECT COALESCE(MAX(member_order), -1) + 1 FROM " + MEMBERS
+                + " WHERE folder_id = ?", new String[]{decimal(id)});
+    }
+
+    private boolean owns(SQLiteDatabase db, long id) {
+        return DatabaseUtils.longForQuery(db, "SELECT COUNT(*) FROM " + FOLDERS + " WHERE " + OWNED_FOLDER,
+                ownedFolderArgs(id)) == 1;
+    }
+
+    private LinkedHashSet<Long> loadOwnedFolderIds(SQLiteDatabase db) {
+        LinkedHashSet<Long> ids = new LinkedHashSet<>();
+        try (Cursor cursor = db.rawQuery("SELECT _id FROM " + FOLDERS + " WHERE owner_id = ?", new String[]{decimal(ownerId)})) {
+            while (cursor.moveToNext()) ids.add(cursor.getLong(0));
+        }
+        return ids;
+    }
+
+    private String[] ownedFolderArgs(long id) {
+        return new String[]{decimal(id), decimal(ownerId)};
+    }
+
+    private LinkedHashSet<Long> contactIds(Collection<Long> source) {
+        LinkedHashSet<Long> ids = positiveIds(source);
+        return ids == null || ids.contains(ownerId) ? null : ids;
+    }
+
+    private static LinkedHashSet<Long> positiveIds(Collection<Long> source) {
+        if (source == null) return null;
+        LinkedHashSet<Long> ids = new LinkedHashSet<>();
+        for (Long id : source) {
+            if (id == null || id <= 0) return null;
+            ids.add(id);
+        }
+        return ids;
+    }
+
+    private static String normalizeName(String value) {
+        if (value == null) return null;
+        String name = value.trim();
+        return name.isEmpty() ? null : name;
+    }
+
+    private static String decimal(long id) {
+        return Long.toString(id);
+    }
+}

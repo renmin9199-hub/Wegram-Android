@@ -53,6 +53,7 @@ import androidx.recyclerview.widget.RecyclerView;
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.ApplicationLoader;
 import org.telegram.messenger.BotWebViewVibrationEffect;
+import org.telegram.messenger.BuildConfig;
 import org.telegram.messenger.BuildVars;
 import org.telegram.messenger.CacheByChatsController;
 import org.telegram.messenger.Emoji;
@@ -261,10 +262,7 @@ public class CacheControlActivity extends BaseFragment implements NotificationCe
             stickersCacheSize += getDirectorySize(FileLoader.checkDirectory(FileLoader.MEDIA_DIR_CACHE), 3);
             long audioSize = getDirectorySize(FileLoader.checkDirectory(FileLoader.MEDIA_DIR_AUDIO), 0);
             long storiesSize = getDirectorySize(FileLoader.checkDirectory(FileLoader.MEDIA_DIR_STORIES), 0);
-            long logsSize = getDirectorySize(AndroidUtilities.getLogsDir(), 1);
-            if (!BuildVars.DEBUG_VERSION && logsSize < 1024 * 1024 * 256) {
-                logsSize = 0;
-            }
+            long logsSize = getDiagnosticLogsSize();
             final long totalSize = lastTotalSizeCalculated = cacheSize + cacheTempSize + videoSize + audioSize + photoSize + documentsSize + musicSize + stickersCacheSize + storiesSize + logsSize;
             lastTotalSizeCalculatedTime = System.currentTimeMillis();
             if (!canceled) {
@@ -347,10 +345,7 @@ public class CacheControlActivity extends BaseFragment implements NotificationCe
             if (canceled) {
                 return;
             }
-            logsSize = getDirectorySize(AndroidUtilities.getLogsDir(), 1);
-            if (!BuildVars.DEBUG_VERSION && logsSize < 1024 * 1024 * 256) {
-                logsSize = 0;
-            }
+            logsSize = getDiagnosticLogsSize();
             if (canceled) {
                 return;
             }
@@ -718,7 +713,7 @@ public class CacheControlActivity extends BaseFragment implements NotificationCe
             if (cacheTempSize > 0) {
                 sections.add(ItemInner.asCheckBox(LocaleController.getString(R.string.LocalMiscellaneousCache), 8, cacheTempSize, Theme.key_statisticChartLine_purple));
             }
-            if (logsSize > 0) {
+            if (!BuildConfig.WEGRAM_PUBLIC_BETA && logsSize > 0) {
                 sections.add(ItemInner.asCheckBox(LocaleController.getString(R.string.LocalLogsCache), 9, logsSize, Theme.key_statisticChartLine_golden));
             }
             if (!sections.isEmpty()) {
@@ -822,6 +817,14 @@ public class CacheControlActivity extends BaseFragment implements NotificationCe
         }
         progressDialog = null;
         canceled = true;
+    }
+
+    private static long getDiagnosticLogsSize() {
+        if (BuildConfig.WEGRAM_PUBLIC_BETA) {
+            return 0;
+        }
+        long bytes = getDirectorySize(AndroidUtilities.getLogsDir(), LISTDIR_DOCTYPE_OTHER_THAN_MUSIC);
+        return BuildVars.DEBUG_VERSION || bytes >= 256L * 1024 * 1024 ? bytes : 0;
     }
 
     private static long getDirectorySize(File dir, int documentsMusicType) {
@@ -963,7 +966,7 @@ public class CacheControlActivity extends BaseFragment implements NotificationCe
         long clearedSize = 0;
         boolean allItemsClear = true;
         final int[] clearDirI = new int[] { 0 };
-        int clearDirCount = (selected[0] ? 2 : 0) + (selected[1] ? 2 : 0) + (selected[2] ? 2 : 0) + (selected[3] ? 2 : 0) + (selected[4] ? 1 : 0) + (selected[5] ? 2 : 0) + (selected[6] ? 1 : 0) + (selected[7] ? 1 : 0) + (selected[8] ? 1 : 0) + (selected[9] ? 1 : 0);
+        int clearDirCount = (selected[0] ? 2 : 0) + (selected[1] ? 2 : 0) + (selected[2] ? 2 : 0) + (selected[3] ? 2 : 0) + (selected[4] ? 1 : 0) + (selected[5] ? 2 : 0) + (selected[6] ? 1 : 0) + (selected[7] ? 1 : 0) + (selected[8] ? 1 : 0) + (!BuildConfig.WEGRAM_PUBLIC_BETA && selected[9] ? 1 : 0);
         long time = System.currentTimeMillis();
         Utilities.Callback<Float> updateProgress = t -> {
             onProgress.run(clearDirI[0] / (float) clearDirCount + (1f / clearDirCount) * MathUtils.clamp(t, 0, 1), false);
@@ -972,7 +975,8 @@ public class CacheControlActivity extends BaseFragment implements NotificationCe
             final long now = System.currentTimeMillis();
             onProgress.run(clearDirI[0] / (float) clearDirCount, now - time > 250);
         };
-        for (int a = 0; a < 10; a++) {
+        final int categoryCount = BuildConfig.WEGRAM_PUBLIC_BETA ? 9 : 10;
+        for (int a = 0; a < categoryCount; a++) {
             if (!selected[a]) {
                 allItemsClear = false;
                 continue;
@@ -1181,7 +1185,7 @@ public class CacheControlActivity extends BaseFragment implements NotificationCe
             case 6: return stickersCacheSize;
             case 7: return cacheSize;
             case 8: return cacheTempSize;
-            case 9: return logsSize;
+            case 9: return BuildConfig.WEGRAM_PUBLIC_BETA ? 0 : logsSize;
             default: return 0;
         }
     }
@@ -2116,7 +2120,7 @@ public class CacheControlActivity extends BaseFragment implements NotificationCe
                             (selected[6] ? stickersCacheSize : 0) +
                             (selected[7] ? cacheSize : 0) +
                             (selected[8] ? cacheTempSize : 0) +
-                            (selected[9] ? logsSize : 0)
+                            (selected[9] ? size(9) : 0)
             );
             setSize(
                     isAllSectionsSelected(),

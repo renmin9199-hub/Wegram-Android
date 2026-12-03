@@ -592,6 +592,7 @@ public class PrivacyControlActivity extends BaseFragment implements Notification
         listView.setSections();
         listView.setLayoutManager(new LinearLayoutManager(context, LinearLayoutManager.VERTICAL, false));
         listView.setSectionsDrawBackground(true);
+        WegramSettingsRows.useCrystalNativeSettingsSurface(frameLayout, listView, getResourceProvider());
         listView.setVerticalScrollBarEnabled(false);
         ((DefaultItemAnimator) listView.getItemAnimator()).setDelayAnimations(false);
         frameLayout.addView(listView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));

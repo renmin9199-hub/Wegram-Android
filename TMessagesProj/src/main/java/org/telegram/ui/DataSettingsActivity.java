@@ -57,6 +57,7 @@ import org.telegram.ui.Components.AlertsCreator;
 import org.telegram.ui.Components.CubicBezierInterpolator;
 import org.telegram.ui.Components.LayoutHelper;
 import org.telegram.ui.Components.RecyclerListView;
+import org.telegram.ui.Components.glass.CrystalGlassSurface;
 import org.telegram.ui.Components.voip.VoIPHelper;
 import org.telegram.utils.glass.BaseFragmentSimpleGlass;
 
@@ -288,8 +289,9 @@ public class DataSettingsActivity extends BaseFragment {
 
         fragmentView = new FrameLayout(context);
         FrameLayout frameLayout = (FrameLayout) fragmentView;
+        frameLayout.setBackground(CrystalGlassSurface.pageBackground(getResourceProvider(), -1));
 
-        listView = new RecyclerListView(context) {
+        listView = new RecyclerListView(context, getResourceProvider()) {
             @Override
             public Integer getSelectorColor(int position) {
                 if (position == resetDownloadRow) {
@@ -299,6 +301,7 @@ public class DataSettingsActivity extends BaseFragment {
             }
         };
         listView.setSections();
+        listView.setCrystalGlassSurfaceSections();
         listView.setVerticalScrollBarEnabled(false);
         listView.setLayoutManager(layoutManager = new LinearLayoutManager(context, LinearLayoutManager.VERTICAL, false));
         frameLayout.addView(listView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT, Gravity.TOP | Gravity.LEFT));

@@ -5,6 +5,7 @@ import static org.telegram.messenger.voip.VoIPService.getStringFromFile;
 import android.text.TextUtils;
 
 import org.telegram.messenger.AndroidUtilities;
+import org.telegram.messenger.BuildConfig;
 import org.telegram.messenger.BuildVars;
 import org.telegram.messenger.FileLoader;
 import org.telegram.messenger.FileLog;
@@ -34,7 +35,7 @@ public class VoIPDebugToSend {
     private final HashMap<Long, Data> pending = new HashMap<>();
 
     public void push(long callId, long access_hash, Instance.FinalState state, String logPath) {
-        if (TextUtils.isEmpty(state.debugLog)) {
+        if (!BuildConfig.WEGRAM_PUBLIC_BETA && TextUtils.isEmpty(state.debugLog)) {
             try {
                 state.debugLog = getStringFromFile(VoIPHelper.getLogFilePath("" + callId, true));
             } catch (Exception e) {

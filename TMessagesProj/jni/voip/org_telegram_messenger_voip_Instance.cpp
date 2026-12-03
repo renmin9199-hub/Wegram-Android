@@ -535,11 +535,12 @@ JNIEXPORT jlong JNICALL Java_org_telegram_messenger_voip_NativeInstance_makeGrou
         platformContext = std::make_shared<AndroidContext>(env, nullptr, instanceObj, screencast);
     }
 
+    const std::string groupLogPath = tgvoip::jni::JavaStringToStdString(env, logFilePath);
     GroupInstanceDescriptor descriptor = {
             .threads = StaticThreads::getThreads(),
             .config = {
-                    .need_log = true,
-                    .logPath = {tgvoip::jni::JavaStringToStdString(env, logFilePath)},
+                    .need_log = !groupLogPath.empty(),
+                    .logPath = {groupLogPath},
             },
             .networkStateUpdated = [platformContext](GroupNetworkState state) {
                 tgvoip::jni::DoWithJNI([platformContext, state](JNIEnv *env) {

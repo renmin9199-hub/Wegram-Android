@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="WgChatListTitle" translatable="false">Wegram</string>
-    <string name="WegramIntroDisclosure">An unofficial client built with the Telegram API</string>
+    <string name="WegramIntroDisclosure">An unofficial client using the Telegram API.</string>
     <string name="WegramIntroNext">Next</string>
     <string name="WegramIntroLanguage">Language</string>
     <string name="WegramIntroAppLanguage">Use app language…</string>
@@ -9,26 +9,17 @@
     <string name="WegramIntroDarkTheme">Switch to dark theme</string>
     <string name="WegramIntroGetStarted">Get started</string>
     <string name="WegramIntroPagePosition">Page %1$d of %2$d</string>
-    <string name="WegramIntroPage1Title">One app for 10 accounts</string>
-    <string name="WegramIntroPage1Subtitle">Switch accounts quickly</string>
-    <string name="WegramIntroPage1Description">Manage chats, channels and groups with ease</string>
-    <string name="WegramIntroPage2Title">Find the channels you manage at a glance</string>
-    <string name="WegramIntroPage2Subtitle">Automatically organize chats under “Managed by me”</string>
-    <string name="WegramIntroPage2Description">Use local notes to find and distinguish channels</string>
-    <string name="WegramIntroPage3Title">Open Chelp from Channel Settings</string>
-    <string name="WegramIntroPage3Subtitle">Launch your channel assistant in one tap</string>
-    <string name="WegramIntroPage3Description">Post and manage your channels more efficiently</string>
-    <string name="WegramIntroPage4Title">Open Huwei from Group Settings</string>
-    <string name="WegramIntroPage4Subtitle">Moderate groups, block spam and verify new members</string>
-    <string name="WegramIntroPage4Description">Get to your group management assistant quickly</string>
-    <string name="WegramIntroPage5Title">Easier editing as you type</string>
-    <string name="WegramIntroPage5Subtitle">Customize your most-used menu actions</string>
-    <string name="WegramIntroPage5Description">Insert quick replies in one tap</string>
-    <string name="WegramIntroPage6Title">More than chat, in your own style</string>
-    <string name="WegramIntroPage6Subtitle">Choose from Wegram’s distinctive themes</string>
-    <string name="WegramIntroPage6Description">Enjoy soft colors for comfortable reading</string>
-    <string name="WegramIntroArtworkAccounts">10 accounts</string>
-    <string name="WegramIntroArtworkLocalNotes">Local notes</string>
-    <string name="WegramIntroArtworkFavorites">Favorite actions</string>
+    <string name="WegramIntroPage1Title">Manage 10 accounts</string>
+    <string name="WegramIntroPage1Description">Built for communication and channel operations</string>
+    <string name="WegramIntroPage2Title">Replies &amp; menus</string>
+    <string name="WegramIntroPage2Description">Keyword quick replies\nEditor and message menu order</string>
+    <string name="WegramIntroPage3Title">Contacts &amp; chats</string>
+    <string name="WegramIntroPage3Description">Contact categories · Forwarding groups\nUnread chats first</string>
+    <string name="WegramIntroPage4Title">Group tools</string>
+    <string name="WegramIntroPage4Description">Open @huwei from group settings</string>
+    <string name="WegramIntroPage5Title">Channel assistant</string>
+    <string name="WegramIntroPage5Description">Open @chelp from channel settings</string>
+    <string name="WegramIntroPage6Title">7 custom themes</string>
+    <string name="WegramIntroPage6Description">Liquid Glass · Soft Comfort\nMorning Amber and more</string>
     <string name="WegramApiMissing">This installation test build has no client API configuration. The developer must configure wegram’s own API ID and API Hash before Telegram login can be tested.</string>
 </resources>

@@ -118,6 +118,7 @@ public class MentionsAdapter extends RecyclerListView.SelectionAdapter implement
     private String quickRepliesQuery;
     private ArrayList<QuickRepliesController.QuickReply> quickReplies;
     private ChatActivity.LocalQuickReplyResults localQuickReplyResults;
+    private boolean localQuickReplyWaitingForInlineBot;
     private ArrayList<MediaDataController.KeywordResult> searchResultSuggestions;
     private String[] lastSearchKeyboardLanguage;
     private ArrayList<TLRPC.User> searchResultCommandsUsers;
@@ -468,6 +469,7 @@ public class MentionsAdapter extends RecyclerListView.SelectionAdapter implement
 
     public void onDestroy() {
         localQuickReplyResults = null;
+        localQuickReplyWaitingForInlineBot = false;
         if (locationProvider != null) {
             locationProvider.stop();
         }
@@ -567,7 +569,8 @@ public class MentionsAdapter extends RecyclerListView.SelectionAdapter implement
     private void processFoundUser(TLRPC.User user) {
         contextUsernameReqid = 0;
         locationProvider.stop();
-        if (user != null && user.bot && user.bot_inline_placeholder != null) {
+        if (isInlineBot(user)) {
+            localQuickReplyWaitingForInlineBot = false;
             foundContextBot = user;
             if (user != null && user.id != searchResultBotContextSwitchUserId) {
                 searchResultBotContextSwitch = null;
@@ -622,6 +625,7 @@ public class MentionsAdapter extends RecyclerListView.SelectionAdapter implement
         if (foundContextBot == null) {
             noUserName = true;
             searchResultBotContextSwitch = null;
+            resumeLocalQuickRepliesAfterInlineRejection();
         } else {
             if (delegate != null) {
                 delegate.onContextSearch(true);
@@ -683,6 +687,81 @@ public class MentionsAdapter extends RecyclerListView.SelectionAdapter implement
 //            }, allowNext);
 //        }, 600);
 //    }
+
+    private static boolean isInlineBot(TLRPC.User user) {
+        return user != null && user.bot && user.bot_inline_placeholder != null;
+    }
+
+    private static final class InlineBotQuery {
+        final String username;
+        final String query;
+
+        private InlineBotQuery(String username, String query) {
+            this.username = username;
+            this.query = query;
+        }
+
+        static InlineBotQuery parse(String text) {
+            if (text.isEmpty() || text.charAt(0) != '@') {
+                return null;
+            }
+            final int space = text.indexOf(' ');
+            if (space < 0 && !text.endsWith("bot")) {
+                return null;
+            }
+            final int end = space < 0 ? text.length() : space;
+            if (end <= 1) {
+                return null;
+            }
+            for (int i = 1; i < end; i++) {
+                final char ch = text.charAt(i);
+                if (!(ch >= '0' && ch <= '9' || ch >= 'a' && ch <= 'z' || ch >= 'A' && ch <= 'Z' || ch == '_')) {
+                    return null;
+                }
+            }
+            return new InlineBotQuery(text.substring(1, end), space < 0 ? "" : text.substring(space + 1));
+        }
+    }
+
+    private boolean isRejectedInlineBot(InlineBotQuery inline) {
+        return inline != null && noUserName && inline.username.equals(searchingContextUsername);
+    }
+
+    private boolean hasInlineBotPriority(InlineBotQuery inline) {
+        if (inline == null || !needBotContext || !allowBots || isRejectedInlineBot(inline)) {
+            return false;
+        }
+        final TLObject cached = MessagesController.getInstance(currentAccount).getUserOrChat(inline.username);
+        return cached == null || cached instanceof TLRPC.User && isInlineBot((TLRPC.User) cached);
+    }
+
+    public boolean hasInlineBotPriority(CharSequence text) {
+        return text != null && hasInlineBotPriority(InlineBotQuery.parse(text.toString()));
+    }
+
+    private void resumeLocalQuickRepliesAfterInlineRejection() {
+        if (localQuickReplyWaitingForInlineBot) {
+            localQuickReplyWaitingForInlineBot = false;
+            if (parentFragment != null) {
+                parentFragment.scheduleLocalQuickReplyRefresh();
+            }
+        }
+    }
+
+    private boolean handleLocalQuickReplyCommand(String text, ChatActivity.LocalQuickReplyResults local) {
+        if (local == null || !local.command) {
+            return false;
+        }
+        final InlineBotQuery inline = InlineBotQuery.parse(text);
+        if (hasInlineBotPriority(inline)) {
+            clearLocalQuickReplies();
+            localQuickReplyWaitingForInlineBot = true;
+            searchForContextBot(inline.username, inline.query);
+        } else {
+            showLocalQuickReplies(local, isRejectedInlineBot(inline));
+        }
+        return true;
+    }
 
     private void searchForContextBot(final String username, final String query) {
         if (foundContextBot != null && foundContextBot.username != null && foundContextBot.username.equals(username) && searchingContextQuery != null && searchingContextQuery.equals(query)) {
@@ -981,8 +1060,7 @@ public class MentionsAdapter extends RecyclerListView.SelectionAdapter implement
         }
         final ChatActivity.LocalQuickReplyResults local = !usernameOnly && !forSearch && parentFragment != null
                 ? parentFragment.findLocalQuickReplies(charSequence, position) : null;
-        if (local != null && local.command) {
-            showLocalQuickReplies(local);
+        if (handleLocalQuickReplyCommand(text, local)) {
             return;
         }
         clearLocalQuickReplies();
@@ -1140,32 +1218,9 @@ public class MentionsAdapter extends RecyclerListView.SelectionAdapter implement
                 visibleByStickersSearch = false;
             }
         } else if (!usernameOnly && needBotContext && text.charAt(0) == '@') {
-            int index = text.indexOf(' ');
-            int len = text.length();
-            String username = null;
-            String query = null;
-            if (index > 0) {
-                username = text.substring(1, index);
-                query = text.substring(index + 1);
-            } else if (text.charAt(len - 1) == 't' && text.charAt(len - 2) == 'o' && text.charAt(len - 3) == 'b') {
-                username = text.substring(1);
-                query = "";
-            } else {
-                searchForContextBot(null, null);
-            }
-            if (username != null && username.length() >= 1) {
-                for (int a = 1; a < username.length(); a++) {
-                    char ch = username.charAt(a);
-                    if (!(ch >= '0' && ch <= '9' || ch >= 'a' && ch <= 'z' || ch >= 'A' && ch <= 'Z' || ch == '_')) {
-                        username = "";
-                        break;
-                    }
-                }
-            } else {
-                username = "";
-            }
+            final InlineBotQuery inline = InlineBotQuery.parse(text);
 //            searchForStickers(null, false);
-            searchForContextBot(username, query);
+            searchForContextBot(inline == null ? null : inline.username, inline == null ? null : inline.query);
         } else if (allowStickers && parentFragment != null && parentFragment.getCurrentEncryptedChat() == null && (currentChat == null || ChatObject.canSendStickers(currentChat)) && text.trim().length() >= 2 && text.trim().indexOf(' ') < 0) {
 //            searchForStickers(text.trim(), false);
             searchForContextBot(null, null);
@@ -1256,7 +1311,7 @@ public class MentionsAdapter extends RecyclerListView.SelectionAdapter implement
         }
         if (foundType == -1) {
             if (local != null) {
-                showLocalQuickReplies(local);
+                showLocalQuickReplies(local, false);
                 return;
             }
             contextMedia = false;
@@ -1659,6 +1714,7 @@ public class MentionsAdapter extends RecyclerListView.SelectionAdapter implement
     }
 
     public void clearLocalQuickReplies() {
+        localQuickReplyWaitingForInlineBot = false;
         if (localQuickReplyResults != null) {
             localQuickReplyResults = null;
             notifyDataSetChanged();
@@ -1666,8 +1722,11 @@ public class MentionsAdapter extends RecyclerListView.SelectionAdapter implement
         }
     }
 
-    private void showLocalQuickReplies(ChatActivity.LocalQuickReplyResults results) {
-        searchForContextBot(null, null);
+    private void showLocalQuickReplies(ChatActivity.LocalQuickReplyResults results, boolean preserveInlineRejection) {
+        localQuickReplyWaitingForInlineBot = false;
+        if (!preserveInlineRejection) {
+            searchForContextBot(null, null);
+        }
         lastText = null;
         hintHashtag = null;
         hintHashtagDivider = false;
@@ -1811,6 +1870,7 @@ public class MentionsAdapter extends RecyclerListView.SelectionAdapter implement
             return;
         }
         localQuickReplyResults = null;
+        localQuickReplyWaitingForInlineBot = false;
         foundContextBot = null;
         hintHashtag = null;
         if (stickers != null) {

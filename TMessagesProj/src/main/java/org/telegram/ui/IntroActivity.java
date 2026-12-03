@@ -19,14 +19,10 @@ import android.content.pm.ActivityInfo;
 import android.content.res.ColorStateList;
 import android.content.res.Configuration;
 import android.graphics.Color;
-import android.graphics.RectF;
-import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
+import android.os.Build;
 import android.text.Layout;
-import android.text.SpannableString;
-import android.text.Spanned;
-import android.text.style.ForegroundColorSpan;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
@@ -62,84 +58,43 @@ import org.telegram.utils.localization.WegramStrings;
 import java.util.Locale;
 
 public class IntroActivity extends BaseFragment {
-    private static final int NAVY_SURFACE = 0xFF08172E;
-    private static final int TITLE_COLOR = 0xFFF4F8FF;
-    private static final int BODY_COLOR = 0xFFCDDAEF;
-    private static final int MUTED_COLOR = 0xFFA6BCD7;
-    private static final int LINK_COLOR = 0xFFA7D5FF;
-    private static final int ACTION_COLOR = 0xFF2465DE;
-    private static final int ACCENT_BLUE = 0xFF82BAFF;
-    private static final int ACCENT_AMBER = 0xFFFFB678;
-    private static final int ACCENT_VIOLET = 0xFFC5ABFF;
-    private static final int INACTIVE_DOT_COLOR = 0xFF7C90AE;
-    private static final int ARTWORK_LABEL_BLUE = 0xF0123777;
-    private static final int ARTWORK_LABEL_AMBER = 0xF066340D;
-    private static final int ARTWORK_LABEL_GREEN = 0xF0145038;
+    private static final int SURFACE_COLOR = 0xFFF3F8FF;
+    private static final int TITLE_COLOR = 0xFF17324D;
+    private static final int BODY_COLOR = 0xFF40566E;
+    private static final int MUTED_COLOR = 0xFF61758A;
+    private static final int ACTION_COLOR = 0xFF0B75B9;
+    private static final int PRESSED_COLOR = 0xFF0865A1;
+    private static final int INACTIVE_DOT_COLOR = 0xFF8FA8BF;
     private static final int MAX_CONTENT_WIDTH_DP = 520;
     private static final int COPY_SIDE_PADDING_DP = 20;
+    private static final int IMAGE_TITLE_GAP_DP = 18;
+    private static final int TITLE_DESCRIPTION_GAP_DP = 10;
+    private static final int SLIDE_BOTTOM_PADDING_DP = 12;
+    private static final int MIN_ARTWORK_SIZE_DP = 148;
+    private static final int MIN_SLIDE_VIEWPORT_DP = 216;
     private static final String PAGE_SETTING = "wegram_intro_page";
     private static final String LANGUAGE_SETTING = "wegram_intro_language";
     private static final Locale[] WELCOME_LOCALES = {Locale.SIMPLIFIED_CHINESE, Locale.TRADITIONAL_CHINESE, Locale.ENGLISH};
 
-    private static final class ArtworkLabel {
-        final int text;
-        final float x;
-        final float y;
-        final float maxWidth;
-        final int background;
-
-        ArtworkLabel(int text, float x, float y, float maxWidth, int background) {
-            this.text = text;
-            this.x = x;
-            this.y = y;
-            this.maxWidth = maxWidth;
-            this.background = background;
-        }
-    }
-
     private static final class Slide {
         final int art;
         final int title;
-        final int subtitle;
         final int description;
-        final int accent;
-        final String titleHighlight;
-        final ArtworkLabel[] artworkLabels;
 
-        Slide(int art, int title, int subtitle, int description, int accent, String titleHighlight, ArtworkLabel... artworkLabels) {
+        Slide(int art, int title, int description) {
             this.art = art;
             this.title = title;
-            this.subtitle = subtitle;
             this.description = description;
-            this.accent = accent;
-            this.titleHighlight = titleHighlight;
-            this.artworkLabels = artworkLabels;
         }
     }
 
     private static final Slide[] SLIDES = {
-        new Slide(R.drawable.wegram_intro_art_01_welcome, R.string.WegramIntroPage1Title, R.string.WegramIntroPage1Subtitle,
-                R.string.WegramIntroPage1Description, ACCENT_BLUE, "10",
-                new ArtworkLabel(R.string.WegramIntroArtworkAccounts, .50f, .90f, .38f, ARTWORK_LABEL_BLUE)),
-        new Slide(R.drawable.wegram_intro_art_02_accounts, R.string.WegramIntroPage2Title, R.string.WegramIntroPage2Subtitle,
-                R.string.WegramIntroPage2Description, ACCENT_BLUE, null,
-                new ArtworkLabel(R.string.WgManaged, .38f, .26f, .36f, ARTWORK_LABEL_BLUE),
-                new ArtworkLabel(R.string.WegramIntroArtworkLocalNotes, .77f, .88f, .33f, ARTWORK_LABEL_BLUE)),
-        new Slide(R.drawable.wegram_intro_art_03_unread, R.string.WegramIntroPage3Title, R.string.WegramIntroPage3Subtitle,
-                R.string.WegramIntroPage3Description, ACCENT_BLUE, "Chelp",
-                new ArtworkLabel(R.string.ChelpTitle, .84f, .27f, .31f, ARTWORK_LABEL_BLUE)),
-        new Slide(R.drawable.wegram_intro_art_04_folders, R.string.WegramIntroPage4Title, R.string.WegramIntroPage4Subtitle,
-                R.string.WegramIntroPage4Description, ACCENT_AMBER, "Huwei",
-                new ArtworkLabel(R.string.HuweiTitle, .77f, .23f, .34f, ARTWORK_LABEL_AMBER)),
-        new Slide(R.drawable.wegram_intro_art_05_menus, R.string.WegramIntroPage5Title, R.string.WegramIntroPage5Subtitle,
-                R.string.WegramIntroPage5Description, ACCENT_BLUE, null,
-                new ArtworkLabel(R.string.WgQuickReplies, .31f, .24f, .37f, ARTWORK_LABEL_BLUE),
-                new ArtworkLabel(R.string.WegramIntroArtworkFavorites, .77f, .17f, .31f, ARTWORK_LABEL_BLUE)),
-        new Slide(R.drawable.wegram_intro_art_06_tools, R.string.WegramIntroPage6Title, R.string.WegramIntroPage6Subtitle,
-                R.string.WegramIntroPage6Description, ACCENT_VIOLET, null,
-                new ArtworkLabel(R.string.WgThemeFrostedGlacier, .24f, .83f, .23f, ARTWORK_LABEL_BLUE),
-                new ArtworkLabel(R.string.WgThemeMorningAmber, .49f, .83f, .23f, ARTWORK_LABEL_AMBER),
-                new ArtworkLabel(R.string.WgThemeSpringGreen, .75f, .83f, .23f, ARTWORK_LABEL_GREEN))
+        new Slide(R.drawable.wegram_onboarding_01_accounts, R.string.WegramIntroPage1Title, R.string.WegramIntroPage1Description),
+        new Slide(R.drawable.wegram_onboarding_02_replies_menus, R.string.WegramIntroPage2Title, R.string.WegramIntroPage2Description),
+        new Slide(R.drawable.wegram_onboarding_03_contacts_forwarding_unread, R.string.WegramIntroPage3Title, R.string.WegramIntroPage3Description),
+        new Slide(R.drawable.wegram_onboarding_04_huwei, R.string.WegramIntroPage4Title, R.string.WegramIntroPage4Description),
+        new Slide(R.drawable.wegram_onboarding_05_chelp, R.string.WegramIntroPage5Title, R.string.WegramIntroPage5Description),
+        new Slide(R.drawable.wegram_onboarding_06_themes, R.string.WegramIntroPage6Title, R.string.WegramIntroPage6Description)
     };
 
     private final int currentAccount = UserConfig.selectedAccount;
@@ -174,26 +129,26 @@ public class IntroActivity extends BaseFragment {
         final IntroRoot root = new IntroRoot(context);
         root.setFillViewport(true);
         root.setVerticalScrollBarEnabled(false);
-        root.setBackgroundColor(NAVY_SURFACE);
+        root.setBackgroundColor(SURFACE_COLOR);
         fragmentView = root;
 
-        final LinearLayout content = new LinearLayout(context);
-        content.setOrientation(LinearLayout.VERTICAL);
+        final IntroLayout content = new IntroLayout(context, root);
         root.addView(content, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        content.addView(createBrand(context), flowWidth(ViewGroup.LayoutParams.WRAP_CONTENT, 0));
 
-        pager = new ViewPager(context) {
-            @Override
-            protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
-                final int height = Math.max(dp(236), MeasureSpec.getSize(heightMeasureSpec));
-                super.onMeasure(widthMeasureSpec, MeasureSpec.makeMeasureSpec(height, MeasureSpec.EXACTLY));
-            }
-        };
+        pager = new ViewPager(context);
         pager.setLayoutDirection(View.LAYOUT_DIRECTION_LTR);
-        content.addView(pager, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
+        content.addView(pager, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0));
         pager.addOnPageChangeListener(new ViewPager.SimpleOnPageChangeListener() {
             @Override
             public void onPageSelected(int position) {
-                selectPage(toLogicalPage(position));
+                final int page = toLogicalPage(position);
+                final boolean changed = page != selectedPage;
+                selectPage(page);
+                if (changed) {
+                    root.scrollTo(0, 0);
+                    content.requestLayout();
+                }
             }
         });
 
@@ -201,7 +156,7 @@ public class IntroActivity extends BaseFragment {
         content.addView(footerFrame, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         final IntroColumn footer = new IntroColumn(context);
         footer.setPadding(dp(24), dp(8), dp(24), dp(10));
-        footer.setBackgroundColor(NAVY_SURFACE);
+        footer.setBackgroundColor(SURFACE_COLOR);
         footerFrame.addView(footer, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER_HORIZONTAL));
 
         pageIndicator = new LinearLayout(context);
@@ -229,7 +184,7 @@ public class IntroActivity extends BaseFragment {
         final GradientDrawable actionFill = new GradientDrawable();
         actionFill.setColor(ACTION_COLOR);
         actionFill.setCornerRadius(dp(16));
-        actionButton.setBackground(new RippleDrawable(ColorStateList.valueOf(0x2608172E), actionFill, null));
+        actionButton.setBackground(new RippleDrawable(ColorStateList.valueOf(PRESSED_COLOR), actionFill, null));
         actionButton.setOnClickListener(v -> onActionClick());
         footer.addView(actionButton, flowWidth(ViewGroup.LayoutParams.MATCH_PARENT, 12));
 
@@ -237,21 +192,21 @@ public class IntroActivity extends BaseFragment {
         options.setGravity(Gravity.CENTER);
         footer.addView(options, flowWidth(ViewGroup.LayoutParams.WRAP_CONTENT, 3));
 
-        languageButton = textView(context, 14, LINK_COLOR, false);
+        languageButton = textView(context, 14, ACTION_COLOR, false);
         languageButton.setGravity(Gravity.CENTER);
         languageButton.setMinHeight(dp(48));
         languageButton.setPadding(dp(12), dp(8), dp(12), dp(8));
-        languageButton.setBackground(Theme.createSimpleSelectorRoundRectDrawable(dp(12), Color.TRANSPARENT, 0x26FFFFFF));
+        languageButton.setBackground(Theme.createSimpleSelectorRoundRectDrawable(dp(12), Color.TRANSPARENT, 0x160B75B9));
         languageButton.setFocusable(true);
         languageButton.setOnClickListener(v -> showLanguagePicker());
-        options.addView(languageButton, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        options.addView(languageButton, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
 
         themeButton = new ImageView(context);
         themeButton.setImageResource(R.drawable.msg_theme);
-        themeButton.setColorFilter(LINK_COLOR);
+        themeButton.setColorFilter(ACTION_COLOR);
         themeButton.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
         themeButton.setPadding(dp(12), dp(12), dp(12), dp(12));
-        themeButton.setBackground(Theme.createSimpleSelectorRoundRectDrawable(dp(12), Color.TRANSPARENT, 0x26FFFFFF));
+        themeButton.setBackground(Theme.createSimpleSelectorRoundRectDrawable(dp(12), Color.TRANSPARENT, 0x160B75B9));
         themeButton.setFocusable(true);
         themeButton.setOnClickListener(v -> switchTheme());
         options.addView(themeButton, new LinearLayout.LayoutParams(dp(48), dp(48)));
@@ -343,7 +298,6 @@ public class IntroActivity extends BaseFragment {
             selectedPage = page;
             MessagesController.getGlobalMainSettings().edit().putInt(PAGE_SETTING, selectedPage).apply();
         }
-        final int accent = SLIDES[selectedPage].accent;
         for (int index = 0; index < SLIDES.length; index++) {
             final View dot = pageIndicator.getChildAt(index);
             final boolean active = index == selectedPage;
@@ -355,7 +309,7 @@ public class IntroActivity extends BaseFragment {
             }
             final GradientDrawable background = new GradientDrawable();
             background.setCornerRadius(dp(4));
-            background.setColor(active ? accent : INACTIVE_DOT_COLOR);
+            background.setColor(active ? ACTION_COLOR : INACTIVE_DOT_COLOR);
             dot.setBackground(background);
         }
 
@@ -450,12 +404,12 @@ public class IntroActivity extends BaseFragment {
 
     @Override
     public boolean isLightStatusBar() {
-        return false;
+        return true;
     }
 
     @Override
     public int getNavigationBarColor() {
-        return NAVY_SURFACE;
+        return Build.VERSION.SDK_INT >= Build.VERSION_CODES.O ? SURFACE_COLOR : TITLE_COLOR;
     }
 
     public IntroActivity setOnLogout() {
@@ -491,24 +445,90 @@ public class IntroActivity extends BaseFragment {
         return params;
     }
 
-    private static TextView artworkLabelView(Context context, Context localizedContext, ArtworkLabel label, int sizeSp) {
-        final TextView view = textView(context, sizeSp, Color.WHITE, true);
-        view.setText(localizedContext.getString(label.text));
-        view.setPadding(dp(6), dp(2), dp(6), dp(2));
-        final GradientDrawable background = new GradientDrawable();
-        background.setColor(label.background);
-        background.setCornerRadius(dp(10));
-        view.setBackground(background);
-        return view;
+    private static View createBrand(Context context) {
+        final LinearLayout brand = new LinearLayout(context);
+        brand.setGravity(Gravity.CENTER_VERTICAL);
+        brand.setPadding(dp(COPY_SIDE_PADDING_DP), dp(10), dp(COPY_SIDE_PADDING_DP), dp(14));
+        final ImageView mark = new ImageView(context);
+        mark.setImageResource(R.drawable.wegram_intro_logo);
+        mark.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        mark.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        brand.addView(mark, new LinearLayout.LayoutParams(dp(48), dp(32)));
+
+        final TextView name = textView(context, 23, TITLE_COLOR, true);
+        name.setText(R.string.WgChatListTitle);
+        final LinearLayout.LayoutParams params =
+                new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        params.setMarginStart(dp(9));
+        brand.addView(name, params);
+        return brand;
     }
 
-    private static int artworkHeight(int pageWidth, int viewport, float fontScale) {
-        final int preferredHeight = Math.min(dp(342), pageWidth * 2 / 3);
-        if (viewport <= 0) {
-            return preferredHeight;
+    private static TextView createSlideTitle(Context context) {
+        final TextView title = textView(context, 28, TITLE_COLOR, true);
+        title.setBreakStrategy(Layout.BREAK_STRATEGY_BALANCED);
+        return title;
+    }
+
+    private static TextView createSlideDescription(Context context) {
+        final TextView description = textView(context, 16, BODY_COLOR, false);
+        description.setLineSpacing(dp(2), 1);
+        return description;
+    }
+
+    private class IntroLayout extends LinearLayout {
+        private final IntroRoot root;
+        private final TextView titleMeasure;
+        private final TextView descriptionMeasure;
+        private int squareSize;
+
+        IntroLayout(Context context, IntroRoot root) {
+            super(context);
+            this.root = root;
+            titleMeasure = createSlideTitle(context);
+            descriptionMeasure = createSlideDescription(context);
+            // TextView needs layout params when setText() invalidates a previous measurement.
+            titleMeasure.setLayoutParams(flowWidth(ViewGroup.LayoutParams.MATCH_PARENT, 0));
+            descriptionMeasure.setLayoutParams(flowWidth(ViewGroup.LayoutParams.MATCH_PARENT, TITLE_DESCRIPTION_GAP_DP));
+            setOrientation(VERTICAL);
+            setGravity(Gravity.TOP | Gravity.CENTER_HORIZONTAL);
         }
-        final float viewportFraction = fontScale > 1.2f ? .38f : .60f;
-        return Math.min(preferredHeight, Math.max(dp(114), Math.round(viewport * viewportFraction)));
+
+        @Override
+        protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
+            final int width = MeasureSpec.getSize(widthMeasureSpec);
+            final int naturalHeight = MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED);
+            final View brand = getChildAt(0);
+            final View footer = getChildAt(2);
+            brand.measure(MeasureSpec.makeMeasureSpec(width, MeasureSpec.AT_MOST), naturalHeight);
+            footer.measure(widthMeasureSpec, naturalHeight);
+
+            final int copyWidth = Math.max(0, Math.min(dp(MAX_CONTENT_WIDTH_DP), width) - 2 * dp(COPY_SIDE_PADDING_DP));
+            final int copyWidthSpec = MeasureSpec.makeMeasureSpec(copyWidth, MeasureSpec.EXACTLY);
+            int tallestCopy = 0;
+            int currentCopy = 0;
+            for (int page = 0; page < SLIDES.length; page++) {
+                final Slide slide = SLIDES[page];
+                titleMeasure.setText(resourceContext.getString(slide.title));
+                descriptionMeasure.setText(resourceContext.getString(slide.description));
+                titleMeasure.measure(copyWidthSpec, naturalHeight);
+                descriptionMeasure.measure(copyWidthSpec, naturalHeight);
+                final int copyHeight = titleMeasure.getMeasuredHeight() + descriptionMeasure.getMeasuredHeight()
+                        + dp(IMAGE_TITLE_GAP_DP) + dp(TITLE_DESCRIPTION_GAP_DP) + dp(SLIDE_BOTTOM_PADDING_DP);
+                tallestCopy = Math.max(tallestCopy, copyHeight);
+                if (page == selectedPage) {
+                    currentCopy = copyHeight;
+                }
+            }
+
+            final int budget = root.viewportHeight > 0
+                    ? Math.max(dp(MIN_SLIDE_VIEWPORT_DP), root.viewportHeight - brand.getMeasuredHeight() - footer.getMeasuredHeight())
+                    : Integer.MAX_VALUE;
+            // Scale both axes only once for all pages. Smaller viewports scroll rather than truncating translated text.
+            squareSize = Math.min(copyWidth, Math.max(dp(MIN_ARTWORK_SIZE_DP), budget - tallestCopy));
+            pager.getLayoutParams().height = Math.min(budget, squareSize + currentCopy);
+            super.onMeasure(widthMeasureSpec, heightMeasureSpec);
+        }
     }
 
     private class IntroRoot extends NestedScrollView implements ViewTreeObserver.OnPreDrawListener {
@@ -516,9 +536,16 @@ public class IntroActivity extends BaseFragment {
         private final int[] decorLocation = new int[2];
         private Insets dispatchedInsets = mSystemInsets;
         private boolean checkingInsets;
+        private int viewportHeight;
 
         IntroRoot(Context context) {
             super(context);
+        }
+
+        @Override
+        protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
+            viewportHeight = Math.max(0, MeasureSpec.getSize(heightMeasureSpec) - getPaddingTop() - getPaddingBottom());
+            super.onMeasure(widthMeasureSpec, heightMeasureSpec);
         }
 
         @Override
@@ -618,7 +645,7 @@ public class IntroActivity extends BaseFragment {
             scroll.setTag(page);
             scroll.setImportantForAccessibility(page == selectedPage
                     ? View.IMPORTANT_FOR_ACCESSIBILITY_AUTO : View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
-            final SlideContent slide = new SlideContent(context, SLIDES[page]);
+            final SlideContent slide = new SlideContent(context, SLIDES[page], (IntroLayout) container.getParent());
             slide.setLayoutDirection(rightToLeft ? View.LAYOUT_DIRECTION_RTL : View.LAYOUT_DIRECTION_LTR);
             scroll.addView(slide, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER_HORIZONTAL));
             container.addView(scroll);
@@ -654,203 +681,40 @@ public class IntroActivity extends BaseFragment {
         }
     }
 
-    private static class ArtworkPane extends FrameLayout {
-        private final ImageView image;
-        private final ArtworkLabel[] labels;
-        private final TextView[] badges;
-        private final RectF imageBounds = new RectF();
-
-        ArtworkPane(Context context, Context localizedContext, Slide slide) {
-            super(context);
-            image = new ImageView(context);
-            image.setImageDrawable(localizedContext.getDrawable(slide.art));
-            image.setScaleType(ImageView.ScaleType.FIT_CENTER);
-            image.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-            addView(image, new FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
-
-            labels = slide.artworkLabels;
-            badges = new TextView[labels.length];
-            for (int index = 0; index < labels.length; index++) {
-                badges[index] = artworkLabelView(context, localizedContext, labels[index], 12);
-                addView(badges[index], new FrameLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT));
-            }
-        }
-
-        void setBadgesVisible(boolean visible) {
-            for (TextView badge : badges) {
-                badge.setVisibility(visible ? View.VISIBLE : View.GONE);
-            }
-        }
-
-        float fittedHeight(int width, int height) {
-            final Drawable drawable = image.getDrawable();
-            if (drawable == null || drawable.getIntrinsicWidth() <= 0 || drawable.getIntrinsicHeight() <= 0) {
-                return height;
-            }
-            return Math.min(height, (float) width * drawable.getIntrinsicHeight() / drawable.getIntrinsicWidth());
-        }
-
-        @Override
-        protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
-            super.onMeasure(widthMeasureSpec, heightMeasureSpec);
-            final int width = getMeasuredWidth();
-            final int height = getMeasuredHeight();
-            final Drawable drawable = image.getDrawable();
-            if (drawable == null || drawable.getIntrinsicWidth() <= 0 || drawable.getIntrinsicHeight() <= 0) {
-                imageBounds.set(0, 0, width, height);
-            } else {
-                final float scale = Math.min((float) width / drawable.getIntrinsicWidth(),
-                        (float) height / drawable.getIntrinsicHeight());
-                final float fittedWidth = scale * drawable.getIntrinsicWidth();
-                final float fittedHeight = scale * drawable.getIntrinsicHeight();
-                final float left = (width - fittedWidth) * .5f;
-                final float top = (height - fittedHeight) * .5f;
-                imageBounds.set(left, top, left + fittedWidth, top + fittedHeight);
-            }
-            for (int index = 0; index < badges.length; index++) {
-                if (badges[index].getVisibility() == View.VISIBLE) {
-                    final int maxWidth = Math.round(imageBounds.width() * labels[index].maxWidth);
-                    badges[index].measure(MeasureSpec.makeMeasureSpec(maxWidth, MeasureSpec.AT_MOST),
-                            MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED));
-                }
-            }
-        }
-
-        @Override
-        protected void onLayout(boolean changed, int left, int top, int right, int bottom) {
-            super.onLayout(changed, left, top, right, bottom);
-            for (int index = 0; index < badges.length; index++) {
-                final TextView badge = badges[index];
-                if (badge.getVisibility() == View.VISIBLE) {
-                    final int width = badge.getMeasuredWidth();
-                    final int height = badge.getMeasuredHeight();
-                    final float x = imageBounds.left + imageBounds.width() * labels[index].x;
-                    final float y = imageBounds.top + imageBounds.height() * labels[index].y;
-                    final int badgeLeft = boundedBadgeStart(x, width, imageBounds.left, imageBounds.right);
-                    final int badgeTop = boundedBadgeStart(y, height, imageBounds.top, imageBounds.bottom);
-                    badge.layout(badgeLeft, badgeTop, badgeLeft + width, badgeTop + height);
-                }
-            }
-        }
-
-        private static int boundedBadgeStart(float center, int span, float first, float last) {
-            return Math.max((int) Math.ceil(first), Math.min(Math.round(center - span * .5f), (int) last - span));
-        }
-    }
-
     private class SlideContent extends IntroColumn {
-        private final ArtworkPane artwork;
-        private final LinearLayout artworkLabelStrip;
-        private final TextView title;
-        private final TextView subtitle;
-        private final TextView description;
-        private final boolean useChineseArtworkLabels;
-        private boolean compactTypography;
+        private final ImageView artwork;
+        private final IntroLayout layout;
 
-        SlideContent(Context context, Slide slide) {
+        SlideContent(Context context, Slide slide, IntroLayout layout) {
             super(context);
-            final Context localizedContext = resourceContext;
-            useChineseArtworkLabels = Locale.CHINESE.getLanguage().equals(
-                    localizedContext.getResources().getConfiguration().locale.getLanguage());
+            this.layout = layout;
 
-            final LinearLayout brand = new LinearLayout(context);
-            brand.setGravity(Gravity.CENTER_VERTICAL);
-            final ImageView mark = new ImageView(context);
-            mark.setImageResource(R.drawable.wegram_intro_logo);
-            mark.setScaleType(ImageView.ScaleType.FIT_CENTER);
-            mark.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-            brand.addView(mark, new LinearLayout.LayoutParams(dp(51), dp(38)));
-
-            final TextView name = textView(context, 24, Color.WHITE, true);
-            name.setText(R.string.WgChatListTitle);
-            final LinearLayout.LayoutParams nameParams = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            nameParams.setMarginStart(dp(9));
-            brand.addView(name, nameParams);
-            final LinearLayout.LayoutParams brandParams = flowWidth(ViewGroup.LayoutParams.WRAP_CONTENT, 12);
-            brandParams.gravity = Gravity.START;
-            brandParams.setMarginStart(dp(COPY_SIDE_PADDING_DP));
-            brandParams.setMarginEnd(dp(COPY_SIDE_PADDING_DP));
-            addView(brand, brandParams);
-
-            artwork = new ArtworkPane(context, localizedContext, slide);
-            addView(artwork, flowWidth(ViewGroup.LayoutParams.MATCH_PARENT, 4));
-
-            artworkLabelStrip = new LinearLayout(context);
-            artworkLabelStrip.setBaselineAligned(false);
-            artworkLabelStrip.setGravity(Gravity.CENTER);
-            artworkLabelStrip.setPadding(dp(10), 0, dp(10), dp(8));
-            final int stripLabelSizeSp = useChineseArtworkLabels ? 12 : 11;
-            for (ArtworkLabel label : slide.artworkLabels) {
-                final LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1);
-                params.setMarginStart(dp(3));
-                params.setMarginEnd(dp(3));
-                artworkLabelStrip.addView(artworkLabelView(context, localizedContext, label, stripLabelSizeSp), params);
-            }
-            artworkLabelStrip.setVisibility(View.GONE);
-            addView(artworkLabelStrip, flowWidth(ViewGroup.LayoutParams.MATCH_PARENT, 4));
+            artwork = new ImageView(context);
+            artwork.setImageResource(slide.art);
+            artwork.setScaleType(ImageView.ScaleType.FIT_CENTER);
+            artwork.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            addView(artwork, new LinearLayout.LayoutParams(0, 0));
 
             final LinearLayout textPanel = new LinearLayout(context);
             textPanel.setOrientation(LinearLayout.VERTICAL);
-            textPanel.setPadding(dp(COPY_SIDE_PADDING_DP), dp(18), dp(COPY_SIDE_PADDING_DP), dp(8));
+            textPanel.setPadding(dp(COPY_SIDE_PADDING_DP), dp(IMAGE_TITLE_GAP_DP), dp(COPY_SIDE_PADDING_DP), dp(SLIDE_BOTTOM_PADDING_DP));
             addView(textPanel, flowWidth(ViewGroup.LayoutParams.MATCH_PARENT, 0));
 
-            title = textView(context, 29, TITLE_COLOR, true);
-            title.setBreakStrategy(Layout.BREAK_STRATEGY_BALANCED);
-            final String titleText = localizedContext.getString(slide.title);
-            final int highlightStart = slide.titleHighlight == null ? -1 : titleText.indexOf(slide.titleHighlight);
-            if (highlightStart >= 0) {
-                final SpannableString highlightedTitle = new SpannableString(titleText);
-                highlightedTitle.setSpan(new ForegroundColorSpan(slide.accent), highlightStart,
-                        highlightStart + slide.titleHighlight.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-                title.setText(highlightedTitle);
-            } else {
-                title.setText(titleText);
-            }
+            final TextView title = createSlideTitle(context);
+            title.setText(resourceContext.getString(slide.title));
             ViewCompat.setAccessibilityHeading(title, true);
             textPanel.addView(title, flowWidth(ViewGroup.LayoutParams.MATCH_PARENT, 0));
 
-            subtitle = textView(context, 16, TITLE_COLOR, true);
-            subtitle.setText(localizedContext.getString(slide.subtitle));
-            subtitle.setLineSpacing(dp(2), 1);
-            textPanel.addView(subtitle, flowWidth(ViewGroup.LayoutParams.MATCH_PARENT, 7));
-
-            description = textView(context, 15, BODY_COLOR, false);
-            description.setText(localizedContext.getString(slide.description));
-            description.setLineSpacing(dp(2), 1);
-            textPanel.addView(description, flowWidth(ViewGroup.LayoutParams.MATCH_PARENT, 3));
+            final TextView description = createSlideDescription(context);
+            description.setText(resourceContext.getString(slide.description));
+            textPanel.addView(description, flowWidth(ViewGroup.LayoutParams.MATCH_PARENT, TITLE_DESCRIPTION_GAP_DP));
         }
 
         @Override
         protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
-            final int pageWidth = Math.min(dp(MAX_CONTENT_WIDTH_DP), MeasureSpec.getSize(widthMeasureSpec));
-            final int innerWidth = Math.max(0, pageWidth - 2 * dp(COPY_SIDE_PADDING_DP));
-            final int viewport = pager.getMeasuredHeight();
-            updateTypography(innerWidth < dp(320) || (viewport > 0 && viewport < dp(430)));
-
-            final float fontScale = getResources().getConfiguration().fontScale;
-            final int artHeight = artworkHeight(pageWidth, viewport, fontScale);
-            artwork.getLayoutParams().height = artHeight;
-            final boolean showBadges = useChineseArtworkLabels && pageWidth >= dp(344) && fontScale <= 1.2f
-                    && (viewport == 0 || viewport >= dp(385)) && artwork.fittedHeight(pageWidth, artHeight) >= dp(168);
-            final int stripVisibility = showBadges ? View.GONE : View.VISIBLE;
-            if (artworkLabelStrip.getVisibility() != stripVisibility) {
-                artworkLabelStrip.setVisibility(stripVisibility);
-                artwork.setBadgesVisible(showBadges);
-            }
+            final ViewGroup.LayoutParams params = artwork.getLayoutParams();
+            params.width = params.height = layout.squareSize;
             super.onMeasure(widthMeasureSpec, heightMeasureSpec);
-        }
-
-        private void updateTypography(boolean compact) {
-            if (compactTypography == compact) {
-                return;
-            }
-            compactTypography = compact;
-            title.setTextSize(TypedValue.COMPLEX_UNIT_SP, compact ? 26 : 29);
-            subtitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, compact ? 15 : 16);
-            description.setTextSize(TypedValue.COMPLEX_UNIT_SP, compact ? 14 : 15);
-            final int lineSpacing = dp(compact ? 1 : 2);
-            subtitle.setLineSpacing(lineSpacing, 1);
-            description.setLineSpacing(lineSpacing, 1);
         }
     }
 }

@@ -13,9 +13,10 @@ public final class WegramLocal {
     }
     static void clearDeletedAccountData(long userId) {
         if (userId <= 0) return;
-        for (String section : new String[]{"notes", "targets", "managed_folder", "forward_errors", "chat_behavior", "quick_replies"}) {
+        for (String section : new String[]{"notes", "targets", "managed_folder", "forward_errors", "chat_behavior"}) {
             settings(section, userId).edit().clear().apply();
         }
+        QuickReplyStore.clearDeletedOwner(userId);
         settings("download", 0).edit().remove("user_" + userId).apply();
     }
 

@@ -423,6 +423,7 @@ public class DownscaleScrollableNoiseSuppressor {
         final @Nullable DownscaledRenderNode renderNodesForGlass;
         final Rect position = new Rect();
         long lastHash;
+        private boolean reducedBlur;
 
         private SourcePart() {
             if (isLiquidGlassEnabled) {
@@ -485,6 +486,20 @@ public class DownscaleScrollableNoiseSuppressor {
 
     public int getRenderNodesCount() {
         return rectRenderNodesCount;
+    }
+
+    /** Changes only the Gaussian in a single stock frosted capture, preserving its saturation. */
+    public boolean setPartReducedBlur(int part, boolean reduced) {
+        if (isLiquidGlassEnabled || !simpleMode || part < 0 || part >= rectRenderNodesCount) {
+            return false;
+        }
+        final SourcePart sourcePart = rectRenderNodes.get(part);
+        if (sourcePart.reducedBlur == reduced) {
+            return false;
+        }
+        sourcePart.reducedBlur = reduced;
+        sourcePart.renderNodesForBlur.setPrimaryEffectBlur(dpf2(reduced ? 10f : 40f), RenderNodeEffects.getSaturationX3RenderEffect());
+        return true;
     }
 
     public void setupRenderNodes(GlassPositionsArray positions) {

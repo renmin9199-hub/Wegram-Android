@@ -7276,7 +7276,7 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
         MediaController.getInstance().setFeedbackView(feedbackView = actionBarLayout.getView(), true);
         ApplicationLoader.mainInterfacePaused = false;
         MessagesController.getInstance(currentAccount).sortDialogs(null);
-        showLanguageAlert(false);
+        showLanguageAlert();
         Utilities.stageQueue.postRunnable(() -> {
             ApplicationLoader.mainInterfacePausedStageQueue = false;
             ApplicationLoader.mainInterfacePausedStageQueueTime = System.currentTimeMillis();
@@ -7622,7 +7622,7 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
             }
             rebuildAllFragments(last);
         } else if (id == NotificationCenter.suggestedLangpack) {
-            showLanguageAlert(false);
+            showLanguageAlert();
         } else if (id == NotificationCenter.openArticle) {
             if (mainFragmentsStack.isEmpty()) {
                 return;
@@ -7672,7 +7672,36 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
             debugInstantThemeSwitch = false;
             // theme colors never fade: a switch either plays the reveal from a point or recolors everything in one frame
             boolean instant = true;
-            if (args[2] != null && themeSwitchImageView.getVisibility() != View.VISIBLE) {
+            final boolean captureReveal = args[2] != null && themeSwitchImageView.getVisibility() != View.VISIBLE;
+            View revealRipple = null;
+            Bitmap bitmap = null;
+            boolean windowBitmap = false;
+            if (captureReveal) {
+                revealRipple = args.length > 6 ? (View) args[6] : null;
+                final Drawable rippleBackground = revealRipple != null ? revealRipple.getBackground() : null;
+                final int rippleAlpha = rippleBackground != null ? rippleBackground.getAlpha() : 255;
+                try {
+                    invalidateCachedViews(drawerLayoutContainer);
+                    if (rippleBackground != null) {
+                        rippleBackground.setAlpha(0);
+                    }
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        bitmap = AndroidUtilities.getBitmapFromWindow(getWindow());
+                        windowBitmap = bitmap != null;
+                    }
+                    // The software snapshot cannot capture the outgoing Liquid Glass material.
+                    if (bitmap == null && !Theme.isWegramCrystalGlass()) {
+                        bitmap = AndroidUtilities.snapshotView(drawerLayoutContainer);
+                    }
+                } catch (Throwable e) {
+                    FileLog.e(e);
+                } finally {
+                    if (rippleBackground != null) {
+                        rippleBackground.setAlpha(rippleAlpha);
+                    }
+                }
+            }
+            if (bitmap != null) {
                 try {
                     int[] pos = (int[]) args[2];
                     boolean toDark = (Boolean) args[4];
@@ -7680,34 +7709,12 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
                     final boolean colorNotDark = args.length > 8 ? (boolean) args[8] : false;
                     int w = drawerLayoutContainer.getMeasuredWidth();
                     int h = drawerLayoutContainer.getMeasuredHeight();
-                    rippleAbove = null;
-                    if (args.length > 6) {
-                        rippleAbove = (View) args[6];
-                    }
-
+                    rippleAbove = revealRipple;
                     isNavigationBarColorFrozen = true;
-
-                    invalidateCachedViews(drawerLayoutContainer);
-                    if (rippleAbove != null && rippleAbove.getBackground() != null) {
-                        rippleAbove.getBackground().setAlpha(0);
-                    }
-
-                    Bitmap bitmap = null;
-                    boolean windowBitmap = false;
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                        bitmap = AndroidUtilities.getBitmapFromWindow(getWindow());
-                        windowBitmap = bitmap != null;
-                    }
-                    if (bitmap == null) {
-                        bitmap = AndroidUtilities.snapshotView(drawerLayoutContainer);
-                    }
                     // the icon is drawn animated in both themes during the reveal (live in the new theme, by ThemeRevealView in
                     // its old color on the old-theme layer): its static copy is painted out of the screenshot
-                    if (bitmap != null && darkThemeView != null) {
+                    if (darkThemeView != null) {
                         ThemeRevealView.eraseFromSnapshot(bitmap, windowBitmap ? null : drawerLayoutContainer, darkThemeView);
-                    }
-                    if (rippleAbove != null && rippleAbove.getBackground() != null) {
-                        rippleAbove.getBackground().setAlpha(255);
                     }
                     frameLayout.removeView(themeSwitchImageView);
                     themeSwitchImageView = new ThemeRevealView(this);
@@ -7764,15 +7771,17 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
                     anim.start();
                 } catch (Throwable e) {
                     FileLog.e(e);
+                    rippleAbove = null;
+                    isNavigationBarColorFrozen = false;
+                    DialogsActivity.switchingTheme = false;
                     try {
                         themeSwitchImageView.setImageDrawable(null);
                         frameLayout.removeView(themeSwitchImageView);
-                        DialogsActivity.switchingTheme = false;
                     } catch (Exception e2) {
                         FileLog.e(e2);
                     }
                 }
-            } else if (args[2] == null) {
+            } else if (args[2] == null || captureReveal) {
                 DialogsActivity.switchingTheme = false;
             }
             Theme.ThemeInfo theme = (Theme.ThemeInfo) args[0];
@@ -8261,9 +8270,13 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
         }
     }
 
-    private void showLanguageAlertInternal(LocaleController.LocaleInfo systemInfo, LocaleController.LocaleInfo englishInfo, String systemLang) {
+    private void showLanguageAlertInternal(LocaleController.LocaleInfo systemInfo, LocaleController.LocaleInfo englishInfo, String systemLang, int account) {
+        loadingLocaleDialog = false;
+        if (!canShowLanguageAlert(account) || !systemLang.equals(MessagesController.getInstance(account).suggestedLangCode)) {
+            showLanguageAlert();
+            return;
+        }
         try {
-            loadingLocaleDialog = false;
             boolean firstSystem = systemInfo.builtIn || LocaleController.getInstance().isCurrentLocalLocale();
             AlertDialog.Builder builder = new AlertDialog.Builder(LaunchActivity.this);
             builder.setTitle(getStringForLanguageAlert(systemLocaleStrings, "ChooseYourLanguage", R.string.ChooseYourLanguage));
@@ -8314,8 +8327,9 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
                 rebuildAllFragments(true);
             });
             localeDialog = showAlertDialog(builder);
-            SharedPreferences preferences = MessagesController.getGlobalMainSettings();
-            preferences.edit().putString("language_showed2", systemLang).commit();
+            if (localeDialog != null) {
+                MessagesController.getGlobalMainSettings().edit().putString("language_showed2", systemLang).commit();
+            }
         } catch (Exception e) {
             FileLog.e(e);
         }
@@ -8340,18 +8354,22 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
         canvas.restore();
     }
 
-    private void showLanguageAlert(boolean force) {
-        if (!UserConfig.getInstance(currentAccount).isClientActivated()) {
+    private boolean canShowLanguageAlert(int account) {
+        return account == currentAccount && !finished && !isFinishing() && !ApplicationLoader.mainInterfacePaused
+                && localeDialog == null && UserConfig.getInstance(account).isClientActivated()
+                && LocaleController.getInstance().isFollowingSystemLanguage();
+    }
+
+    private void showLanguageAlert() {
+        final int account = currentAccount;
+        if (loadingLocaleDialog || !canShowLanguageAlert(account)) {
             return;
         }
         try {
-            if (loadingLocaleDialog || ApplicationLoader.mainInterfacePaused) {
-                return;
-            }
             SharedPreferences preferences = MessagesController.getGlobalMainSettings();
             String showedLang = preferences.getString("language_showed2", "");
-            final String systemLang = MessagesController.getInstance(currentAccount).suggestedLangCode;
-            if (!force && showedLang.equals(systemLang)) {
+            final String systemLang = MessagesController.getInstance(account).suggestedLangCode;
+            if (TextUtils.isEmpty(systemLang) || showedLang.equals(systemLang)) {
                 if (BuildVars.LOGS_ENABLED) {
                     FileLog.d("alert already showed for " + showedLang);
                 }
@@ -8399,7 +8417,7 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
             req.keys.add("ChooseYourLanguage");
             req.keys.add("ChooseYourLanguageOther");
             req.keys.add("ChangeLanguageLater");
-            ConnectionsManager.getInstance(currentAccount).sendRequest(req, (response, error) -> {
+            ConnectionsManager.getInstance(account).sendRequest(req, (response, error) -> {
                 final HashMap<String, String> keys = new HashMap<>();
                 if (response instanceof Vector) {
                     Vector vector = (Vector) response;
@@ -8411,7 +8429,7 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
                 AndroidUtilities.runOnUIThread(() -> {
                     systemLocaleStrings = keys;
                     if (englishLocaleStrings != null && systemLocaleStrings != null) {
-                        showLanguageAlertInternal(infos[1], infos[0], systemLang);
+                        showLanguageAlertInternal(infos[1], infos[0], systemLang, account);
                     }
                 });
             }, ConnectionsManager.RequestFlagWithoutLogin);
@@ -8422,7 +8440,7 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
             req.keys.add("ChooseYourLanguage");
             req.keys.add("ChooseYourLanguageOther");
             req.keys.add("ChangeLanguageLater");
-            ConnectionsManager.getInstance(currentAccount).sendRequest(req, (response, error) -> {
+            ConnectionsManager.getInstance(account).sendRequest(req, (response, error) -> {
                 final HashMap<String, String> keys = new HashMap<>();
                 if (response instanceof Vector) {
                     final Vector vector = (Vector) response;
@@ -8434,7 +8452,7 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
                 AndroidUtilities.runOnUIThread(() -> {
                     englishLocaleStrings = keys;
                     if (englishLocaleStrings != null && systemLocaleStrings != null) {
-                        showLanguageAlertInternal(infos[1], infos[0], systemLang);
+                        showLanguageAlertInternal(infos[1], infos[0], systemLang, account);
                     }
                 });
             }, ConnectionsManager.RequestFlagWithoutLogin);

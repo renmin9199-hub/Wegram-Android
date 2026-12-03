@@ -335,12 +335,14 @@ public class ApplicationLoader extends Application {
             applicationContext = getApplicationContext();
         }
 
-        NativeLoader.initNativeLibs(ApplicationLoader.applicationContext);
-
+        final Throwable nativeLoadFailure = NativeLoader.initNativeLibs(ApplicationLoader.applicationContext);
         try {
             ConnectionsManager.native_setJava(false);
         } catch (UnsatisfiedLinkError error) {
-            throw new RuntimeException("can't load native libraries " +  Build.CPU_ABI + " lookup folder " + NativeLoader.getAbiFolder());
+            if (nativeLoadFailure != null) {
+                error.addSuppressed(nativeLoadFailure);
+            }
+            throw new RuntimeException("can't load native libraries " + Build.CPU_ABI + " lookup folder " + NativeLoader.getAbiFolder(), error);
         }
         new ForegroundDetector(this) {
             @Override

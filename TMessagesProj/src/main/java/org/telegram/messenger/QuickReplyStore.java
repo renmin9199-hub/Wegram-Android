@@ -11,24 +11,62 @@ import android.util.LruCache;
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
+import org.json.JSONTokener;
 import org.telegram.tgnet.SerializedData;
 import org.telegram.tgnet.TLRPC;
+import org.telegram.tgnet.Vector;
 import org.telegram.ui.Components.ChatActivityEnterView;
 import org.telegram.utils.code.highlight.CodeHighlighting;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Objects;
 import java.util.UUID;
+import java.util.concurrent.Executor;
+import java.util.concurrent.Executors;
 
 /** Local templates keyed by the Telegram user ID, independent of the login slot. */
 public final class QuickReplyStore {
     private static final String SECTION = "quick_replies";
     private static final String REPLIES = "replies";
+    private static final String LAST_GOOD = "replies_last_good";
+    private static final Object INVALID_PREFERENCE = new Object();
     private static final LruCache<Long, Snapshot> cache = new LruCache<>(UserConfig.MAX_ACCOUNT_COUNT);
+    private static final Executor writer = Executors.newSingleThreadExecutor(
+            task -> new Thread(task, "WegramQuickReplies"));
+    // Guarded by the class lock. Readers keep seeing the confirmed state while commit changes memory.
+    private static final HashMap<Long, Snapshot> writing = new HashMap<>();
+    private static final HashMap<Long, Snapshot> unconfirmed = new HashMap<>();
+    private static final HashSet<Long> deleting = new HashSet<>();
+
+    public enum ReadState { EMPTY, READY, PARTIAL, UNREADABLE, UNAVAILABLE }
+    public enum WriteResult { SAVED, INVALID_FIELDS, STALE, READ_ONLY, STORAGE_ERROR }
+
+    public interface WriteCallback {
+        void onComplete(WriteResult result);
+    }
+
+    public static final class Library {
+        public final ReadState state;
+        public final List<Reply> replies;
+
+        private Library(ReadState state, List<Reply> replies) {
+            this.state = state;
+            this.replies = Collections.unmodifiableList(replies);
+        }
+
+        public boolean canWrite() {
+            return state == ReadState.EMPTY || state == ReadState.READY;
+        }
+    }
+
+    private static final Library UNAVAILABLE = new Library(ReadState.UNAVAILABLE, Collections.emptyList());
 
     private QuickReplyStore() {
     }
@@ -40,45 +78,147 @@ public final class QuickReplyStore {
         return UserConfig.getInstance(account).getClientUserId();
     }
 
-    public static synchronized List<Reply> list(int account, long owner) {
-        if (owner <= 0 || owner != owner(account)) {
-            return Collections.emptyList();
-        }
-        String raw = WegramLocal.settings(SECTION, owner).getString(REPLIES, "");
-        Snapshot snapshot = cache.get(owner);
-        if (snapshot == null || !snapshot.raw.equals(raw)) {
-            snapshot = new Snapshot(raw, read(raw));
-            cache.put(owner, snapshot);
-        }
-        return snapshot.replies;
+    public static long session(int account, long owner) {
+        return account >= 0 && account < UserConfig.MAX_ACCOUNT_COUNT && owner > 0
+                ? UserConfig.getInstance(account).getLocalDataSession(owner) : 0;
     }
 
-    public static synchronized boolean save(int account, long owner, long id, String name,
-            String command, String keywords, CharSequence content) {
-        if (owner <= 0 || owner != owner(account) || content == null) {
-            return false;
-        }
-        name = trim(name);
-        command = trim(command);
-        if (command.startsWith("//")) {
-            command = trim(command.substring(2));
-        }
-        if (name.isEmpty() || !isCommand(command)
-                || id < 0 || trim(content.toString()).isEmpty()) {
-            return false;
-        }
+    public static List<Reply> list(int account, long owner) {
+        return library(account, owner).replies;
+    }
 
-        List<Reply> current = list(account, owner);
-        int position = indexOf(current, id);
-        if (id != 0 && position < 0) {
-            return false;
+    public static synchronized Library library(int account, long owner) {
+        if (owner <= 0 || owner != owner(account) || deleting.contains(owner)) {
+            return UNAVAILABLE;
         }
-        if (id == 0) {
-            do {
-                id = UUID.randomUUID().getMostSignificantBits() & Long.MAX_VALUE;
-            } while (id == 0 || indexOf(current, id) >= 0);
-        }
+        return snapshot(WegramLocal.settings(SECTION, owner), owner).library;
+    }
 
+    public static void save(int account, long owner, long id, String name, String command,
+            String keywords, CharSequence content, WriteCallback callback) {
+        final long session = session(account, owner);
+        if (session == 0) {
+            AndroidUtilities.runOnUIThread(() -> callback.onComplete(WriteResult.STALE));
+            return;
+        }
+        final String replyName = trim(name);
+        final String rawCommand = trim(command);
+        final String replyCommand = rawCommand.startsWith("//") ? trim(rawCommand.substring(2)) : rawCommand;
+        if (id < 0 || replyName.isEmpty() || !isCommand(replyCommand) || content == null
+                || trim(content.toString()).isEmpty() || isComposing(content)) {
+            AndroidUtilities.runOnUIThread(() -> callback.onComplete(WriteResult.INVALID_FIELDS));
+            return;
+        }
+        final Reply prepared;
+        try {
+            // Extract native spans in the caller's UI context. The worker only sees the immutable
+            // template payload and does the library mutation, JSON serialization, and disk write.
+            final CharSequence input = content instanceof Spanned ? new SpannableStringBuilder(content) : content.toString();
+            prepared = makeReply(account, id, replyName, replyCommand, keywords, input);
+        } catch (RuntimeException e) {
+            AndroidUtilities.runOnUIThread(() -> callback.onComplete(WriteResult.INVALID_FIELDS));
+            return;
+        }
+        if (decode(prepared.payload) == null) {
+            AndroidUtilities.runOnUIThread(() -> callback.onComplete(WriteResult.INVALID_FIELDS));
+            return;
+        }
+        enqueue(account, owner, session, current -> {
+            int position = indexOf(current, id);
+            if (id != 0 && position < 0) {
+                return null;
+            }
+            long replyId = id;
+            if (replyId == 0) {
+                do {
+                    replyId = UUID.randomUUID().getMostSignificantBits() & Long.MAX_VALUE;
+                } while (replyId == 0 || indexOf(current, replyId) >= 0);
+            }
+            Reply reply = id != 0 ? prepared : new Reply(replyId, prepared.name, prepared.command,
+                    prepared.keywords, prepared.text, prepared.payload);
+            ArrayList<Reply> updated = new ArrayList<>(current);
+            if (position >= 0) {
+                updated.set(position, reply);
+            } else {
+                updated.add(reply);
+            }
+            return updated;
+        }, callback);
+    }
+
+    public static void delete(int account, long owner, long id, WriteCallback callback) {
+        enqueue(account, owner, session(account, owner), current -> {
+            int position = indexOf(current, id);
+            if (position < 0) {
+                return null;
+            }
+            ArrayList<Reply> updated = new ArrayList<>(current);
+            updated.remove(position);
+            return updated;
+        }, callback);
+    }
+
+    public static void reorder(int account, long owner, List<Long> ids, WriteCallback callback) {
+        final List<Long> desired = new ArrayList<>(ids);
+        enqueue(account, owner, session(account, owner), current -> {
+            if (desired.size() != current.size()) {
+                return null;
+            }
+            LinkedHashMap<Long, Reply> remaining = new LinkedHashMap<>();
+            for (Reply reply : current) {
+                remaining.put(reply.id, reply);
+            }
+            ArrayList<Reply> updated = new ArrayList<>(desired.size());
+            for (Long id : desired) {
+                Reply reply = remaining.remove(id);
+                if (reply == null) {
+                    return null;
+                }
+                updated.add(reply);
+            }
+            return updated;
+        }, callback);
+    }
+
+    private interface Mutation {
+        List<Reply> apply(List<Reply> current);
+    }
+
+    private static synchronized void enqueue(int account, long owner, long session, Mutation mutation, WriteCallback callback) {
+        if (session == 0 || deleting.contains(owner)) {
+            AndroidUtilities.runOnUIThread(() -> callback.onComplete(WriteResult.STALE));
+            return;
+        }
+        final UserConfig config = UserConfig.getInstance(account);
+        writer.execute(() -> {
+            final WriteResult result = runMutation(config, session, owner, mutation);
+            AndroidUtilities.runOnUIThread(() -> callback.onComplete(
+                    config.getLocalDataSession(owner) == session ? result : WriteResult.STALE));
+        });
+    }
+
+    static synchronized void clearDeletedOwner(long owner) {
+        if (!deleting.add(owner)) {
+            return;
+        }
+        writer.execute(() -> {
+            try {
+                if (!WegramLocal.settings(SECTION, owner).edit().clear().commit()) {
+                    FileLog.e("Could not persist confirmed deletion of the quick reply library");
+                }
+            } catch (RuntimeException e) {
+                FileLog.e("Could not clear the deleted account's quick reply library");
+            } finally {
+                synchronized (QuickReplyStore.class) {
+                    cache.remove(owner);
+                    unconfirmed.remove(owner);
+                    deleting.remove(owner);
+                }
+            }
+        });
+    }
+
+    private static Reply makeReply(int account, long id, String name, String command, String keywords, CharSequence content) {
         CharSequence[] editable = {content};
         TLRPC.TL_textWithEntities formatted = new TLRPC.TL_textWithEntities();
         ArrayList<TLRPC.MessageEntity> entities = MediaDataController.getInstance(account).getEntities(editable, true, false);
@@ -103,44 +243,7 @@ public final class QuickReplyStore {
                 }
             }
         }
-        Reply reply = new Reply(id, name, command, new ArrayList<>(words), formatted.text, payload);
-        ArrayList<Reply> updated = new ArrayList<>(current);
-        if (position >= 0) {
-            updated.set(position, reply);
-        } else {
-            updated.add(reply);
-        }
-        return persist(account, owner, updated);
-    }
-
-    public static synchronized boolean delete(int account, long owner, long id) {
-        ArrayList<Reply> updated = new ArrayList<>(list(account, owner));
-        int position = indexOf(updated, id);
-        if (position < 0) {
-            return false;
-        }
-        updated.remove(position);
-        return persist(account, owner, updated);
-    }
-
-    public static synchronized boolean reorder(int account, long owner, List<Long> ids) {
-        List<Reply> current = list(account, owner);
-        if (owner <= 0 || owner != owner(account) || ids.size() != current.size()) {
-            return false;
-        }
-        LinkedHashMap<Long, Reply> remaining = new LinkedHashMap<>();
-        for (Reply reply : current) {
-            remaining.put(reply.id, reply);
-        }
-        ArrayList<Reply> updated = new ArrayList<>(ids.size());
-        for (Long id : ids) {
-            Reply reply = remaining.remove(id);
-            if (reply == null) {
-                return false;
-            }
-            updated.add(reply);
-        }
-        return persist(account, owner, updated);
+        return new Reply(id, name, command, new ArrayList<>(words), formatted.text, payload);
     }
 
     public static Match find(int account, long owner, CharSequence text, int cursor) {
@@ -220,11 +323,35 @@ public final class QuickReplyStore {
         return -1;
     }
 
-    private static boolean persist(int account, long owner, List<Reply> replies) {
-        if (owner <= 0 || owner != owner(account)) {
-            return false;
-        }
+    private static WriteResult runMutation(UserConfig config, long session, long owner, Mutation mutation) {
         try {
+            return mutate(config, session, owner, mutation);
+        } catch (RuntimeException e) {
+            FileLog.e("Could not open the quick reply library for writing");
+            return WriteResult.STORAGE_ERROR;
+        }
+    }
+
+    private static WriteResult mutate(UserConfig config, long session, long owner, Mutation mutation) {
+        final SharedPreferences preferences = WegramLocal.settings(SECTION, owner);
+        final Snapshot before;
+        synchronized (QuickReplyStore.class) {
+            if (config.getLocalDataSession(owner) != session || deleting.contains(owner)) {
+                return WriteResult.STALE;
+            }
+            before = snapshot(preferences, owner);
+            if (!before.library.canWrite()) {
+                return WriteResult.READ_ONLY;
+            }
+            writing.put(owner, before);
+        }
+        boolean commitAttempted = false;
+        boolean confirmed = false;
+        try {
+            final List<Reply> replies = mutation.apply(before.library.replies);
+            if (replies == null || config.getLocalDataSession(owner) != session) {
+                return WriteResult.STALE;
+            }
             JSONArray rows = new JSONArray();
             for (Reply reply : replies) {
                 rows.put(new JSONObject().put("id", reply.id).put("name", reply.name)
@@ -232,34 +359,131 @@ public final class QuickReplyStore {
                         .put("content", Base64.encodeToString(reply.payload, Base64.NO_WRAP)));
             }
             String raw = rows.toString();
-            SharedPreferences preferences = WegramLocal.settings(SECTION, owner);
-            preferences.edit().putString(REPLIES, raw).apply();
-            cache.put(owner, new Snapshot(raw, replies));
-            return true;
-        } catch (JSONException e) {
-            FileLog.e(e);
-            return false;
+            if (config.getLocalDataSession(owner) != session) {
+                return WriteResult.STALE;
+            }
+            commitAttempted = true;
+            confirmed = preferences.edit().putString(REPLIES, raw).putString(LAST_GOOD, raw).commit();
+            if (confirmed) {
+                synchronized (QuickReplyStore.class) {
+                    unconfirmed.remove(owner);
+                    cache.put(owner, new Snapshot(raw, raw, healthy(replies), replies));
+                }
+                return WriteResult.SAVED;
+            }
+        } catch (RuntimeException | JSONException e) {
+            FileLog.e("Could not update the quick reply library");
+        } finally {
+            if (commitAttempted && !confirmed) {
+                restoreLastConfirmed(preferences, owner, before);
+                FileLog.e("Quick reply write was not confirmed");
+            }
+            synchronized (QuickReplyStore.class) {
+                writing.remove(owner);
+            }
+        }
+        return WriteResult.STORAGE_ERROR;
+    }
+
+    private static void restoreLastConfirmed(SharedPreferences preferences, long owner, Snapshot before) {
+        synchronized (QuickReplyStore.class) {
+            unconfirmed.put(owner, before);
+        }
+        try {
+            // commit(false) can still change the process's preferences. Restore memory as well as
+            // the disk snapshot, and keep the confirmed in-process view if the rollback also fails.
+            final SharedPreferences.Editor rollback = preferences.edit()
+                    .putString(REPLIES, (String) before.raw).putString(LAST_GOOD, (String) before.backup);
+            if (rollback.commit()) {
+                synchronized (QuickReplyStore.class) {
+                    unconfirmed.remove(owner);
+                }
+            }
+        } catch (RuntimeException e) {
+            FileLog.e("Could not restore the previous quick reply preferences");
         }
     }
 
-    private static List<Reply> read(String raw) {
-        ArrayList<Reply> replies = new ArrayList<>();
-        if (raw.isEmpty()) {
-            return replies;
+    /** Call with the class lock held, never from inside a disk commit. */
+    private static Snapshot snapshot(SharedPreferences preferences, long owner) {
+        Snapshot pending = writing.get(owner);
+        if (pending == null) {
+            pending = unconfirmed.get(owner);
         }
-        JSONArray rows;
+        if (pending != null) {
+            return pending;
+        }
+        final Object raw = readPreference(preferences, REPLIES);
+        final Object backup = readPreference(preferences, LAST_GOOD);
+        final Snapshot cached = cache.get(owner);
+        if (cached != null && Objects.equals(cached.raw, raw) && Objects.equals(cached.backup, backup)) {
+            return cached;
+        }
+
+        Library library = read(raw);
+        List<Reply> lastGood = null;
+        if (!library.canWrite() || library.state == ReadState.EMPTY && (raw == null || "".equals(raw))) {
+            final Library backupLibrary = read(backup);
+            if (backup != null && backupLibrary.canWrite()) {
+                lastGood = backupLibrary.replies;
+            } else if (cached != null) {
+                lastGood = cached.lastGood;
+            }
+            if (library.state == ReadState.UNREADABLE || library.state == ReadState.EMPTY && lastGood != null && !lastGood.isEmpty()) {
+                library = new Library(ReadState.UNREADABLE, lastGood == null ? Collections.emptyList() : lastGood);
+            }
+        }
+        if (library.canWrite()) {
+            lastGood = library.replies;
+            if (backup != null && !Objects.equals(raw, backup) && !read(backup).canWrite()) {
+                library = new Library(ReadState.PARTIAL, library.replies);
+            }
+        }
+        Snapshot snapshot = new Snapshot(raw, backup, library, lastGood);
+        cache.put(owner, snapshot);
+        return snapshot;
+    }
+
+    private static Object readPreference(SharedPreferences preferences, String key) {
         try {
-            rows = new JSONArray(raw);
-        } catch (JSONException e) {
-            FileLog.e(e);
-            return replies;
+            return preferences.getString(key, null);
+        } catch (ClassCastException e) {
+            return INVALID_PREFERENCE;
         }
+    }
+
+    private static Library healthy(List<Reply> replies) {
+        return new Library(replies.isEmpty() ? ReadState.EMPTY : ReadState.READY, replies);
+    }
+
+    private static Library read(Object raw) {
+        ArrayList<Reply> replies = new ArrayList<>();
+        if (raw == null || "".equals(raw)) {
+            return healthy(replies);
+        }
+        if (!(raw instanceof String)) {
+            return new Library(ReadState.UNREADABLE, replies);
+        }
+        final JSONArray rows;
+        try {
+            JSONTokener tokenizer = new JSONTokener((String) raw);
+            Object root = tokenizer.nextValue();
+            if (!(root instanceof JSONArray) || tokenizer.nextClean() != 0) {
+                return new Library(ReadState.UNREADABLE, replies);
+            }
+            rows = (JSONArray) root;
+        } catch (JSONException e) {
+            return new Library(ReadState.UNREADABLE, replies);
+        }
+        boolean hasUnknownFields = false;
         for (int i = 0; i < rows.length(); i++) {
             JSONObject row = rows.optJSONObject(i);
-            if (row == null) {
-                continue;
-            }
             try {
+                if (row == null || !(row.opt("id") instanceof Integer || row.opt("id") instanceof Long)
+                        || !(row.opt("name") instanceof String) || !(row.opt("command") instanceof String)
+                        || !(row.opt("content") instanceof String)) {
+                    continue;
+                }
                 long id = row.getLong("id");
                 if (id <= 0 || indexOf(replies, id) >= 0) {
                     continue;
@@ -272,21 +496,52 @@ public final class QuickReplyStore {
                 JSONArray words = row.getJSONArray("keywords");
                 ArrayList<String> keywords = new ArrayList<>(words.length());
                 for (int j = 0; j < words.length(); j++) {
-                    keywords.add(words.getString(j));
+                    Object word = words.get(j);
+                    if (!(word instanceof String)) {
+                        break;
+                    }
+                    keywords.add((String) word);
                 }
+                if (keywords.size() != words.length()) {
+                    continue;
+                }
+                hasUnknownFields |= row.length() != 5;
                 replies.add(new Reply(id, row.getString("name"), row.getString("command"),
                         keywords, formatted.text, payload));
             } catch (JSONException | RuntimeException e) {
-                FileLog.e(e);
+                // Preserve unreadable rows in the original preference and mark the library read-only.
             }
         }
-        return replies;
+        // Extra fields can belong to a newer version. They may be safe to display, but
+        // the legacy writer cannot round-trip them, so they also make the library read-only.
+        return !hasUnknownFields && replies.size() == rows.length()
+                ? healthy(replies) : new Library(ReadState.PARTIAL, replies);
     }
 
-    private static TLRPC.TL_textWithEntities decode(byte[] payload) {
+    /** Strictly decodes a stored template, or returns null on malformed or invalid entity data. */
+    static TLRPC.TL_textWithEntities decode(byte[] payload) {
         SerializedData data = new SerializedData(payload);
         try {
-            return TLRPC.TL_textWithEntities.TLdeserialize(data, data.readInt32(true), true);
+            if (data.readInt32(true) != TLRPC.TL_textWithEntities.constructor) {
+                return null;
+            }
+            final TLRPC.TL_textWithEntities formatted = new TLRPC.TL_textWithEntities();
+            formatted.text = data.readString(true);
+            // The general TL_textWithEntities decoder clears all bad entities. In local storage,
+            // detect that state first so the raw template can be retained for recovery.
+            formatted.entities = Vector.deserialize(data, TLRPC.MessageEntity::TLdeserialize, true);
+            if (data.remaining() != 0) {
+                return null;
+            }
+            for (TLRPC.MessageEntity entity : formatted.entities) {
+                if (entity == null || entity.offset < 0 || entity.offset > formatted.text.length()
+                        || entity.length <= 0 || entity.length > formatted.text.length() - entity.offset) {
+                    return null;
+                }
+            }
+            return formatted;
+        } catch (RuntimeException e) {
+            return null;
         } finally {
             data.cleanup();
         }
@@ -398,12 +653,16 @@ public final class QuickReplyStore {
     }
 
     private static final class Snapshot {
-        final String raw;
-        final List<Reply> replies;
+        final Object raw;
+        final Object backup;
+        final Library library;
+        final List<Reply> lastGood;
 
-        Snapshot(String raw, List<Reply> replies) {
+        Snapshot(Object raw, Object backup, Library library, List<Reply> lastGood) {
             this.raw = raw;
-            this.replies = Collections.unmodifiableList(replies);
+            this.backup = backup;
+            this.library = library;
+            this.lastGood = lastGood;
         }
     }
 }

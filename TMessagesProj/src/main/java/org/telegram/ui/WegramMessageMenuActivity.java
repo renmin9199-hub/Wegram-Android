@@ -35,6 +35,7 @@ final class WegramMessageMenuActivity extends UniversalFragment implements Notif
     @Override
     public View createView(Context context) {
         View view = super.createView(context);
+        WegramSettingsRows.useCrystalPageBackground(view, listView, getResourceProvider());
         listView.listenReorder((section, rows) -> {
             ArrayList<Integer> favorites = new ArrayList<>();
             for (UItem row : rows) favorites.add((Integer) row.object);

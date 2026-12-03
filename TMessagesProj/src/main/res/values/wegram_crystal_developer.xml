@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="WgCrystalDevTuning">Developer glass tuning</string>
+    <string name="WgCrystalDevBackground">Background transparency</string>
+    <string name="WgCrystalDevBlur">Blur strength</string>
+    <string name="WgCrystalDevHighlight">Highlight strength</string>
+    <string name="WgCrystalDevRefraction">Refraction strength</string>
+    <string name="WgCrystalDevReset">Reset developer overrides</string>
+    <string name="WgCrystalDevHelp">Overrides apply in the developer build. Blur and refraction use the hardware sampler when available on Android 13 or later and in-app blur is enabled.</string>
+    <string name="WgCrystalDevBubblePreview">Chat bubble preview</string>
+    <string name="WgCrystalDevBubbleFlat">A · Flat glass</string>
+    <string name="WgCrystalDevBubbleCurved">B · Curved glass</string>
+    <string name="WgCrystalDevBubbleRefracted">C · Refracted glass</string>
+    <string name="WgCrystalDevBubblePreviewHelp">Choose a style, then open a chat with Liquid Glass. Refraction needs a supported device and in-app blur.</string>
+</resources>

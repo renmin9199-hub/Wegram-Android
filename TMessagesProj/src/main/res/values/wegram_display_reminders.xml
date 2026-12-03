@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="WgDisplayRemindersSection">Display and reminders</string>
-    <string name="WgHideOwnBirthday">Hide add your birthday prompt</string>
+    <string name="WgHideOwnBirthday">Hide birthday setup prompt</string>
     <string name="WgHideOwnBirthdayInfo">Hide the Telegram reminder to add your birthday.</string>
-    <string name="WgHideOtherBirthdays">Hide other people\'s birthday reminders today</string>
+    <string name="WgHideOtherBirthdays">Hide contact birthday reminders</string>
     <string name="WgHideOtherBirthdaysInfo">Hide reminders about contacts whose birthday is today.</string>
 </resources>

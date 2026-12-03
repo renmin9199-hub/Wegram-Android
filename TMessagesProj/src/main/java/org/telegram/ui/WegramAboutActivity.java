@@ -13,8 +13,8 @@ import org.telegram.messenger.R;
 import org.telegram.messenger.WegramLinks;
 import org.telegram.messenger.browser.Browser;
 import org.telegram.ui.ActionBar.Theme;
-import org.telegram.ui.ActionBar.ThemeBind;
 import org.telegram.ui.Components.IconBackgroundColors;
+import org.telegram.ui.Components.RecyclerListView;
 import org.telegram.ui.Components.UItem;
 import org.telegram.ui.Components.UniversalAdapter;
 import org.telegram.ui.Components.UniversalFragment;
@@ -27,9 +27,21 @@ final class WegramAboutActivity extends UniversalFragment {
     private static final int OPEN_SOURCE = 2;
 
     private PackageInfo installedPackage;
+    private final boolean crystalHeader;
 
     WegramAboutActivity(int account) {
         setCurrentAccount(account);
+        crystalHeader = Theme.isWegramCrystalGlass(getResourceProvider());
+    }
+
+    @Override
+    protected boolean useSimpleActionBar() {
+        return crystalHeader;
+    }
+
+    @Override
+    protected RecyclerListView getListViewForSimpleGlass() {
+        return crystalHeader ? listView : null;
     }
 
     @Override
@@ -40,8 +52,8 @@ final class WegramAboutActivity extends UniversalFragment {
             FileLog.e(e);
         }
         View view = super.createView(context);
-        ThemeBind.backgroundColor(view, Theme.key_windowBackgroundGray, getResourceProvider());
         listView.setSections(true);
+        WegramSettingsRows.useCrystalPageBackground(view, listView, getResourceProvider());
         listView.setSectionOutlineColorKey(Theme.key_divider);
         return view;
     }

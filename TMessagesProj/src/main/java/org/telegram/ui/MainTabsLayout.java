@@ -7,6 +7,8 @@ import android.annotation.SuppressLint;
 import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Paint;
+import android.graphics.RectF;
+import android.util.ArrayMap;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
@@ -25,9 +27,13 @@ import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.Components.AnimatedLinearLayout;
 import org.telegram.ui.Components.CubicBezierInterpolator;
 import org.telegram.ui.Components.glass.GlassTabView;
+import org.telegram.ui.Components.glass.WegramCrystalGlass;
+import org.telegram.ui.Components.blur3.drawable.BlurredBackgroundDrawable;
 
 import java.util.HashSet;
 import java.util.Set;
+import java.util.function.BooleanSupplier;
+import java.util.function.Function;
 
 import me.vkryl.android.animator.BoolAnimator;
 import me.vkryl.android.animator.ListAnimator;
@@ -37,10 +43,20 @@ import me.vkryl.android.util.ClickHelper;
 public class MainTabsLayout extends AnimatedLinearLayout {
 
     private final Theme.ResourcesProvider resourcesProvider;
+    private final RectF selectorBounds = new RectF();
+    private WegramCrystalGlass.ButtonMaterial crystalButtonMaterial;
+    private Function<View, BlurredBackgroundDrawable> crystalBackdropFactory;
+    private BooleanSupplier crystalBackdropAvailable;
+    private final ArrayMap<View, BlurredBackgroundDrawable> crystalBackdrops = new ArrayMap<>();
 
     public MainTabsLayout(Context context, Theme.ResourcesProvider resourcesProvider) {
         super(context);
         this.resourcesProvider = resourcesProvider;
+    }
+
+    public void setCrystalBackdropFactory(Function<View, BlurredBackgroundDrawable> factory, BooleanSupplier available) {
+        crystalBackdropFactory = factory;
+        crystalBackdropAvailable = available;
     }
 
     private static final float[] PASS_TEXT_SIZES_DP = {12f, 12f, 10f};
@@ -313,14 +329,38 @@ public class MainTabsLayout extends AnimatedLinearLayout {
             final float x = animatedLongSelectedViewCenterX + animatedLongSelectedViewOffsetX;
             final float sWidth = getInterpolatedWidthByX(x, this);
             final float sHeight = getHeight() - getPaddingTop() - getPaddingBottom();
-
-            canvas.drawRoundRect(
+            selectorBounds.set(
                     x - sWidth / 2f, (getHeight() - sHeight) / 2f,
-                    x + sWidth / 2f, (getHeight() + sHeight) / 2f,
-                    sHeight / 2f, sHeight / 2f, selectorPaint);
+                    x + sWidth / 2f, (getHeight() + sHeight) / 2f);
+            final float radius = sHeight / 2f;
+            if (!drawCrystalSelectedTab(this, canvas, selectorBounds, radius, 1f, animatorIsScaled.getFloatValue())) {
+                canvas.drawRoundRect(selectorBounds, radius, radius, selectorPaint);
+            }
         }
 
         super.dispatchDraw(canvas);
+    }
+
+    public boolean drawCrystalSelectedTab(View owner, Canvas canvas, RectF bounds, float radius, float selection, float press) {
+        if (!Theme.isWegramCrystalGlass(resourcesProvider)) {
+            return false;
+        }
+        if (crystalButtonMaterial == null) {
+            crystalButtonMaterial = new WegramCrystalGlass.ButtonMaterial();
+        }
+        BlurredBackgroundDrawable backdrop = null;
+        if (canvas.isHardwareAccelerated() && crystalBackdropAvailable != null && crystalBackdropAvailable.getAsBoolean()) {
+            backdrop = crystalBackdrops.get(owner);
+            if (backdrop == null) {
+                backdrop = crystalBackdropFactory.apply(owner);
+                crystalBackdrops.put(owner, backdrop);
+            }
+            if (backdrop.getPaddedBounds().height() != Math.round(bounds.height())) {
+                backdrop.setRadius(radius);
+            }
+        }
+        crystalButtonMaterial.drawDockSelection(canvas, bounds, radius, selection, press, backdrop);
+        return true;
     }
 
 

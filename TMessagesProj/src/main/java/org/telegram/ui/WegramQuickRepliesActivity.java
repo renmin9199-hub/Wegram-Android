@@ -14,6 +14,7 @@ import android.view.Menu;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.accessibility.AccessibilityNodeInfo;
+import android.view.inputmethod.BaseInputConnection;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
@@ -25,8 +26,11 @@ import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.LocaleController;
 import org.telegram.messenger.NotificationCenter;
 import org.telegram.messenger.QuickReplyStore;
+import org.telegram.messenger.QuickReplyStore.Library;
 import org.telegram.messenger.QuickReplyStore.Reply;
+import org.telegram.messenger.QuickReplyStore.WriteResult;
 import org.telegram.messenger.R;
+import org.telegram.messenger.UserConfig;
 import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.ActionBar.ThemeBind;
@@ -45,10 +49,14 @@ import java.util.List;
 final class WegramQuickRepliesActivity extends UniversalFragment implements NotificationCenter.NotificationCenterDelegate {
     private static final int ADD_ROW = 1;
     private final long owner;
+    private final long ownerSession;
+    private int writeVersion;
+    private boolean writePending;
 
     WegramQuickRepliesActivity(int account) {
         setCurrentAccount(account);
         owner = QuickReplyStore.owner(account);
+        ownerSession = QuickReplyStore.session(account, owner);
     }
 
     @Override
@@ -63,6 +71,7 @@ final class WegramQuickRepliesActivity extends UniversalFragment implements Noti
 
     @Override
     public void onFragmentDestroy() {
+        writeVersion++;
         NotificationCenter.getGlobalInstance().removeObserver(this, NotificationCenter.reloadInterface);
         getNotificationCenter().removeObserver(this, NotificationCenter.appDidLogout);
         super.onFragmentDestroy();
@@ -71,24 +80,21 @@ final class WegramQuickRepliesActivity extends UniversalFragment implements Noti
     @Override
     public View createView(Context context) {
         View view = super.createView(context);
+        WegramSettingsRows.useCrystalPageBackground(view, listView, getResourceProvider());
         listView.listenReorder((section, rows) -> {
+            if (writePending || !hasOwner()) {
+                return;
+            }
             List<Long> ids = new ArrayList<>(rows.size());
             for (UItem row : rows) {
                 ids.add((Long) row.object);
             }
-            if (!hasOwner() || !QuickReplyStore.reorder(currentAccount, owner, ids)) {
-                listView.post(() -> {
-                    if (!isFinished) {
-                        refreshRows(false);
-                        if (hasOwner()) {
-                            showUpdateError();
-                        }
-                    }
-                });
-            }
+            final int operation = beginWrite();
+            QuickReplyStore.reorder(currentAccount, owner, ids,
+                    result -> finishListWrite(operation, result));
         });
         listView.setReorderLongPressEnabled(false);
-        listView.allowReorder(true);
+        updateReorderAllowed();
         return view;
     }
 
@@ -129,14 +135,20 @@ final class WegramQuickRepliesActivity extends UniversalFragment implements Noti
         if (!hasOwner()) {
             return;
         }
-        final List<Reply> replies = QuickReplyStore.list(currentAccount, owner);
-        items.add(UItem.asButton(ADD_ROW, R.drawable.msg_add, text(R.string.WgQuickReplyAdd)).accent());
-        items.add(UItem.asShadow(WegramSettingsCell.scaledHint(getContext(), text(
-                replies.isEmpty() ? R.string.WgQuickReplyEmpty : R.string.WgQuickReplyManageInfo))));
+        final Library library = QuickReplyStore.library(currentAccount, owner);
+        final List<Reply> replies = library.replies;
+        final int hint;
+        if (library.canWrite()) {
+            items.add(UItem.asButton(ADD_ROW, R.drawable.msg_add, text(R.string.WgQuickReplyAdd)).accent());
+            hint = replies.isEmpty() ? R.string.WgQuickReplyEmpty : R.string.WgQuickReplyManageInfo;
+        } else {
+            hint = R.string.WgQuickReplyReadOnly;
+        }
+        items.add(UItem.asShadow(WegramSettingsCell.scaledHint(getContext(), text(hint))));
         if (!replies.isEmpty()) {
             adapter.reorderSectionStart();
             for (Reply reply : replies) {
-                items.add(ReplyCell.Factory.of(reply, replies.size() > 1));
+                items.add(ReplyCell.Factory.of(reply, library.canWrite() && replies.size() > 1));
             }
             adapter.reorderSectionEnd();
             items.add(UItem.asShadow(null));
@@ -145,7 +157,7 @@ final class WegramQuickRepliesActivity extends UniversalFragment implements Noti
 
     @Override
     protected void onClick(UItem item, View view, int position, float x, float y) {
-        if (!hasOwner() || listView.isReordering()) {
+        if (!canEdit() || listView.isReordering()) {
             return;
         }
         if (item.id == ADD_ROW) {
@@ -160,7 +172,7 @@ final class WegramQuickRepliesActivity extends UniversalFragment implements Noti
 
     @Override
     protected boolean onLongClick(UItem item, View view, int position, float x, float y) {
-        if (!hasOwner() || listView.isReordering()) {
+        if (!canEdit() || listView.isReordering()) {
             return false;
         }
         Reply reply = getClickedReply(item, view);
@@ -188,18 +200,53 @@ final class WegramQuickRepliesActivity extends UniversalFragment implements Noti
     }
 
     private boolean hasOwner() {
-        return owner != 0 && QuickReplyStore.owner(currentAccount) == owner;
+        return ownerSession != 0 && currentAccount == UserConfig.selectedAccount
+                && QuickReplyStore.session(currentAccount, owner) == ownerSession;
+    }
+
+    private boolean canEdit() {
+        return hasOwner() && !writePending && QuickReplyStore.library(currentAccount, owner).canWrite();
+    }
+
+    private void updateReorderAllowed() {
+        if (listView != null) {
+            listView.allowReorder(canEdit());
+        }
+    }
+
+    private int beginWrite() {
+        writePending = true;
+        updateReorderAllowed();
+        return ++writeVersion;
+    }
+
+    private boolean finishWrite(int operation) {
+        if (operation != writeVersion || isFinished || !hasOwner()) {
+            return false;
+        }
+        writePending = false;
+        return true;
+    }
+
+    private void finishListWrite(int operation, WriteResult result) {
+        if (finishWrite(operation)) {
+            refreshRows(result == WriteResult.SAVED);
+            if (result != WriteResult.SAVED && !isPaused()) {
+                showUpdateError(result);
+            }
+        }
     }
 
     private void refreshRows(boolean animated) {
         if (listView != null && !listView.isReordering()) {
+            updateReorderAllowed();
             listView.adapter.update(animated);
         }
     }
 
     private void showEditor(Reply reply) {
         Context context = getParentActivity();
-        if (context == null || !hasOwner()) {
+        if (context == null || !canEdit()) {
             return;
         }
         LinearLayout fields = new LinearLayout(context);
@@ -259,24 +306,50 @@ final class WegramQuickRepliesActivity extends UniversalFragment implements Noti
         if (save == null) {
             return;
         }
+        final EditTextBoldCursor[] inputs = {name, command, keywords, content};
+        final View[] buttons = {save, dialog.getButton(AlertDialog.BUTTON_NEGATIVE), dialog.getButton(AlertDialog.BUTTON_NEUTRAL)};
         save.setOnClickListener(v -> {
             if (!hasOwner()) {
                 dialog.dismiss();
                 return;
             }
+            if (writePending) {
+                return;
+            }
+            for (EditTextBoldCursor input : inputs) {
+                if (input.getText() != null && BaseInputConnection.getComposingSpanStart(input.getText()) >= 0) {
+                    input.setError(text(R.string.WgQuickReplyFinishComposition));
+                    return;
+                }
+            }
             if (!requireText(name) || !requireText(command) || !requireText(content)) {
                 return;
             }
-            if (!QuickReplyStore.save(currentAccount, owner, reply == null ? 0 : reply.id,
+            final int operation = beginWrite();
+            setEditorWriting(dialog, inputs, buttons, true);
+            QuickReplyStore.save(currentAccount, owner, reply == null ? 0 : reply.id,
                     name.getText().toString(), command.getText().toString(), keywords.getText().toString(),
-                    content.getTextToUse())) {
-                command.setError(text(R.string.WgQuickReplySaveError));
-                command.requestFocus();
-                return;
-            }
-            AndroidUtilities.hideKeyboard(fields.findFocus());
-            dialog.dismiss();
-            refreshRows(true);
+                    content.getTextToUse(), result -> {
+                        if (!finishWrite(operation)) {
+                            return;
+                        }
+                        refreshRows(result == WriteResult.SAVED);
+                        if (!dialog.isShowing()) {
+                            return;
+                        }
+                        if (result == WriteResult.SAVED) {
+                            AndroidUtilities.hideKeyboard(fields.findFocus());
+                            dialog.dismiss();
+                            return;
+                        }
+                        setEditorWriting(dialog, inputs, buttons, false);
+                        if (result == WriteResult.INVALID_FIELDS) {
+                            command.setError(text(R.string.WgQuickReplySaveError));
+                            command.requestFocus();
+                        } else {
+                            showUpdateError(result);
+                        }
+                    });
         });
         if (reply == null) {
             name.requestFocus();
@@ -285,6 +358,18 @@ final class WegramQuickRepliesActivity extends UniversalFragment implements Noti
                     AndroidUtilities.showKeyboard(name);
                 }
             });
+        }
+    }
+
+    private static void setEditorWriting(AlertDialog dialog, EditTextBoldCursor[] fields, View[] buttons, boolean writing) {
+        dialog.setCancelable(!writing);
+        for (EditTextBoldCursor field : fields) {
+            field.setEnabled(!writing);
+        }
+        for (View button : buttons) {
+            if (button != null) {
+                button.setEnabled(!writing);
+            }
         }
     }
 
@@ -331,26 +416,28 @@ final class WegramQuickRepliesActivity extends UniversalFragment implements Noti
 
     private void confirmDelete(Reply reply) {
         final Context context = getParentActivity();
-        if (context == null || !hasOwner()) {
+        if (context == null || !canEdit()) {
             return;
         }
         showDialog(new AlertDialog.Builder(context, getResourceProvider())
                 .setMessage(String.format(text(R.string.WgQuickReplyDeleteConfirm), reply.name))
                 .setNegativeButton(LocaleController.getString(R.string.Cancel), null)
                 .setPositiveButton(LocaleController.getString(R.string.Delete), (dialog, which) -> {
-                    if (hasOwner()) {
-                        if (!QuickReplyStore.delete(currentAccount, owner, reply.id)) {
-                            showUpdateError();
-                        }
-                        refreshRows(true);
+                    if (canEdit()) {
+                        final int operation = beginWrite();
+                        QuickReplyStore.delete(currentAccount, owner, reply.id,
+                                result -> finishListWrite(operation, result));
                     }
                 }).create());
     }
 
-    private void showUpdateError() {
+    private void showUpdateError(WriteResult result) {
         Context context = getContext();
         if (context != null) {
-            Toast.makeText(context, text(R.string.WgQuickReplyChangeError), Toast.LENGTH_SHORT).show();
+            final int message = result == WriteResult.READ_ONLY ? R.string.WgQuickReplyReadOnly
+                    : result == WriteResult.STORAGE_ERROR ? R.string.WgQuickReplyStorageError
+                    : R.string.WgQuickReplyChangeError;
+            Toast.makeText(context, text(message), Toast.LENGTH_SHORT).show();
         }
     }
 

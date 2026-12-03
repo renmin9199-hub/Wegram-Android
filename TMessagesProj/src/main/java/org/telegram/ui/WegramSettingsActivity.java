@@ -15,6 +15,7 @@ import org.telegram.messenger.R;
 import org.telegram.messenger.UnreadFirstSettings;
 import org.telegram.messenger.UserConfig;
 import org.telegram.messenger.WegramChatPreferences;
+import org.telegram.messenger.WegramDeveloperTools;
 import org.telegram.messenger.WegramDisplayPreferences;
 import org.telegram.messenger.WegramLinks;
 import org.telegram.messenger.browser.Browser;
@@ -26,9 +27,11 @@ import org.telegram.ui.ActionBar.ThemeBind;
 import org.telegram.ui.Cells.TextCheckCell;
 import org.telegram.ui.Components.BulletinFactory;
 import org.telegram.ui.Components.IconBackgroundColors;
+import org.telegram.ui.Components.RecyclerListView;
 import org.telegram.ui.Components.UItem;
 import org.telegram.ui.Components.UniversalAdapter;
 import org.telegram.ui.Components.UniversalFragment;
+import org.telegram.ui.Components.glass.CrystalGlassSurface;
 
 import java.util.ArrayList;
 
@@ -52,6 +55,7 @@ public final class WegramSettingsActivity extends UniversalFragment implements N
     private static final int PRIVACY = 19;
     private static final int ABOUT = 20;
     private static final int FORWARD_GROUPS = 21;
+    private static final int TEST_UPDATES = 22;
     private static final long CHANNEL_RESOLVE_TIMEOUT_MS = 20_000L;
 
     private long owner;
@@ -103,12 +107,23 @@ public final class WegramSettingsActivity extends UniversalFragment implements N
     public View createView(Context context) {
         setHasOwnBackground(true);
         View view = super.createView(context);
-        ThemeBind.backgroundColor(view, Theme.key_windowBackgroundWhite, getResourceProvider());
-        ThemeBind.backgroundColor(listView, Theme.key_windowBackgroundWhite, getResourceProvider());
+        view.setBackground(CrystalGlassSurface.pageBackground(getResourceProvider(), Theme.key_wegramGlassSettingsBackdrop));
+        listView.setBackground(null);
         listView.adapter.setApplyBackground(false);
         listView.setSections(true);
+        listView.setCrystalGlassSurfaceSections();
         listView.setSectionOutlineColorKey(Theme.key_divider);
         return view;
+    }
+
+    @Override
+    protected boolean useSimpleActionBar() {
+        return Theme.isWegramCrystalGlass(getResourceProvider());
+    }
+
+    @Override
+    protected RecyclerListView getListViewForSimpleGlass() {
+        return Theme.isWegramCrystalGlass(getResourceProvider()) ? listView : null;
     }
 
     @Override
@@ -150,42 +165,44 @@ public final class WegramSettingsActivity extends UniversalFragment implements N
 
     @Override
     protected void fillItems(ArrayList<UItem> items, UniversalAdapter adapter) {
-        items.add(WegramSettingsRows.header(text(R.string.WgChatListSection)));
-        items.add(WegramSettingsRows.toggle(MANAGED, text(R.string.WgShowManaged), ManagedFolderPrefs.isVisible(currentAccount)));
-        items.add(WegramSettingsRows.hint(text(R.string.WgManagedFolderInfo) + "\n" + text(R.string.WgCurrentAccountScope)));
-        boolean hideFolderTabs = WegramChatPreferences.hideFolderTabs(currentAccount);
-        items.add(WegramSettingsRows.toggle(HIDE_ALL_TAB, text(R.string.WgHideAllTab), WegramChatPreferences.hideAllTab(currentAccount)));
-        items.add(WegramSettingsRows.toggle(HIDE_FOLDER_TABS, text(R.string.WgHideFolderTabs), hideFolderTabs));
-        String folderScope = text(R.string.WgCurrentAccountScope);
-        if (hideFolderTabs) {
-            folderScope += "\n" + text(R.string.WgHiddenFoldersInfo);
+        if (Theme.isWegramCrystalGlass(getResourceProvider())) {
+            // Leave the first title below the floating back control, with scrolling beneath it thereafter.
+            items.add(UItem.asSpace(AndroidUtilities.dp(20)));
         }
-        items.add(WegramSettingsRows.hint(folderScope));
-        items.add(WegramSettingsRows.toggle(DISABLE_NEXT_CHANNEL, text(R.string.WgDisableNextChannel), WegramChatPreferences.isNextChannelDisabled()));
-        items.add(WegramSettingsRows.hint(text(R.string.WgDisableNextChannelInfo) + "\n" + text(R.string.WgDeviceScope)));
-        items.add(WegramSettingsRows.toggle(UNREAD_FIRST, text(R.string.WgUnreadFirst), UnreadFirstSettings.isEnabled()));
-        items.add(WegramSettingsRows.hint(text(R.string.WgUnreadFirstInfo) + "\n" + text(R.string.WgDeviceScope)));
+        items.add(WegramSettingsRows.header(text(R.string.WgChatListSection)));
+        items.add(WegramSettingsRows.toggle(MANAGED, text(R.string.WgShowManaged), ManagedFolderPrefs.isVisible(currentAccount),
+                IconBackgroundColors.BLUE, R.drawable.wg_settings_managed));
+        items.add(WegramSettingsRows.toggle(HIDE_ALL_TAB, text(R.string.WgHideAllTab), WegramChatPreferences.hideAllTab(currentAccount),
+                IconBackgroundColors.BLUE_DEEP, R.drawable.wg_settings_hide_all));
+        items.add(WegramSettingsRows.toggle(HIDE_FOLDER_TABS, text(R.string.WgHideFolderTabs), WegramChatPreferences.hideFolderTabs(currentAccount),
+                IconBackgroundColors.BLUE_DEEP, R.drawable.wg_settings_hide_folders));
+        items.add(WegramSettingsRows.toggle(DISABLE_NEXT_CHANNEL, text(R.string.WgDisableNextChannel), WegramChatPreferences.isNextChannelDisabled(),
+                IconBackgroundColors.PURPLE, R.drawable.wg_settings_disable_next_channel));
+        items.add(WegramSettingsRows.toggle(UNREAD_FIRST, text(R.string.WgUnreadFirst), UnreadFirstSettings.isEnabled(),
+                IconBackgroundColors.BLUE_LIGHT, R.drawable.wg_settings_unread_first));
 
         items.add(UItem.asSpace(8));
 
         items.add(WegramSettingsRows.header(text(R.string.WgMessageActionsSection)));
-        items.add(WegramSettingsRows.action(MESSAGE_MENU, text(R.string.WgMenu), text(WegramMenu.modeLabel())));
-        items.add(WegramSettingsRows.action(INPUT_EDIT_MENU, text(R.string.WgInputEditMenu), text(R.string.WgInputEditMenuSummary)));
-        items.add(WegramSettingsRows.action(QUICK_REPLIES, text(R.string.WgQuickReplies), text(R.string.WgQuickRepliesSummary)));
-        items.add(WegramSettingsRows.action(FORWARD_GROUPS, text(R.string.WgTargetGroupManagement), text(R.string.WgTargetGroupManagementInfo)));
-        items.add(WegramSettingsRows.toggle(TEXT_LINK_PREVIEW, text(R.string.WgTextLinkPreview), WegramChatPreferences.isLinkPreviewEnabled()));
-        items.add(WegramSettingsRows.hint(text(R.string.WgTextLinkPreviewInfo) + "\n" + text(R.string.WgDeviceScope)));
-        items.add(WegramSettingsRows.divider());
-        items.add(WegramSettingsRows.hint(text(R.string.WgNewAccountDownloads)));
+        items.add(WegramSettingsRows.action(MESSAGE_MENU, text(R.string.WgSettingsAdjustMessageMenu),
+                IconBackgroundColors.PURPLE, R.drawable.wg_settings_message_menu));
+        items.add(WegramSettingsRows.action(INPUT_EDIT_MENU, text(R.string.WgSettingsAdjustInputEditMenu),
+                IconBackgroundColors.PURPLE, R.drawable.wg_settings_input_edit));
+        items.add(WegramSettingsRows.action(QUICK_REPLIES, text(R.string.WgSettingsConfigureQuickReplies),
+                IconBackgroundColors.CYAN, R.drawable.wg_settings_quick_replies));
+        items.add(WegramSettingsRows.action(FORWARD_GROUPS, text(R.string.WgSettingsConfigureForwardGroups),
+                IconBackgroundColors.CYAN, R.drawable.wg_settings_forward_groups));
+        items.add(WegramSettingsRows.toggle(TEXT_LINK_PREVIEW, text(R.string.WgTextLinkPreview), WegramChatPreferences.isLinkPreviewEnabled(),
+                IconBackgroundColors.BLUE, R.drawable.wg_settings_link_preview));
         items.add(UItem.asSpace(20, 8));
 
         items.add(WegramSettingsRows.header(text(R.string.WgDisplayRemindersSection)));
-        items.add(WegramSettingsRows.toggle(SHOW_USER_ID, text(R.string.WgShowUserId), WegramDisplayPreferences.showUserId()));
-        items.add(WegramSettingsRows.hint(text(R.string.WgShowUserIdInfo) + "\n" + text(R.string.WgDeviceScope)));
-        items.add(WegramSettingsRows.toggle(HIDE_OWN_BIRTHDAY, text(R.string.WgHideOwnBirthday), WegramDisplayPreferences.hideOwnBirthdayPrompt()));
-        items.add(WegramSettingsRows.hint(text(R.string.WgHideOwnBirthdayInfo)));
-        items.add(WegramSettingsRows.toggle(HIDE_OTHER_BIRTHDAYS, text(R.string.WgHideOtherBirthdays), WegramDisplayPreferences.hideOthersBirthdayReminder()));
-        items.add(WegramSettingsRows.hint(text(R.string.WgHideOtherBirthdaysInfo) + "\n" + text(R.string.WgDeviceScope)));
+        items.add(WegramSettingsRows.toggle(SHOW_USER_ID, text(R.string.WgShowUserId), WegramDisplayPreferences.showUserId(),
+                IconBackgroundColors.BLUE_DEEP, R.drawable.wg_settings_user_id));
+        items.add(WegramSettingsRows.toggle(HIDE_OWN_BIRTHDAY, text(R.string.WgHideOwnBirthday), WegramDisplayPreferences.hideOwnBirthdayPrompt(),
+                IconBackgroundColors.ORANGE_DEEP, R.drawable.wg_settings_hide_birthday));
+        items.add(WegramSettingsRows.toggle(HIDE_OTHER_BIRTHDAYS, text(R.string.WgHideOtherBirthdays), WegramDisplayPreferences.hideOthersBirthdayReminder(),
+                IconBackgroundColors.ORANGE_DEEP, R.drawable.wg_settings_hide_birthday_alerts));
 
         items.add(UItem.asSpace(8));
         items.add(WegramSettingsRows.header(text(R.string.WgAboutAndSupport)));
@@ -203,6 +220,9 @@ public final class WegramSettingsActivity extends UniversalFragment implements N
                 text(R.string.WgSupportPrivacyPolicy), null));
         items.add(WegramAboutActivity.infoLink(ABOUT, IconBackgroundColors.CYAN, R.drawable.msg_info,
                 text(R.string.WgAboutWegram), null));
+        if (WegramDeveloperTools.isEnabled(getContext())) {
+            items.add(WegramSettingsRows.action(TEST_UPDATES, text(R.string.WgTestUpdatesTitle), text(R.string.WgTestUpdatesSummary)));
+        }
     }
 
     @Override
@@ -279,6 +299,11 @@ public final class WegramSettingsActivity extends UniversalFragment implements N
                 return;
             case ABOUT:
                 presentFragment(new WegramAboutActivity(currentAccount));
+                return;
+            case TEST_UPDATES:
+                if (WegramDeveloperTools.isEnabled(getContext())) {
+                    presentFragment(new WegramTestingUpdatesActivity(currentAccount));
+                }
                 return;
             default:
                 return;

@@ -1617,7 +1617,7 @@ public class RichMessageLayout {
 
     public void draw(Canvas canvas, int padLeft, int padRight, ChatMessageTransitionParams tp) {
         setBubblePaddings(padLeft, padRight);
-        textPaint.linkColor = getThemedColor(isOut() ? Theme.key_chat_messageLinkOut : Theme.key_chat_messageLinkIn);
+        textPaint.linkColor = getMessageLinkColor();
 
         final boolean part = isPart;
         final int bottom = Math.min(height, dp(PART_MAX_HEIGHT_DP));
@@ -1636,7 +1636,7 @@ public class RichMessageLayout {
 
     public void draw(Canvas canvas, int padLeft, int padRight, ChatMessageTransitionParams tp, float clipTop, float clipBottom) {
         setBubblePaddings(padLeft, padRight);
-        textPaint.linkColor = getThemedColor(isOut() ? Theme.key_chat_messageLinkOut : Theme.key_chat_messageLinkIn);
+        textPaint.linkColor = getMessageLinkColor();
         drawInternal(canvas, tp, clipBottom > clipTop, clipTop, clipBottom);
     }
 
@@ -2802,7 +2802,7 @@ public class RichMessageLayout {
             canvas.translate(-drawLeft(), 0);
             final int color = root.getThemedColor(root.isOut() ? Theme.key_chat_messageTextOut : Theme.key_chat_messageTextIn);
             root.textPaint.setColor(color);
-            root.textPaint.linkColor = root.getThemedColor(root.isOut() ? Theme.key_chat_messageLinkOut : Theme.key_chat_messageLinkIn);
+            root.textPaint.linkColor = root.getMessageLinkColor();
             if (markPath != null) {
                 if (markPaint == null) {
                     markPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -2871,7 +2871,7 @@ public class RichMessageLayout {
             canvas.translate(-drawLeft(), 0);
             final int color = root.getThemedColor(root.isOut() ? Theme.key_chat_messageTextOut : Theme.key_chat_messageTextIn);
             root.textPaint.setColor(color);
-            root.textPaint.linkColor = root.getThemedColor(root.isOut() ? Theme.key_chat_messageLinkOut : Theme.key_chat_messageLinkIn);
+            root.textPaint.linkColor = root.getMessageLinkColor();
             final View v = view;
             MultiLayoutTypingAnimator.drawLayoutWithLastLineFade(canvas, layout, lineIndex, xPosition, c -> {
                 SpoilerEffect.renderWithRipple(v, false, color, 0, spoilersPatchedTextLayout, 0, layout, spoilers, c, false);
@@ -6652,7 +6652,7 @@ public class RichMessageLayout {
             canvas.translate(off - text.left, 0);
             final int wasColor = root.textPaint.getColor();
             root.textPaint.setColor(0xFFFFFFFF);
-            root.textPaint.linkColor = root.getThemedColor(root.isOut() ? Theme.key_chat_messageLinkOut : Theme.key_chat_messageLinkIn);
+            root.textPaint.linkColor = root.getMessageLinkColor();
             final View v = view;
             MultiLayoutTypingAnimator.drawLayoutWithLastLineFade(canvas, text.layout, lineIndex, xPosition, c -> {
                 SpoilerEffect.renderWithRipple(v, false, 0xFFFFFFFF, 0, text.spoilersPatchedTextLayout, 0, text.layout, text.spoilers, c, false);
@@ -10014,6 +10014,11 @@ public class RichMessageLayout {
 
     private int getThemedColor(int key) {
         return Theme.getColor(key, resourcesProvider);
+    }
+
+    private int getMessageLinkColor() {
+        final int original = getThemedColor(isOut() ? Theme.key_chat_messageLinkOut : Theme.key_chat_messageLinkIn);
+        return Theme.getWegramMessageLinkColor(original, resourcesProvider);
     }
 
     private Drawable getThemedDrawable(String key) {

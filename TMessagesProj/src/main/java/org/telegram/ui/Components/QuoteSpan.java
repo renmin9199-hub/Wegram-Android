@@ -170,17 +170,22 @@ public class QuoteSpan implements LeadingMarginSpan {
         if (end >= editable.length() || editable.charAt(end) != '\n') {
             editable.insert(end, "\n");
         }
-        final QuoteStyleSpan styleSpan = new QuoteStyleSpan();
-        final QuoteSpan quoteSpan = styleSpan.span = new QuoteSpan(true, collapsed, styleSpan);
-        quoteSpan.start = start;
-        quoteSpan.end = end;
-        editable.setSpan(quoteSpan, Utilities.clamp(start, editable.length(), 0), Utilities.clamp(end, editable.length(), 0), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-        editable.setSpan(styleSpan, Utilities.clamp(start, editable.length(), 0), Utilities.clamp(end, editable.length(), 0), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        restoreQuoteToEditable(editable, start, end, collapsed);
 
         editable.insert(Utilities.clamp(end, editable.length(), 0), "\uFEFF");
         editable.delete(Utilities.clamp(end, editable.length(), 0), Utilities.clamp(end + 1, editable.length(), 0));
 
         return selectEnd;
+    }
+
+    /** Restores a stored quote range without inserting the editor's newline delimiters. */
+    public static void restoreQuoteToEditable(Editable editable, int start, int end, boolean collapsed) {
+        final QuoteStyleSpan styleSpan = new QuoteStyleSpan();
+        final QuoteSpan quoteSpan = styleSpan.span = new QuoteSpan(true, collapsed, styleSpan);
+        quoteSpan.start = start;
+        quoteSpan.end = end;
+        editable.setSpan(quoteSpan, start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        editable.setSpan(styleSpan, start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
     }
 
     public static ArrayList<Block> updateQuoteBlocks(View view, Layout layout, ArrayList<Block> blocks) {

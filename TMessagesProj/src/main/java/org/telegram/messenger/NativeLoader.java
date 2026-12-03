@@ -10,13 +10,12 @@ package org.telegram.messenger;
 
 import android.annotation.SuppressLint;
 import android.content.Context;
-import android.content.pm.ApplicationInfo;
 import android.os.Build;
 
 import java.io.File;
 import java.io.FileOutputStream;
+import java.io.IOException;
 import java.io.InputStream;
-import java.io.OutputStream;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 
@@ -25,163 +24,100 @@ public class NativeLoader {
     private final static int LIB_VERSION = 49;
     private final static String LIB_NAME = "tmessages." + LIB_VERSION;
     private final static String LIB_SO_NAME = "lib" + LIB_NAME + ".so";
-    private final static String LOCALE_LIB_SO_NAME = "lib" + LIB_NAME + "loc.so";
+    private final static String FALLBACK_LIB_SO_NAME = "lib" + LIB_NAME + "loc.so";
 
     private static volatile boolean nativeLoaded = false;
-    public static StringBuilder log = new StringBuilder();
 
-    private static File getNativeLibraryDir(Context context) {
-        File f = null;
-        if (context != null) {
-            try {
-                f = new File((String)ApplicationInfo.class.getField("nativeLibraryDir").get(context.getApplicationInfo()));
-            } catch (Throwable th) {
-                th.printStackTrace();
-            }
-        }
-        if (f == null) {
-            f = new File(context.getApplicationInfo().dataDir, "lib");
-        }
-        if (f.isDirectory()) {
-            return f;
-        }
-        return null;
-    }
-
-    @SuppressLint({"UnsafeDynamicallyLoadedCode", "SetWorldReadable"})
-    private static boolean loadFromZip(Context context, File destDir, File destLocalFile, String folder) {
-        try {
-            for (File file : destDir.listFiles()) {
-                file.delete();
-            }
-        } catch (Exception e) {
-            FileLog.e(e);
-        }
-
-        ZipFile zipFile = null;
-        InputStream stream = null;
-        try {
-            zipFile = new ZipFile(context.getApplicationInfo().sourceDir);
-            ZipEntry entry = zipFile.getEntry("lib/" + folder + "/" + LIB_SO_NAME);
+    private static void extractFromApk(Context context, File destination, String folder) throws IOException {
+        final String entryName = "lib/" + folder + "/" + LIB_SO_NAME;
+        try (ZipFile apk = new ZipFile(context.getApplicationInfo().sourceDir)) {
+            final ZipEntry entry = apk.getEntry(entryName);
             if (entry == null) {
-                throw new Exception("Unable to find file in apk:" + "lib/" + folder + "/" + LIB_NAME);
+                throw new IOException("Native library missing from APK: " + entryName);
             }
-            stream = zipFile.getInputStream(entry);
-
-            OutputStream out = new FileOutputStream(destLocalFile);
-            byte[] buf = new byte[4096];
-            int len;
-            while ((len = stream.read(buf)) > 0) {
-                Thread.yield();
-                out.write(buf, 0, len);
-            }
-            out.close();
-
-            destLocalFile.setReadable(true, false);
-            destLocalFile.setExecutable(true, false);
-            destLocalFile.setWritable(true);
-
+            final File temporary = File.createTempFile(LIB_NAME, ".so", destination.getParentFile());
             try {
-                System.load(destLocalFile.getAbsolutePath());
-                nativeLoaded = true;
-            } catch (Error e) {
-                FileLog.e(e);
-            }
-            return true;
-        } catch (Exception e) {
-            FileLog.e(e);
-        } finally {
-            if (stream != null) {
-                try {
-                    stream.close();
-                } catch (Exception e) {
-                    FileLog.e(e);
+                try (InputStream input = apk.getInputStream(entry); FileOutputStream output = new FileOutputStream(temporary)) {
+                    // Write through the open descriptor while keeping the extracted file read-only.
+                    if (!temporary.setReadOnly()) {
+                        throw new IOException("Could not mark extracted native library read-only: " + temporary);
+                    }
+                    final byte[] buffer = new byte[8192];
+                    int length;
+                    while ((length = input.read(buffer)) != -1) {
+                        output.write(buffer, 0, length);
+                    }
                 }
-            }
-            if (zipFile != null) {
-                try {
-                    zipFile.close();
-                } catch (Exception e) {
-                    FileLog.e(e);
+                if (!temporary.renameTo(destination)) {
+                    throw new IOException("Could not install extracted native library: " + destination);
                 }
+            } finally {
+                temporary.delete();
             }
         }
-        return false;
     }
 
+    private static void recordLoadFailure(Throwable primaryFailure, Throwable failure) {
+        if (primaryFailure != failure) {
+            primaryFailure.addSuppressed(failure);
+        }
+        FileLog.e(failure);
+    }
+
+    /** Returns the load failure and its retry errors if no attempt succeeded. */
     @SuppressLint("UnsafeDynamicallyLoadedCode")
-    public static synchronized void initNativeLibs(Context context) {
+    public static synchronized Throwable initNativeLibs(Context context) {
         if (nativeLoaded) {
-            return;
+            return null;
+        }
+
+        final Throwable primaryFailure;
+        try {
+            System.loadLibrary(LIB_NAME);
+            nativeLoaded = true;
+            return null;
+        } catch (UnsatisfiedLinkError | SecurityException e) {
+            primaryFailure = e;
+            FileLog.e(e);
         }
 
         try {
-            try {
-                System.loadLibrary(LIB_NAME);
-                nativeLoaded = true;
-                if (BuildVars.LOGS_ENABLED) {
-                    FileLog.d("loaded normal lib");
-                }
-                return;
-            } catch (Error e) {
-                FileLog.e(e);
-                log.append("128: ").append(e).append("\n");
-            }
-
-            String folder = getAbiFolder();
-
-            /*File destFile = getNativeLibraryDir(context);
-            if (destFile != null) {
-                destFile = new File(destFile, LIB_SO_NAME);
-                if (destFile.exists()) {
-                    try {
-                        System.loadLibrary(LIB_NAME);
-                        nativeLoaded = true;
-                        return;
-                    } catch (Error e) {
-                        FileLog.e(e);
-                    }
-                }
-            }*/
-
-            File destDir = new File(context.getFilesDir(), "lib");
-            destDir.mkdirs();
-
-            File destLocalFile = new File(destDir, LOCALE_LIB_SO_NAME);
-            if (destLocalFile.exists()) {
+            final File directory = new File(context.getFilesDir(), "lib");
+            directory.mkdirs();
+            final File fallback = new File(directory, FALLBACK_LIB_SO_NAME);
+            if (fallback.isFile()) {
                 try {
-                    if (BuildVars.LOGS_ENABLED) {
-                        FileLog.d("Load local lib");
+                    if (!fallback.setReadOnly()) {
+                        throw new IOException("Could not mark cached native library read-only: " + fallback);
                     }
-                    System.load(destLocalFile.getAbsolutePath());
+                    System.load(fallback.getAbsolutePath());
                     nativeLoaded = true;
-                    return;
-                } catch (Error e) {
-                    log.append(e).append("\n");
-                    FileLog.e(e);
+                    return null;
+                } catch (IOException | UnsatisfiedLinkError | SecurityException e) {
+                    recordLoadFailure(primaryFailure, e);
+                    fallback.delete();
                 }
-                destLocalFile.delete();
             }
-
-            if (BuildVars.LOGS_ENABLED) {
-                FileLog.e("Library not found, arch = " + folder);
-                log.append("Library not found, arch = " + folder).append("\n");
+            extractFromApk(context, fallback, getAbiFolder());
+            try {
+                System.load(fallback.getAbsolutePath());
+            } catch (UnsatisfiedLinkError | SecurityException e) {
+                fallback.delete();
+                throw e;
             }
-
-            if (loadFromZip(context, destDir, destLocalFile, folder)) {
-                return;
-            }
-        } catch (Throwable e) {
-            e.printStackTrace();
-            log.append("176: ").append(e).append("\n");
+            nativeLoaded = true;
+            return null;
+        } catch (IOException | UnsatisfiedLinkError | SecurityException e) {
+            recordLoadFailure(primaryFailure, e);
         }
 
         try {
             System.loadLibrary(LIB_NAME);
             nativeLoaded = true;
-        } catch (Error e) {
-            FileLog.e(e);
-            log.append("184: ").append(e).append("\n");
+            return null;
+        } catch (UnsatisfiedLinkError | SecurityException e) {
+            recordLoadFailure(primaryFailure, e);
+            return primaryFailure;
         }
     }
 

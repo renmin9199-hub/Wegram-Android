@@ -58,6 +58,7 @@ import org.telegram.ui.Components.UItem;
 import org.telegram.ui.Components.UniversalAdapter;
 import org.telegram.ui.Components.UniversalFragment;
 import org.telegram.ui.Components.UniversalRecyclerView;
+import org.telegram.ui.Components.glass.CrystalGlassSurface;
 
 import java.util.ArrayList;
 import java.util.Calendar;
@@ -263,7 +264,9 @@ public class UserInfoActivity extends UniversalFragment implements NotificationC
 
         super.createView(context);
         this.listView = super.listView;
+        fragmentView.setBackground(CrystalGlassSurface.pageBackground(resourceProvider, Theme.key_windowBackgroundGray));
         listView.setSections();
+        listView.setCrystalGlassSurfaceSections();
         listView.setSectionsDrawBackground(true);
         listView.setClipToPadding(false);
         if (parentLayout != null && parentLayout.isRightLayout()) {

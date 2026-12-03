@@ -17,4 +17,7 @@
     <string name="WgQuickReplySaveError">Could not save this reply. Check the command and try again.</string>
     <string name="WgQuickReplyChangeError">Could not update Quick Replies.</string>
     <string name="WgQuickReplyDeleteConfirm">Delete “%1$s” from Quick Replies?</string>
+    <string name="WgQuickReplyReadOnly">Some quick replies could not be read. The original data is preserved. You can use the readable replies.</string>
+    <string name="WgQuickReplyStorageError">Your changes could not be saved to this device. Try again.</string>
+    <string name="WgQuickReplyFinishComposition">Finish composing this field before saving.</string>
 </resources>

@@ -52,6 +52,7 @@ public class DefaultThemesPreviewCell extends LinearLayout implements Theme.Colo
     private LinearLayoutManager layoutManager = null;
     private final FlickerLoadingView progressView;
     private final ChatThemeBottomSheet.Adapter adapter;
+    private final boolean sectionSuppliesBackground;
     RLottieDrawable darkThemeDrawable;
     TextCell dayNightCell;
     TextCell browseThemesCell;
@@ -70,6 +71,7 @@ public class DefaultThemesPreviewCell extends LinearLayout implements Theme.Colo
         super(context);
         this.currentType = type;
         this.parentFragment = parentFragment;
+        sectionSuppliesBackground = parentFragment instanceof ThemeActivity;
         setOrientation(LinearLayout.VERTICAL);
         FrameLayout frameLayout = new FrameLayout(context);
         addView(frameLayout, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
@@ -160,7 +162,7 @@ public class DefaultThemesPreviewCell extends LinearLayout implements Theme.Colo
 
         if (currentType == ThemeActivity.THEME_TYPE_BASIC) {
             wegramThemes = new ThemesHorizontalListCell(context, parentFragment, type,
-                    Theme.getWegramBuiltInThemes(), new ArrayList<>());
+                    Theme.getWegramBuiltInThemes(), new ArrayList<>(), sectionSuppliesBackground);
             wegramThemes.setNestedScrollingEnabled(false);
             wegramThemes.setFocusable(false);
             addView(wegramThemes, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 148));
@@ -456,6 +458,7 @@ public class DefaultThemesPreviewCell extends LinearLayout implements Theme.Colo
     public void updateColors() {
         if (wegramThemes != null) {
             wegramThemes.refreshThemeChecks();
+            wegramThemes.invalidateViews();
         }
         if (adapter != null && previewsTheme != null && (previewsTheme != Theme.getActiveTheme() || previewsDay != Theme.isCurrentThemeDay())) {
             // switched by anything but this cell's own button (other switches, automatic night mode): previews follow
@@ -481,16 +484,20 @@ public class DefaultThemesPreviewCell extends LinearLayout implements Theme.Colo
                 final int selectorColor = Theme.getColor(Theme.key_listSelector);
                 final android.graphics.drawable.Drawable bg = browseThemesBackground;
                 if (bg instanceof android.graphics.drawable.RippleDrawable && browseThemesCell.getBackground() == bg
-                        && ((android.graphics.drawable.RippleDrawable) bg).getNumberOfLayers() > 0
-                        && ((android.graphics.drawable.RippleDrawable) bg).getDrawable(0) instanceof android.graphics.drawable.ColorDrawable) {
-                    // recolor in place (no new drawable per theme frame)
-                    ((android.graphics.drawable.ColorDrawable) ((android.graphics.drawable.RippleDrawable) bg).getDrawable(0)).setColor(backgroundColor);
+                        && (sectionSuppliesBackground || ((android.graphics.drawable.RippleDrawable) bg).getNumberOfLayers() > 0
+                        && ((android.graphics.drawable.RippleDrawable) bg).getDrawable(0) instanceof android.graphics.drawable.ColorDrawable)) {
+                    if (!sectionSuppliesBackground) {
+                        ((android.graphics.drawable.ColorDrawable) ((android.graphics.drawable.RippleDrawable) bg).getDrawable(0)).setColor(backgroundColor);
+                    }
                     if (selectorColor != browseThemesSelectorColor) {
                         browseThemesSelectorColor = selectorColor;
                         ((android.graphics.drawable.RippleDrawable) bg).setColor(android.content.res.ColorStateList.valueOf(selectorColor));
                     }
                 } else {
-                    browseThemesCell.setBackground(browseThemesBackground = Theme.createSelectorWithBackgroundDrawable(backgroundColor, selectorColor));
+                    browseThemesBackground = sectionSuppliesBackground
+                            ? Theme.createSelectorDrawable(selectorColor, Theme.RIPPLE_MASK_ALL)
+                            : Theme.createSelectorWithBackgroundDrawable(backgroundColor, selectorColor);
+                    browseThemesCell.setBackground(browseThemesBackground);
                     browseThemesSelectorColor = selectorColor;
                 }
                 browseThemesCell.setColors(Theme.key_windowBackgroundWhiteBlueText4, Theme.key_windowBackgroundWhiteBlueText4);

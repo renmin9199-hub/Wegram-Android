@@ -2,6 +2,6 @@
 <resources>
     <string name="WgProfileUserId">用户 ID</string>
     <string name="WgProfileUserIdCopied">用户 ID 已复制</string>
-    <string name="WgShowUserId">显示用户 ID</string>
+    <string name="WgShowUserId">显示用户数字 ID</string>
     <string name="WgShowUserIdInfo">在自己和他人的资料页显示用户 ID，点击即可复制。</string>
 </resources>

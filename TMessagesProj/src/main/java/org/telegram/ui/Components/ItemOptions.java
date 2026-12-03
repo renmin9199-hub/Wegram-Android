@@ -73,6 +73,7 @@ import org.telegram.ui.Components.blur3.BlurredBackgroundDrawableViewFactory;
 import org.telegram.ui.Components.blur3.drawable.BlurredBackgroundDrawable;
 import org.telegram.ui.Components.blur3.drawable.color.BlurredBackgroundProvider;
 import org.telegram.ui.Components.blur3.drawable.color.impl.BlurredBackgroundProviderImpl;
+import org.telegram.ui.Components.glass.WegramCrystalGlass;
 import org.telegram.utils.glass.source.GlassSourceBitmap;
 import org.telegram.ui.Components.blur3.utils.Blur3Utils;
 import org.telegram.ui.ContactsActivity;
@@ -156,6 +157,7 @@ public class ItemOptions {
 
     private boolean blur;
     private boolean blurForMenu;
+    private boolean accountSwitcher;
     private boolean longPressSelectionEnabled = true;
 
     public ItemOptions setLongPressSelectionEnabled(boolean enabled) {
@@ -173,6 +175,11 @@ public class ItemOptions {
         this.blur = b;
         this.blurForMenu = b;
         return this;
+    }
+
+    public ItemOptions setAccountSwitcherStyle() {
+        accountSwitcher = true;
+        return setBlur(!Theme.isWegramCrystalGlass(resourcesProvider) || WegramCrystalGlass.isBackdropBlurEnabled(context));
     }
 
     public Context getContext() {
@@ -1601,7 +1608,8 @@ public class ItemOptions {
             bindGapBackgroundColor(ThemeBind.multAlpha(Theme.key_actionBarDefaultSubmenuItem, 0.06f));
             BlurredBackgroundDrawable bg = new BlurredBackgroundDrawableViewFactory(scrimBlur3SourceBitmap)
                 .create(layout, true)
-                .setColorProvider(BlurredBackgroundProviderImpl.scrimMenuBackground(resourcesProvider))
+                .setColorProvider(accountSwitcher ? BlurredBackgroundProviderImpl.accountSwitcher(resourcesProvider)
+                        : BlurredBackgroundProviderImpl.scrimMenuBackground(resourcesProvider))
                 .setPadding(dp(8))
                 .setHasPadding(true)
                 .setRadius(dp(12));

@@ -23,7 +23,6 @@ import org.telegram.messenger.R;
 import org.telegram.ui.ActionBar.ActionBar;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.Theme;
-import org.telegram.ui.ActionBar.ThemeBind;
 import org.telegram.ui.Cells.HeaderCell;
 import org.telegram.ui.Cells.TextInfoPrivacyCell;
 import org.telegram.ui.Components.BulletinFactory;
@@ -32,6 +31,7 @@ import org.telegram.ui.Components.CubicBezierInterpolator;
 import org.telegram.ui.Components.ItemOptions;
 import org.telegram.ui.Components.LayoutHelper;
 import org.telegram.ui.Components.RecyclerListView;
+import org.telegram.ui.Components.glass.CrystalGlassSurface;
 import org.telegram.utils.localization.WegramStrings;
 
 import java.util.ArrayList;
@@ -105,8 +105,8 @@ public final class WegramForwardGroupsActivity extends BaseFragment implements N
         });
 
         FrameLayout content = new FrameLayout(context);
-        ThemeBind.backgroundColor(content, Theme.key_windowBackgroundGray, getResourceProvider());
-        listView = new RecyclerListView(context) {
+        content.setBackground(CrystalGlassSurface.pageBackground(getResourceProvider(), Theme.key_windowBackgroundGray));
+        listView = new RecyclerListView(context, getResourceProvider()) {
             @Override
             protected boolean shouldClipChildToSection(View child) {
                 return !(child instanceof FiltersSetupActivity.FilterCell)
@@ -114,6 +114,7 @@ public final class WegramForwardGroupsActivity extends BaseFragment implements N
             }
         };
         listView.setSections();
+        listView.setCrystalGlassSurfaceSections();
         listView.setClipChildren(false);
         listView.setSectionsDrawBackground(true);
         listView.setLayoutManager(new LinearLayoutManager(context, LinearLayoutManager.VERTICAL, false));

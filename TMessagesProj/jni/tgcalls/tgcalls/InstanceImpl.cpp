@@ -25,11 +25,13 @@ rtc::Thread *getManagerThread() {
 
 } // namespace
 
-InstanceImpl::InstanceImpl(Descriptor &&descriptor)
-: _logSink(std::make_unique<LogSinkImpl>(descriptor.config.logPath)) {
+InstanceImpl::InstanceImpl(Descriptor &&descriptor) {
     rtc::LogMessage::LogToDebug(rtc::LS_INFO);
     rtc::LogMessage::SetLogToStderr(false);
-	rtc::LogMessage::AddLogToStream(_logSink.get(), rtc::LS_INFO);
+    if (!descriptor.config.logPath.data.empty()) {
+        _logSink = std::make_unique<LogSinkImpl>(descriptor.config.logPath);
+        rtc::LogMessage::AddLogToStream(_logSink.get(), rtc::LS_INFO);
+    }
 
     auto networkType = descriptor.initialNetworkType;
 
@@ -44,7 +46,9 @@ InstanceImpl::InstanceImpl(Descriptor &&descriptor)
 }
 
 InstanceImpl::~InstanceImpl() {
-	rtc::LogMessage::RemoveLogToStream(_logSink.get());
+    if (_logSink) {
+        rtc::LogMessage::RemoveLogToStream(_logSink.get());
+    }
 }
 
 void InstanceImpl::receiveSignalingData(const std::vector<uint8_t> &data) {
@@ -168,7 +172,7 @@ PersistentState InstanceImpl::getPersistentState() {
 void InstanceImpl::stop(std::function<void(FinalState)> completion) {
     RTC_LOG(LS_INFO) << "Stopping InstanceImpl";
     
-    std::string debugLog = _logSink->result();
+    std::string debugLog = _logSink ? _logSink->result() : std::string();
 
     _manager->perform([completion, debugLog = std::move(debugLog)](Manager *manager) {
         manager->getNetworkStats([completion, debugLog = std::move(debugLog)](TrafficStats stats, CallStats callStats) {

@@ -1,5 +1,7 @@
 package org.telegram.ui.Cells;
 
+import org.telegram.ui.Components.glass.WegramCrystalGlass;
+
 import android.animation.ArgbEvaluator;
 import android.animation.ObjectAnimator;
 import android.app.Activity;
@@ -577,6 +579,9 @@ public class ThemesHorizontalListCell extends RecyclerListView implements Notifi
                 } else {
                     canvas.drawRoundRect(rect, AndroidUtilities.dp(6), AndroidUtilities.dp(6), paint);
                 }
+                if (themeInfo.isWegramCrystalGlass()) {
+                    WegramCrystalGlass.drawRim(canvas, rect, AndroidUtilities.dp(6), 0xb3c9e2f7, 0x33ffffff);
+                }
 
                 button.setColor(0x66ffffff, 0xffffffff);
 
@@ -686,6 +691,11 @@ public class ThemesHorizontalListCell extends RecyclerListView implements Notifi
     }
 
     public ThemesHorizontalListCell(Context context, BaseFragment fragment, int type, ArrayList<Theme.ThemeInfo> def, ArrayList<Theme.ThemeInfo> custom) {
+        this(context, fragment, type, def, custom, false);
+    }
+
+    public ThemesHorizontalListCell(Context context, BaseFragment fragment, int type, ArrayList<Theme.ThemeInfo> def,
+                                    ArrayList<Theme.ThemeInfo> custom, boolean sectionSuppliesBackground) {
         super(context);
 
         customThemes = custom;
@@ -693,10 +703,9 @@ public class ThemesHorizontalListCell extends RecyclerListView implements Notifi
         currentType = type;
         this.fragment = fragment;
 
-        if (type == ThemeActivity.THEME_TYPE_OTHER) {
-            ThemeBind.backgroundColor(this, Theme.key_dialogBackground);
-        } else {
-            ThemeBind.backgroundColor(this, Theme.key_windowBackgroundWhite);
+        if (!sectionSuppliesBackground) {
+            ThemeBind.backgroundColor(this, type == ThemeActivity.THEME_TYPE_OTHER
+                    ? Theme.key_dialogBackground : Theme.key_windowBackgroundWhite);
         }
         setItemAnimator(null);
         setLayoutAnimation(null);

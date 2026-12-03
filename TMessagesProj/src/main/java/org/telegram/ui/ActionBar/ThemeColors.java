@@ -925,6 +925,10 @@ public class ThemeColors {
         defaultColors[key_wegram_inlineBotButtonBackground] = 0xFFF2F9FF;
         defaultColors[key_wegram_inlineBotButtonText] = 0xFF172B3B;
         defaultColors[key_wegram_inlineBotButtonBorder] = 0xFFD7E8F6;
+        defaultColors[key_wegramGlassTint] = 0xFFE6F2FF;
+        defaultColors[key_wegramGlassEdge] = 0xFFBAD6EB;
+        defaultColors[key_wegramGlassRim] = 0x33FFFFFF;
+        defaultColors[key_wegramGlassSettingsBackdrop] = defaultColors[key_windowBackgroundWhite];
 
         defaultColors[key_telegram_color_dialogsLogo] = 0xFF168bdb;
         defaultColors[key_telegram_color] = TELEGRAM_COLOR;
@@ -1802,6 +1806,10 @@ public class ThemeColors {
         colorKeysMap.put(key_wegram_inlineBotButtonBackground, "wegram_inlineBotButtonBackground");
         colorKeysMap.put(key_wegram_inlineBotButtonText, "wegram_inlineBotButtonText");
         colorKeysMap.put(key_wegram_inlineBotButtonBorder, "wegram_inlineBotButtonBorder");
+        colorKeysMap.put(key_wegramGlassTint, "wegramGlassTint");
+        colorKeysMap.put(key_wegramGlassEdge, "wegramGlassEdge");
+        colorKeysMap.put(key_wegramGlassRim, "wegramGlassRim");
+        colorKeysMap.put(key_wegramGlassSettingsBackdrop, "wegramGlassSettingsBackdrop");
         colorKeysMap.put(key_telegram_color, "telegram_color");
         colorKeysMap.put(key_telegram_color_text, "telegram_color_text");
         colorKeysMap.put(key_telegram_color_dialogsLogo, "telegram_color_dialogsLogo");

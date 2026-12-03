@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="WgTestUpdatesTitle">测试版更新</string>
+    <string name="WgTestUpdatesSummary">检查测试源或选择已签名的 APK</string>
+    <string name="WgTestUpdatesCheck">检查测试版更新</string>
+    <string name="WgTestUpdatesConfigure">测试源地址</string>
+    <string name="WgTestUpdatesFeedUnset">尚未设置测试源</string>
+    <string name="WgTestUpdatesFeedSet">本机已设置测试源</string>
+    <string name="WgTestUpdatesPick">选择 APK 文件</string>
+    <string name="WgTestUpdatesPickInfo">选择使用同一签名且版本更新的 Wegram APK</string>
+    <string name="WgTestUpdatesFeedHelp">请输入测试源 JSON 的 HTTPS 地址。清空地址可停用测试源。</string>
+    <string name="WgTestUpdatesInstall">安装已验证的测试版</string>
+    <string name="WgTestUpdatesAvailable">发现新测试版</string>
+    <string name="WgTestUpdatesBuild">构建 %1$d</string>
+    <string name="WgTestUpdatesNamedBuild">版本 %1$s（构建 %2$d）</string>
+    <string name="WgTestUpdatesDownload">下载</string>
+    <string name="WgTestUpdatesInstallInfo">Android 会显示安装确认。更新后会保留已登录账号和应用数据。</string>
+    <string name="WgTestUpdatesInstallButton">打开 Android 安装器</string>
+    <string name="WgTestUpdatesChecking">正在检查测试源…</string>
+    <string name="WgTestUpdatesPreparing">正在准备并验证 APK…</string>
+    <string name="WgTestUpdatesFeedInvalid">请核对测试源的 HTTPS 地址和 JSON 格式。</string>
+    <string name="WgTestUpdatesTooLarge">此 APK 超过测试版更新的 256 MB 上限。</string>
+    <string name="WgTestUpdatesChecksum">下载的 APK 大小或 SHA-256 与测试源不一致。</string>
+    <string name="WgTestUpdatesWrongPackage">此文件无法作为当前 Wegram 应用的独立安装包。</string>
+    <string name="WgTestUpdatesSigner">此 APK 的签名与当前应用的签名不一致。</string>
+    <string name="WgTestUpdatesVersion">请选择版本更新且与测试源记录一致的安装包。</string>
+    <string name="WgTestUpdatesNoUpdate">测试源中没有适用于当前应用的更新版本。</string>
+    <string name="WgTestUpdatesIo">无法读取测试源或 APK。请检查网络或文件后重试。</string>
+    <string name="WgTestUpdatesPickerUnavailable">无法打开 Android 文件选择器。</string>
+    <string name="WgTestUpdatesInstallerUnavailable">无法打开 Android 系统安装器。可从文件管理器打开原始签名 APK。</string>
+</resources>

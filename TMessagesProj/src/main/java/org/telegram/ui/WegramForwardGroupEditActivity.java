@@ -177,7 +177,6 @@ public final class WegramForwardGroupEditActivity extends BaseFragment implement
         };
         fragmentView = root;
         root.setFocusableInTouchMode(true);
-        ThemeBind.backgroundColor(root, Theme.key_windowBackgroundGray, getResourceProvider());
         listView = new RecyclerListView(context, getResourceProvider()) {
             @Override
             public Integer getSelectorColor(int position) {
@@ -187,6 +186,7 @@ public final class WegramForwardGroupEditActivity extends BaseFragment implement
             }
         };
         listView.setSections();
+        WegramSettingsRows.useCrystalPageBackground(root, listView, getResourceProvider());
         listView.setSectionsDrawBackground(true);
         listView.setVerticalScrollBarEnabled(false);
         listView.setLayoutManager(new LinearLayoutManager(context));

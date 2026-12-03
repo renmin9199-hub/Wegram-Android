@@ -11,15 +11,52 @@ SOURCE = ROOT / "TMessagesProj/src/main/java/org/telegram/messenger/QuickReplySt
 
 STUBS = {
     "android/content/SharedPreferences.java": """package android.content;
+        import java.util.*;
+        import java.util.concurrent.*;
         public class SharedPreferences {
-            private final java.util.Map<String,String> data = new java.util.HashMap<>();
-            public String getString(String key, String fallback) { return data.getOrDefault(key, fallback); }
+            public static class WritePlan {
+                public final CountDownLatch entered=new CountDownLatch(1), release;
+                final boolean fail, throwsBeforeMemory;
+                WritePlan(boolean fail, boolean throwsBeforeMemory, boolean paused) {
+                    this.fail=fail;this.throwsBeforeMemory=throwsBeforeMemory;release=new CountDownLatch(paused?1:0);
+                }
+            }
+            private final Queue<WritePlan> plans=new ConcurrentLinkedQueue<>();
+            private final Map<String,String> data=new HashMap<>(), disk=new HashMap<>();
+            public WritePlan plan(boolean fail, boolean throwsBeforeMemory, boolean paused) {
+                WritePlan result=new WritePlan(fail,throwsBeforeMemory,paused);plans.add(result);return result;
+            }
+            public synchronized String getString(String key, String fallback) { return data.getOrDefault(key, fallback); }
+            public synchronized String onDisk(String key) { return disk.get(key); }
             public Editor edit() { return new Editor(); }
             public class Editor {
-                String key, value;
-                public Editor putString(String key, String value) { this.key=key; this.value=value; return this; }
-                public void apply() { data.put(key,value); }
+                private final Map<String,String> pending=new HashMap<>();
+                private boolean clear;
+                public Editor putString(String key, String value) { pending.put(key,value);return this; }
+                public Editor clear() { clear=true;return this; }
+                public void apply() { commit(); }
+                public boolean commit() {
+                    WritePlan plan=plans.poll();
+                    if(plan!=null && plan.throwsBeforeMemory) throw new IllegalStateException("fake write failure");
+                    synchronized(SharedPreferences.this){
+                        if(clear) data.clear();
+                        pending.forEach((k,v)->{if(v==null)data.remove(k);else data.put(k,v);});
+                    }
+                    if(plan!=null) {
+                        plan.entered.countDown();
+                        try{if(!plan.release.await(5,TimeUnit.SECONDS))throw new AssertionError("test did not release write");}
+                        catch(InterruptedException e){throw new AssertionError(e);}
+                        if(plan.fail)return false;
+                    }
+                    synchronized(SharedPreferences.this){disk.clear();disk.putAll(data);}
+                    return true;
+                }
             }
+        }""",
+    "org/telegram/messenger/AndroidUtilities.java": """package org.telegram.messenger;
+        public class AndroidUtilities {
+            public static final java.util.concurrent.BlockingQueue<Runnable> callbacks=new java.util.concurrent.LinkedBlockingQueue<>();
+            public static void runOnUIThread(Runnable command){callbacks.add(command);}
         }""",
     "android/graphics/Paint.java": "package android.graphics; public class Paint { public static class FontMetricsInt {} }",
     "android/util/Base64.java": """package android.util;
@@ -41,7 +78,12 @@ STUBS = {
         public class SpannableStringBuilder implements Spanned {
             private final String text;
             private final Map<Object,int[]> spans = new IdentityHashMap<>();
-            public SpannableStringBuilder(CharSequence text) { this.text=text.toString(); }
+            public SpannableStringBuilder(CharSequence text) {
+                this.text=text.toString();
+                if (text instanceof SpannableStringBuilder){
+                    ((SpannableStringBuilder)text).spans.forEach((span,range)->spans.put(span,range.clone()));
+                }
+            }
             public int length(){ return text.length(); }
             public char charAt(int i){ return text.charAt(i); }
             public CharSequence subSequence(int a,int b){ return text.substring(a,b); }
@@ -63,6 +105,13 @@ STUBS = {
         }
     }""",
     "org/json/JSONException.java": "package org.json; public class JSONException extends Exception { public JSONException(Throwable e){super(e);} }",
+    "org/json/JSONTokener.java": """package org.json;
+        public class JSONTokener {
+            private final String raw;
+            public JSONTokener(String value){raw=value;}
+            public Object nextValue() throws JSONException { return new JSONArray(raw); }
+            public char nextClean(){return 0;}
+        }""",
     "org/json/JSONArray.java": """package org.json;
         import com.google.gson.*;
         public class JSONArray {
@@ -77,6 +126,7 @@ STUBS = {
             public int length(){ return value.size(); }
             public JSONArray put(JSONObject o){ value.add(o.value); return this; }
             public JSONObject optJSONObject(int i){ JsonElement e=value.get(i); return e.isJsonObject()?new JSONObject(e.getAsJsonObject()):null; }
+            public Object get(int i){return JSONObject.unwrap(value.get(i));}
             public String getString(int i)throws JSONException {
                 try { return value.get(i).getAsString(); }
                 catch(RuntimeException e){ throw new JSONException(e); }
@@ -92,29 +142,41 @@ STUBS = {
             public JSONObject put(String k,String v)throws JSONException{ value.addProperty(k,v); return this; }
             public JSONObject put(String k,long v)throws JSONException{ value.addProperty(k,v); return this; }
             public JSONObject put(String k,JSONArray v)throws JSONException{ value.add(k,v.value); return this; }
-            public long getLong(String k){ return value.get(k).getAsLong(); }
-            public String getString(String k){ return value.get(k).getAsString(); }
-            public JSONArray getJSONArray(String k){ return new JSONArray(value.getAsJsonArray(k)); }
+            public int length(){ return value.size(); }
+            public Object opt(String k){return unwrap(value.get(k));}
+            static Object unwrap(JsonElement entry){
+                if(entry==null||entry.isJsonNull())return null;
+                if(!entry.isJsonPrimitive())return entry;
+                JsonPrimitive primitive=entry.getAsJsonPrimitive();
+                if(primitive.isString())return primitive.getAsString();
+                if(primitive.isBoolean())return primitive.getAsBoolean();
+                try{return Long.valueOf(primitive.getAsString());}catch(NumberFormatException ignored){return primitive.getAsDouble();}
+            }
+            public long getLong(String k)throws JSONException{ return value.get(k).getAsLong(); }
+            public String getString(String k)throws JSONException{ return value.get(k).getAsString(); }
+            public JSONArray getJSONArray(String k)throws JSONException{ return new JSONArray(value.getAsJsonArray(k)); }
         }""",
     "org/telegram/messenger/UserConfig.java": """package org.telegram.messenger;
         public class UserConfig {
             public static final int MAX_ACCOUNT_COUNT=10;
             public static final long[] owners=new long[MAX_ACCOUNT_COUNT];
+            public static final long[] generations=new long[MAX_ACCOUNT_COUNT];
             private final int slot;
             UserConfig(int slot){ this.slot=slot; }
             public static UserConfig getInstance(int slot){ return new UserConfig(slot); }
             public long getClientUserId(){ return owners[slot]; }
+            public long getLocalDataSession(long owner){return owners[slot]==owner?generations[slot]+1:0;}
         }""",
     "org/telegram/messenger/WegramLocal.java": """package org.telegram.messenger;
         import android.content.SharedPreferences;
         public class WegramLocal {
-            static java.util.Map<Long,SharedPreferences> data=new java.util.HashMap<>();
+            static java.util.Map<Long,SharedPreferences> data=new java.util.concurrent.ConcurrentHashMap<>();
             public static SharedPreferences settings(String section,long id){
                 if (!section.equals("quick_replies")) throw new AssertionError(section);
                 return data.computeIfAbsent(id,ignored->new SharedPreferences());
             }
         }""",
-    "org/telegram/messenger/FileLog.java": "package org.telegram.messenger; public class FileLog { public static void e(Throwable e){} }",
+    "org/telegram/messenger/FileLog.java": "package org.telegram.messenger; public class FileLog { public static void e(String e){} }",
     "org/telegram/messenger/MediaDataController.java": """package org.telegram.messenger;
         import android.text.SpannableStringBuilder;
         import org.telegram.tgnet.TLRPC;
@@ -148,26 +210,43 @@ STUBS = {
             public void writeInt32(int v){ try{new java.io.DataOutputStream(out).writeInt(v);}catch(java.io.IOException e){throw new IllegalStateException(e);} }
             public void writeString(String s){try{new java.io.DataOutputStream(out).writeUTF(s);}catch(java.io.IOException e){throw new IllegalStateException(e);}}
             public int readInt32(boolean e){try{return in.readInt();}catch(java.io.IOException x){throw new IllegalArgumentException(x);}}
-            public String readString(){try{return in.readUTF();}catch(java.io.IOException x){throw new IllegalArgumentException(x);}}
+            public String readString(boolean e){try{return in.readUTF();}catch(java.io.IOException x){throw new IllegalArgumentException(x);}}
+            public int remaining(){try{return in.available();}catch(java.io.IOException x){throw new IllegalArgumentException(x);}}
             public byte[] toByteArray(){return out.toByteArray();}
             public void cleanup(){}
         }""",
+    "org/telegram/tgnet/Vector.java": """package org.telegram.tgnet;
+        import java.util.*;
+        public class Vector {
+            public interface Decode<T>{T read(SerializedData data,int constructor,boolean fail);}
+            public static <T> ArrayList<T> deserialize(SerializedData input,Decode<T> decoder,boolean fail){
+                if(input.readInt32(fail)!=0x1cb5c415)throw new IllegalArgumentException("vector constructor");
+                int size=input.readInt32(fail);
+                if(size<0||size>input.remaining()/4)throw new IllegalArgumentException("vector size");
+                ArrayList<T> result=new ArrayList<>();
+                while(size-->0)result.add(decoder.read(input,input.readInt32(fail),fail));
+                return result;
+            }
+        }""",
     "org/telegram/tgnet/TLRPC.java": """package org.telegram.tgnet;
         public class TLRPC {
-            public static class MessageEntity {public int offset,length;public String language;}
+            public static class MessageEntity {
+                public int offset,length;
+                public String language;
+                public static MessageEntity TLdeserialize(SerializedData data,int constructor,boolean fail){
+                    if(constructor!=72)throw new IllegalArgumentException("entity constructor");
+                    MessageEntity entity=new TL_messageEntityPre();entity.offset=data.readInt32(fail);
+                    entity.length=data.readInt32(fail);entity.language=data.readString(fail);return entity;
+                }
+            }
             public static class TL_messageEntityPre extends MessageEntity {}
             public static class TL_textWithEntities {
+                public static final int constructor=0x751f3146;
                 public String text="";
                 public java.util.ArrayList<MessageEntity> entities=new java.util.ArrayList<>();
                 public void serializeToStream(SerializedData d){
-                    d.writeInt32(71);d.writeString(text);d.writeInt32(entities.size());
-                    for(MessageEntity e:entities){d.writeInt32(e.offset);d.writeInt32(e.length);d.writeString(e.language);}
-                }
-                public static TL_textWithEntities TLdeserialize(SerializedData d,int id,boolean exception){
-                    if(id!=71) return null;
-                    TL_textWithEntities t=new TL_textWithEntities();t.text=d.readString();int n=d.readInt32(true);
-                    while(n-->0){MessageEntity e=new TL_messageEntityPre();e.offset=d.readInt32(true);e.length=d.readInt32(true);e.language=d.readString();t.entities.add(e);}
-                    return t;
+                    d.writeInt32(constructor);d.writeString(text);d.writeInt32(0x1cb5c415);d.writeInt32(entities.size());
+                    for(MessageEntity e:entities){d.writeInt32(72);d.writeInt32(e.offset);d.writeInt32(e.length);d.writeString(e.language);}
                 }
             }
         }""",
@@ -183,22 +262,66 @@ STUBS = {
 HARNESS = """
 package org.telegram.messenger;
 import java.util.*;
+import java.util.concurrent.*;
+import java.util.function.Consumer;
+import android.content.SharedPreferences;
 import android.text.*;
+import org.telegram.messenger.QuickReplyStore.ReadState;
+import org.telegram.messenger.QuickReplyStore.WriteResult;
 import org.telegram.utils.code.highlight.CodeHighlighting;
 public class QuickReplyTest {
     static int passes;
     static void check(boolean ok,String what){if(!ok) throw new AssertionError(what);passes++;}
     static QuickReplyStore.Match find(long owner,CharSequence s,int cursor){return QuickReplyStore.find(0,owner,s,cursor);}
+    static BlockingQueue<WriteResult> enqueue(Consumer<QuickReplyStore.WriteCallback> action){
+        BlockingQueue<WriteResult> results=new LinkedBlockingQueue<>();
+        action.accept(results::add);
+        return results;
+    }
+    static WriteResult receive(BlockingQueue<WriteResult> results) throws Exception {
+        while(results.isEmpty()){
+            Runnable callback=AndroidUtilities.callbacks.poll(5,TimeUnit.SECONDS);
+            if(callback==null)throw new AssertionError("missing write callback");
+            callback.run();
+        }
+        return results.remove();
+    }
+    static WriteResult result(Consumer<QuickReplyStore.WriteCallback> action)throws Exception{return receive(enqueue(action));}
+    static boolean save(int account,long owner,long id,String name,String command,String keywords,CharSequence content)throws Exception {
+        return result(cb->QuickReplyStore.save(account,owner,id,name,command,keywords,content,cb))==WriteResult.SAVED;
+    }
+    static boolean delete(int account,long owner,long id)throws Exception{
+        return result(cb->QuickReplyStore.delete(account,owner,id,cb))==WriteResult.SAVED;
+    }
+    static boolean reorder(int account,long owner,List<Long> ids)throws Exception{
+        return result(cb->QuickReplyStore.reorder(account,owner,ids,cb))==WriteResult.SAVED;
+    }
+    static void clearCache() throws Exception {
+        java.lang.reflect.Field cache=QuickReplyStore.class.getDeclaredField("cache");
+        cache.setAccessible(true);
+        ((Map<?,?>)cache.get(null)).clear();
+    }
     public static void main(String[] arg)throws Exception{
+        try {
+            originalTests();
+            faultTests();
+        } finally {
+            java.lang.reflect.Field writer=QuickReplyStore.class.getDeclaredField("writer");
+            writer.setAccessible(true);
+            ((ExecutorService)writer.get(null)).shutdownNow();
+        }
+        System.out.println("PASS "+passes+" local quick reply storage, owner isolation, fault, formatting and trigger assertions (host with Android/TL doubles).");
+    }
+    static void originalTests() throws Exception {
         long first=4_294_967_297L, second=8_589_934_591L;
         UserConfig.owners[0]=first;
         UserConfig.owners[1]=second;
         SpannableStringBuilder rich=new SpannableStringBuilder("你好\\n**price** 😀");
         rich.setSpan(new CodeHighlighting.Span(false,0,null,"java","**price**"),3,12,Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-        check(QuickReplyStore.save(0,first,0,"客服方案"," //客服 ", "价格，Price\\n 合作 ",rich),"create first");
-        check(QuickReplyStore.save(0,first,0,"报价","价格","价格", "USD 20"),"create second");
-        check(QuickReplyStore.save(1,second,0,"private","secret","价格","separate"),"create other account");
-        check(!QuickReplyStore.save(0,first,0,"Invalid","two words","","reply"),"command matches a single token");
+        check(save(0,first,0,"客服方案"," //客服 ", "价格，Price\\n 合作 ",rich),"create first");
+        check(save(0,first,0,"报价","价格","价格", "USD 20"),"create second");
+        check(save(1,second,0,"private","secret","价格","separate"),"create other account");
+        check(!save(0,first,0,"Invalid","two words","","reply"),"command matches a single token");
         List<QuickReplyStore.Reply> saved=QuickReplyStore.list(0,first);
         long support=saved.get(0).id, quote=saved.get(1).id;
         check(saved.get(0).command.equals("客服")&&saved.get(0).keywords.equals(Arrays.asList("价格","Price","合作")),"normalize command and multiple keywords");
@@ -220,12 +343,10 @@ public class QuickReplyTest {
         pending.setSpan(composing,2,4,Spanned.SPAN_COMPOSING);
         check(find(first,pending,4)==null,"defer while composing");
         check(find(second,"价格",2)==null,"other owner cannot read this slot");
-        check(!QuickReplyStore.save(0,second,0,"wrong","scope","","wrong"),"other owner cannot write this slot");
-        check(QuickReplyStore.reorder(0,first,Arrays.asList(quote,support)),"commit reorder");
-        check(!QuickReplyStore.reorder(0,first,Arrays.asList(quote,quote)),"reject stale order");
-        java.lang.reflect.Field cache=QuickReplyStore.class.getDeclaredField("cache");
-        cache.setAccessible(true);
-        ((Map<?,?>)cache.get(null)).clear();
+        check(!save(0,second,0,"wrong","scope","","wrong"),"other owner cannot write this slot");
+        check(reorder(0,first,Arrays.asList(quote,support)),"commit reorder");
+        check(!reorder(0,first,Arrays.asList(quote,quote)),"reject stale order");
+        clearCache();
         List<QuickReplyStore.Reply> loaded=QuickReplyStore.list(0,first);
         check(loaded.size()==2 && loaded.get(0).id==quote&&loaded.get(1).id==support,"JSON reload keeps 64 bit ids and order");
         SpannableStringBuilder restored=(SpannableStringBuilder)loaded.get(1).formattedText(null);
@@ -233,14 +354,89 @@ public class QuickReplyTest {
         CodeHighlighting.Span[] spans=restored.getSpans(0,restored.length(),CodeHighlighting.Span.class);
         check(spans.length==1 && restored.start(spans[0])==3 && restored.end(spans[0])==12 && spans[0].language.equals("java"),"PRE keeps range without inserting markdown");
         UserConfig.owners[0]=second;
-        check(QuickReplyStore.list(0,first).isEmpty()&&!QuickReplyStore.delete(0,first,quote),"slot reuse invalidates old owner");
+        check(QuickReplyStore.list(0,first).isEmpty()&&!delete(0,first,quote),"slot reuse invalidates old owner");
         check(QuickReplyStore.list(0,second).get(0).text.equals("separate"),"new slot holder sees only own templates");
         UserConfig.owners[0]=first;
-        check(QuickReplyStore.save(0,first,quote,"更新","价格","","edit"),"edit stable id");
+        check(save(0,first,quote,"更新","价格","","edit"),"edit stable id");
         check(QuickReplyStore.list(0,first).get(0).id==quote&&QuickReplyStore.list(0,first).get(0).text.equals("edit"),"editing keeps order");
-        check(QuickReplyStore.delete(0,first,support)&&QuickReplyStore.list(0,first).size()==1,"delete only requested row");
-        check(!QuickReplyStore.save(0,first,0,"空","x","","　 "), "reject blank reply");
-        System.out.println("PASS "+passes+" local quick reply storage, owner isolation, formatting and trigger assertions.");
+        check(delete(0,first,support)&&QuickReplyStore.list(0,first).size()==1,"delete only requested row");
+        check(!save(0,first,0,"空","x","","　 "), "reject blank reply");
+    }
+    static void faultTests() throws Exception {
+        long owner=4_294_967_297L, other=8_589_934_591L;
+        SharedPreferences prefs=WegramLocal.settings("quick_replies",owner);
+        String baseline=prefs.onDisk("replies");
+        String row=baseline.substring(1,baseline.length()-1);
+        long id=QuickReplyStore.list(0,owner).get(0).id;
+
+        String truncated=baseline.substring(0,baseline.length()-1);
+        prefs.edit().putString("replies",truncated).commit();
+        clearCache();
+        check(QuickReplyStore.library(0,owner).state==ReadState.UNREADABLE,"truncated JSON is not a normal empty library");
+        check(QuickReplyStore.list(0,owner).get(0).id==id,"latest confirmed readable copy after cache reset");
+        check(result(cb->QuickReplyStore.save(0,owner,0,"new","add","","message",cb))==WriteResult.READ_ONLY,"cannot overwrite malformed JSON");
+        check(truncated.equals(prefs.onDisk("replies"))&&baseline.equals(prefs.onDisk("replies_last_good")),"original raw and verified snapshot preserved");
+
+        String partial="["+row+",{\\"id\\":43,\\"name\\":\\"bad\\",\\"command\\":\\"bad\\",\\"keywords\\":[],\\"content\\":\\"#broken\\"}]";
+        prefs.edit().putString("replies",partial).commit();
+        check(QuickReplyStore.library(0,owner).state==ReadState.PARTIAL&&QuickReplyStore.list(0,owner).size()==1,"partial corrupt row stays readable");
+        check(result(cb->QuickReplyStore.save(0,owner,id,"edit","edit","","change",cb))==WriteResult.READ_ONLY,"cannot edit partial library");
+        check(result(cb->QuickReplyStore.delete(0,owner,id,cb))==WriteResult.READ_ONLY,"cannot delete from partial library");
+        check(result(cb->QuickReplyStore.reorder(0,owner,List.of(id),cb))==WriteResult.READ_ONLY,"cannot reorder partial library");
+        check(partial.equals(prefs.onDisk("replies")),"bad row exact raw preserved");
+
+        String unknown="["+row.substring(0,row.length()-1)+",\\"reserved\\":{} }]";
+        prefs.edit().putString("replies",unknown).commit();
+        check(QuickReplyStore.library(0,owner).state==ReadState.PARTIAL&&QuickReplyStore.list(0,owner).size()==1,"unknown fields are readable and protected");
+        check(!delete(0,owner,id)&&unknown.equals(prefs.onDisk("replies")),"future fields preserved");
+
+        org.telegram.tgnet.TLRPC.TL_textWithEntities template=new org.telegram.tgnet.TLRPC.TL_textWithEntities();
+        template.text="a";
+        org.telegram.tgnet.TLRPC.TL_messageEntityPre entity=new org.telegram.tgnet.TLRPC.TL_messageEntityPre();
+        entity.offset=0;entity.length=2;entity.language="java";template.entities.add(entity);
+        org.telegram.tgnet.SerializedData payload=new org.telegram.tgnet.SerializedData();
+        template.serializeToStream(payload);
+        String degraded="[{\\"id\\":43,\\"name\\":\\"bad\\",\\"command\\":\\"bad\\",\\"keywords\\":[],\\"content\\":\\""
+            +java.util.Base64.getEncoder().encodeToString(payload.toByteArray())+"\\"}]";
+        prefs.edit().putString("replies",degraded).commit();
+        check(QuickReplyStore.library(0,owner).state==ReadState.PARTIAL&&QuickReplyStore.list(0,owner).isEmpty(),"invalid TL entity marks stored template degraded");
+        check(!save(0,owner,0,"new","add","","text")&&degraded.equals(prefs.onDisk("replies")),"invalid entities and old payload never replaced with plaintext");
+
+        prefs.edit().putString("replies",baseline).commit();
+        SharedPreferences.WritePlan failing=prefs.plan(true,false,true);
+        prefs.plan(false,true,false);
+        BlockingQueue<WriteResult> failed=enqueue(cb->QuickReplyStore.save(0,owner,id,"changed","edit","","failed write",cb));
+        if(!failing.entered.await(5,TimeUnit.SECONDS))throw new AssertionError("no worker write arrived");
+        try {
+            check(!baseline.equals(prefs.getString("replies",null))&&baseline.equals(prefs.onDisk("replies")),"test models tentative memory with old disk");
+            check(failed.isEmpty()&&AndroidUtilities.callbacks.isEmpty(),"no success callback before disk acknowledgement");
+            check(QuickReplyStore.list(0,owner).get(0).text.equals("edit"),"concurrent reads stay on confirmed version without waiting");
+        } finally {
+            failing.release.countDown();
+        }
+        check(receive(failed)==WriteResult.STORAGE_ERROR,"commit(false) reports persistent failure");
+        check(!baseline.equals(prefs.getString("replies",null))&&QuickReplyStore.list(0,owner).get(0).text.equals("edit"),"compensating failure never exposes unconfirmed memory");
+        check(save(0,owner,id,"changed","edit","","retry"),"retry from previously confirmed snapshot");
+        check(QuickReplyStore.list(0,owner).size()==1&&QuickReplyStore.list(0,owner).get(0).text.equals("retry")
+            &&!baseline.equals(prefs.onDisk("replies")),"retry commits exactly one confirmed edit");
+
+        BlockingQueue<WriteResult> first=enqueue(cb->QuickReplyStore.save(0,owner,0,"one","one","","one",cb));
+        BlockingQueue<WriteResult> second=enqueue(cb->QuickReplyStore.save(0,owner,0,"two","two","","two",cb));
+        check(receive(first)==WriteResult.SAVED&&receive(second)==WriteResult.SAVED,"two queued saves get confirmed");
+        List<QuickReplyStore.Reply> rows=QuickReplyStore.list(0,owner);
+        check(rows.size()==3&&rows.get(1).name.equals("one")&&rows.get(2).name.equals("two"),"serial updates use latest confirmed base and keep order");
+
+        BlockingQueue<WriteResult> stale=enqueue(cb->QuickReplyStore.save(0,owner,0,"prior","prior","","same owner",cb));
+        Runnable priorCallback=AndroidUtilities.callbacks.poll(5,TimeUnit.SECONDS);
+        if(priorCallback==null)throw new AssertionError("expected queued callback");
+        UserConfig.generations[0]++;
+        priorCallback.run();
+        check(receive(stale)==WriteResult.STALE,"same owner in new slot session cannot receive old completion");
+
+        QuickReplyStore.clearDeletedOwner(owner);
+        check(save(1,other,0,"other","other","","kept"),"wait for ordered confirmed-account delete");
+        check(prefs.onDisk("replies")==null&&prefs.onDisk("replies_last_good")==null,"confirmed account deletion clears only its data and backup");
+        check(QuickReplyStore.list(1,other).size()==2,"unrelated owner's library intact");
     }
 }
 """

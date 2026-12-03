@@ -71,6 +71,7 @@ import org.telegram.ui.Components.ProgressButton;
 import org.telegram.ui.Components.RLottieImageView;
 import org.telegram.ui.Components.RecyclerListView;
 import org.telegram.ui.Components.UndoView;
+import org.telegram.ui.Components.glass.CrystalGlassButtonBackground;
 import org.telegram.utils.glass.BaseFragmentSimpleGlass;
 
 import java.util.ArrayList;
@@ -185,12 +186,16 @@ public class FiltersSetupActivity extends BaseFragment implements NotificationCe
 
         private TextView textView;
         private TextView valueTextView;
-        private ProgressButton addButton;
+        private final ProgressButton addButton;
+        private final Drawable nativeAddBackground;
+        private final Theme.ResourcesProvider resourcesProvider;
+        private CrystalGlassButtonBackground glassAddBackground;
         private boolean needDivider;
         private TLRPC.TL_dialogFilterSuggested suggestedFilter;
 
-        public SuggestedFilterCell(Context context) {
+        public SuggestedFilterCell(Context context, Theme.ResourcesProvider resourcesProvider) {
             super(context);
+            this.resourcesProvider = resourcesProvider;
 
             textView = new TextView(context);
             ThemeBind.textColor(textView, Theme.key_windowBackgroundWhiteBlackText);
@@ -214,11 +219,11 @@ public class FiltersSetupActivity extends BaseFragment implements NotificationCe
 
             addButton = new ProgressButton(context);
             addButton.setText(LocaleController.getString(R.string.Add));
-            ThemeBind.textColor(addButton, Theme.key_featuredStickers_buttonText);
-            addButton.setProgressColor(Theme.getColor(Theme.key_featuredStickers_buttonProgress));
             addButton.setBackgroundRoundRect(Theme.getColor(Theme.key_featuredStickers_addButton), Theme.getColor(Theme.key_featuredStickers_addButtonPressed));
-            ThemeBind.selectorBackground(addButton, addButton.getBackground(), ThemeBind.of(Theme.key_featuredStickers_addButton), null);
+            nativeAddBackground = addButton.getBackground();
+            ThemeBind.selectorBackground(addButton, nativeAddBackground, ThemeBind.of(Theme.key_featuredStickers_addButton), null);
             addView(addButton, LayoutHelper.createFrameRelatively(LayoutHelper.WRAP_CONTENT, 28, Gravity.TOP | Gravity.END, 0, 18, 14, 0));
+            updateColors();
         }
 
         @Override
@@ -263,15 +268,32 @@ public class FiltersSetupActivity extends BaseFragment implements NotificationCe
     
         @Override
         public void updateColors() {
-            try {
-                addButton.setProgressColor(Theme.getColor(Theme.key_featuredStickers_buttonProgress));
-                invalidate();
-        
-            } catch (Exception e) {
-                FileLog.e(e);
+            final boolean glassAddButton = Theme.isWegramCrystalGlass(resourcesProvider);
+            if (glassAddButton && glassAddBackground == null) {
+                glassAddBackground = new CrystalGlassButtonBackground(14);
             }
+            final Drawable background = glassAddButton ? glassAddBackground : nativeAddBackground;
+            if (addButton.getBackground() != background) {
+                addButton.setBackground(background);
+            }
+            if (glassAddButton) {
+                final int ink = Theme.getColor(Theme.key_windowBackgroundWhiteBlackText, resourcesProvider);
+                addButton.setTextColor(ink);
+                addButton.setProgressColor(ink);
+            } else {
+                addButton.setTextColor(Theme.getColor(Theme.key_featuredStickers_buttonText));
+                addButton.setProgressColor(Theme.getColor(Theme.key_featuredStickers_buttonProgress));
+            }
+            addButton.invalidate();
         }
-}
+
+        @Override
+        public void addColorKeys(HashSet<Integer> colors) {
+            colors.add(Theme.key_featuredStickers_buttonText);
+            colors.add(Theme.key_featuredStickers_buttonProgress);
+            colors.add(Theme.key_windowBackgroundWhiteBlackText);
+        }
+    }
 
     @SuppressWarnings("FieldCanBeLocal")
     public static class HintInnerCell extends FrameLayout {
@@ -324,6 +346,9 @@ public class FiltersSetupActivity extends BaseFragment implements NotificationCe
         private final View colorImageView;
         private final ImageView optionsImageView;
         private final ImageView shareImageView;
+        private PorterDuffColorFilter folderIconFilter;
+        private int folderIconColor;
+        private boolean crystalFolderIcons;
         private boolean shareLoading = false;
 
         @Override
@@ -331,6 +356,9 @@ public class FiltersSetupActivity extends BaseFragment implements NotificationCe
             try {
                 if (textView != null) {
                     textView.setEmojiColor(Theme.getColor(Theme.key_featuredStickers_addButton, resourceProvider));
+                }
+                if (folderSettings != null && optionsImageView != null) {
+                    applyFolderIconColors();
                 }
             } catch (Exception e) {
                 FileLog.e(e);
@@ -360,7 +388,6 @@ public class FiltersSetupActivity extends BaseFragment implements NotificationCe
             moveImageView.setFocusable(false);
             moveImageView.setScaleType(ImageView.ScaleType.CENTER);
             moveImageView.setImageResource(R.drawable.list_reorder);
-            ThemeBind.colorFilter(moveImageView, Theme.key_stickers_menu, PorterDuff.Mode.MULTIPLY);
             moveImageView.setContentDescription(LocaleController.getString(R.string.FilterReorder));
             moveImageView.setClickable(true);
             addView(moveImageView, LayoutHelper.createFrame(48, 48, (LocaleController.isRTL ? Gravity.RIGHT : Gravity.LEFT) | Gravity.CENTER_VERTICAL, 7, 0, 6, 0));
@@ -424,11 +451,9 @@ public class FiltersSetupActivity extends BaseFragment implements NotificationCe
             shareImageView.setFocusable(false);
             shareImageView.setScaleType(ImageView.ScaleType.CENTER);
             ThemeBind.selectorBackground(shareImageView, Theme.createSelectorDrawable(selector), null, ThemeBind.of(Theme.key_listSelector));
-            ThemeBind.colorFilter(shareImageView, Theme.key_stickers_menu, PorterDuff.Mode.MULTIPLY);
             shareImageView.setContentDescription(LocaleController.getString(R.string.FilterShare));
             shareImageView.setVisibility(View.GONE);
             shareImageView.setImageResource(R.drawable.msg_link_folder);
-            ThemeBind.colorFilter(shareImageView, Theme.key_stickers_menu, PorterDuff.Mode.MULTIPLY);
             addView(shareImageView, LayoutHelper.createFrame(40, 40, (LocaleController.isRTL ? Gravity.LEFT : Gravity.RIGHT) | Gravity.CENTER_VERTICAL, LocaleController.isRTL ? 52 : 6, 0, LocaleController.isRTL ? 6 : 52, 0));
             shareImageView.setOnClickListener(e -> {
                 if (folderSettings == null || currentFilter == null || shareLoading && !shareLoadingDrawable.isDisappeared()) {
@@ -449,10 +474,32 @@ public class FiltersSetupActivity extends BaseFragment implements NotificationCe
             optionsImageView.setFocusable(false);
             optionsImageView.setScaleType(ImageView.ScaleType.CENTER);
             ThemeBind.selectorBackground(optionsImageView, Theme.createSelectorDrawable(Theme.getColor(Theme.key_listSelector)), null, ThemeBind.of(Theme.key_listSelector));
-            ThemeBind.colorFilter(optionsImageView, Theme.key_stickers_menu, PorterDuff.Mode.MULTIPLY);
             optionsImageView.setImageResource(R.drawable.msg_actions);
             optionsImageView.setContentDescription(LocaleController.getString(R.string.AccDescrMoreOptions));
             addView(optionsImageView, LayoutHelper.createFrame(40, 40, (LocaleController.isRTL ? Gravity.LEFT : Gravity.RIGHT) | Gravity.CENTER_VERTICAL, 6, 0, 6, 0));
+            if (folderSettings == null) {
+                ThemeBind.colorFilter(moveImageView, Theme.key_stickers_menu, PorterDuff.Mode.MULTIPLY);
+                ThemeBind.colorFilter(shareImageView, Theme.key_stickers_menu, PorterDuff.Mode.MULTIPLY);
+                ThemeBind.colorFilter(optionsImageView, Theme.key_stickers_menu, PorterDuff.Mode.MULTIPLY);
+            } else {
+                applyFolderIconColors();
+            }
+        }
+
+        private void applyFolderIconColors() {
+            final boolean crystal = Theme.isWegramCrystalGlass(resourceProvider);
+            final int color = crystal
+                    ? Theme.getColor(Theme.key_windowBackgroundWhiteGrayText2, resourceProvider)
+                    : Theme.getColor(Theme.key_stickers_menu);
+            if (folderIconFilter != null && color == folderIconColor && crystal == crystalFolderIcons) {
+                return;
+            }
+            folderIconColor = color;
+            crystalFolderIcons = crystal;
+            folderIconFilter = new PorterDuffColorFilter(color, crystal ? PorterDuff.Mode.SRC_IN : PorterDuff.Mode.MULTIPLY);
+            moveImageView.setColorFilter(folderIconFilter);
+            optionsImageView.setColorFilter(folderIconFilter);
+            shareImageView.setColorFilter(folderIconFilter);
         }
 
         @Override
@@ -805,6 +852,7 @@ public class FiltersSetupActivity extends BaseFragment implements NotificationCe
         itemAnimator.setSupportsChangeAnimations(false);
         listView.setItemAnimator(itemAnimator);
         listView.setSectionsDrawBackground(true);
+        WegramSettingsRows.useCrystalNativeSettingsSurface(frameLayout, listView, getResourceProvider());
         ((DefaultItemAnimator) listView.getItemAnimator()).setDelayAnimations(false);
         listView.setLayoutManager(new LinearLayoutManager(context, LinearLayoutManager.VERTICAL, false));
         listView.setVerticalScrollBarEnabled(false);
@@ -1115,7 +1163,7 @@ public class FiltersSetupActivity extends BaseFragment implements NotificationCe
                     break;
                 case VIEW_TYPE_FILTER_SUGGESTION:
                 default:
-                    SuggestedFilterCell suggestedFilterCell = new SuggestedFilterCell(mContext);
+                    SuggestedFilterCell suggestedFilterCell = new SuggestedFilterCell(mContext, getResourceProvider());
                     suggestedFilterCell.setAddOnClickListener(v -> {
                         TLRPC.TL_dialogFilterSuggested suggested = suggestedFilterCell.getSuggestedFilter();
                         MessagesController.DialogFilter filter = new MessagesController.DialogFilter();

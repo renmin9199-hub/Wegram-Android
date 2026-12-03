@@ -45,6 +45,7 @@ import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.Cells.ChatMessageCell;
 import org.telegram.ui.Components.blur3.BlurredBackgroundDrawableViewFactory;
 import org.telegram.ui.Components.blur3.drawable.BlurredBackgroundDrawable;
+import org.telegram.ui.Components.glass.CrystalGlassSurface;
 
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -71,6 +72,7 @@ public class ProfileActionsView extends View {
 
     private int activeCount = 0;
     private final int targetHeight;
+    private final Theme.ResourcesProvider resourcesProvider;
     private float currentHeight = 0;
 
     private OnActionClickListener onActionClickListener = null;
@@ -122,8 +124,9 @@ public class ProfileActionsView extends View {
 
     public boolean myProfile;
 
-    public ProfileActionsView(Context context, int targetHeight) {
+    public ProfileActionsView(Context context, int targetHeight, Theme.ResourcesProvider resourcesProvider) {
         super(context);
+        this.resourcesProvider = resourcesProvider;
 
         paint.setColor(Color.BLACK);
         paint.setAlpha(40);
@@ -293,6 +296,7 @@ public class ProfileActionsView extends View {
             return;
         }
 
+        final boolean crystalMaterial = parentExpanded <= .75f && Theme.isWegramCrystalGlass(resourcesProvider);
         for (int i = 0; i < c; i++) {
             Action action = actions.get(i);
             if (action.isDeleted) {
@@ -303,6 +307,11 @@ public class ProfileActionsView extends View {
                 action.rect.width() / 2.0f * (1.0f - action.getScale()),
                 action.rect.height() / 2.0f * (1.0f - action.getScale())
             );
+            if (crystalMaterial) {
+                CrystalGlassSurface.drawButton(canvas, this, AndroidUtilities.rectTmp, r, resourcesProvider,
+                        action.getAlpha() * alphaFraction1);
+                continue;
+            }
             if (glassFactory != null) {
                 drawGlass(canvas, AndroidUtilities.rectTmp, r, action.getAlpha() * alphaFraction1);
                 continue;
@@ -328,7 +337,7 @@ public class ProfileActionsView extends View {
         float alphaFraction2 = Utilities.clamp01((fraction - 0.4f) / 0.6f);
         if (alphaFraction2 > 0f) {
             for (int i = 0; i < c; i++) {
-                drawAction(canvas, actions.get(i), fraction, alphaFraction2);
+                drawAction(canvas, actions.get(i), fraction, alphaFraction2, crystalMaterial);
             }
         }
     }
@@ -365,12 +374,12 @@ public class ProfileActionsView extends View {
     private int lastColorFilterColor;
     private ColorFilter lastColorFilter;
 
-    private void drawAction(Canvas canvas, Action action, float fraction, float alpha) {
+    private void drawAction(Canvas canvas, Action action, float fraction, float alpha, boolean crystalMaterial) {
         if (action == null || action.isDeleted) {
             return;
         }
 
-        final boolean isButtonColorLight = isButtonColorLight();
+        final boolean isButtonColorLight = crystalMaterial || isButtonColorLight();
         // over the photo the buttons are the dimmed photo on every Android (see ProfileButtonsGlass): white icons there
         final float useFilledWhiteIcon = !isButtonColorLight ? 1 : MathUtils.clamp((parentExpanded - 0.75f) / 0.25f, 0, 1);
 

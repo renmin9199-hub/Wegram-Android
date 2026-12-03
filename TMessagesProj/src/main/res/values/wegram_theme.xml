@@ -6,4 +6,15 @@
     <string name="WgThemeFrostedGlacier">Frosted Glacier</string>
     <string name="WgThemeMorningAmber">Morning Amber</string>
     <string name="WgThemeSpringGreen">Spring Green</string>
+    <string name="WgThemeCrystalGlass">Liquid Glass</string>
+    <string name="WgCrystalGlassCustomTransparency">Custom Transparency</string>
+    <string name="WgCrystalGlassLivePreview">Live preview</string>
+    <string name="WgCrystalGlassNavigationTransparency">Bottom navigation transparency</string>
+    <string name="WgCrystalGlassButtonTransparency">Crystal button transparency</string>
+    <string name="WgCrystalGlassCardTransparency">Crystal card transparency</string>
+    <string name="WgCrystalGlassRestoreDefaults">Restore defaults</string>
+    <string name="WgCrystalGlassBubbleTransparency">Bubble transparency</string>
+    <string name="WgCrystalGlassTransparencyHelp">These settings take effect when Liquid Glass is active. Open a chat to see bubble changes.</string>
+    <string name="WgCrystalGlassRestoreThemeWallpaper">Restore theme wallpaper</string>
+    <string name="WgCrystalGlassRestoreThemeWallpaperInfo">Switch back to the wallpaper included with Liquid Glass.</string>
 </resources>

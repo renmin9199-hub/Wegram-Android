@@ -309,6 +309,8 @@ import org.telegram.utils.glass.source.GlassSource;
 import org.telegram.utils.glass.source.GlassSourceBitmap;
 import org.telegram.utils.glass.source.GlassSourceRenderNode;
 import org.telegram.ui.Components.blur3.drawable.BlurredBackgroundDrawable;
+import org.telegram.ui.Components.glass.CrystalGlassSurface;
+import org.telegram.ui.Components.glass.WegramCrystalGlass;
 import org.telegram.ui.Components.chat.layouts.ChatActivityFadeView;
 import org.telegram.ui.Components.chat.layouts.ChatActivitySideControlsButtonsLayout;
 import org.telegram.ui.Components.inset.WindowInsetsStateHolder;
@@ -1538,7 +1540,7 @@ public class ChatActivity extends BaseFragment implements
         return new LocalQuickReplyResults(this, localQuickReplyOwner, match, trigger, command);
     }
 
-    private void scheduleLocalQuickReplyRefresh() {
+    public void scheduleLocalQuickReplyRefresh() {
         if (!paused && !insertingLocalQuickReply && mentionContainer != null) {
             AndroidUtilities.cancelRunOnUIThread(refreshLocalQuickReplyRunnable);
             AndroidUtilities.runOnUIThread(refreshLocalQuickReplyRunnable);
@@ -1570,7 +1572,12 @@ public class ChatActivity extends BaseFragment implements
         if (shown == null || !adapter.isLocalQuickReplyRow(view, selected) || chatActivityEnterView == null) {
             return;
         }
-        LocalQuickReplyResults current = findLocalQuickReplies(chatActivityEnterView.getEditText(), chatActivityEnterView.getCursorPosition());
+        final CharSequence input = chatActivityEnterView.getEditText();
+        if (shown.command && adapter.hasInlineBotPriority(input)) {
+            clearLocalQuickReplies();
+            return;
+        }
+        LocalQuickReplyResults current = findLocalQuickReplies(input, chatActivityEnterView.getCursorPosition());
         clearLocalQuickReplies();
         if (!shown.sameTrigger(current)) {
             return;
@@ -3103,6 +3110,7 @@ public class ChatActivity extends BaseFragment implements
             .add(NotificationCenter.botForumDraftDelete)
             .add(NotificationCenter.joinedGroup)
             .addGlobal(NotificationCenter.emojiLoaded)
+            .addGlobal(NotificationCenter.wegramCrystalTransparencyChanged)
             .addGlobal(NotificationCenter.invalidateMotionBackground)
             .addGlobal(NotificationCenter.didSetNewWallpapper)
             .addGlobal(NotificationCenter.didApplyNewTheme)
@@ -3708,6 +3716,12 @@ public class ChatActivity extends BaseFragment implements
 
             glassBackgroundDrawableFactory.setGlassEngine(glassEngine);
             glassBackgroundDrawableFactoryFrosted.setGlassEngine(glassEngine);
+            if (glassBackgroundSourceFrostedRenderNode != null) {
+                glassBackgroundDrawableFactory.setCrystalGlassMaterial(themeDelegate);
+                if (glassBackgroundDrawableFactoryFrosted != glassBackgroundDrawableFactory) {
+                    glassBackgroundDrawableFactoryFrosted.setCrystalGlassMaterial(themeDelegate);
+                }
+            }
             navbarContentDrawableFactory.setGlassEngine(glassEngine);
             scrimBlur3Factory.setGlassEngine(glassEngine);
         } else {
@@ -3722,6 +3736,9 @@ public class ChatActivity extends BaseFragment implements
             public int getBackgroundColor() {
                 if (!BlurredBackgroundProviderImpl.checkBlurEnabled(currentAccount, themeDelegate)) {
                     return ColorUtils.setAlphaComponent(getThemedColor(Theme.key_chat_messagePanelBackground), 255);
+                }
+                if (Theme.isWegramCrystalGlass(themeDelegate)) {
+                    return BlurredBackgroundProviderImpl.crystalGlassSurface(themeDelegate, Theme.key_chat_messagePanelBackground, themeDelegate.wallpaper != null ? 242 : 226);
                 }
 
                 final boolean isThemeLight = themeDelegate != null && !themeDelegate.isDark();
@@ -3744,6 +3761,9 @@ public class ChatActivity extends BaseFragment implements
             public int getBackgroundColor() {
                 if (!BlurredBackgroundProviderImpl.checkBlurEnabled(currentAccount, themeDelegate)) {
                     return ColorUtils.setAlphaComponent(getThemedColor(Theme.key_windowBackgroundWhite), 255);
+                }
+                if (Theme.isWegramCrystalGlass(themeDelegate)) {
+                    return BlurredBackgroundProviderImpl.crystalGlassSurface(themeDelegate, Theme.key_windowBackgroundWhite, themeDelegate.wallpaper != null ? 242 : 229);
                 }
 
                 final boolean isThemeLight = themeDelegate != null && !themeDelegate.isDark();
@@ -6966,6 +6986,9 @@ public class ChatActivity extends BaseFragment implements
 
             @Override
             public void onScrollStateChanged(RecyclerView recyclerView, int newState) {
+                if (WegramCrystalGlass.getBubblePreviewMode() == WegramCrystalGlass.BUBBLE_PREVIEW_REFRACTED) {
+                    invalidateVisibleCrystalBubbles();
+                }
                 if (newState == RecyclerView.SCROLL_STATE_IDLE) {
                     if (pollHintCell != null) {
                         showPollHintForCell(pollHintCell, -1, pollHintX, pollHintY);
@@ -18874,6 +18897,11 @@ public class ChatActivity extends BaseFragment implements
                     }
                 } else {
                     float listTop = chatListView.getY() + chatListViewPaddingTop - chatListViewPaddingVisibleOffset - AndroidUtilities.dp(4);
+                    // The plain dim leaves the list backdrop visible. Repainting a translucent bubble here would make it look white.
+                    final boolean plainCrystalMessageDim = scrimView instanceof ChatMessageCell
+                            && scrimViewTask == null && scrimViewReaction == null && scrimBlurBitmapPaint == null
+                            && Theme.isWegramCrystalGlass(themeDelegate);
+                    final boolean reuseCrystalBubble = plainCrystalMessageDim && !WegramCrystalGlass.isBackdropBlurEnabled(getContext());
                     MessageObject.GroupedMessages scrimGroup;
                     if (scrimView instanceof ChatMessageCell) {
                         scrimGroup = ((ChatMessageCell) scrimView).getCurrentMessagesGroup();
@@ -18933,17 +18961,19 @@ public class ChatActivity extends BaseFragment implements
                                 }
                             }
 
-                            canvas.save();
-                            float viewClipBottom2 = getMeasuredHeight()
-                                    - windowInsetsStateHolder.getCurrentMaxBottomInset()
-                                    - inputIslandHeightCurrent
-                                    - dp(9)
-                                    - (mentionContainer != null ? mentionContainer.clipBottom() : 0);
+                            if (!reuseCrystalBubble || !scrimGroup.transitionParams.cell.usesCrystalAlbumBubble(selected)) {
+                                canvas.save();
+                                float viewClipBottom2 = getMeasuredHeight()
+                                        - windowInsetsStateHolder.getCurrentMaxBottomInset()
+                                        - inputIslandHeightCurrent
+                                        - dp(9)
+                                        - (mentionContainer != null ? mentionContainer.clipBottom() : 0);
 
-                            canvas.clipRect(0, listTop + (mentionContainer != null ? mentionContainer.clipTop() : 0), getMeasuredWidth(), viewClipBottom2);
-                            canvas.translate(0, chatListView.getY());
-                            scrimGroup.transitionParams.cell.drawBackground(canvas, (int) l, (int) t, (int) r, (int) b, scrimGroup.transitionParams.pinnedTop, scrimGroup.transitionParams.pinnedBotton, selected, 0);
-                            canvas.restore();
+                                canvas.clipRect(0, listTop + (mentionContainer != null ? mentionContainer.clipTop() : 0), getMeasuredWidth(), viewClipBottom2);
+                                canvas.translate(0, chatListView.getY());
+                                scrimGroup.transitionParams.cell.drawBackground(canvas, (int) l, (int) t, (int) r, (int) b, scrimGroup.transitionParams.pinnedTop, scrimGroup.transitionParams.pinnedBotton, selected, 0);
+                                canvas.restore();
+                            }
                             groupedBackgroundWasDraw = true;
                         }
 
@@ -19001,7 +19031,8 @@ public class ChatActivity extends BaseFragment implements
                             }
                             canvas.clipRect(viewClipLeft, viewClipTop, viewClipRight, viewClipBottom);
                             canvas.translate(chatListView.getLeft() + child.getX(), chatListView.getY() + child.getY());
-                            if (cell != null && scrimGroup == null && cell.drawBackgroundInParent()) {
+                            final boolean drawsBackgroundInParent = cell != null && scrimGroup == null && cell.drawBackgroundInParent();
+                            if (drawsBackgroundInParent) {
                                 canvas.save();
                                 canvas.translate(0, cell.getPaddingTop());
                                 cell.drawBackgroundInternal(canvas, true);
@@ -19010,7 +19041,12 @@ public class ChatActivity extends BaseFragment implements
                             if (cell != null && scrimGroup == null) {
                                 cell.drawCompactScrimBackground(canvas, scrimViewProgress);
                             }
-                            child.draw(canvas);
+                            if (cell != null && scrimGroup == null && !drawsBackgroundInParent
+                                    && (reuseCrystalBubble || plainCrystalMessageDim && cell.usesCrystalBubbleDepth())) {
+                                cell.drawMenuScrimWithExistingCrystalBubble(canvas);
+                            } else {
+                                child.draw(canvas);
+                            }
                             if (cell != null && cell.hasOutboundsContent()) {
                                 canvas.save();
                                 canvas.translate(0, cell.getPaddingTop());
@@ -19726,11 +19762,18 @@ public class ChatActivity extends BaseFragment implements
             if (isCompactMode()) {
                 return getCompactBackground();
             }
+            if (themeDelegate != null && themeDelegate.usesCrystalChatBackground()) {
+                if (crystalChatBackground == null) {
+                    crystalChatBackground = CrystalGlassSurface.pageBackground(themeDelegate, Theme.key_chat_wallpaper);
+                }
+                return crystalChatBackground;
+            }
             Drawable drawable = themeDelegate.getWallpaperDrawable();
             return drawable != null ? drawable : super.getNewDrawable();
         }
 
         private ColorDrawable compactBackground;
+        private Drawable crystalChatBackground;
 
         Drawable getCompactBackground() {
             final int color = getThemedColor(Theme.key_chat_compact_background);
@@ -19741,6 +19784,9 @@ public class ChatActivity extends BaseFragment implements
         }
 
         protected boolean getNewDrawableMotion() {
+            if (themeDelegate != null && themeDelegate.usesCrystalChatBackground()) {
+                return false;
+            }
             if (themeDelegate.wallpaper == null) {
                 return super.getNewDrawableMotion();
             }
@@ -21608,7 +21654,11 @@ public class ChatActivity extends BaseFragment implements
 
     @Override
     public void didReceivedNotification(int id, int account, final Object... args) {
-        if (id == NotificationCenter.messagesDidLoad) {
+        if (id == NotificationCenter.wegramCrystalTransparencyChanged) {
+            if (args.length > 3 && Boolean.TRUE.equals(args[3])) {
+                invalidateVisibleCrystalBubbles();
+            }
+        } else if (id == NotificationCenter.messagesDidLoad) {
             didReceivedNotification_messagesDidLoad(id, account, args);
         } else {
             didReceivedNotification2(id, account, args);
@@ -21618,6 +21668,15 @@ public class ChatActivity extends BaseFragment implements
             didReceivedNotification6(id, account, args);
             didReceivedNotification7(id, account, args);
         }
+    }
+
+    private void invalidateVisibleCrystalBubbles() {
+        if (chatListView == null || themeDelegate == null || !themeDelegate.usesCrystalMessageMaterial()) return;
+        for (int i = 0; i < chatListView.getChildCount(); i++) {
+            View child = chatListView.getChildAt(i);
+            if (child instanceof ChatMessageCell) child.invalidate();
+        }
+        if (messageEnterTransitionContainer != null) messageEnterTransitionContainer.invalidate();
     }
 
     private void didReceivedNotification_messagesDidLoad(int id, int account, final Object... args) {
@@ -31450,73 +31509,9 @@ public class ChatActivity extends BaseFragment implements
             } else if (draftMessage != null) {
                 appliedDraftDate = draftMessage.date;
                 chatActivityEnterView.restoreDraftWebPageSearch(!draftMessage.no_webpage);
-                CharSequence message;
-                if (!draftMessage.entities.isEmpty()) {
-                    SpannableStringBuilder stringBuilder = SpannableStringBuilder.valueOf(draftMessage.message);
-                    MediaDataController.sortEntities(draftMessage.entities);
-                    for (int a = 0; a < draftMessage.entities.size(); a++) {
-                        TLRPC.MessageEntity entity = draftMessage.entities.get(a);
-                        if (entity instanceof TLRPC.TL_inputMessageEntityMentionName || entity instanceof TLRPC.TL_messageEntityMentionName) {
-                            long user_id;
-                            if (entity instanceof TLRPC.TL_inputMessageEntityMentionName) {
-                                user_id = ((TLRPC.TL_inputMessageEntityMentionName) entity).user_id.user_id;
-                            } else {
-                                user_id = ((TLRPC.TL_messageEntityMentionName) entity).user_id;
-                            }
-                            if (entity.offset + entity.length < stringBuilder.length() && stringBuilder.charAt(entity.offset + entity.length) == ' ') {
-                                entity.length++;
-                            }
-                            stringBuilder.setSpan(new URLSpanUserMention("" + user_id, 3), entity.offset, entity.offset + entity.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-                        } else if (entity instanceof TLRPC.TL_messageEntityCode || entity instanceof TLRPC.TL_messageEntityPre) {
-                            TextStyleSpan.TextStyleRun run = new TextStyleSpan.TextStyleRun();
-                            run.flags |= TextStyleSpan.FLAG_STYLE_MONO;
-                            MediaDataController.addStyleToText(new TextStyleSpan(run), entity.offset, entity.offset + entity.length, stringBuilder, true);
-                        } else if (entity instanceof TLRPC.TL_messageEntityBold) {
-                            TextStyleSpan.TextStyleRun run = new TextStyleSpan.TextStyleRun();
-                            run.flags |= TextStyleSpan.FLAG_STYLE_BOLD;
-                            MediaDataController.addStyleToText(new TextStyleSpan(run), entity.offset, entity.offset + entity.length, stringBuilder, true);
-                        } else if (entity instanceof TLRPC.TL_messageEntityItalic) {
-                            TextStyleSpan.TextStyleRun run = new TextStyleSpan.TextStyleRun();
-                            run.flags |= TextStyleSpan.FLAG_STYLE_ITALIC;
-                            MediaDataController.addStyleToText(new TextStyleSpan(run), entity.offset, entity.offset + entity.length, stringBuilder, true);
-                        } else if (entity instanceof TLRPC.TL_messageEntityStrike) {
-                            TextStyleSpan.TextStyleRun run = new TextStyleSpan.TextStyleRun();
-                            run.flags |= TextStyleSpan.FLAG_STYLE_STRIKE;
-                            MediaDataController.addStyleToText(new TextStyleSpan(run), entity.offset, entity.offset + entity.length, stringBuilder, true);
-                        } else if (entity instanceof TLRPC.TL_messageEntityUnderline) {
-                            TextStyleSpan.TextStyleRun run = new TextStyleSpan.TextStyleRun();
-                            run.flags |= TextStyleSpan.FLAG_STYLE_UNDERLINE;
-                            MediaDataController.addStyleToText(new TextStyleSpan(run), entity.offset, entity.offset + entity.length, stringBuilder, true);
-                        } else if (entity instanceof TLRPC.TL_messageEntityTextUrl) {
-                            stringBuilder.setSpan(new URLSpanReplacement(entity.url), entity.offset, entity.offset + entity.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-                        } else if (entity instanceof TLRPC.TL_messageEntitySpoiler) {
-                            TextStyleSpan.TextStyleRun run = new TextStyleSpan.TextStyleRun();
-                            run.flags |= TextStyleSpan.FLAG_STYLE_SPOILER;
-                            MediaDataController.addStyleToText(new TextStyleSpan(run), entity.offset, entity.offset + entity.length, stringBuilder, true);
-                        } else if (entity instanceof TLRPC.TL_messageEntityBlockquote) {
-                            QuoteSpan.putQuoteToEditable(stringBuilder, entity.offset, entity.offset + entity.length, entity.collapsed);
-                        } else if (entity instanceof TLRPC.TL_messageEntityCustomEmoji) {
-                            Paint.FontMetricsInt fontMetrics = null;
-                            try {
-                                fontMetrics = chatActivityEnterView.getEditField().getPaint().getFontMetricsInt();
-                            } catch (Exception e) {
-                                FileLog.e(e, false);
-                            }
-                            TLRPC.TL_messageEntityCustomEmoji e = (TLRPC.TL_messageEntityCustomEmoji) entity;
-                            AnimatedEmojiSpan span;
-                            if (e.document != null) {
-                                span = new AnimatedEmojiSpan(e.document, fontMetrics);
-                            } else {
-                                span = new AnimatedEmojiSpan(e.document_id, fontMetrics);
-                            }
-                            stringBuilder.setSpan(span, entity.offset, entity.offset + entity.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-                        }
-                    }
-                    message = stringBuilder;
-                } else {
-                    message = draftMessage.message;
-                }
-
+                EditTextCaption editField = chatActivityEnterView.getEditField();
+                CharSequence message = restoreDraftEntities(draftMessage.message, draftMessage.entities,
+                        editField != null ? editField.getPaint().getFontMetricsInt() : null);
                 chatActivityEnterView.setFieldText(message, true, true);
                 if (getArguments().getBoolean("hasUrl", false)) {
                     chatActivityEnterView.setSelection(draftMessage.message.indexOf('\n') + 1);
@@ -31570,6 +31565,76 @@ public class ChatActivity extends BaseFragment implements
                 }
             }
         }
+    }
+
+    static CharSequence restoreDraftEntities(String text, List<TLRPC.MessageEntity> entities, Paint.FontMetricsInt fontMetrics) {
+        if (entities == null || entities.isEmpty()) {
+            return text;
+        }
+        SpannableStringBuilder editable = SpannableStringBuilder.valueOf(text);
+        ArrayList<TLRPC.MessageEntity> sorted = new ArrayList<>(entities);
+        MediaDataController.sortEntities(sorted);
+        for (TLRPC.MessageEntity entity : sorted) {
+            int start = entity.offset;
+            if (start < 0 || entity.length <= 0 || start > text.length() - entity.length) {
+                continue;
+            }
+            int end = start + entity.length;
+            int style = 0;
+            if (entity instanceof TLRPC.TL_inputMessageEntityMentionName || entity instanceof TLRPC.TL_messageEntityMentionName) {
+                long userId;
+                if (entity instanceof TLRPC.TL_inputMessageEntityMentionName) {
+                    TLRPC.InputUser user = ((TLRPC.TL_inputMessageEntityMentionName) entity).user_id;
+                    if (user == null) {
+                        continue;
+                    }
+                    userId = user.user_id;
+                } else {
+                    userId = ((TLRPC.TL_messageEntityMentionName) entity).user_id;
+                }
+                int spanEnd = end < text.length() && text.charAt(end) == ' ' ? end + 1 : end;
+                editable.setSpan(new URLSpanUserMention(Long.toString(userId), 3), start, spanEnd, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            } else if (entity instanceof TLRPC.TL_messageEntityPre) {
+                editable.setSpan(new CodeHighlighting.Span(false, 0, null,
+                        entity.language == null ? "" : entity.language, text.substring(start, end)),
+                        start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            } else if (entity instanceof TLRPC.TL_messageEntityCode) {
+                style = TextStyleSpan.FLAG_STYLE_MONO;
+            } else if (entity instanceof TLRPC.TL_messageEntityBold) {
+                style = TextStyleSpan.FLAG_STYLE_BOLD;
+            } else if (entity instanceof TLRPC.TL_messageEntityItalic) {
+                style = TextStyleSpan.FLAG_STYLE_ITALIC;
+            } else if (entity instanceof TLRPC.TL_messageEntityStrike) {
+                style = TextStyleSpan.FLAG_STYLE_STRIKE;
+            } else if (entity instanceof TLRPC.TL_messageEntityUnderline) {
+                style = TextStyleSpan.FLAG_STYLE_UNDERLINE;
+            } else if (entity instanceof TLRPC.TL_messageEntityTextUrl) {
+                editable.setSpan(new URLSpanReplacement(entity.url), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            } else if (entity instanceof TLRPC.TL_messageEntitySpoiler) {
+                style = TextStyleSpan.FLAG_STYLE_SPOILER;
+            } else if (entity instanceof TLRPC.TL_messageEntityBlockquote) {
+                QuoteSpan.restoreQuoteToEditable(editable, start, end, entity.collapsed);
+            } else if (entity instanceof TLRPC.TL_messageEntityFormattedDate) {
+                TextStyleSpan.TextStyleRun run = new TextStyleSpan.TextStyleRun();
+                run.flags = TextStyleSpan.FLAG_STYLE_URL;
+                run.start = start;
+                run.end = end;
+                run.urlEntity = entity;
+                editable.setSpan(new FormattedDateSpan(text.substring(start, end), run,
+                        (TLRPC.TL_messageEntityFormattedDate) entity), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            } else if (entity instanceof TLRPC.TL_messageEntityCustomEmoji) {
+                TLRPC.TL_messageEntityCustomEmoji emoji = (TLRPC.TL_messageEntityCustomEmoji) entity;
+                AnimatedEmojiSpan span = emoji.document != null ? new AnimatedEmojiSpan(emoji.document, fontMetrics)
+                        : new AnimatedEmojiSpan(emoji.document_id, fontMetrics);
+                editable.setSpan(span, start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            }
+            if (style != 0) {
+                TextStyleSpan.TextStyleRun run = new TextStyleSpan.TextStyleRun();
+                run.flags = style;
+                MediaDataController.addStyleToText(new TextStyleSpan(run), start, end, editable, true);
+            }
+        }
+        return editable;
     }
 
     private void checkNewMessagesOnQuoteEdit(boolean update) {
@@ -44488,6 +44553,27 @@ public class ChatActivity extends BaseFragment implements
             return chatTheme == null;
         }
 
+        @Override
+        public boolean usesAppGlassMaterial() {
+            return chatTheme == null && !isDark();
+        }
+
+        public boolean usesCrystalChatBackground() {
+            final Theme.ThemeInfo theme = Theme.getActiveTheme();
+            return usesCrystalMessageMaterial() && wallpaper == null && theme != null && theme.overrideWallpaper == null;
+        }
+
+        public boolean usesCrystalMessageMaterial() {
+            // A wallpaper owns the backdrop; only an independent chat theme owns message colors.
+            return parentThemeDelegate == null && !isCompactMode() && Theme.isWegramCrystalGlass(this);
+        }
+
+        public boolean usesCrystalMessageMaterial(boolean text) {
+            final Theme.ThemeInfo theme = Theme.getActiveTheme();
+            return usesCrystalMessageMaterial() && theme != null && (text || wallpaper == null
+                    && (theme.overrideWallpaper == null || theme.overrideWallpaper.isDefault()));
+        }
+
         // a compact chat in a non-compact app draws its bubbles and service elements with its own resources
         private boolean ownCompactResources;
 
@@ -45296,6 +45382,13 @@ public class ChatActivity extends BaseFragment implements
 
     private void updateBackground() {
         if (contentView == null || parentThemeDelegate != null) {
+            return;
+        }
+        if (themeDelegate.usesCrystalChatBackground()) {
+            final Drawable drawable = contentView.getNewDrawable();
+            if (contentView.getBackgroundImage() != drawable) {
+                contentView.setBackgroundImage(drawable, false);
+            }
             return;
         }
         if (themeDelegate.backgroundDrawable != null && contentView.getBackgroundImage() != null) {

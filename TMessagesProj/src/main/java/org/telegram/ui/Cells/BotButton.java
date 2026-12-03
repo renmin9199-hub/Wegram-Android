@@ -31,12 +31,14 @@ import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.Components.AnimatedEmojiDrawable;
 import org.telegram.ui.Components.LoadingDrawable;
 import org.telegram.ui.Components.Text;
+import org.telegram.ui.Components.glass.WegramCrystalGlass;
 import org.telegram.ui.LinkManager;
 
 import java.util.Arrays;
 
 class BotButton {
     private static final ColorFilter WHITE_EMOJI_FILTER = new PorterDuffColorFilter(Color.WHITE, PorterDuff.Mode.SRC_IN);
+    private static WegramCrystalGlass.ButtonMaterial crystalDockButtonMaterial;
 
     public final Runnable invalidateRunnable;
 
@@ -91,6 +93,18 @@ class BotButton {
         boolean compact,
         Theme.ResourcesProvider resourcesProvider
     ) {
+        return draw(canvas, rect, drawProgress, drawBuyCard, compact, resourcesProvider, false);
+    }
+
+    public boolean draw(
+        Canvas canvas,
+        RectF rect,
+        boolean drawProgress,
+        boolean drawBuyCard,
+        boolean compact,
+        Theme.ResourcesProvider resourcesProvider,
+        boolean messageInlineKeyboard
+    ) {
         boolean invalidate = false;
         final float s = getPressScale();
 
@@ -98,6 +112,13 @@ class BotButton {
         if (s != 1) {
             canvas.scale(s, s, rect.centerX(), rect.centerY());
         }
+        final BotInlineKeyboard.BackgroundColor bgColor =
+            buttonImpl != null ? buttonImpl.getColor() :
+            BotInlineKeyboard.BackgroundColor.NONE;
+        final boolean useWegramTheme = buttonImpl instanceof BotInlineKeyboard.ButtonBot
+                && Theme.hasWegramInlineBotButtonPalette(resourcesProvider);
+        final boolean useWegramDefault = useWegramTheme && bgColor == BotInlineKeyboard.BackgroundColor.NONE;
+        final boolean useCrystalDockButton = messageInlineKeyboard && useWegramDefault && Theme.isWegramCrystalGlass(resourcesProvider);
         Arrays.fill(radii, dp(Math.min(6.75f, SharedConfig.bubbleRadius)));
         if (hasPositionFlag(MessageObject.POSITION_FLAG_LEFT | MessageObject.POSITION_FLAG_BOTTOM)) {
             radii[6] = radii[7] = dp(SharedConfig.bubbleRadius);
@@ -108,17 +129,18 @@ class BotButton {
 
         path.rewind();
         path.addRoundRect(rect, radii, Path.Direction.CW);
-        final BotInlineKeyboard.BackgroundColor bgColor =
-            buttonImpl != null ? buttonImpl.getColor() :
-            BotInlineKeyboard.BackgroundColor.NONE;
-        final boolean useWegramTheme = buttonImpl instanceof BotInlineKeyboard.ButtonBot
-                && Theme.hasWegramInlineBotButtonPalette(resourcesProvider);
-        final boolean useWegramDefault = useWegramTheme && bgColor == BotInlineKeyboard.BackgroundColor.NONE;
         int foreground = 0;
         if (useWegramDefault) {
             foreground = Theme.getColor(Theme.key_wegram_inlineBotButtonText, resourcesProvider);
-            paint.setColor(Theme.getColor(Theme.key_wegram_inlineBotButtonBackground, resourcesProvider));
-            canvas.drawPath(path, paint);
+            if (useCrystalDockButton) {
+                if (crystalDockButtonMaterial == null) {
+                    crystalDockButtonMaterial = new WegramCrystalGlass.ButtonMaterial();
+                }
+                crystalDockButtonMaterial.draw(canvas, rect, radii, 1f, Utilities.clamp(pressT, 1f, 0f));
+            } else {
+                paint.setColor(Theme.getColor(Theme.key_wegram_inlineBotButtonBackground, resourcesProvider));
+                canvas.drawPath(path, paint);
+            }
         } else {
             final Paint servicePaint = Theme.getThemePaint(Theme.key_paint_chatActionBackground, resourcesProvider);
             canvas.drawPath(path, servicePaint);
@@ -163,7 +185,7 @@ class BotButton {
 
         canvas.save();
         canvas.clipPath(path);
-        if (useWegramDefault) {
+        if (useWegramDefault && !useCrystalDockButton) {
             paint.setColor(Theme.getColor(Theme.key_wegram_inlineBotButtonBorder, resourcesProvider));
             paint.setStyle(Paint.Style.STROKE);
             // The clip retains the inner half of the stroke and the native button bounds.

@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="WgContactFolders">聯絡人分類</string>
+    <string name="WgContactFolderAll">全部</string>
+    <string name="WgContactFolderAdd">新增分類</string>
+    <string name="WgContactFolderEmpty">這個分類還沒有聯絡人</string>
+    <string name="WgContactFolderAssign">加入或移出分類</string>
+    <string name="WgContactFolderHelp">同一聯絡人可以加入多個分類。分類和成員關聯按帳號儲存在此裝置。</string>
+    <string name="WgContactFolderName">分類名稱</string>
+    <string name="WgContactFolderRename">重新命名分類</string>
+    <string name="WgContactFolderMembers">管理成員</string>
+    <string name="WgContactFolderUp">上移</string>
+    <string name="WgContactFolderDown">下移</string>
+    <string name="WgContactFolderDeleteInfo">刪除此分類及其本機成員關聯？</string>
+    <string name="WgContactFolderPrivateChats">已有私聊的非聯絡人</string>
+    <string name="WgContactFolderUnavailable">本機尚未載入的成員</string>
+    <string name="WgContactFolderBackup">備份與還原</string>
+    <string name="WgContactFolderExport">匯出聯絡人分類</string>
+    <string name="WgContactFolderImport">還原聯絡人分類</string>
+    <string name="WgContactFolderBackupHelp">備份會包含分類名稱和成員的數字 ID。還原會合併到原 Telegram 帳號。</string>
+    <string name="WgContactFolderExported">已匯出聯絡人分類</string>
+    <string name="WgContactFolderImported">已還原聯絡人分類</string>
+    <string name="WgContactFolderSaveError">聯絡人分類操作未完成。</string>
+</resources>

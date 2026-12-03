@@ -8,6 +8,9 @@
 
 package org.telegram.ui.Components;
 
+import org.telegram.ui.Components.glass.CrystalGlassSurface;
+import org.telegram.ui.Components.glass.WegramCrystalGlass;
+
 import static org.telegram.messenger.AndroidUtilities.dp;
 import static org.telegram.messenger.AndroidUtilities.dpf2;
 import static org.telegram.messenger.AndroidUtilities.lerp;
@@ -2701,7 +2704,7 @@ public class RecyclerListView extends RecyclerView implements IBlur3Capture {
     }
 
     private void drawSelector(Canvas canvas) {
-        if (sectionsItemDecoration != null) {
+        if (shouldClipSectionContent()) {
             canvas.save();
             clipChild(canvas, selectorView);
             selectorDrawable.draw(canvas);
@@ -2715,7 +2718,7 @@ public class RecyclerListView extends RecyclerView implements IBlur3Capture {
 
     @Override
     public boolean drawChild(Canvas canvas, View child, long drawingTime) {
-        if (sectionsItemDecoration != null && !ignoreClipChild) {
+        if (shouldClipSectionContent() && !ignoreClipChild) {
             canvas.save();
             clipChild(canvas, child);
             boolean r = super.drawChild(canvas, child, drawingTime);
@@ -3315,6 +3318,9 @@ public class RecyclerListView extends RecyclerView implements IBlur3Capture {
     private int sectionPadding;
     private boolean sectionTopPadding;
     private int sectionOutlineColorKey = -1;
+    private boolean useCrystalGlassSections;
+    private boolean useCrystalGlassSurfaceSections;
+    private boolean useFrostedCrystalGlassSurfaceSections;
     public boolean applyPaddingToSections = false;
     /**
      * A section item showing content of its own above its top, e.g. pages scrolled under the header: the top of its section
@@ -3486,6 +3492,38 @@ public class RecyclerListView extends RecyclerView implements IBlur3Capture {
     }
     public void setSections(boolean topPadding) {
         setSections(dp(12), dp(16), topPadding);
+    }
+
+    public void setCrystalGlassSections() {
+        useCrystalGlassSections = true;
+        invalidate();
+    }
+
+    /** Draw the usual groups directly onto the Crystal Glass page background. */
+    public void setCrystalGlassSurfaceSections() {
+        useCrystalGlassSurfaceSections = true;
+        invalidate();
+    }
+
+    public void setFrostedCrystalGlassSurfaceSections() {
+        useFrostedCrystalGlassSurfaceSections = true;
+        setCrystalGlassSurfaceSections();
+    }
+
+    boolean hasCrystalGlassSurfaceSections() {
+        return useCrystalGlassSurfaceSections && Theme.isWegramCrystalGlass(resourcesProvider);
+    }
+
+    void drawCrystalGlassSurfaceSection(Canvas canvas, RectF rect, float radius, float alpha) {
+        drawCrystalGlassSurfaceSection(canvas, rect, radius, radius, alpha);
+    }
+
+    private void drawCrystalGlassSurfaceSection(Canvas canvas, RectF rect, float topRadius, float bottomRadius, float alpha) {
+        if (useFrostedCrystalGlassSurfaceSections) {
+            CrystalGlassSurface.drawFrostedSettingsCard(canvas, this, rect, topRadius, bottomRadius, alpha, resourcesProvider);
+        } else {
+            CrystalGlassSurface.drawCard(canvas, this, rect, topRadius, bottomRadius, alpha, resourcesProvider);
+        }
     }
 
     /** Optional themed outline for vector sections on a background of the same color. */
@@ -3842,7 +3880,23 @@ public class RecyclerListView extends RecyclerView implements IBlur3Capture {
         }
     }
     public void drawBackgroundRect(Canvas canvas, RectF rect, float topRadius, float bottomRadius, float alpha) {
-        drawBackgroundRect(canvas, rect, topRadius, bottomRadius, alpha, resourcesProvider);
+        if (hasCrystalGlassSurfaceSections()) {
+            drawCrystalGlassSurfaceSection(canvas, rect, topRadius, bottomRadius, alpha);
+            return;
+        }
+        if (useCrystalGlassSections && Theme.isWegramCrystalGlass(resourcesProvider)) {
+            WegramCrystalGlass.configureSettingsFill(sectionBackgroundPaint, rect, alpha, resourcesProvider);
+            drawSectionShape(canvas, rect, topRadius, bottomRadius, sectionBackgroundPaint);
+            sectionBackgroundPaint.setShader(null);
+            if (topRadius == bottomRadius && topRadius > 0) {
+                WegramCrystalGlass.drawRim(canvas, rect, topRadius,
+                        multAlpha(Theme.getColor(Theme.key_wegramGlassEdge, resourcesProvider), alpha),
+                        multAlpha(Theme.getColor(Theme.key_wegramGlassRim, resourcesProvider), alpha));
+                return;
+            }
+        } else {
+            drawBackgroundRect(canvas, rect, topRadius, bottomRadius, alpha, resourcesProvider);
+        }
         if (sectionOutlineColorKey < 0) return;
         final float width = AndroidUtilities.dpf2(1);
         final float inset = width / 2;
@@ -3862,9 +3916,14 @@ public class RecyclerListView extends RecyclerView implements IBlur3Capture {
         return true;
     }
 
+    private boolean shouldClipSectionContent() {
+        return sectionsItemDecoration != null || bitmapSectionsItemDecoration != null && hasCrystalGlassSurfaceSections();
+    }
+
     private void clipChild(Canvas canvas, View child) {
-        if (bitmapSectionsItemDecoration != null || child == null || !shouldClipChildToSection(child) || !sectionsItemDecoration.isSectionItem.run(child) || !isVisualSectionItem(child))
+        if (child == null || !shouldClipChildToSection(child) || !isVisualSectionItem(child)) {
             return;
+        }
 
         boolean prev, next;
         int position = getChildAdapterPosition(child);

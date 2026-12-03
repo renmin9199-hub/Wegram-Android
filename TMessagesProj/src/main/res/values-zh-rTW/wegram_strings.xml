@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="WegramIntroDisclosure">基於 Telegram API 的非官方用戶端</string>
+    <string name="WegramIntroDisclosure">使用 Telegram API 的非官方用戶端</string>
     <string name="WegramIntroNext">下一步</string>
     <string name="WegramIntroLanguage">語言</string>
     <string name="WegramIntroAppLanguage">跟隨應用程式語言…</string>
@@ -8,26 +8,17 @@
     <string name="WegramIntroDarkTheme">切換到深色主題</string>
     <string name="WegramIntroGetStarted">開始使用</string>
     <string name="WegramIntroPagePosition">第 %1$d 頁，共 %2$d 頁</string>
-    <string name="WegramIntroPage1Title">一個 App，管理 10 個帳號</string>
-    <string name="WegramIntroPage1Subtitle">快速切換多個帳號</string>
-    <string name="WegramIntroPage1Description">輕鬆管理聊天、頻道及群組</string>
-    <string name="WegramIntroPage2Title">管理的頻道，一眼就能找到</string>
-    <string name="WegramIntroPage2Subtitle">自動整理「我管理的」聊天</string>
-    <string name="WegramIntroPage2Description">本機備註，快速查找與區分</string>
-    <string name="WegramIntroPage3Title">頻道設定，直達 Chelp</string>
-    <string name="WegramIntroPage3Subtitle">一鍵開啟頻道助手</string>
-    <string name="WegramIntroPage3Description">發文、管理與營運更有效率</string>
-    <string name="WegramIntroPage4Title">群組設定，直達 Huwei</string>
-    <string name="WegramIntroPage4Subtitle">群組管理、防騷擾、入群驗證</string>
-    <string name="WegramIntroPage4Description">快速開啟群組管理助手</string>
-    <string name="WegramIntroPage5Title">輸入編輯，更順手</string>
-    <string name="WegramIntroPage5Subtitle">自由自訂常用選單</string>
-    <string name="WegramIntroPage5Description">一鍵插入快速回覆</string>
-    <string name="WegramIntroPage6Title">不只聊天，更有自己的風格</string>
-    <string name="WegramIntroPage6Subtitle">多款 Wegram 特色主題</string>
-    <string name="WegramIntroPage6Description">柔和配色，舒適閱讀</string>
-    <string name="WegramIntroArtworkAccounts">10 個帳號</string>
-    <string name="WegramIntroArtworkLocalNotes">本機備註</string>
-    <string name="WegramIntroArtworkFavorites">常用選單</string>
+    <string name="WegramIntroPage1Title">支援 10 個帳號</string>
+    <string name="WegramIntroPage1Description">為高效溝通與營運而設計</string>
+    <string name="WegramIntroPage2Title">快速回覆與選單</string>
+    <string name="WegramIntroPage2Description">關鍵字快速回覆\n編輯選單排序 · 訊息選單排序</string>
+    <string name="WegramIntroPage3Title">聯絡人與訊息</string>
+    <string name="WegramIntroPage3Description">聯絡人分類 · 轉傳目標群組\n未讀訊息優先</string>
+    <string name="WegramIntroPage4Title">群組管理</string>
+    <string name="WegramIntroPage4Description">群組設定直達 @huwei</string>
+    <string name="WegramIntroPage5Title">頻道助手</string>
+    <string name="WegramIntroPage5Description">頻道設定直達 @chelp</string>
+    <string name="WegramIntroPage6Title">7 款自訂主題</string>
+    <string name="WegramIntroPage6Description">液態玻璃 · 柔和護眼\n晨曦暖橙等主題</string>
     <string name="WegramApiMissing">此安裝測試版尚未設定用戶端 API。開發者需補入 wegram 自己的 API ID 和 API Hash 後，才能測試 Telegram 登入。</string>
 </resources>

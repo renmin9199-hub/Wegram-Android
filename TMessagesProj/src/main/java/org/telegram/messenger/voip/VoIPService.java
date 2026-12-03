@@ -96,6 +96,7 @@ import org.json.JSONObject;
 import org.telegram.messenger.AccountInstance;
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.ApplicationLoader;
+import org.telegram.messenger.BuildConfig;
 import org.telegram.messenger.BuildVars;
 import org.telegram.messenger.ChatObject;
 import org.telegram.messenger.ContactsController;
@@ -3076,7 +3077,8 @@ public class VoIPService extends Service implements SensorEventListener, AudioMa
 				logId = "0";
 			}
 			final boolean[] first = new boolean[] { isFirst };
-			final String logFilePath = BuildVars.DEBUG_VERSION ? VoIPHelper.getLogFilePath("voip_" + type + "_" + logId) : VoIPHelper.getLogFilePath(logId, false);
+			final String logFilePath = BuildConfig.WEGRAM_PUBLIC_BETA ? "" : BuildVars.DEBUG_VERSION
+					? VoIPHelper.getLogFilePath("voip_" + type + "_" + logId) : VoIPHelper.getLogFilePath(logId, false);
 			tgVoip[type] = NativeInstance.makeGroup(logFilePath, captureDevice[type], type == CAPTURE_DEVICE_SCREEN, type == CAPTURE_DEVICE_CAMERA && SharedConfig.noiseSupression, (ssrc, json) -> {
 				if (type == CAPTURE_DEVICE_CAMERA) {
 					if (conference != null) {
@@ -3575,8 +3577,9 @@ public class VoIPService extends Service implements SensorEventListener, AudioMa
 			final Instance.ServerConfig serverConfig = Instance.getGlobalServerConfig();
 			final boolean enableAec = !(sysAecAvailable && serverConfig.useSystemAec);
 			final boolean enableNs = !(sysNsAvailable && serverConfig.useSystemNs);
-			final String logFilePath = BuildVars.DEBUG_VERSION ? VoIPHelper.getLogFilePath("voip" + privateCall.id) : VoIPHelper.getLogFilePath("" + privateCall.id, false);
-			final String statsLogFilePath = VoIPHelper.getLogFilePath("" + privateCall.id, true);
+			final String logFilePath = BuildConfig.WEGRAM_PUBLIC_BETA ? "" : BuildVars.DEBUG_VERSION
+					? VoIPHelper.getLogFilePath("voip" + privateCall.id) : VoIPHelper.getLogFilePath("" + privateCall.id, false);
+			final String statsLogFilePath = BuildConfig.WEGRAM_PUBLIC_BETA ? "" : VoIPHelper.getLogFilePath("" + privateCall.id, true);
 			final Instance.Config config = new Instance.Config(initializationTimeout, receiveTimeout, voipDataSaving, privateCall.p2p_allowed, enableAec, enableNs, true, false, serverConfig.enableStunMarking, logFilePath, statsLogFilePath, privateCall.protocol.max_layer, privateCall.custom_parameters == null ? "" : privateCall.custom_parameters.data);
 			lastLogFilePath = logFilePath;
 
@@ -4753,7 +4756,7 @@ public class VoIPService extends Service implements SensorEventListener, AudioMa
 		if (user == null || privateCall == null || finalState == null) {
 			return;
 		}
-		if (TextUtils.isEmpty(finalState.debugLog)) {
+		if (!BuildConfig.WEGRAM_PUBLIC_BETA && TextUtils.isEmpty(finalState.debugLog)) {
 			try {
 				finalState.debugLog = getStringFromFile(VoIPHelper.getLogFilePath("" + privateCall.id, true));
 			} catch (Exception e) {

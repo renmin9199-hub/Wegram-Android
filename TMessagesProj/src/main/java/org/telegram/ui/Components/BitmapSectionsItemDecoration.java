@@ -151,6 +151,10 @@ public class BitmapSectionsItemDecoration extends RecyclerView.ItemDecoration im
     @Override
     public void onDraw(@NonNull Canvas canvas, @NonNull RecyclerView recyclerView, @NonNull RecyclerView.State state) {
         if (recyclerView != parent) return;
+        if (parent.hasCrystalGlassSurfaceSections()) {
+            drawSectionsBackgrounds(canvas);
+            return;
+        }
         updateBackgroundColor();
         if (!drawBackground) {
             drawSectionsBackgrounds(canvas);
@@ -537,6 +541,10 @@ public class BitmapSectionsItemDecoration extends RecyclerView.ItemDecoration im
     }
 
     private void drawSectionRect(Canvas canvas, RectF rect, float alpha) {
+        if (parent.hasCrystalGlassSurfaceSections()) {
+            parent.drawCrystalGlassSurfaceSection(canvas, rect, radius * alpha, alpha);
+            return;
+        }
         if (capturingSections) {
             final int sectionColor = parent.getSectionColorForDecoration();
             final int sectionAlpha = Math.round(Color.alpha(sectionColor) * Math.max(0.0f, Math.min(1.0f, alpha)));
@@ -660,7 +668,8 @@ public class BitmapSectionsItemDecoration extends RecyclerView.ItemDecoration im
 
     @Override
     public void onDrawOver(@NonNull Canvas canvas, @NonNull RecyclerView recyclerView, @NonNull RecyclerView.State state) {
-        if (recyclerView != parent || radius <= 0.0f) return;
+        // Crystal groups already have real rounded boundaries without opaque corner masks.
+        if (recyclerView != parent || radius <= 0.0f || parent.hasCrystalGlassSurfaceSections()) return;
         updateBackgroundColor();
         ensureBitmaps();
         collectingCornerVertices = drawBackground && drawingMode == RecyclerListView.SectionsDrawingMode.DRAW_VERTICES;

@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="WgContactFolders">Contact folders</string>
+    <string name="WgContactFolderAll">All</string>
+    <string name="WgContactFolderAdd">New folder</string>
+    <string name="WgContactFolderEmpty">No contacts in this folder</string>
+    <string name="WgContactFolderAssign">Assign to folders</string>
+    <string name="WgContactFolderHelp">A contact can belong to multiple folders. Folder names and memberships are stored on this device for the current account.</string>
+    <string name="WgContactFolderName">Folder name</string>
+    <string name="WgContactFolderRename">Rename folder</string>
+    <string name="WgContactFolderMembers">Manage members</string>
+    <string name="WgContactFolderUp">Move up</string>
+    <string name="WgContactFolderDown">Move down</string>
+    <string name="WgContactFolderDeleteInfo">Delete this local folder and its member associations?</string>
+    <string name="WgContactFolderPrivateChats">Private chats outside your contacts</string>
+    <string name="WgContactFolderUnavailable">Members unavailable on this device</string>
+    <string name="WgContactFolderBackup">Backup and restore</string>
+    <string name="WgContactFolderExport">Export contact folders</string>
+    <string name="WgContactFolderImport">Restore contact folders</string>
+    <string name="WgContactFolderBackupHelp">The file contains folder names and numeric user IDs. Restore merges folders into the same account.</string>
+    <string name="WgContactFolderExported">Contact folders exported</string>
+    <string name="WgContactFolderImported">Contact folders restored</string>
+    <string name="WgContactFolderSaveError">Could not complete the contact folder operation.</string>
+</resources>

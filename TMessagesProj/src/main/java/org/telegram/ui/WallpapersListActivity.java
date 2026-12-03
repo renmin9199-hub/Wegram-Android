@@ -95,6 +95,7 @@ public class WallpapersListActivity extends BaseFragment implements Notification
     @Keep
     private int uploadImageRow;
     private int setColorRow;
+    private int restoreThemeWallpaperRow = -1;
     private int wallPaperStartRow;
     private int totalWallpaperRows;
     private int resetRow;
@@ -732,6 +733,8 @@ public class WallpapersListActivity extends BaseFragment implements Notification
                 WallpapersListActivity activity = new WallpapersListActivity(TYPE_COLOR);
                 activity.patterns = patterns;
                 presentFragment(activity);
+            } else if (position == restoreThemeWallpaperRow) {
+                showRestoreThemeWallpaperDialog();
             } else if (position == resetRow) {
                 AlertDialog.Builder builder = new AlertDialog.Builder(getParentActivity());
                 builder.setTitle(LocaleController.getString(R.string.ResetChatBackgroundsAlertTitle));
@@ -803,7 +806,36 @@ public class WallpapersListActivity extends BaseFragment implements Notification
     @Override
     public void onResume() {
         super.onResume();
-        SharedPreferences preferences = MessagesController.getGlobalMainSettings();
+        refreshWallpaperSelection();
+        fixLayout();
+    }
+
+    private void showRestoreThemeWallpaperDialog() {
+        if (!canRestoreThemeWallpaper()) {
+            return;
+        }
+        final Theme.ThemeInfo theme = Theme.getActiveTheme();
+        AlertDialog dialog = new AlertDialog.Builder(getParentActivity(), getResourceProvider())
+                .setTitle(LocaleController.getString(R.string.WgCrystalGlassRestoreThemeWallpaper))
+                .setMessage(LocaleController.getString(R.string.WgCrystalGlassRestoreThemeWallpaperInfo))
+                .setPositiveButton(LocaleController.getString(R.string.Reset), (value, which) -> {
+                    if (Theme.getActiveTheme() == theme && canRestoreThemeWallpaper()) {
+                        theme.setOverrideWallpaper(null);
+                        Theme.reloadWallpaper(true);
+                        refreshWallpaperSelection();
+                    }
+                })
+                .setNegativeButton(LocaleController.getString(R.string.Cancel), null)
+                .create();
+        showDialog(dialog);
+    }
+
+    private boolean canRestoreThemeWallpaper() {
+        return currentType == TYPE_ALL && dialogId == 0 && Theme.isWegramCrystalGlass(getResourceProvider())
+                && Theme.getActiveTheme().overrideWallpaper != null;
+    }
+
+    private void refreshWallpaperSelection() {
         Theme.ThemeInfo themeInfo = Theme.getActiveTheme();
         if (dialogId != 0) {
             TLRPC.UserFull userFull = getMessagesController().getUserFull(dialogId);
@@ -851,7 +883,6 @@ public class WallpapersListActivity extends BaseFragment implements Notification
             }
         }
         fillWallpapersWithCustom();
-        fixLayout();
     }
 
     @Override
@@ -1341,9 +1372,13 @@ public class WallpapersListActivity extends BaseFragment implements Notification
 
     private void updateRows() {
         rowCount = 0;
+        restoreThemeWallpaperRow = -1;
         if (currentType == TYPE_ALL) {
             uploadImageRow = rowCount++;
             setColorRow = rowCount++;
+            if (canRestoreThemeWallpaper()) {
+                restoreThemeWallpaperRow = rowCount++;
+            }
             galleryRow = -1;
             galleryHintRow = -1;
         } else if (currentType == TYPE_CHANNEL_PATTERNS) {
@@ -1838,7 +1873,11 @@ public class WallpapersListActivity extends BaseFragment implements Notification
                     if (position == uploadImageRow) {
                         textCell.setTextAndIcon(LocaleController.getString(R.string.SelectFromGallery), R.drawable.msg_photos, true);
                     } else if (position == setColorRow) {
-                        textCell.setTextAndIcon(LocaleController.getString(R.string.SetColor), R.drawable.msg_palette, false);
+                        textCell.setTextAndIcon(LocaleController.getString(R.string.SetColor), R.drawable.msg_palette,
+                                restoreThemeWallpaperRow >= 0);
+                    } else if (position == restoreThemeWallpaperRow) {
+                        textCell.setTextAndIcon(LocaleController.getString(R.string.WgCrystalGlassRestoreThemeWallpaper),
+                                R.drawable.msg_background, false);
                     } else if (position == resetRow) {
                         textCell.setText(LocaleController.getString(R.string.ResetChatBackgrounds), false);
                     } else if (position == galleryRow) {
@@ -1927,7 +1966,8 @@ public class WallpapersListActivity extends BaseFragment implements Notification
 
         @Override
         public int getItemViewType(int position) {
-            if (position == uploadImageRow || position == galleryRow || position == setColorRow || position == resetRow) {
+            if (position == uploadImageRow || position == galleryRow || position == setColorRow || position == resetRow
+                    || position == restoreThemeWallpaperRow) {
                 return 0;
             } else if (position == resetInfoRow || position == galleryHintRow) {
                 return 3;

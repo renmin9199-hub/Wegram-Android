@@ -26,6 +26,7 @@ import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.Cells.ShadowSectionCell;
 import org.telegram.ui.Cells.TextInfoPrivacyCell;
 import org.telegram.ui.Components.blur3.capture.IBlur3Capture;
+import org.telegram.ui.Components.glass.CrystalGlassSurface;
 import org.telegram.ui.FiltersSetupActivity;
 
 import java.util.ArrayList;
@@ -52,6 +53,7 @@ public class SectionsScrollView extends ScrollView implements IBlur3Capture {
     private int bitmapSize;
     private int bitmapBackgroundColor;
     private boolean drawBackground;
+    private boolean useCrystalGlassSurfaceSections;
     private float[] sections = new float[SECTION_VALUES_COUNT * 16];
     private int sectionsCount;
     private float[] opaqueIntervals = new float[32];
@@ -98,6 +100,15 @@ public class SectionsScrollView extends ScrollView implements IBlur3Capture {
         if (this.drawBackground == drawBackground) return;
         this.drawBackground = drawBackground;
         invalidate();
+    }
+
+    public void setCrystalGlassSurfaceSections() {
+        useCrystalGlassSurfaceSections = true;
+        invalidate();
+    }
+
+    private boolean hasCrystalGlassSurfaceSections() {
+        return useCrystalGlassSurfaceSections && Theme.isWegramCrystalGlass(resourcesProvider);
     }
 
     private ArrayList<Runnable> onScroll = new ArrayList<>();
@@ -314,6 +325,20 @@ public class SectionsScrollView extends ScrollView implements IBlur3Capture {
         }
     }
 
+    private void drawCrystalGlassSections(Canvas canvas) {
+        final int scrollX = getScrollX(), scrollY = getScrollY();
+        captureRect.set(scrollX, scrollY, scrollX + getWidth(), scrollY + getHeight());
+        final int restore = canvas.save();
+        // Surface sampling uses view-local coordinates, while ScrollView draws scrolled content coordinates.
+        canvas.translate(scrollX, scrollY);
+        for (int i = 0; i < sectionsCount; i += SECTION_VALUES_COUNT) {
+            if (!captureRect.intersects(sections[i], sections[i + 1], sections[i + 2], sections[i + 3])) continue;
+            cornerDst.set(sections[i] - scrollX, sections[i + 1] - scrollY, sections[i + 2] - scrollX, sections[i + 3] - scrollY);
+            CrystalGlassSurface.drawCard(canvas, this, cornerDst, sectionRadius, resourcesProvider, sections[i + 4]);
+        }
+        canvas.restoreToCount(restore);
+    }
+
     private void drawOptimizedBackground(Canvas canvas) {
         final float viewLeft = getScrollX();
         final float viewTop = getScrollY();
@@ -413,15 +438,22 @@ public class SectionsScrollView extends ScrollView implements IBlur3Capture {
 
     @Override
     protected void dispatchDraw(@NonNull Canvas canvas) {
-        updateColors();
         collectSections();
-        if (drawBackground) {
-            drawOptimizedBackground(canvas);
+        final boolean glassSections = hasCrystalGlassSurfaceSections();
+        if (glassSections) {
+            drawCrystalGlassSections(canvas);
         } else {
-            drawSectionsBackgrounds(canvas);
+            updateColors();
+            if (drawBackground) {
+                drawOptimizedBackground(canvas);
+            } else {
+                drawSectionsBackgrounds(canvas);
+            }
         }
         super.dispatchDraw(canvas);
-        drawSectionCorners(canvas);
+        if (!glassSections) {
+            drawSectionCorners(canvas);
+        }
     }
 
     @Override
@@ -453,7 +485,8 @@ public class SectionsScrollView extends ScrollView implements IBlur3Capture {
         captureRect.set(position);
         captureRect.offset(scrollX, scrollY);
         collectSections();
-        final int sectionColor = Theme.getColor(Theme.key_windowBackgroundWhite, resourcesProvider);
+        final boolean glassSections = hasCrystalGlassSurfaceSections();
+        final int sectionColor = glassSections ? CrystalGlassSurface.cardFillColor() : Theme.getColor(Theme.key_windowBackgroundWhite, resourcesProvider);
         canvas.save();
         try {
             canvas.clipRect(position);
@@ -505,7 +538,9 @@ public class SectionsScrollView extends ScrollView implements IBlur3Capture {
                 canvas.restore();
             }
 
-            drawSectionCorners(canvas, captureRect);
+            if (!glassSections) {
+                drawSectionCorners(canvas, captureRect);
+            }
         } finally {
             canvas.restore();
         }

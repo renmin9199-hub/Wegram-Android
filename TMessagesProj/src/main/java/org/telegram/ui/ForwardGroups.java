@@ -1,6 +1,9 @@
 package org.telegram.ui;
 
 import android.content.Context;
+import android.graphics.Canvas;
+import android.graphics.Rect;
+import android.graphics.RectF;
 import android.text.TextUtils;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
@@ -18,6 +21,7 @@ import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.Cells.HeaderCell;
 import org.telegram.ui.Components.BottomSheetLayouted;
 import org.telegram.ui.Components.BulletinFactory;
+import org.telegram.ui.Components.glass.CrystalGlassSurface;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -55,6 +59,18 @@ public final class ForwardGroups {
                                                 IntConsumer onSelect) {
         final int[] selection = {-1};
         BottomSheetLayouted sheet = new BottomSheetLayouted(context, resourcesProvider) {
+            private final RectF glassBounds = new RectF();
+
+            @Override
+            protected void onPreDraw(Canvas canvas, int top, float progressToFullView) {
+                if (Theme.isWegramCrystalGlass(resourcesProvider)) {
+                    Rect shadowBounds = shadowDrawable.getBounds();
+                    glassBounds.set(shadowBounds.left + backgroundPaddingLeft, shadowBounds.top + backgroundPaddingTop,
+                            shadowBounds.right - backgroundPaddingLeft, shadowBounds.bottom);
+                    CrystalGlassSurface.drawListPage(canvas, containerView, glassBounds, AndroidUtilities.dp(15), resourcesProvider);
+                }
+            }
+
             @Override
             public void dismissInternal() {
                 super.dismissInternal();
@@ -65,6 +81,7 @@ public final class ForwardGroups {
                 }
             }
         };
+        sheet.actionBar.setBackground(CrystalGlassSurface.revealPageBackground(resourcesProvider, Theme.key_dialogBackground));
         sheet.setTitle(title);
         HeaderCell header = new HeaderCell(context, resourcesProvider);
         header.setText(title);

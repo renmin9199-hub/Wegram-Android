@@ -8,6 +8,7 @@ import android.annotation.SuppressLint;
 import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.PorterDuff;
+import android.graphics.RectF;
 import android.graphics.drawable.Drawable;
 import android.view.Gravity;
 import android.view.View;
@@ -24,9 +25,12 @@ import org.telegram.messenger.utils.ViewOutlineProviderImpl;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.Components.blur3.drawable.BlurredBackgroundDrawable;
 import org.telegram.ui.Components.blur3.drawable.color.BlurredBackgroundColorProviderThemed;
+import org.telegram.ui.Components.glass.WegramCrystalGlass;
 import org.telegram.utils.glass.source.GlassSourceColor;
 
 import java.util.ArrayList;
+import java.util.function.BooleanSupplier;
+import java.util.function.Supplier;
 
 import me.vkryl.android.animator.BoolAnimator;
 import me.vkryl.android.animator.FactorAnimator;
@@ -152,11 +156,71 @@ public class FragmentFloatingButton extends FrameLayout implements FactorAnimato
     private int themedIconColor;
     private boolean themedIconColorSet;
     private int themedBackgroundColor, themedBackgroundPressedColor;
+    private WegramCrystalGlass.ButtonMaterial crystalButton;
+    private RectF crystalButtonBounds;
+    private @Nullable Supplier<BlurredBackgroundDrawable> crystalBackdropFactory;
+    private @Nullable BooleanSupplier crystalBackdropAvailable;
+    private @Nullable BlurredBackgroundDrawable crystalBackdrop;
+
+    public void setCrystalBackdropFactory(Supplier<BlurredBackgroundDrawable> factory, BooleanSupplier available) {
+        crystalBackdropFactory = factory;
+        crystalBackdropAvailable = available;
+        prepareCrystalBackdrop();
+    }
+
+    private void prepareCrystalBackdrop() {
+        if (crystalButton != null && crystalBackdrop == null && crystalBackdropFactory != null) {
+            // Register the glass before the first visible frame so the capture and the icon enter together.
+            crystalBackdrop = crystalBackdropFactory.get();
+            updateCrystalButtonBounds(getWidth(), getHeight());
+        }
+    }
+
+    private void updateCrystalButtonBounds(int width, int height) {
+        if (crystalButtonBounds == null) {
+            return;
+        }
+        final float inset = isSubButton ? dpf2(5.66f) : 0;
+        if (width <= 2 * inset || height <= 2 * inset) {
+            crystalButtonBounds.setEmpty();
+        } else {
+            crystalButtonBounds.set(inset, inset, width - inset, height - inset);
+        }
+        if (crystalBackdrop != null) {
+            crystalBackdrop.setRadius(crystalButtonBounds.height() * .5f);
+            crystalBackdrop.setBounds(Math.round(crystalButtonBounds.left), Math.round(crystalButtonBounds.top),
+                    Math.round(crystalButtonBounds.right), Math.round(crystalButtonBounds.bottom));
+        }
+    }
 
     @Override
     public void updateColors() {
         if (imageView == null || progressView == null) {
             return;
+        }
+        if (Theme.isWegramCrystalGlass(resourcesProvider)) {
+            if (crystalButton == null) {
+                crystalButton = new WegramCrystalGlass.ButtonMaterial();
+                crystalButtonBounds = new RectF();
+                updateCrystalButtonBounds(getWidth(), getHeight());
+            }
+            prepareCrystalBackdrop();
+            final int icon = Theme.getColor(isSubButton ? Theme.key_actionBarDefaultIcon : Theme.key_windowBackgroundWhiteBlueText, resourcesProvider);
+            themedIconColor = icon;
+            themedIconColorSet = true;
+            imageView.setColorFilter(icon, PorterDuff.Mode.SRC_IN);
+            progressView.setProgressColor(icon);
+            setBackground(themedBackground = Theme.createInsetRoundRectDrawable(Theme.getColor(Theme.key_listSelector, resourcesProvider),
+                    dp(isSubButton ? 18 : 26), dp(isSubButton ? 6 : 0)));
+            invalidate();
+            return;
+        } else if (crystalButton != null) {
+            crystalButton = null;
+            crystalButtonBounds = null;
+            if (crystalBackdrop != null) {
+                crystalBackdrop.setBounds(0, 0, 0, 0);
+            }
+            themedBackground = null;
         }
         final boolean recolorBackground = themedBackground != null && getBackground() == themedBackground;
         if (isSubButton) {
@@ -255,11 +319,17 @@ public class FragmentFloatingButton extends FrameLayout implements FactorAnimato
         if (iBlur3Background != null) {
             iBlur3Background.setBounds(0, 0, w, h);
         }
+        updateCrystalButtonBounds(w, h);
     }
 
     @Override
     public void draw(@NonNull Canvas canvas) {
-        if (iBlur3Background != null) {
+        if (crystalButton != null && Theme.isWegramCrystalGlass(resourcesProvider)) {
+            final float radius = crystalButtonBounds.height() * .5f;
+            final BlurredBackgroundDrawable backdrop = canvas.isHardwareAccelerated() && crystalBackdrop != null
+                    && crystalBackdropAvailable.getAsBoolean() ? crystalBackdrop : null;
+            crystalButton.drawWithBackdrop(canvas, crystalButtonBounds, radius, 1f, isPressed() ? 1f : 0f, backdrop);
+        } else if (iBlur3Background != null) {
             iBlur3Background.draw(canvas);
         }
         super.draw(canvas);

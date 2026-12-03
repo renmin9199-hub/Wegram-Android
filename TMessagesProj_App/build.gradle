@@ -2,6 +2,10 @@ apply plugin: 'com.android.application'
 apply plugin: 'org.telegram.build-app-plugin'
 
 def wegramPublicBeta = providers.gradleProperty('wegramPublicBeta').orNull == 'true'
+def wegramDev = providers.gradleProperty('wegramDev').orNull == 'true'
+if (wegramDev && !wegramPublicBeta) {
+    throw new GradleException('Wegram development installs require the Public Beta application identity.')
+}
 
 repositories {
     mavenCentral()
@@ -111,6 +115,17 @@ android {
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), '../TMessagesProj/proguard-rules.pro'
             ndk.debugSymbolLevel = 'FULL'
         }
+
+        if (wegramDev) {
+            create('wegramDev') {
+                initWith release
+                applicationIdSuffix ".beta"
+                signingConfig signingConfigs.release
+                matchingFallbacks = ['release']
+                minifyEnabled false
+                shrinkResources false
+            }
+        }
     }
 
     sourceSets.debug {
@@ -134,6 +149,13 @@ android {
         sourceSets.maybeCreate('afatRelease').with {
             manifest.srcFile 'src/publicBeta/AndroidManifest.xml'
             res.srcDir 'src/publicBeta/res'
+        }
+        if (wegramDev) {
+            sourceSets.wegramDev.manifest.srcFile '../TMessagesProj/config/release/AndroidManifest_SDK23.xml'
+            sourceSets.maybeCreate('afatWegramDev').with {
+                manifest.srcFile 'src/wegramDev/AndroidManifest.xml'
+                res.srcDir 'src/publicBeta/res'
+            }
         }
     }
 

@@ -7596,6 +7596,7 @@ public class MediaDataController extends BaseController {
                             TLRPC.TL_messageEntityFormattedDate entity = new TLRPC.TL_messageEntityFormattedDate();
                             entity.offset = spannable.getSpanStart(span);
                             entity.length = Math.min(spannable.getSpanEnd(span), message[0].length()) - entity.offset;
+                            entity.flags = span.entity.flags;
                             entity.relative = span.entity.relative;
                             entity.short_time = span.entity.short_time;
                             entity.long_time = span.entity.long_time;
@@ -8026,6 +8027,7 @@ public class MediaDataController extends BaseController {
             boolean sameDraft;
             if (currentDraft != null) {
                 sameDraft = (currentDraft.message.equals(draftMessage.message)
+                    && draftEntitiesEqual(currentDraft.entities, draftMessage.entities)
                     && replyToEquals(currentDraft.reply_to, draftMessage.reply_to)
                     && suggestedPostEquals(currentDraft.suggested_post, draftMessage.suggested_post)
                     && richMessageEquals(currentDraft.rich_message, draftMessage.rich_message)
@@ -8072,6 +8074,151 @@ public class MediaDataController extends BaseController {
             getMessagesController().sortDialogs(null);
             getNotificationCenter().postNotificationName(NotificationCenter.dialogsNeedReload);
         }
+    }
+
+    static boolean draftEntitiesEqual(List<TLRPC.MessageEntity> a, List<TLRPC.MessageEntity> b) {
+        if (a == b) {
+            return true;
+        }
+        if (a == null || a.isEmpty()) {
+            return b == null || b.isEmpty();
+        }
+        if (b == null || b.isEmpty()) {
+            return false;
+        }
+        try {
+            ArrayList<byte[]> first = draftEntityValues(a);
+            ArrayList<byte[]> second = draftEntityValues(b);
+            if (first.size() != second.size()) {
+                return false;
+            }
+            for (int i = 0; i < first.size(); i++) {
+                if (!Arrays.equals(first.get(i), second.get(i))) {
+                    return false;
+                }
+            }
+            return true;
+        } catch (RuntimeException e) {
+            FileLog.e(e);
+            return false;
+        }
+    }
+
+    private static ArrayList<byte[]> draftEntityValues(List<TLRPC.MessageEntity> entities) {
+        ArrayList<byte[]> values = new ArrayList<>(entities.size());
+        Map<Integer, ArrayList<TLRPC.MessageEntity>> styles = new HashMap<>();
+        for (TLRPC.MessageEntity entity : entities) {
+            int style = draftStyleConstructor(entity);
+            if (style != 0 && entity.offset >= 0 && entity.length > 0 && entity.offset <= Integer.MAX_VALUE - entity.length) {
+                ArrayList<TLRPC.MessageEntity> ranges = styles.get(style);
+                if (ranges == null) {
+                    ranges = new ArrayList<>();
+                    styles.put(style, ranges);
+                }
+                ranges.add(entity);
+            } else {
+                SerializedData data = new SerializedData(32);
+                try {
+                    // A draft received from the server and the composer can name the same user in different wire formats.
+                    long mentionUserId = draftMentionUserId(entity);
+                    if (mentionUserId != 0) {
+                        TLRPC.TL_messageEntityMentionName mention = new TLRPC.TL_messageEntityMentionName();
+                        mention.offset = entity.offset;
+                        mention.length = entity.length;
+                        mention.user_id = mentionUserId;
+                        mention.serializeToStream(data);
+                    } else if (entity instanceof TLRPC.TL_messageEntityBlockquote) {
+                        // These writers normalize flags in place. Compare copies to avoid editing the draft.
+                        TLRPC.TL_messageEntityBlockquote quote = new TLRPC.TL_messageEntityBlockquote();
+                        quote.offset = entity.offset;
+                        quote.length = entity.length;
+                        quote.flags = entity.flags;
+                        quote.collapsed = entity.collapsed;
+                        quote.serializeToStream(data);
+                    } else if (entity instanceof TLRPC.TL_messageEntityFormattedDate) {
+                        TLRPC.TL_messageEntityFormattedDate source = (TLRPC.TL_messageEntityFormattedDate) entity;
+                        TLRPC.TL_messageEntityFormattedDate date = new TLRPC.TL_messageEntityFormattedDate();
+                        date.offset = source.offset;
+                        date.length = source.length;
+                        date.flags = source.flags;
+                        date.relative = source.relative;
+                        date.short_time = source.short_time;
+                        date.long_time = source.long_time;
+                        date.short_date = source.short_date;
+                        date.long_date = source.long_date;
+                        date.day_of_week = source.day_of_week;
+                        date.date = source.date;
+                        date.serializeToStream(data);
+                    } else {
+                        entity.serializeToStream(data);
+                    }
+                    values.add(data.toByteArray());
+                } finally {
+                    data.cleanup();
+                }
+            }
+        }
+
+        // Overlapping or adjacent ranges of the same additive style have identical coverage.
+        // Link, quote, code and custom emoji boundaries have meaning and remain independent.
+        for (Map.Entry<Integer, ArrayList<TLRPC.MessageEntity>> entry : styles.entrySet()) {
+            ArrayList<TLRPC.MessageEntity> ranges = entry.getValue();
+            sortEntities(ranges);
+            int start = ranges.get(0).offset;
+            int end = start + ranges.get(0).length;
+            for (int i = 1; i < ranges.size(); i++) {
+                TLRPC.MessageEntity range = ranges.get(i);
+                if (range.offset > end) {
+                    values.add(draftStyleValue(entry.getKey(), start, end));
+                    start = range.offset;
+                }
+                end = Math.max(end, range.offset + range.length);
+            }
+            values.add(draftStyleValue(entry.getKey(), start, end));
+        }
+        Collections.sort(values, MediaDataController::compareDraftEntityValues);
+        return values;
+    }
+
+    private static long draftMentionUserId(TLRPC.MessageEntity entity) {
+        if (entity instanceof TLRPC.TL_messageEntityMentionName) {
+            return ((TLRPC.TL_messageEntityMentionName) entity).user_id;
+        }
+        if (entity instanceof TLRPC.TL_inputMessageEntityMentionName) {
+            TLRPC.InputUser user = ((TLRPC.TL_inputMessageEntityMentionName) entity).user_id;
+            return user == null ? 0 : user.user_id;
+        }
+        return 0;
+    }
+
+    private static int draftStyleConstructor(TLRPC.MessageEntity entity) {
+        if (entity instanceof TLRPC.TL_messageEntityBold) return TLRPC.TL_messageEntityBold.constructor;
+        if (entity instanceof TLRPC.TL_messageEntityItalic) return TLRPC.TL_messageEntityItalic.constructor;
+        if (entity instanceof TLRPC.TL_messageEntityUnderline) return TLRPC.TL_messageEntityUnderline.constructor;
+        if (entity instanceof TLRPC.TL_messageEntityStrike) return TLRPC.TL_messageEntityStrike.constructor;
+        if (entity instanceof TLRPC.TL_messageEntitySpoiler) return TLRPC.TL_messageEntitySpoiler.constructor;
+        return 0;
+    }
+
+    private static byte[] draftStyleValue(int constructor, int start, int end) {
+        SerializedData data = new SerializedData(12);
+        data.writeInt32(constructor);
+        data.writeInt32(start);
+        data.writeInt32(end - start);
+        byte[] value = data.toByteArray();
+        data.cleanup();
+        return value;
+    }
+
+    private static int compareDraftEntityValues(byte[] a, byte[] b) {
+        int length = Math.min(a.length, b.length);
+        for (int i = 0; i < length; i++) {
+            int result = Byte.compare(a[i], b[i]);
+            if (result != 0) {
+                return result;
+            }
+        }
+        return Integer.compare(a.length, b.length);
     }
 
     private static boolean suggestedPostEquals(TLRPC.SuggestedPost a, TLRPC.SuggestedPost b) {

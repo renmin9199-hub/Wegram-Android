@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="WgContactFolders">联系人分类</string>
+    <string name="WgContactFolderAll">全部</string>
+    <string name="WgContactFolderAdd">新建分类</string>
+    <string name="WgContactFolderEmpty">这个分类还没有联系人</string>
+    <string name="WgContactFolderAssign">加入或移出分类</string>
+    <string name="WgContactFolderHelp">同一联系人可以加入多个分类。分类和成员关联按账号保存在此设备。</string>
+    <string name="WgContactFolderName">分类名称</string>
+    <string name="WgContactFolderRename">重命名分类</string>
+    <string name="WgContactFolderMembers">管理成员</string>
+    <string name="WgContactFolderUp">上移</string>
+    <string name="WgContactFolderDown">下移</string>
+    <string name="WgContactFolderDeleteInfo">删除此分类及其本机成员关联？</string>
+    <string name="WgContactFolderPrivateChats">已有私聊的非联系人</string>
+    <string name="WgContactFolderUnavailable">本机尚未载入的成员</string>
+    <string name="WgContactFolderBackup">备份与恢复</string>
+    <string name="WgContactFolderExport">导出联系人分类</string>
+    <string name="WgContactFolderImport">恢复联系人分类</string>
+    <string name="WgContactFolderBackupHelp">备份会包含分类名称和成员的数字 ID。恢复会合并到原 Telegram 账号。</string>
+    <string name="WgContactFolderExported">已导出联系人分类</string>
+    <string name="WgContactFolderImported">已恢复联系人分类</string>
+    <string name="WgContactFolderSaveError">联系人分类操作未完成。</string>
+</resources>

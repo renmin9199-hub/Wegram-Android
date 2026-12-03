@@ -1,4 +1,4 @@
-"""Check the production local quick reply insertion, send guard, and scope snapshots on a host JVM."""
+"""Check production quick reply insertion, scope, and inline arbitration on a host JVM."""
 
 import argparse
 from pathlib import Path
@@ -161,6 +161,142 @@ public class ComposerQuickReplyTest {
 }
 """
 
+INLINE_HARNESS = r"""
+import java.util.HashMap;
+import java.util.Map;
+import java.util.Objects;
+
+public class InlineQuickReplyTest {
+    static class TLObject {}
+    static class TLRPC {
+        static class User extends TLObject {
+            final boolean bot;
+            final String bot_inline_placeholder;
+
+            User(boolean bot, String placeholder) {
+                this.bot = bot;
+                this.bot_inline_placeholder = placeholder;
+            }
+        }
+    }
+
+    static class MessagesController {
+        static final MessagesController instance = new MessagesController();
+        final Map<String, TLObject> cachedPeers = new HashMap<>();
+
+        static MessagesController getInstance(int account) { return instance; }
+        TLObject getUserOrChat(String username) { return cachedPeers.get(username); }
+    }
+
+    static class ChatActivity {
+        int refreshCount;
+        void scheduleLocalQuickReplyRefresh() { refreshCount++; }
+
+        static class LocalQuickReplyResults {
+            final boolean command;
+            LocalQuickReplyResults(boolean command) { this.command = command; }
+        }
+    }
+
+    static class Delegate {
+        void needChangePanelVisibility(boolean visible) {}
+    }
+
+    final int currentAccount = 0;
+    final ChatActivity parentFragment = new ChatActivity();
+    final Delegate delegate = new Delegate();
+    boolean needBotContext = true;
+    boolean allowBots = true;
+    boolean noUserName;
+    String searchingContextUsername;
+    String nativeUsername;
+    String nativeQuery;
+    int nativeCalls;
+    ChatActivity.LocalQuickReplyResults localQuickReplyResults;
+    boolean localQuickReplyWaitingForInlineBot;
+
+    void notifyDataSetChanged() {}
+
+    // The two UI destinations are recorded, while the actual production decision is compiled below.
+    void searchForContextBot(String username, String query) {
+        nativeCalls++;
+        nativeUsername = username;
+        nativeQuery = query;
+    }
+
+    void showLocalQuickReplies(ChatActivity.LocalQuickReplyResults results, boolean preserveInlineRejection) {
+        localQuickReplyWaitingForInlineBot = false;
+        if (!preserveInlineRejection) {
+            noUserName = false;
+            searchingContextUsername = null;
+        }
+        localQuickReplyResults = results;
+    }
+
+    /* INLINE_METHODS */
+
+    static void require(boolean ok, String detail) {
+        if (!ok) throw new AssertionError(detail);
+    }
+
+    public static void main(String[] args) {
+        final var match = new ChatActivity.LocalQuickReplyResults(true);
+        final var adapter = new InlineQuickReplyTest();
+        final var peers = MessagesController.instance.cachedPeers;
+
+        adapter.showLocalQuickReplies(match, false);
+        require(adapter.handleLocalQuickReplyCommand("@gif //", match), "pending bot claims the command");
+        require(adapter.localQuickReplyResults == null, "a pending @gif query clears the previous local menu");
+        require(adapter.localQuickReplyWaitingForInlineBot, "pending native result can recover after rejection");
+        require(Objects.equals(adapter.nativeUsername, "gif") && Objects.equals(adapter.nativeQuery, "//"),
+                "native lookup receives the slash query verbatim");
+        require(adapter.hasInlineBotPriority("@gif //"), "pending bot also blocks a delayed local click");
+
+        peers.put("gif", new TLRPC.User(true, "Search GIFs"));
+        adapter.handleLocalQuickReplyCommand("@gif cats //客服", match);
+        require(adapter.localQuickReplyResults == null && Objects.equals(adapter.nativeQuery, "cats //客服"),
+                "resolved inline bot retains the full query");
+        adapter.handleLocalQuickReplyCommand("正文 //客服", match);
+        require(adapter.localQuickReplyResults == match, "ordinary text regains quick replies after inline mode");
+
+        peers.put("someone", new TLRPC.User(false, null));
+        final int callsBeforeOrdinary = adapter.nativeCalls;
+        adapter.handleLocalQuickReplyCommand("@someone 你好 //客服", match);
+        require(adapter.localQuickReplyResults == match && adapter.nativeCalls == callsBeforeOrdinary,
+                "a cached ordinary leading mention allows immediate local replies");
+        peers.put("publicchannel", new TLObject());
+        require(!adapter.hasInlineBotPriority("@publicchannel //"), "a cached non-user peer is not an inline bot");
+        peers.put("regularbot", new TLRPC.User(true, null));
+        require(!adapter.hasInlineBotPriority("@regularbot //"), "a non-inline bot is treated as ordinary text");
+
+        adapter.handleLocalQuickReplyCommand("@newperson 你好 //客服", match);
+        require(adapter.localQuickReplyResults == null, "an uncached peer keeps native priority while unresolved");
+        adapter.searchingContextUsername = "newperson";
+        adapter.noUserName = true;
+        adapter.resumeLocalQuickRepliesAfterInlineRejection();
+        require(adapter.parentFragment.refreshCount == 1, "a native rejection requests a fresh composer evaluation");
+        adapter.handleLocalQuickReplyCommand("@newperson 你好 //客服", match);
+        require(adapter.localQuickReplyResults == match && !adapter.hasInlineBotPriority("@newperson 你好 //客服"),
+                "after rejection the same ordinary query can show and insert a local template");
+        require(adapter.hasInlineBotPriority("@otherperson 你好 //客服"), "a rejection does not apply to a different username");
+
+        adapter.handleLocalQuickReplyCommand("@otherperson //", match);
+        adapter.clearLocalQuickReplies();
+        adapter.resumeLocalQuickRepliesAfterInlineRejection();
+        require(adapter.parentFragment.refreshCount == 1, "a cancelled local candidate ignores a late rejection");
+        require(!adapter.hasInlineBotPriority("前缀 @gif //") && !adapter.hasInlineBotPriority("@-gif //")
+                && !adapter.hasInlineBotPriority("@gif　//"), "only the native leading ASCII username and space start inline mode");
+        require(InlineBotQuery.parse("@somebot").query.isEmpty(), "native no-space bot suffix still requests an empty query");
+        adapter.needBotContext = false;
+        adapter.handleLocalQuickReplyCommand("@gif //", match);
+        require(adapter.localQuickReplyResults == match, "contexts without inline search can still show local commands");
+        require(!adapter.handleLocalQuickReplyCommand("@gif //", new ChatActivity.LocalQuickReplyResults(false)),
+                "ordinary keyword matches still use the native arbitration path");
+        System.out.println("PASS inline pending, recognized, rejected, cancelled, and ordinary mention arbitration");
+    }
+}
+"""
+
 
 def block(source: str, anchor: str) -> str:
     """Extract a simple production Java declaration through its closing brace."""
@@ -190,7 +326,8 @@ def main():
     assert "localQuickReplyOwner = QuickReplyStore.owner(currentAccount)" in block(chat, "public boolean onFragmentCreate()")
     assert "shown.sameTrigger(current)" in insert and "replaceWithLocalQuickReply" in insert
     assert "sendMessage(" not in insert
-    assert re.search(r"if \(local != null && local\.command\) \{\s*showLocalQuickReplies", adapter)
+    assert "handleLocalQuickReplyCommand(text, local)" in block(adapter, "public void searchUsernameOrHashtag(")
+    assert "adapter.hasInlineBotPriority(input)" in insert
     assert re.search(r"if \(foundType == -1\) \{\s*if \(local != null\) \{\s*showLocalQuickReplies", adapter)
 
     source = HARNESS
@@ -210,6 +347,20 @@ def main():
     with tempfile.TemporaryDirectory(prefix="wegram-quick-reply-") as tmp:
         path = Path(tmp) / "ComposerQuickReplyTest.java"
         path.write_text(source, encoding="utf-8")
+        subprocess.run([str(args.jdk / "bin/java"), str(path)], check=True)
+        inline_methods = (
+            "private static boolean isInlineBot(",
+            "private static final class InlineBotQuery",
+            "private boolean isRejectedInlineBot(",
+            "private boolean hasInlineBotPriority(",
+            "public boolean hasInlineBotPriority(",
+            "private void resumeLocalQuickRepliesAfterInlineRejection(",
+            "private boolean handleLocalQuickReplyCommand(",
+            "public void clearLocalQuickReplies()",
+        )
+        inline_source = INLINE_HARNESS.replace("/* INLINE_METHODS */", "\n\n".join(block(adapter, method) for method in inline_methods))
+        path = Path(tmp) / "InlineQuickReplyTest.java"
+        path.write_text(inline_source, encoding="utf-8")
         subprocess.run([str(args.jdk / "bin/java"), str(path)], check=True)
 
 

@@ -89,6 +89,7 @@ import org.telegram.ui.Components.LinkSpanDrawable;
 import org.telegram.ui.Components.RecyclerListView;
 import org.telegram.ui.Components.URLSpanNoUnderline;
 import org.telegram.ui.Components.UndoView;
+import org.telegram.ui.Components.glass.CrystalGlassButtonBackground;
 import org.telegram.ui.Components.voip.CellFlickerDrawable;
 import org.telegram.utils.glass.BaseFragmentSimpleGlass;
 
@@ -250,6 +251,7 @@ public class SessionsActivity extends BaseFragment implements NotificationCenter
             }
         });
         listView.setSectionsDrawBackground(true);
+        WegramSettingsRows.useCrystalNativeSettingsSurface(frameLayout, listView, getResourceProvider());
         listView.setVerticalScrollBarEnabled(false);
         listView.setEmptyView(emptyView);
         listView.setAnimateEmptyView(true, RecyclerListView.EMPTY_VIEW_ANIMATION_TYPE_ALPHA);
@@ -1087,6 +1089,7 @@ public class SessionsActivity extends BaseFragment implements NotificationCenter
         TextView textView;
         TextView buttonTextView;
         CellFlickerDrawable flickerDrawable = new CellFlickerDrawable();
+        private CrystalGlassButtonBackground glassButtonBackground;
 
         public ScanQRCodeView(@NonNull Context context) {
             super(context);
@@ -1159,7 +1162,9 @@ public class SessionsActivity extends BaseFragment implements NotificationCenter
                     if (flickerDrawable.progress <= 1f && highlightLinkDesktopDevice && fragmentOpened) {
                         AndroidUtilities.rectTmp.set(0, 0, getWidth(), getHeight());
                         flickerDrawable.setParentWidth(getMeasuredWidth());
-                        flickerDrawable.draw(canvas, AndroidUtilities.rectTmp, AndroidUtilities.dp(8), null);
+                        final float radius = getBackground() instanceof CrystalGlassButtonBackground
+                                ? getHeight() / 2f : AndroidUtilities.dp(8);
+                        flickerDrawable.draw(canvas, AndroidUtilities.rectTmp, radius, null);
                         invalidate();
                     }
                 }
@@ -1175,7 +1180,7 @@ public class SessionsActivity extends BaseFragment implements NotificationCenter
             buttonTextView.setText(spannableStringBuilder);
 
             ThemeBind.textColor(buttonTextView, Theme.key_featuredStickers_buttonText);
-            buttonTextView.setBackground(Theme.createSimpleSelectorRoundRectDrawable(dp(24), Theme.getColor(Theme.key_featuredStickers_addButton), Theme.getColor(Theme.key_featuredStickers_addButtonPressed)));
+            updateColors();
 
             buttonTextView.setOnClickListener(view -> {
                 if (getParentActivity() == null) {
@@ -1200,6 +1205,7 @@ public class SessionsActivity extends BaseFragment implements NotificationCenter
         @Override
         protected void onAttachedToWindow() {
             super.onAttachedToWindow();
+            updateColors();
             setSticker();
             NotificationCenter.getInstance(currentAccount).addWeakObserver(this, NotificationCenter.diceStickersDidLoad);
         }
@@ -1256,12 +1262,24 @@ public class SessionsActivity extends BaseFragment implements NotificationCenter
         @Override
         public void updateColors() {
             try {
-                final int color = Theme.getColor(Theme.key_featuredStickers_addButton);
-                final int pressedColor = Theme.getColor(Theme.key_featuredStickers_addButtonPressed);
-                if (buttonTextView != null && (color != lastButtonColor || pressedColor != lastButtonPressedColor)) {
-                    lastButtonColor = color;
-                    lastButtonPressedColor = pressedColor;
-                    buttonTextView.setBackground(Theme.createSimpleSelectorRoundRectDrawable(dp(24), color, pressedColor));
+                if (buttonTextView != null) {
+                    if (Theme.isWegramCrystalGlass(SessionsActivity.this.getResourceProvider())) {
+                        if (glassButtonBackground == null) {
+                            glassButtonBackground = new CrystalGlassButtonBackground();
+                        }
+                        if (buttonTextView.getBackground() != glassButtonBackground) {
+                            buttonTextView.setBackground(glassButtonBackground);
+                        }
+                    } else {
+                        final int color = Theme.getColor(Theme.key_featuredStickers_addButton);
+                        final int pressedColor = Theme.getColor(Theme.key_featuredStickers_addButtonPressed);
+                        if (buttonTextView.getBackground() == null || buttonTextView.getBackground() == glassButtonBackground
+                                || color != lastButtonColor || pressedColor != lastButtonPressedColor) {
+                            lastButtonColor = color;
+                            lastButtonPressedColor = pressedColor;
+                            buttonTextView.setBackground(Theme.createSimpleSelectorRoundRectDrawable(dp(24), color, pressedColor));
+                        }
+                    }
                 }
                 invalidate();
         

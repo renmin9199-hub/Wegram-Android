@@ -160,7 +160,10 @@ public class GlassTabView extends FrameLayout implements MainTabsLayout.Tab, Fac
             final float s = lerp(0.6f, 1, selectedFactor) * MathUtils.clamp(attachScale, 0, 1);
             canvas.save();
             canvas.scale(s, s, tmpRectF.centerX(), tmpRectF.centerY());
-            canvas.drawRoundRect(tmpRectF, r, r, paintCounterBackground);
+            if (!(getParent() instanceof MainTabsLayout)
+                    || !((MainTabsLayout) getParent()).drawCrystalSelectedTab(this, canvas, tmpRectF, r, alpha, isPressed() ? 1f : 0f)) {
+                canvas.drawRoundRect(tmpRectF, r, r, paintCounterBackground);
+            }
             canvas.restore();
         }
 
@@ -205,8 +208,24 @@ public class GlassTabView extends FrameLayout implements MainTabsLayout.Tab, Fac
                 premiumStarDrawable.setBounds(x, y, x + dp(14), y + dp(14));
                 premiumStarDrawable.draw(canvas);
             } else {
-                paintCounterBackground.setColor(ColorUtils.blendARGB(Theme.getColor(Theme.key_telegram_color), Theme.getColor(Theme.key_fill_RedNormal), isHasCounterErrorAnimator.getFloatValue()));
-                canvas.drawRoundRect(tmpRectF, rInner, rInner, paintCounterBackground);
+                final boolean crystal = Theme.isWegramCrystalGlass(resourcesProvider);
+                final boolean crystalMainTab = crystal && getParent() instanceof MainTabsLayout;
+                final boolean isError = isHasCounterErrorAnimator.getValue();
+                final float errorProgress = isHasCounterErrorAnimator.getFloatValue();
+                if (crystalMainTab && !isError && errorProgress == 0f) {
+                    CrystalGlassBadge.draw(canvas, tmpRectF, rInner, false, 1f);
+                } else {
+                    final int background = crystal ? Theme.getColor(Theme.key_chats_unreadCounter, resourcesProvider)
+                            : Theme.getColor(Theme.key_telegram_color);
+                    paintCounterBackground.setColor(ColorUtils.blendARGB(background, Theme.getColor(Theme.key_fill_RedNormal), errorProgress));
+                    canvas.drawRoundRect(tmpRectF, rInner, rInner, paintCounterBackground);
+                }
+                if (crystal && !isError) {
+                    counter.setTextColor(crystalMainTab ? CrystalGlassBadge.textColor(false)
+                            : Theme.getColor(Theme.key_chats_unreadCounterText, resourcesProvider));
+                } else {
+                    counter.setTextColor(Color.WHITE);
+                }
                 counter.setBounds(tmpRectF);
                 counter.draw(canvas);
             }
@@ -235,6 +254,14 @@ public class GlassTabView extends FrameLayout implements MainTabsLayout.Tab, Fac
         checkPlayAnimation(animated);
 
         textView.setTypeface(selected ? AndroidUtilities.getTypeface(AndroidUtilities.TYPEFACE_ROBOTO_EXTRA_BOLD) : AndroidUtilities.bold());
+    }
+
+    @Override
+    protected void drawableStateChanged() {
+        super.drawableStateChanged();
+        if (getParent() instanceof MainTabsLayout && Theme.isWegramCrystalGlass(resourcesProvider)) {
+            invalidate();
+        }
     }
 
     public boolean isTabSelected() {

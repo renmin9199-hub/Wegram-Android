@@ -300,6 +300,8 @@ import org.telegram.ui.Components.blur3.drawable.BlurredBackgroundDrawable;
 import org.telegram.ui.Components.blur3.drawable.color.BlurredBackgroundColorProviderThemed;
 import org.telegram.utils.glass.source.GlassSourceRenderNode;
 import org.telegram.ui.Components.chat.ViewPositionWatcher;
+import org.telegram.ui.Components.glass.CrystalGlassSurface;
+import org.telegram.ui.Components.glass.WegramCrystalGlass;
 import org.telegram.ui.Components.voip.VoIPHelper;
 import org.telegram.ui.Components.ForegroundColorSpanThemable;
 import org.telegram.ui.Gifts.GiftSheet;
@@ -1393,7 +1395,9 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                 paint.setColor(currentColor);
                 updateBackgroundPaint();
                 final float progressToGradient = (playProfileAnimation == 0 ? 1f : avatarAnimationProgress) * hasColorAnimated.set(hasColorById);
-                if (progressToGradient < 1) {
+                final boolean usePageBacking = Theme.isWegramCrystalGlass(resourcesProvider)
+                        && currentColor == getThemedColor(Theme.key_windowBackgroundGray);
+                if (progressToGradient < 1 && !usePageBacking) {
                     canvas.drawRect(0, 0, getMeasuredWidth(), y1, paint);
                 }
                 if (progressToGradient > 0) {
@@ -1435,7 +1439,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
             if (mediaHeaderAnimationProgress > 0 && y1 < v && sharedMediaLayout != null && sharedMediaLayout.isAttachedToWindow()) {
                 // the pages reach up past their top by their overscan, the gap is only above it
                 final float mediaTop = listView.getY() + sharedMediaLayout.getY() - pagesOverscanTop;
-                if (mediaTop > y1) {
+                if (mediaTop > y1 && !Theme.isWegramCrystalGlass(resourcesProvider)) {
                     gapPaint.setColor(getThemedColor(Theme.key_windowBackgroundGray));
                     canvas.drawRect(0, y1, getMeasuredWidth(), Math.min(v, mediaTop), gapPaint);
                 }
@@ -3327,7 +3331,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
 
             @Override
             protected void dispatchDraw(Canvas canvas) {
-                if (headerBlurFactor > 0) {
+                if (headerBlurFactor > 0 && !Theme.isWegramCrystalGlass(resourcesProvider)) {
                     // the colored header fades out: the rows go under the header, on the screen's background
                     grayPaint.setColor(getThemedColor(Theme.key_windowBackgroundGray));
                     canvas.drawRect(0, 0, getMeasuredWidth(), getHeaderBarHeight(), grayPaint);
@@ -3888,7 +3892,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                 }
             });
 
-            actionsView = new ProfileActionsView(context, dp(74));
+            actionsView = new ProfileActionsView(context, dp(74), resourcesProvider);
             setActionsMode();
             updateNotifications(false);
 
@@ -3963,6 +3967,12 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                         TLRPC.User user = getUserConfig().getCurrentUser();
                         if (user == null) return;
                         ItemOptions itemOptions = ItemOptions.makeOptions(this, actionsView);
+                        if (Theme.isWegramCrystalGlass(resourcesProvider)) {
+                            BaseFragmentSimpleGlass glass = getBaseSimpleGlass();
+                            itemOptions.setBlurBackground(WegramCrystalGlass.isBackdropBlurEnabled(actionsView.getContext())
+                                            ? glass.frostedFactory : glass.factoryColor,
+                                    BlurredBackgroundProviderImpl.accountSwitcher(resourcesProvider), true);
+                        }
                         itemOptions.setLongPressSelectionEnabled(false);
                         itemOptions.setGravity(Gravity.LEFT);
                         itemOptions.add(R.drawable.msg_qrcode, getString(R.string.QrCode), () -> {
@@ -4096,6 +4106,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
 
         fragmentView.setWillNotDraw(false);
         contentView = ((NestedFrameLayout) fragmentView);
+        contentView.setBackground(CrystalGlassSurface.pageBackground(resourcesProvider, -1));
         // the pages of the media slide under the header: nothing may clip them to the list
         contentView.setClipChildren(false);
 
@@ -4213,10 +4224,11 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
         };
         listView.setLegacySections(false);
         listView.setSections();
+        listView.setCrystalGlassSurfaceSections();
         listView.applyPaddingToSections = false;
         // the rows above the list's top go under the header's blur, with their cards
         listView.setSectionsOverscanTop(AndroidUtilities.statusBarHeight + ActionBar.getCurrentActionBarHeight());
-        ThemeBind.backgroundColor(listView, Theme.key_windowBackgroundGray, resourcesProvider);
+        bindProfileBackground(listView, Theme.key_windowBackgroundGray, false);
         listView.setVerticalScrollBarEnabled(false);
         final IBlur3Capture listViewCapture = new ViewGroupPartRenderer(listView, (ViewGroup) fragmentView, (canvas, child, drawingTime) -> {
             if (child == sharedMediaLayout) {
@@ -5073,7 +5085,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
             searchListView.setItemAnimator(null);
             searchListView.setVisibility(View.GONE);
             searchListView.setLayoutAnimation(null);
-            ThemeBind.backgroundColor(searchListView, Theme.key_windowBackgroundWhite, resourcesProvider);
+            bindProfileBackground(searchListView, Theme.key_windowBackgroundWhite, true);
             frameLayout.addView(searchListView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT, Gravity.TOP | Gravity.LEFT));
             searchListView.setOnItemClickListener((view, position) -> {
                 if (position < 0) {
@@ -5902,7 +5914,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
         }
 
         bottomButton2Container = new FrameLayout(context);
-        ThemeBind.backgroundColor(bottomButton2Container, Theme.key_windowBackgroundWhite, resourcesProvider);
+        bindProfileBackground(bottomButton2Container, Theme.key_windowBackgroundWhite, true);
         View buttonShadow = new View(context);
         ThemeBind.backgroundColor(buttonShadow, Theme.key_divider, resourcesProvider);
         bottomButton2Container.addView(buttonShadow, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 1.0f / AndroidUtilities.density, Gravity.TOP | Gravity.FILL_HORIZONTAL, 0, 0, 0, 0));
@@ -5930,7 +5942,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                 Blur3Utils.captureRelativeParent(listView::captureSectionsBackgrounds, c, p, listView, root);
                 listViewCapture.capture(c, p);
             }
-            if (mediaProgress > 0f) {
+            if (mediaProgress > 0f && !Theme.isWegramCrystalGlass(resourcesProvider)) {
                 // going over to the media: the rows above them fade into the background of the pages
                 final float mediaTop = mediaProgress < 1f ? listView.getY() + sharedMediaLayout.getY() : Float.MAX_VALUE;
                 captureFillPaint.setColor(getThemedColor(Theme.key_windowBackgroundGray));
@@ -5947,6 +5959,30 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
 
         ViewCompat.setOnApplyWindowInsetsListener(fragmentView, this::onApplyWindowInsets);
         return fragmentView;
+    }
+
+    /** Keep native colors in other themes. Crystal rows use their shared section as the backing. */
+    private void bindProfileBackground(View view, int fallbackKey, boolean drawSurface) {
+        final ColorDrawable background = new ColorDrawable() {
+            private final RectF bounds = new RectF();
+
+            @Override
+            public void draw(Canvas canvas) {
+                if (!Theme.isWegramCrystalGlass(resourcesProvider)) {
+                    super.draw(canvas);
+                } else if (drawSurface) {
+                    bounds.set(getBounds());
+                    CrystalGlassSurface.drawListSurface(canvas, view, bounds, 0, resourcesProvider);
+                }
+            }
+
+            @Override
+            public int getOpacity() {
+                return Theme.isWegramCrystalGlass(resourcesProvider) ? PixelFormat.TRANSLUCENT : super.getOpacity();
+            }
+        };
+        view.setBackground(background);
+        ThemeBind.custom(view, 0, fallbackKey, resourcesProvider, background::getColor, background::setColor);
     }
 
     private static final RectF captureViewRect = new RectF();
@@ -6058,9 +6094,13 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
         }
     };
 
-    /** 0 over the profile's own header (colored, the photo), 1 where the header is the glass of the simple screens. */
+    /** Blends the profile's own header material into the glass used on simple screens. */
     private float getHeaderSimpleFactor() {
-        return Math.max(headerBlurFactor, mediaHeaderAnimationProgress);
+        final float simpleProgress = Math.max(headerBlurFactor, mediaHeaderAnimationProgress);
+        if (Theme.isWegramCrystalGlass(resourcesProvider)) {
+            return Math.max(simpleProgress, 1f - buttonsPhotoProgress);
+        }
+        return simpleProgress;
     }
 
     /** The glass of the action buttons, the music pills and the header's buttons. */
@@ -9842,6 +9882,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
     @Override
     public void onResume() {
         super.onResume();
+        if (actionsView != null) actionsView.invalidate();
         refreshWegramUserIdRow();
         if (sharedMediaLayout != null) {
             sharedMediaLayout.onResume();
@@ -9980,6 +10021,10 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
     }
 
     public void setPlayProfileAnimation(int type) {
+        if (type == 1 && Theme.isWegramCrystalGlass(resourcesProvider)) {
+            // The native page transition fades in the glass backing together with its content.
+            type = 0;
+        }
         SharedPreferences preferences = MessagesController.getGlobalMainSettings();
         if (!AndroidUtilities.isTablet()) {
             needTimerImage = type != 0;
@@ -10290,7 +10335,6 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                 layoutParams.width = (int) ((AndroidUtilities.displaySize.x - dp(32)) / 1.38f);
                 nameTextView.setLayoutParams(layoutParams);
             }
-            fragmentView.setBackgroundColor(0);
             setAvatarAnimationProgress(0);
             ArrayList<Animator> animators = new ArrayList<>();
             animators.add(ObjectAnimator.ofFloat(this, "avatarAnimationProgress", 0.0f, 1.0f));
@@ -13379,6 +13423,11 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                 case VIEW_TYPE_ABOUT_LINK: {
                     view = aboutLinkCell = new AboutLinkCell(mContext, ProfileActivity.this, resourcesProvider) {
                         @Override
+                        protected boolean hasOpaqueBackdrop() {
+                            return !Theme.isWegramCrystalGlass(resourcesProvider);
+                        }
+
+                        @Override
                         protected void didPressUrl(String url, Browser.Progress progress) {
                             openUrl(url, progress);
                         }
@@ -13521,7 +13570,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                 }
                 case VIEW_TYPE_LOCATION:
                     view = new ProfileLocationCell(mContext, resourcesProvider);
-                    ThemeBind.backgroundColor(view, Theme.key_windowBackgroundWhite, ProfileActivity.this.resourcesProvider);
+                    bindProfileBackground(view, Theme.key_windowBackgroundWhite, false);
                     break;
                 case VIEW_TYPE_HOURS:
                     view = new ProfileHoursCell(mContext, resourcesProvider) {
@@ -13530,7 +13579,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                             return dontApplyPeerColor(color, false);
                         }
                     };
-                    ThemeBind.backgroundColor(view, Theme.key_windowBackgroundWhite, ProfileActivity.this.resourcesProvider);
+                    bindProfileBackground(view, Theme.key_windowBackgroundWhite, false);
                     break;
                 case VIEW_TYPE_VERSION:
                 default: {
@@ -13574,7 +13623,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                 case VIEW_TYPE_PREMIUM_TEXT_CELL:
                 case VIEW_TYPE_STARS_TEXT_CELL:
                     view = new ProfilePremiumCell(mContext, viewType == VIEW_TYPE_PREMIUM_TEXT_CELL ? 0 : 1, resourcesProvider);
-                    ThemeBind.backgroundColor(view, Theme.key_windowBackgroundWhite, ProfileActivity.this.resourcesProvider);
+                    bindProfileBackground(view, Theme.key_windowBackgroundWhite, false);
                     break;
                 case VIEW_TYPE_CHANNEL:
                     view = new ProfileChannelCell(ProfileActivity.this) {
@@ -13595,7 +13644,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                     });
                     frameLayout.addView(button, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 48, Gravity.FILL, 18, 14, 18, 14));
                     view = frameLayout;
-                    ThemeBind.backgroundColor(view, Theme.key_windowBackgroundWhite, ProfileActivity.this.resourcesProvider);
+                    bindProfileBackground(view, Theme.key_windowBackgroundWhite, false);
                     break;
             }
             if (viewType != VIEW_TYPE_SHARED_MEDIA) {
@@ -13802,6 +13851,9 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                             value = "";
                             usernames = new ArrayList<>();
                         }
+                        if (username != null || currentChat != null && userId == 0) {
+                            text = styleCrystalGlassProfileLink(text);
+                        }
                         detailCell.setTextAndValue(text, alsoUsernamesString(username, usernames, value), infoEndRowEmpty == -1 && (isTopic || bizHoursRow != -1 || bizLocationRow != -1) && birthdayRow < 0);
                     } else if (position == locationRow) {
                         if (chatInfo != null && chatInfo.location instanceof TLRPC.TL_channelLocation) {
@@ -13854,7 +13906,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                                 text = LocaleController.getString(R.string.UsernameEmpty);
                             }
                         }
-                        detailCell.setTextAndValue(text, value, true);
+                        detailCell.setTextAndValue(TextUtils.isEmpty(username) ? text : styleCrystalGlassProfileLink(text), value, true);
                         detailCell.setContentDescriptionValueFirst(true);
                     }
                     if (containsGift) {
@@ -14408,6 +14460,16 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                 case VIEW_TYPE_MUSIC:
                     break;
             }
+        }
+
+        private CharSequence styleCrystalGlassProfileLink(CharSequence text) {
+            if (TextUtils.isEmpty(text) || !Theme.isWegramCrystalGlass(resourcesProvider)) {
+                return text;
+            }
+            SpannableString link = new SpannableString(text);
+            link.setSpan(new ForegroundColorSpanThemable(Theme.key_chat_messageLinkIn, resourcesProvider),
+                    0, link.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            return link;
         }
 
         private CharSequence alsoUsernamesString(String originalUsername, ArrayList<TLRPC.TL_username> alsoUsernames, CharSequence fallback) {
@@ -17146,6 +17208,9 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
             themeDelegateThemeColors();
             updateThemeColorsExtra();
             applyProfileHeaderColors();
+            if (listView != null) {
+                listView.invalidate();
+            }
     
         } catch (Exception e) {
             FileLog.e(e);

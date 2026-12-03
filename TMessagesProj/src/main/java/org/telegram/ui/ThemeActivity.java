@@ -109,6 +109,7 @@ import org.telegram.ui.Components.TextHelper;
 import org.telegram.ui.Components.ThemeEditorView;
 import org.telegram.ui.Components.blur3.BlurredBackgroundWithFadeDrawable;
 import org.telegram.ui.Components.blur3.drawable.color.impl.BlurredBackgroundProviderImpl;
+import org.telegram.ui.Components.glass.CrystalGlassSurface;
 import org.telegram.ui.Stories.recorder.ButtonWithCounterView;
 import org.telegram.ui.bots.BotWebViewAttachedSheet;
 import org.telegram.ui.bots.BotWebViewSheet;
@@ -212,6 +213,7 @@ public class ThemeActivity extends BaseFragment implements NotificationCenter.No
     private int themeListRow2;
     private int themeAccentListRow;
     private int themeInfoRow;
+    private int crystalGlassTransparencyRow;
     private int chatBlurRow;
     @Keep
     private int pauseOnRecordRow;
@@ -660,6 +662,7 @@ public class ThemeActivity extends BaseFragment implements NotificationCenter.No
         themeListRow2 = -1;
         themeAccentListRow = -1;
         themeInfoRow = -1;
+        crystalGlassTransparencyRow = -1;
         preferedHeaderRow = -1;
         automaticHeaderRow = -1;
         automaticBrightnessRow = -1;
@@ -768,6 +771,7 @@ public class ThemeActivity extends BaseFragment implements NotificationCenter.No
             themeHeaderRow = rowCount++;
 
             themeListRow2 = rowCount++;
+            crystalGlassTransparencyRow = rowCount++;
             themeInfoRow = rowCount++;
 
             bubbleRadiusHeaderRow = rowCount++;
@@ -1204,9 +1208,11 @@ public class ThemeActivity extends BaseFragment implements NotificationCenter.No
 
         FrameLayout frameLayout = new FrameLayout(context);
         fragmentView = frameLayout;
+        frameLayout.setBackground(CrystalGlassSurface.pageBackground(getResourceProvider(), -1));
 
-        listView = new RecyclerListView(context);
+        listView = new RecyclerListView(context, getResourceProvider());
         listView.setSections();
+        listView.setCrystalGlassSurfaceSections();
         listView.setSectionsDrawBackground(true);
         listView.setLayoutManager(layoutManager = new LinearLayoutManager(context, LinearLayoutManager.VERTICAL, false));
         listView.setVerticalScrollBarEnabled(false);
@@ -1224,6 +1230,8 @@ public class ThemeActivity extends BaseFragment implements NotificationCenter.No
                 if (view instanceof TextCheckCell) {
                     ((TextCheckCell) view).setChecked(!animations);
                 }
+            } else if (position == crystalGlassTransparencyRow) {
+                presentFragment(new CrystalGlassTransparencyActivity());
             } else if (position == backgroundRow) {
                 presentFragment(new WallpapersListActivity(WallpapersListActivity.TYPE_ALL));
             } else if (position == changeUserColor) {
@@ -2391,7 +2399,7 @@ public class ThemeActivity extends BaseFragment implements NotificationCenter.No
                     break;
                 case TYPE_THEME_LIST:
                     first = true;
-                    themesHorizontalListCell = new ThemesHorizontalListCell(mContext, ThemeActivity.this, currentType, defaultThemes, darkThemes) {
+                    themesHorizontalListCell = new ThemesHorizontalListCell(mContext, ThemeActivity.this, currentType, defaultThemes, darkThemes, true) {
                         @Override
                         protected void showOptionsForTheme(Theme.ThemeInfo themeInfo) {
                             listAdapter.showOptionsForTheme(themeInfo);
@@ -2582,7 +2590,10 @@ public class ThemeActivity extends BaseFragment implements NotificationCenter.No
             switch (holder.getItemViewType()) {
                 case TYPE_TEXT_SETTING: {
                     TextSettingsCell cell = (TextSettingsCell) holder.itemView;
-                    if (position == nightThemeRow) {
+                    if (position == crystalGlassTransparencyRow) {
+                        cell.setTextAndValue(WegramUi.text(cell.getContext(), R.string.WgThemeCrystalGlass),
+                                WegramUi.text(cell.getContext(), R.string.WgCrystalGlassCustomTransparency), false);
+                    } else if (position == nightThemeRow) {
                         if (Theme.selectedAutoNightType == Theme.AUTO_NIGHT_TYPE_NONE || Theme.getCurrentNightTheme() == null) {
                             cell.setTextAndValue(getString(R.string.AutoNightTheme), getString(R.string.AutoNightThemeOff), false);
                         } else {
@@ -2904,10 +2915,19 @@ public class ThemeActivity extends BaseFragment implements NotificationCenter.No
     }
 
     @Override
+    public void onThemeColorsChanged() {
+        super.onThemeColorsChanged();
+        if (themesHorizontalListCell != null) {
+            themesHorizontalListCell.invalidateViews();
+        }
+    }
+
+    @Override
     public ArrayList<ThemeDescription> getThemeDescriptions() {
         ArrayList<ThemeDescription> themeDescriptions = new ArrayList<>();
 
-        themeDescriptions.add(new ThemeDescription(listView, ThemeDescription.FLAG_CELLBACKGROUNDCOLOR, new Class[]{TextSettingsCell.class, TextCheckCell.class, HeaderCell.class, BrightnessControlCell.class, ThemeTypeCell.class, TextSizeCell.class, BubbleRadiusCell.class, ChatListCell.class, NotificationsCheckCell.class, ThemesHorizontalListCell.class, TintRecyclerListView.class, TextCell.class, PeerColorActivity.ChangeNameColorCell.class, SwipeGestureSettingsView.class, DefaultThemesPreviewCell.class, AppIconsSelectorCell.class}, null, null, null, Theme.key_windowBackgroundWhite));
+        // The decoration owns the section fill in every theme; repaint it without filling each recycled row.
+        themeDescriptions.add(new ThemeDescription(listView, 0, null, null, null, null, Theme.key_windowBackgroundWhite));
 
         themeDescriptions.add(new ThemeDescription(listView, ThemeDescription.FLAG_LISTGLOWCOLOR, null, null, null, null, Theme.key_actionBarDefault));
 

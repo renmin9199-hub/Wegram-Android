@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="WgDisplayRemindersSection">显示与提醒</string>
-    <string name="WgHideOwnBirthday">隐藏添加您的生日</string>
+    <string name="WgHideOwnBirthday">隐藏生日填写提示</string>
     <string name="WgHideOwnBirthdayInfo">隐藏 Telegram 提示您添加个人生日的提醒。</string>
-    <string name="WgHideOtherBirthdays">隐藏他人今日生日提醒</string>
+    <string name="WgHideOtherBirthdays">隐藏联系人生日提醒</string>
     <string name="WgHideOtherBirthdaysInfo">隐藏联系人今日生日的提示。</string>
 </resources>

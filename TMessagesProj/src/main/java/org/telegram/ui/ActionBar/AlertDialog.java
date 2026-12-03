@@ -73,6 +73,7 @@ import org.telegram.ui.Components.AnimatedFloat;
 import org.telegram.ui.Components.AttachableDrawable;
 import org.telegram.ui.Components.EffectsTextView;
 import org.telegram.ui.Components.LayoutHelper;
+import org.telegram.ui.Components.glass.WegramCrystalGlass;
 import org.telegram.ui.Components.LineProgressView;
 import org.telegram.ui.Components.RLottieDrawable;
 import org.telegram.ui.Components.RLottieImageView;
@@ -363,12 +364,16 @@ public class AlertDialog extends Dialog implements Drawable.Callback, Notificati
         backgroundColor = getThemedColor(backgroundColorKey = Theme.key_dialogBackground);
         final boolean isDark = AndroidUtilities.computePerceivedBrightness(backgroundColor) < 0.721f;
         blurredNativeBackground = supportsNativeBlur() && progressViewStyle == ALERT_TYPE_MESSAGE;
+        final boolean crystalGlass = progressStyle == ALERT_TYPE_MESSAGE && Theme.isWegramCrystalGlass(resourcesProvider);
         blurredBackground = (blurredNativeBackground || !supportsNativeBlur() && SharedConfig.getDevicePerformanceClass() >= SharedConfig.PERFORMANCE_CLASS_HIGH && LiteMode.isEnabled(LiteMode.FLAG_CHAT_BLUR)) && isDark;
+        if (crystalGlass) {
+            blurredBackground = WegramCrystalGlass.isBackdropBlurEnabled(context);
+        }
 
         backgroundPaddings = new Rect();
         if (progressStyle != ALERT_TYPE_SPINNER || blurredBackground) {
             shadowDrawable = context.getResources().getDrawable(R.drawable.popup_fixed_alert4).mutate();
-            blurOpacity = progressStyle == ALERT_TYPE_SPINNER ? 0.55f : (isDark ? 0.80f : 0.985f);
+            blurOpacity = crystalGlass ? 0.82f : progressStyle == ALERT_TYPE_SPINNER ? 0.55f : (isDark ? 0.80f : 0.985f);
             shadowDrawable.setColorFilter(new PorterDuffColorFilter(backgroundColor, PorterDuff.Mode.MULTIPLY));
             shadowDrawable.getPadding(backgroundPaddings);
         }
@@ -684,6 +689,13 @@ public class AlertDialog extends Dialog implements Drawable.Callback, Notificati
                 } else {
                     shadowDrawable.draw(canvas);
                 }
+            }
+            if (progressViewStyle == ALERT_TYPE_MESSAGE && !notDrawBackgroundOnTopView
+                    && (drawBackground || blurredBackground || (shadowDrawable != null && getBackground() == shadowDrawable))
+                    && Theme.isWegramCrystalGlass(resourcesProvider)) {
+                AndroidUtilities.rectTmp.set(getPaddingLeft(), getPaddingTop(),
+                        getMeasuredWidth() - getPaddingRight(), getMeasuredHeight() - getPaddingBottom());
+                WegramCrystalGlass.drawRim(canvas, AndroidUtilities.rectTmp, dp(20), resourcesProvider);
             }
             super.dispatchDraw(canvas);
         }
@@ -1452,7 +1464,7 @@ public class AlertDialog extends Dialog implements Drawable.Callback, Notificati
             if (supportsNativeBlur()) {
                 if (progressViewStyle == ALERT_TYPE_MESSAGE) {
                     blurredNativeBackground = true;
-                    window.setBackgroundBlurRadius(50);
+                    window.setBackgroundBlurRadius(Theme.isWegramCrystalGlass(resourcesProvider) ? dp(13) : 50);
                     float rad = dp(12);
                     ShapeDrawable shapeDrawable = new ShapeDrawable(new RoundRectShape(new float[]{rad, rad, rad, rad, rad, rad, rad, rad}, null, null));
                     shapeDrawable.getPaint().setColor(ColorUtils.setAlphaComponent(backgroundColor, (int) (blurAlpha * 255)));

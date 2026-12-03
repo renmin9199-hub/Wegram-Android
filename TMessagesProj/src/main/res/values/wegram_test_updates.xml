@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="WgTestUpdatesTitle">Test build updates</string>
+    <string name="WgTestUpdatesSummary">Check a test feed or choose a signed APK</string>
+    <string name="WgTestUpdatesCheck">Check for a test update</string>
+    <string name="WgTestUpdatesConfigure">Test feed URL</string>
+    <string name="WgTestUpdatesFeedUnset">No feed configured</string>
+    <string name="WgTestUpdatesFeedSet">Feed configured on this device</string>
+    <string name="WgTestUpdatesPick">Choose an APK file</string>
+    <string name="WgTestUpdatesPickInfo">Select a newer Wegram APK signed with the same key</string>
+    <string name="WgTestUpdatesFeedHelp">Enter the HTTPS address of the test feed JSON. Clear the address to disable the feed.</string>
+    <string name="WgTestUpdatesInstall">Install verified test build</string>
+    <string name="WgTestUpdatesAvailable">Test update available</string>
+    <string name="WgTestUpdatesBuild">Build %1$d</string>
+    <string name="WgTestUpdatesNamedBuild">Version %1$s (build %2$d)</string>
+    <string name="WgTestUpdatesDownload">Download</string>
+    <string name="WgTestUpdatesInstallInfo">Android will ask you to confirm this update. Your signed-in accounts and app data will be kept.</string>
+    <string name="WgTestUpdatesInstallButton">Open Android installer</string>
+    <string name="WgTestUpdatesChecking">Checking the test feed…</string>
+    <string name="WgTestUpdatesPreparing">Preparing and verifying the APK…</string>
+    <string name="WgTestUpdatesFeedInvalid">Enter a valid HTTPS test feed URL and check its JSON format.</string>
+    <string name="WgTestUpdatesTooLarge">This APK exceeds the 256 MB test update limit.</string>
+    <string name="WgTestUpdatesChecksum">The downloaded APK size or SHA-256 does not match the test feed.</string>
+    <string name="WgTestUpdatesWrongPackage">This file is not a supported standalone Wegram APK for the installed app.</string>
+    <string name="WgTestUpdatesSigner">This APK is signed with a different key from the installed app.</string>
+    <string name="WgTestUpdatesVersion">Choose a newer build that matches the test feed version.</string>
+    <string name="WgTestUpdatesNoUpdate">The test feed has no newer build for this app.</string>
+    <string name="WgTestUpdatesIo">Unable to read the test feed or APK. Check the connection or file and try again.</string>
+    <string name="WgTestUpdatesPickerUnavailable">The Android file picker is unavailable.</string>
+    <string name="WgTestUpdatesInstallerUnavailable">The Android system installer is unavailable. You can open the original signed APK from Files.</string>
+</resources>

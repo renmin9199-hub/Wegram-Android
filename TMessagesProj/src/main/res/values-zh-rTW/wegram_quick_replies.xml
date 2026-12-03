@@ -17,4 +17,7 @@
     <string name="WgQuickReplySaveError">無法儲存這則回覆。請檢查指令後再試一次。</string>
     <string name="WgQuickReplyChangeError">無法更新快速回覆。</string>
     <string name="WgQuickReplyDeleteConfirm">要從快速回覆中刪除「%1$s」嗎？</string>
+    <string name="WgQuickReplyReadOnly">部分快速回覆無法讀取。原始資料已保留，可繼續使用可讀取的回覆。</string>
+    <string name="WgQuickReplyStorageError">無法將變更儲存至此裝置，請再試一次。</string>
+    <string name="WgQuickReplyFinishComposition">請先完成此欄輸入，再儲存。</string>
 </resources>

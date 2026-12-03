@@ -17,6 +17,8 @@ import android.annotation.TargetApi;
 import android.app.Activity;
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.content.pm.PackageInfo;
+import android.content.pm.PackageManager;
 import android.content.res.ColorStateList;
 import android.content.res.Configuration;
 import android.content.res.Resources;
@@ -1358,6 +1360,7 @@ public class Theme {
     private static final String FROSTED_GLACIER_THEME_KEY = "wegram_frosted_glacier";
     private static final String MORNING_AMBER_THEME_KEY = "wegram_morning_amber";
     private static final String SPRING_GREEN_THEME_KEY = "wegram_spring_green";
+    private static final String CRYSTAL_GLASS_THEME_KEY = "wegram_crystal_glass";
 
     public static class ThemeInfo implements NotificationCenter.NotificationCenterDelegate {
         public String name;
@@ -1583,6 +1586,8 @@ public class Theme {
                 return WegramStrings.getString(null, R.string.WgThemeMorningAmber);
             } else if (SPRING_GREEN_THEME_KEY.equals(name)) {
                 return WegramStrings.getString(null, R.string.WgThemeSpringGreen);
+            } else if (CRYSTAL_GLASS_THEME_KEY.equals(name)) {
+                return WegramStrings.getString(null, R.string.WgThemeCrystalGlass);
             }
             return info != null ? info.title : name;
         }
@@ -1699,7 +1704,11 @@ public class Theme {
             return pathToFile == null && (SOFT_COMFORT_THEME_KEY.equals(name)
                     || MIDNIGHT_SOFT_THEME_KEY.equals(name) || TWILIGHT_ROSE_THEME_KEY.equals(name)
                     || FROSTED_GLACIER_THEME_KEY.equals(name) || MORNING_AMBER_THEME_KEY.equals(name)
-                    || SPRING_GREEN_THEME_KEY.equals(name));
+                    || SPRING_GREEN_THEME_KEY.equals(name) || CRYSTAL_GLASS_THEME_KEY.equals(name));
+        }
+
+        public boolean isWegramCrystalGlass() {
+            return pathToFile == null && CRYSTAL_GLASS_THEME_KEY.equals(name);
         }
 
         public int getPreviewSelectionColor() {
@@ -2223,6 +2232,10 @@ public class Theme {
 
         default boolean usesAppThemeForInlineBotButtons() {
             return true;
+        }
+
+        default boolean usesAppGlassMaterial() {
+            return !isDark();
         }
     }
 
@@ -3549,6 +3562,10 @@ public class Theme {
     public static final int key_wegram_inlineBotButtonBackground = colorsCount++;
     public static final int key_wegram_inlineBotButtonText = colorsCount++;
     public static final int key_wegram_inlineBotButtonBorder = colorsCount++;
+    public static final int key_wegramGlassTint = colorsCount++;
+    public static final int key_wegramGlassEdge = colorsCount++;
+    public static final int key_wegramGlassRim = colorsCount++;
+    public static final int key_wegramGlassSettingsBackdrop = colorsCount++;
 
     public static final String key_drawable_botInline = "drawableBotInline";
     public static final String key_drawable_botLink = "drawableBotLink";
@@ -3836,6 +3853,7 @@ public class Theme {
         fallbackKeys.put(key_glass_tabSelected, Theme.key_chat_messagePanelSend);
         fallbackKeys.put(key_glass_tabSelectedText, Theme.key_chat_messagePanelSend);
         fallbackKeys.put(key_glass_tabUnselected, Theme.key_windowBackgroundWhiteBlackText);
+        fallbackKeys.put(key_wegramGlassSettingsBackdrop, Theme.key_windowBackgroundWhite);
         fallbackKeys.put(key_actionBarDefaultTitle, key_windowBackgroundWhiteBlackText);
         fallbackKeys.put(key_telegram_color_dialogsLogo, key_windowBackgroundWhiteBlackText);
         fallbackKeys.put(key_profile_title, key_windowBackgroundWhiteBlackText);
@@ -4143,18 +4161,21 @@ public class Theme {
         themes.add(themeInfo);
         themesDict.put("Night", themeInfo);
 
-        registerWegramTheme(themeConfig, SOFT_COMFORT_THEME_KEY, "soft_comfort.attheme", 6, false,
+        registerWegramTheme(themeConfig, CRYSTAL_GLASS_THEME_KEY, "crystal_glass.attheme", 6, false,
+                0xffe6f2ff, 0xfff7fbff, 0xffd7edff, 0xff165b91);
+        themesDict.get(CRYSTAL_GLASS_THEME_KEY).previewBackgroundGradientColor1 = 0xffb8ddf6;
+        registerWegramTheme(themeConfig, SOFT_COMFORT_THEME_KEY, "soft_comfort.attheme", 7, false,
                 0xfffffdf9, 0xfffffefb, 0xfff5e6cc, 0xff3473a5);
-        registerWegramTheme(themeConfig, MIDNIGHT_SOFT_THEME_KEY, "midnight_soft.attheme", 7, true,
-                0xff20262e, 0xff303740, 0xff354453, 0xff829cb7);
-        registerWegramTheme(themeConfig, TWILIGHT_ROSE_THEME_KEY, "twilight_rose.attheme", 8, true,
-                0xff25222a, 0xff39333e, 0xff493a49, 0xffb79ab3);
-        registerWegramTheme(themeConfig, FROSTED_GLACIER_THEME_KEY, "frosted_glacier.attheme", 9, false,
+        registerWegramTheme(themeConfig, FROSTED_GLACIER_THEME_KEY, "frosted_glacier.attheme", 8, false,
                 0xfff2f9ff, 0xfffdfeff, 0xffdbedff, 0xff165b91);
-        registerWegramTheme(themeConfig, MORNING_AMBER_THEME_KEY, "morning_amber.attheme", 10, false,
+        registerWegramTheme(themeConfig, MORNING_AMBER_THEME_KEY, "morning_amber.attheme", 9, false,
                 0xfffff0e2, 0xfffffaf5, 0xfff6d5b5, 0xffff8728);
-        registerWegramTheme(themeConfig, SPRING_GREEN_THEME_KEY, "spring_green.attheme", 11, false,
+        registerWegramTheme(themeConfig, SPRING_GREEN_THEME_KEY, "spring_green.attheme", 10, false,
                 0xffeaf5e7, 0xfffafcf8, 0xffcfe8c8, 0xff56c76d);
+        registerWegramTheme(themeConfig, MIDNIGHT_SOFT_THEME_KEY, "midnight_soft.attheme", 11, true,
+                0xff20262e, 0xff303740, 0xff354453, 0xff829cb7);
+        registerWegramTheme(themeConfig, TWILIGHT_ROSE_THEME_KEY, "twilight_rose.attheme", 12, true,
+                0xff25222a, 0xff39333e, 0xff493a49, 0xffb79ab3);
 
         String themesString = themeConfig.getString("themes2", null);
 
@@ -4432,7 +4453,12 @@ public class Theme {
                     applyingTheme = lastDay;
                 } else if (defaultTheme.currentAccentId == DEFALT_THEME_ACCENT_ID
                         && defaultTheme.overrideWallpaper == null && !hasLegacyWallpaperOverride) {
-                    applyingTheme = themesDict.get(FROSTED_GLACIER_THEME_KEY);
+                    if (isFreshInstall()) {
+                        applyingTheme = themesDict.get(CRYSTAL_GLASS_THEME_KEY);
+                        themeConfig.edit().putString("lastDayTheme", CRYSTAL_GLASS_THEME_KEY).apply();
+                    } else {
+                        applyingTheme = themesDict.get(FROSTED_GLACIER_THEME_KEY);
+                    }
                 }
             }
         }
@@ -6607,15 +6633,36 @@ public class Theme {
         return currentTheme != null && currentTheme.isWegramBuiltIn();
     }
 
+    public static final int WEGRAM_MESSAGE_LINK_COLOR = 0xFF944400;
+
+    public static int getWegramMessageLinkColor(int originalColor, ResourcesProvider provider) {
+        return usesWegramMessageLinkPalette(provider) ? WEGRAM_MESSAGE_LINK_COLOR : originalColor;
+    }
+
+    public static boolean usesWegramMessageLinkPalette(ResourcesProvider provider) {
+        // A per-chat theme can opt out of the app-wide palette.
+        return (isFrostedGlacierActive() || isWegramCrystalGlass())
+                && (provider == null || provider.usesAppGlassMaterial());
+    }
+
+    public static boolean isWegramCrystalGlass() {
+        return currentTheme != null && currentTheme == getTheme(CRYSTAL_GLASS_THEME_KEY);
+    }
+
+    public static boolean isWegramCrystalGlass(ResourcesProvider provider) {
+        return isWegramCrystalGlass() && (provider == null || provider.usesAppGlassMaterial());
+    }
+
     public static boolean hasWegramInlineBotButtonPalette(ResourcesProvider provider) {
         final ThemeInfo theme = getActiveTheme();
         return theme != null && (theme == getTheme(FROSTED_GLACIER_THEME_KEY)
-                || theme == getTheme(MORNING_AMBER_THEME_KEY) || theme == getTheme(SPRING_GREEN_THEME_KEY))
+                 || theme == getTheme(MORNING_AMBER_THEME_KEY) || theme == getTheme(SPRING_GREEN_THEME_KEY)
+                 || theme == getTheme(CRYSTAL_GLASS_THEME_KEY))
                 && (provider == null || provider.usesAppThemeForInlineBotButtons());
     }
 
     public static int getButtonLabelColorKey(int key, ResourcesProvider provider) {
-        if (key == key_featuredStickers_addButton && isFrostedGlacierActive()
+        if (key == key_featuredStickers_addButton && (isFrostedGlacierActive() || isWegramCrystalGlass(provider))
                 && (provider == null || provider.usesAppThemeForInlineBotButtons())) {
             return key_windowBackgroundWhiteBlueButton;
         }
@@ -6627,8 +6674,20 @@ public class Theme {
         return theme != null && theme == getTheme(FROSTED_GLACIER_THEME_KEY);
     }
 
+    private static boolean isFreshInstall() {
+        try {
+            Context context = ApplicationLoader.applicationContext;
+            PackageInfo info = context.getPackageManager().getPackageInfo(context.getPackageName(), 0);
+            return info.firstInstallTime > 0 && info.firstInstallTime == info.lastUpdateTime;
+        } catch (PackageManager.NameNotFoundException e) {
+            FileLog.e(e);
+            return false;
+        }
+    }
+
     public static ArrayList<ThemeInfo> getWegramBuiltInThemes() {
-        ArrayList<ThemeInfo> result = new ArrayList<>(6);
+        ArrayList<ThemeInfo> result = new ArrayList<>(7);
+        result.add(getTheme(CRYSTAL_GLASS_THEME_KEY));
         result.add(getTheme(SOFT_COMFORT_THEME_KEY));
         result.add(getTheme(MIDNIGHT_SOFT_THEME_KEY));
         result.add(getTheme(TWILIGHT_ROSE_THEME_KEY));

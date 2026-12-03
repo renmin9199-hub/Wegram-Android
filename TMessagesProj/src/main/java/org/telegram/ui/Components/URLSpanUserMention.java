@@ -40,6 +40,9 @@ public class URLSpanUserMention extends URLSpanNoUnderline {
             p.setColor(Theme.getColor(Theme.key_windowBackgroundWhiteLinkText));
         } else if (currentType == 2) {
             p.setColor(0xffffffff);
+        } else if (p.linkColor == Theme.WEGRAM_MESSAGE_LINK_COLOR && Theme.usesWegramMessageLinkPalette(null)) {
+            // Honor the scoped message paint without changing profiles or the composer.
+            p.setColor(p.linkColor);
         } else if (currentType == 1) {
             p.setColor(Theme.getColor(Theme.key_chat_messageLinkOut));
         } else {

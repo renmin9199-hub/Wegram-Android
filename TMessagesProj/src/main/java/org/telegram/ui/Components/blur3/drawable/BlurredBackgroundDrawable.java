@@ -30,6 +30,7 @@ import androidx.core.math.MathUtils;
 
 import org.telegram.messenger.utils.RadiiUtils;
 import org.telegram.ui.ActionBar.Theme;
+import org.telegram.ui.Components.glass.CrystalGlassRim;
 import org.telegram.ui.Components.blur3.Blur3HashImpl;
 import org.telegram.ui.Components.blur3.BlurredBackgroundDrawableViewFactory;
 import org.telegram.ui.Components.blur3.LiquidGlassEffect;
@@ -49,6 +50,8 @@ import org.telegram.utils.glass.source.GlassSourceWrapped;
 
 import java.lang.ref.WeakReference;
 import java.util.Arrays;
+import java.util.function.BooleanSupplier;
+import java.util.function.IntSupplier;
 
 /**
  * The glass: a rounded rect of a {@link GlassSource} under a tint, with a shadow and a {@link GlassRim}.
@@ -350,6 +353,18 @@ public class BlurredBackgroundDrawable extends GlassDrawable implements Theme.Co
     @Nullable private GlassRim rim;
     @Nullable private GlassRim rimFromColors;
     private float lightAngle = GlassRim.LIGHT_TOP;
+    private @Nullable Theme.ResourcesProvider crystalRimProvider;
+    private float crystalRelief;
+    private @Nullable CrystalGlassRim crystalRim;
+    private @Nullable RectF crystalRimBounds;
+
+    /** Keeps the source, tint and lens intact and applies the Wegram contour over their result. */
+    public BlurredBackgroundDrawable setCrystalRim(@Nullable Theme.ResourcesProvider provider, float relief) {
+        crystalRimProvider = provider;
+        crystalRelief = relief;
+        invalidateSelf();
+        return this;
+    }
 
     /** A rim of its own (e.g. {@link GlassRim#qrBig()}); null for the crescents and the outline of the color provider. */
     public BlurredBackgroundDrawable setRim(@Nullable GlassRim rim) {
@@ -400,6 +415,19 @@ public class BlurredBackgroundDrawable extends GlassDrawable implements Theme.Co
 
     private void drawRim(Canvas canvas, float alpha) {
         final Rect r = boundProps.boundsWithPadding;
+        if (crystalRelief > 0 && Theme.isWegramCrystalGlass(crystalRimProvider)) {
+            if (crystalRim == null) {
+                crystalRim = new CrystalGlassRim();
+                crystalRimBounds = new RectF();
+            }
+            float corner = 0;
+            for (float radius : boundProps.radii) {
+                corner = Math.max(corner, radius);
+            }
+            crystalRimBounds.set(r);
+            crystalRim.draw(canvas, boundProps.path, crystalRimBounds, corner, alpha, crystalRelief);
+            return;
+        }
         if (boundProps.hasArrow()) {
             rimRenderer.drawPath(canvas, boundProps.path, boundProps.shapeKey, r.left, r.top, r.right, r.bottom, getRim(), alpha);
         } else {
@@ -727,6 +755,11 @@ public class BlurredBackgroundDrawable extends GlassDrawable implements Theme.Co
     /* Liquid glass and the glass settings */
 
     private boolean liquidGlassEffectAllowed;
+    private @Nullable BooleanSupplier localLiquidGlassRequest;
+    private boolean localLiquidGlassRequested;
+    private @Nullable BooleanSupplier localTranslucentFallbackRequest;
+    private @Nullable IntSupplier localTranslucentFallbackColor;
+    private boolean localTranslucentFallbackActive;
     private int glassSettingsGeneration = GlassEngine.getGlassSettingsGenerationId();
 
     /** The screen wants the liquid glass here: it is drawn while the glass settings have it on (Android 13+). */
@@ -737,8 +770,24 @@ public class BlurredBackgroundDrawable extends GlassDrawable implements Theme.Co
         }
     }
 
+    /** Allows one surface to choose the effect without changing the application setting. */
+    public void setLocalLiquidGlassRequest(@Nullable BooleanSupplier request) {
+        localLiquidGlassRequest = request;
+        implInvalidated = true;
+        invalidateSelf();
+    }
+
+    /** Draw a tint directly over the page when this surface cannot use its sampled backdrop. */
+    public void setLocalTranslucentFallback(@NonNull BooleanSupplier request, @NonNull IntSupplier fillColor) {
+        localTranslucentFallbackRequest = request;
+        localTranslucentFallbackColor = fillColor;
+        implInvalidated = true;
+        invalidateSelf();
+    }
+
     private boolean isLiquidGlassEffectEnabled() {
-        return liquidGlassEffectAllowed && getGlassSettings().isLiquidGlassEnabled && Build.VERSION.SDK_INT >= 33;
+        return liquidGlassEffectAllowed && Build.VERSION.SDK_INT >= 33
+                && (localLiquidGlassRequest != null ? localLiquidGlassRequested : getGlassSettings().isLiquidGlassEnabled);
     }
 
     private GlassSource pickSource() {
@@ -823,7 +872,13 @@ public class BlurredBackgroundDrawable extends GlassDrawable implements Theme.Co
             drawn = softwareSource(getUnwrappedSource());
             impl = directImpl(drawn);
         }
-        impl.draw(canvas, drawn);
+        final boolean translucent = localTranslucentFallbackActive || !canvas.isHardwareAccelerated()
+                && crystalRelief > 0 && localTranslucentFallbackColor != null && Theme.isWegramCrystalGlass(crystalRimProvider);
+        if (translucent) {
+            colorImpl.drawFill(canvas, localTranslucentFallbackColor.getAsInt());
+        } else {
+            impl.draw(canvas, drawn);
+        }
         drawRim(canvas, getAlpha() / 255f);
     }
 
@@ -852,6 +907,25 @@ public class BlurredBackgroundDrawable extends GlassDrawable implements Theme.Co
      * without blur), the liquid glass may be switched on or off.
      */
     private Impl resolveImpl() {
+        if (localTranslucentFallbackRequest != null) {
+            final boolean fallback = localTranslucentFallbackRequest.getAsBoolean();
+            if (fallback != localTranslucentFallbackActive) {
+                localTranslucentFallbackActive = fallback;
+                implInvalidated = true;
+                invalidateDisplayList();
+                updateColors();
+            }
+            if (fallback) {
+                return colorImpl;
+            }
+        }
+        if (localLiquidGlassRequest != null) {
+            final boolean requested = localLiquidGlassRequest.getAsBoolean();
+            if (requested != localLiquidGlassRequested) {
+                localLiquidGlassRequested = requested;
+                implInvalidated = true;
+            }
+        }
         if (implInvalidated) {
             final GlassSource picked = pickSource();
             if (source != picked) {

@@ -31,6 +31,7 @@ public class UserConfig extends BaseController {
 
     private final Object sync = new Object();
     private String notificationSessionId;
+    private long localDataSession = 1;
     private volatile boolean configLoaded;
     private TLRPC.User currentUser;
     public boolean registeredForPush;
@@ -262,6 +263,12 @@ public class UserConfig extends BaseController {
         }
     }
 
+    long getLocalDataSession(long owner) {
+        synchronized (sync) {
+            return currentUser != null && currentUser.id == owner ? localDataSession : 0;
+        }
+    }
+
     public String getClientPhone() {
         synchronized (sync) {
             return currentUser != null && currentUser.phone != null ? currentUser.phone : "";
@@ -277,6 +284,9 @@ public class UserConfig extends BaseController {
     public void setCurrentUser(TLRPC.User user) {
         synchronized (sync) {
             TLRPC.User oldUser = currentUser;
+            if (oldUser == null || oldUser.id != user.id) {
+                localDataSession++;
+            }
             currentUser = user;
             clientUserId = user.id;
             checkPremiumSelf(oldUser, user);
@@ -496,12 +506,13 @@ public class UserConfig extends BaseController {
         synchronized (sync) {
             notificationSessionId = null;
             getPreferences().edit().clear().apply();
+            localDataSession++;
+            currentUser = null;
+            clientUserId = 0;
         }
 
         sharingMyLocationUntil = 0;
         lastMyLocationShareTime = 0;
-        currentUser = null;
-        clientUserId = 0;
         registeredForPush = false;
         contactsSavedCount = 0;
         lastSendMessageId = -210000;

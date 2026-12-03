@@ -230,6 +230,8 @@ import org.telegram.ui.Components.VectorAvatarThumbDrawable;
 import org.telegram.ui.Components.VideoForwardDrawable;
 import org.telegram.ui.Components.AvatarsListDrawable;
 import org.telegram.ui.Components.chat.ChatActivityDraftMessageMeasureController;
+import org.telegram.ui.Components.glass.CrystalGlassBubble;
+import org.telegram.ui.Components.glass.CrystalGlassRim;
 import org.telegram.ui.Components.poll.PollAttachedMediaPack;
 import org.telegram.ui.Components.poll.PollUtils;
 import org.telegram.ui.Components.poll.buttons.PollAddButtonDrawable;
@@ -1210,6 +1212,7 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
     StaticLayout descriptionLayout;
     StaticLayout videoInfoLayout;
     StaticLayout instantViewLayout;
+    ColoredImageSpan instantViewInlineIcon;
     float instantViewLayoutWidth;
     float instantViewLayoutLeft;
     boolean drawInstantView;
@@ -2462,7 +2465,7 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
                                     links.removeLink(pressedLink);
                                     pressedLink = new LinkSpanDrawable(link[0], resourcesProvider, x, y, spanSupportsLongPress(link[0]));
                                     pressedLink.setColor(getThemedColor(currentMessageObject.isOutOwner() ? Theme.key_chat_outLinkSelectBackground : Theme.key_chat_linkSelectBackground));
-                                    if (block.quote && quoteLine != null) {
+                                    if (block.quote && quoteLine != null && !Theme.isWegramCrystalGlass(resourcesProvider)) {
                                         pressedLink.setColor(Theme.multAlpha(quoteLine.getColor(), Theme.isCurrentThemeDark() ? .13f : .10f));
                                     }
                                     linkBlockNum = blockNum;
@@ -2700,7 +2703,7 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
                                     links.removeLink(pressedLink);
                                     pressedLink = new LinkSpanDrawable(link[0], resourcesProvider, x, y, spanSupportsLongPress(link[0]));
                                     pressedLink.setColor(getThemedColor(currentMessageObject.isOutOwner() ? Theme.key_chat_outLinkSelectBackground : Theme.key_chat_linkSelectBackground));
-                                    if (block.quote && quoteLine != null) {
+                                    if (block.quote && quoteLine != null && !Theme.isWegramCrystalGlass(resourcesProvider)) {
                                         pressedLink.setColor(Theme.multAlpha(quoteLine.getColor(), Theme.isCurrentThemeDark() ? .13f : .10f));
                                     }
                                     linkBlockNum = blockNum;
@@ -6500,6 +6503,7 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
             currentChat = null;
             currentViaBotUser = null;
             instantViewLayout = null;
+            instantViewInlineIcon = null;
             drawNameLayout = false;
             drawNameAvatar = false;
             linkPreviewAbove = false;
@@ -12098,7 +12102,8 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
 
                     if (needIcon) {
                         SpannableString ok = new SpannableString("*");
-                        ok.setSpan(new ColoredImageSpan(R.drawable.filled_gift_sell_24), 0, ok.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                        instantViewInlineIcon = new ColoredImageSpan(R.drawable.filled_gift_sell_24);
+                        ok.setSpan(instantViewInlineIcon, 0, ok.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
                         str = TextUtils.concat(ok, " ", str);
                     }
                 } else {
@@ -13231,12 +13236,14 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
             canvas.restore();
 
             if (siteNameLayout != null) {
-                Theme.chat_replyNamePaint.setColor(getThemedColor(currentMessageObject.isOutOwner() ? Theme.key_chat_outSiteNameText : Theme.key_chat_inSiteNameText));
+                final int siteColor = getThemedColor(currentMessageObject.isOutOwner() ? Theme.key_chat_outSiteNameText : Theme.key_chat_inSiteNameText);
+                Theme.chat_replyNamePaint.setColor(Theme.getWegramMessageLinkColor(siteColor, resourcesProvider));
                 canvas.save();
                 float x = -siteNameLeft + (hasInvoicePreview ? 0 : dp(10));
                 canvas.translate(linkX + x, linkPreviewY - dp(3));
                 SpoilerEffect.layoutDrawMaybe(siteNameLayout, canvas);
                 canvas.restore();
+                Theme.chat_replyNamePaint.setColor(siteColor);
                 linkPreviewY += siteNameLayout.getLineBottom(siteNameLayout.getLineCount() - 1);
             }
 
@@ -14124,10 +14131,10 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
 
                     int quoteLinkColor = currentMessageObject.isOutOwner() ? Theme.getColor(Theme.key_chat_messageLinkOut, resourcesProvider)
                             : (Theme.hasWegramLinkPalette() ? getThemedColor(Theme.key_chat_messageLinkIn) : quoteLine.getColor());
-                    Theme.chat_msgGameTextPaint.linkColor =
                     Theme.chat_replyTextPaint.linkColor =
-                    Theme.chat_quoteTextPaint.linkColor =
-                    Theme.chat_msgTextPaint.linkColor = quoteLinkColor;
+                    Theme.chat_quoteTextPaint.linkColor = quoteLinkColor;
+                    Theme.chat_msgGameTextPaint.linkColor =
+                    Theme.chat_msgTextPaint.linkColor = Theme.getWegramMessageLinkColor(quoteLinkColor, resourcesProvider);
 
                     if (block.quoteCollapse && block.height > block.collapsedHeight) {
                         collapsed = block.collapsed(transitionParams);
@@ -14156,10 +14163,11 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
                         canvas.saveLayerAlpha(blockRtl, 0, width + blockRtl, block.height(transitionParams) - 1, 0xFF, Canvas.ALL_SAVE_FLAG);
                     }
                 } else {
-                    Theme.chat_msgGameTextPaint.linkColor =
+                    final int linkColor = getThemedColor(getMessageLinkColorKey());
                     Theme.chat_replyTextPaint.linkColor =
-                    Theme.chat_quoteTextPaint.linkColor =
-                    Theme.chat_msgTextPaint.linkColor = getThemedColor(currentMessageObject.isOutOwner() ? Theme.key_chat_messageLinkOut : Theme.key_chat_messageLinkIn);
+                    Theme.chat_quoteTextPaint.linkColor = linkColor;
+                    Theme.chat_msgGameTextPaint.linkColor =
+                    Theme.chat_msgTextPaint.linkColor = Theme.getWegramMessageLinkColor(linkColor, resourcesProvider);
 
                     if (block.code && block.compactCode) {
                         canvas.save();
@@ -17176,34 +17184,26 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
 
     private Paint selectionOverlayPaint;
 
+    private int getMessageLinkColorKey() {
+        return currentMessageObject.isOutOwner() ? Theme.key_chat_messageLinkOut : Theme.key_chat_messageLinkIn;
+    }
+
     public void setupTextColors() {
-        if (currentMessageObject.isOutOwner()) {
-            Theme.chat_msgTextPaint.setColor(getThemedColor(Theme.key_chat_messageTextOut));
-            Theme.chat_msgGameTextPaint.setColor(getThemedColor(Theme.key_chat_messageTextOut));
-            Theme.chat_msgTextCodePaint.setColor(getThemedColor(Theme.key_chat_messageTextOut));
-            Theme.chat_msgTextCode2Paint.setColor(getThemedColor(Theme.key_chat_messageTextOut));
-            Theme.chat_msgTextCode3Paint.setColor(getThemedColor(Theme.key_chat_messageTextOut));
-            Theme.chat_msgGameTextPaint.linkColor =
-            Theme.chat_replyTextPaint.linkColor =
-            Theme.chat_quoteTextPaint.linkColor =
-            Theme.chat_msgTextPaint.linkColor =
-            Theme.chat_msgTextCodePaint.linkColor =
-            Theme.chat_msgTextCode2Paint.linkColor =
-            Theme.chat_msgTextCode3Paint.linkColor = getThemedColor(Theme.key_chat_messageLinkOut);
-        } else {
-            Theme.chat_msgTextPaint.setColor(getThemedColor(Theme.key_chat_messageTextIn));
-            Theme.chat_msgGameTextPaint.setColor(getThemedColor(Theme.key_chat_messageTextIn));
-            Theme.chat_msgTextCodePaint.setColor(getThemedColor(Theme.key_chat_messageTextIn));
-            Theme.chat_msgTextCode2Paint.setColor(getThemedColor(Theme.key_chat_messageTextIn));
-            Theme.chat_msgTextCode3Paint.setColor(getThemedColor(Theme.key_chat_messageTextIn));
-            Theme.chat_msgGameTextPaint.linkColor =
-            Theme.chat_replyTextPaint.linkColor =
-            Theme.chat_quoteTextPaint.linkColor =
-            Theme.chat_msgTextPaint.linkColor =
-            Theme.chat_msgTextCodePaint.linkColor =
-            Theme.chat_msgTextCode2Paint.linkColor =
-            Theme.chat_msgTextCode3Paint.linkColor = getThemedColor(Theme.key_chat_messageLinkIn);
-        }
+        final int messageTextColor = getThemedColor(currentMessageObject.isOutOwner() ? Theme.key_chat_messageTextOut : Theme.key_chat_messageTextIn);
+        Theme.chat_msgTextPaint.setColor(messageTextColor);
+        Theme.chat_msgGameTextPaint.setColor(messageTextColor);
+        Theme.chat_msgTextCodePaint.setColor(messageTextColor);
+        Theme.chat_msgTextCode2Paint.setColor(messageTextColor);
+        Theme.chat_msgTextCode3Paint.setColor(messageTextColor);
+
+        final int linkColor = getThemedColor(getMessageLinkColorKey());
+        Theme.chat_replyTextPaint.linkColor =
+        Theme.chat_quoteTextPaint.linkColor = linkColor;
+        Theme.chat_msgGameTextPaint.linkColor =
+        Theme.chat_msgTextPaint.linkColor =
+        Theme.chat_msgTextCodePaint.linkColor =
+        Theme.chat_msgTextCode2Paint.linkColor =
+        Theme.chat_msgTextCode3Paint.linkColor = Theme.getWegramMessageLinkColor(linkColor, resourcesProvider);
 
         if (documentAttach != null) {
             if (documentAttachType == DOCUMENT_ATTACH_TYPE_AUDIO || documentAttachType == DOCUMENT_ATTACH_TYPE_ROUND) {
@@ -17563,6 +17563,113 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
         }
 
         canvas.restoreToCount(restore);
+    }
+
+    private boolean reuseCrystalBubbleInMenu;
+
+    public void drawMenuScrimWithExistingCrystalBubble(Canvas canvas) {
+        final boolean wasReusing = reuseCrystalBubbleInMenu;
+        reuseCrystalBubbleInMenu = true;
+        try {
+            draw(canvas);
+        } finally {
+            reuseCrystalBubbleInMenu = wasReusing;
+        }
+    }
+
+    private boolean canDrawCrystalBubble(MessageObject message) {
+        if (message == null) {
+            return false;
+        }
+        return resourcesProvider instanceof ChatActivity.ThemeDelegate
+                && ((ChatActivity.ThemeDelegate) resourcesProvider).usesCrystalMessageMaterial(message.type == MessageObject.TYPE_TEXT)
+                && !message.isSponsored() && !message.preview && !message.sendPreview && !message.isRepostPreview
+                && !message.shouldDrawWithoutBackground() && !message.isRoundVideo() && message.richLayout == null
+                && !isCompactLayout() && !isWidthAdaptive()
+                && !isPressed() && !isHighlighted && !isHighlightedAnimated && selectedBackgroundProgress == 0f
+                && !transitionParams.animateDrawBackground
+                // History loads and new webpage previews can interpolate the native bubble bounds.
+                && (hasStableCrystalBubbleGeometry() || message.messageOwner.post
+                    || isCrystalWebPagePreview(message)
+                    || transitionYOffsetForDrawables == 0 && isCrystalOutgoingTextBubble(message))
+                && getStarsPriceTopPadding() + suggestionOfferTopPadding + getTopicSeparatorTopPadding() == 0;
+    }
+
+    private boolean hasStableCrystalBubbleGeometry() {
+        return !transitionParams.animateBackgroundBoundsInner
+                && transitionParams.changePinnedBottomProgress == 1f && transitionYOffsetForDrawables == 0;
+    }
+
+    private boolean drawCrystalSingleBubble(Canvas canvas, float alpha) {
+        final MessageObject message = currentMessageObject;
+        if (!canDrawCrystalSingleBubble(message)) {
+            return false;
+        }
+        final boolean text = message.type == MessageObject.TYPE_TEXT;
+        return reuseCrystalBubbleInMenu || CrystalGlassBubble.draw(canvas, currentBackgroundDrawable,
+                currentBackgroundDrawable.makePath(null), this, message.isOutOwner(), text,
+                text && usesCrystalWallpaperFallback(), hasStableCrystalBubbleGeometry(), alpha);
+    }
+
+    private boolean canDrawCrystalSingleBubble(MessageObject message) {
+        return currentPosition == null && currentMessagesGroup == null
+                && canDrawCrystalBubble(message) && isCrystalConversationBubble(message);
+    }
+
+    boolean usesCrystalLinkPreviewMaterial() {
+        final MessageObject message = currentMessageObject;
+        return message != null && message.type == MessageObject.TYPE_TEXT && hasLinkPreview
+                && canDrawCrystalSingleBubble(message);
+    }
+
+    private boolean usesCrystalWallpaperFallback() {
+        return !((ChatActivity.ThemeDelegate) resourcesProvider).usesCrystalChatBackground();
+    }
+
+    public boolean usesCrystalBubbleDepth() {
+        return currentMessageObject != null && CrystalGlassBubble.hasDepth(currentMessageObject.type == MessageObject.TYPE_TEXT);
+    }
+
+    public boolean drawEnteringCrystalBubble(Canvas canvas, View coordinateView, MessageDrawable drawable) {
+        final MessageObject message = currentMessageObject;
+        if (!canDrawCrystalSingleBubble(message) || !isCrystalOutgoingTextBubble(message)) {
+            return false;
+        }
+        CrystalGlassBubble.draw(canvas, drawable, drawable.makePath(null), coordinateView, true, true,
+                usesCrystalWallpaperFallback(), true, 1f);
+        return true;
+    }
+
+    private boolean isCrystalOutgoingTextBubble(MessageObject message) {
+        return message.type == MessageObject.TYPE_TEXT && message.isOutOwner() && message.isMediaEmpty()
+                && (!hasLinkPreview || isCrystalWebPagePreview(message));
+    }
+
+    private boolean isCrystalWebPagePreview(MessageObject message) {
+        if (!hasLinkPreview || message.type != MessageObject.TYPE_TEXT || message.isStoryMention()) return false;
+        final TLRPC.MessageMedia media = MessageObject.getMedia(message.messageOwner);
+        return media instanceof TLRPC.TL_messageMediaWebPage && media.webpage instanceof TLRPC.TL_webPage;
+    }
+
+    private boolean isCrystalConversationBubble(MessageObject message) {
+        if ((!message.isSent() && !(message.isSending() && isCrystalOutgoingTextBubble(message)))
+                || message.isEditing() || message.isRestrictedMessage
+                || message.isSecret() || message.isSecretMedia() || message.isEphemeral()) {
+            return false;
+        }
+        switch (message.type) {
+            case MessageObject.TYPE_TEXT:
+                return hasLinkPreview ? isCrystalWebPagePreview(message) : message.isMediaEmpty();
+            case MessageObject.TYPE_PHOTO:
+            case MessageObject.TYPE_VIDEO:
+            case MessageObject.TYPE_GIF:
+            case MessageObject.TYPE_FILE:
+            case MessageObject.TYPE_MUSIC:
+            case MessageObject.TYPE_VOICE:
+                return !message.isHiddenSensitive();
+            default:
+                return false;
+        }
     }
 
     public void drawBackgroundInternal(Canvas canvas, boolean fromParent) {
@@ -17929,7 +18036,16 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
             if (fromParent) {
                 alphaInternal *= getAlpha();
             }
-            if (hasSelectionOverlay()) {
+            if (drawCrystalSingleBubble(canvas, alphaInternal)) {
+                currentSelectedBackgroundAlpha = 0f;
+                if (!reuseCrystalBubbleInMenu && !usesCrystalBubbleDepth() && currentBackgroundShadowDrawable != null) {
+                    currentBackgroundShadowDrawable.setAlpha((int) (255 * alphaInternal));
+                    currentBackgroundShadowDrawable.draw(canvas);
+                }
+                if (!reuseCrystalBubbleInMenu && transitionParams.changePinnedBottomProgress != 1f) {
+                    drawPinnedBottomTail(canvas, pinnedBottomOffset, true, alphaInternal);
+                }
+            } else if (hasSelectionOverlay()) {
 //                if ((isPressed() && isCheckPressed || !isCheckPressed && isPressed) && !textIsSelectionMode()) {
 //                    currentSelectedBackgroundAlpha = 1f;
 //                    currentBackgroundSelectedDrawable.setAlpha((int) (255 * alphaInternal));
@@ -17985,50 +18101,7 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
                 }
 
                 if (transitionParams.changePinnedBottomProgress != 1f && currentPosition == null) {
-                    if (currentMessageObject.isOutOwner()) {
-                        MessageDrawable drawable = outBubbleDrawable(Theme.key_drawable_msgOut);
-
-                        Rect rect = currentBackgroundDrawable.getBounds();
-                        drawable.setBounds(rect.left, rect.top, rect.right + dp(6), rect.bottom);
-                        canvas.save();
-                        canvas.translate(-pinnedBottomOffset, 0);
-                        canvas.clipRect(rect.right - dp(16), rect.bottom - dp(16), rect.right + dp(16), rect.bottom);
-                        int w = parentWidth;
-                        int h = parentHeight;
-                        if (h == 0) {
-                            w = getParentWidth();
-                            h = AndroidUtilities.displaySize.y;
-                            if (getParent() instanceof View) {
-                                View view = (View) getParent();
-                                w = view.getMeasuredWidth();
-                                h = view.getMeasuredHeight();
-                            }
-                        }
-                        drawable.setTop((int) (getY() + parentViewTopOffset), w, h, (int) parentViewTopOffset, blurredViewTopOffset, blurredViewBottomOffset, pinnedTop, pinnedBottom);
-                        drawable.setBotButtonsBottom(hasInlineBotButtons());
-                        float alpha = !mediaBackground && !pinnedBottom ? transitionParams.changePinnedBottomProgress : (1f - transitionParams.changePinnedBottomProgress);
-                        drawable.setAlpha((int) (255 * alpha));
-                        drawable.draw(canvas);
-                        drawable.setAlpha(255);
-                        canvas.restore();
-                    } else {
-                        MessageDrawable drawable;
-                        if (transitionParams.drawPinnedBottomBackground) {
-                            drawable = (MessageDrawable) getThemedDrawable(Theme.key_drawable_msgIn);
-                        } else {
-                            drawable = (MessageDrawable) getThemedDrawable(Theme.key_drawable_msgInMedia);
-                        }
-                        float alpha = !mediaBackground && !pinnedBottom ? transitionParams.changePinnedBottomProgress : (1f - transitionParams.changePinnedBottomProgress);
-                        drawable.setAlpha((int) (255 * alpha));
-                        Rect rect = currentBackgroundDrawable.getBounds();
-                        drawable.setBounds(rect.left - dp(6), rect.top, rect.right, rect.bottom);
-                        canvas.save();
-                        canvas.translate(pinnedBottomOffset, 0);
-                        canvas.clipRect(rect.left - dp(6), rect.bottom - dp(16), rect.left + dp(6 + 12), rect.bottom);
-                        drawable.draw(canvas);
-                        drawable.setAlpha(255);
-                        canvas.restore();
-                    }
+                    drawPinnedBottomTail(canvas, pinnedBottomOffset, false, alphaInternal);
                 }
             }
         }
@@ -18038,6 +18111,63 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
         canvas.restoreToCount(restoreCount);
 
         return true;
+    }
+
+    private void drawPinnedBottomTail(Canvas canvas, float offset, boolean crystal, float bubbleAlpha) {
+        final float progress = transitionParams.changePinnedBottomProgress;
+        final float alpha = !mediaBackground && !pinnedBottom ? progress : 1f - progress;
+        if (crystal && alpha * bubbleAlpha <= 0f) {
+            return;
+        }
+        final boolean outgoing = currentMessageObject.isOutOwner();
+        final MessageDrawable tail = outgoing ? outBubbleDrawable(Theme.key_drawable_msgOut)
+                : (MessageDrawable) getThemedDrawable(transitionParams.drawPinnedBottomBackground
+                    ? Theme.key_drawable_msgIn : Theme.key_drawable_msgInMedia);
+        final Rect rect = currentBackgroundDrawable.getBounds();
+        final int save = canvas.save();
+        if (crystal) {
+            // The body is already glass. Fade in only the portion of the native tail that it does not cover.
+            CrystalGlassRim.clipOutside(canvas, currentBackgroundDrawable.makePath(null));
+        }
+        if (outgoing) {
+            tail.setBounds(rect.left, rect.top, rect.right + dp(6), rect.bottom);
+            canvas.translate(-offset, 0);
+            canvas.clipRect(rect.right - dp(16), rect.bottom - dp(16), rect.right + dp(16), rect.bottom);
+        } else {
+            tail.setBounds(rect.left - dp(6), rect.top, rect.right, rect.bottom);
+            canvas.translate(offset, 0);
+            canvas.clipRect(rect.left - dp(6), rect.bottom - dp(16), rect.left + dp(18), rect.bottom);
+        }
+        if (outgoing || crystal) {
+            setPinnedBottomTailTop(tail);
+        }
+        if (crystal) {
+            final boolean text = currentMessageObject.type == MessageObject.TYPE_TEXT;
+            CrystalGlassBubble.draw(canvas, tail, tail.makePath(null), this, outgoing, text,
+                    text && usesCrystalWallpaperFallback(), false, alpha * bubbleAlpha);
+        } else {
+            tail.setAlpha((int) (255 * alpha));
+            tail.draw(canvas);
+            tail.setAlpha(255);
+        }
+        canvas.restoreToCount(save);
+    }
+
+    private void setPinnedBottomTailTop(MessageDrawable tail) {
+        int w = parentWidth;
+        int h = parentHeight;
+        if (h == 0) {
+            w = getParentWidth();
+            h = AndroidUtilities.displaySize.y;
+            if (getParent() instanceof View) {
+                View view = (View) getParent();
+                w = view.getMeasuredWidth();
+                h = view.getMeasuredHeight();
+            }
+        }
+        tail.setTop((int) (getY() + parentViewTopOffset), w, h, (int) parentViewTopOffset,
+                blurredViewTopOffset, blurredViewBottomOffset, pinnedTop, pinnedBottom);
+        tail.setBotButtonsBottom(hasInlineBotButtons());
     }
 
     private void animateCheckboxTranslation() {
@@ -19154,6 +19284,12 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
         return bottom;
     }
 
+    public boolean usesCrystalAlbumBubble(boolean selected) {
+        return !selected && currentMessagesGroup != null && currentMessagesGroup.hasCaption
+                && getParent() instanceof RecyclerListView
+                && canDrawCrystalBubble(currentMessageObject) && currentMessageObject.messageOwner.post;
+    }
+
     public void drawBackground(Canvas canvas, int left, int top, int right, int bottom, boolean pinnedTop, boolean pinnedBottom, boolean selected, int keyboardHeight) {
         if (currentMessageObject != null && currentMessageObject.isOutOwner()) {
             if (!mediaBackground && !pinnedBottom) {
@@ -19193,7 +19329,14 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
             }
             currentBackgroundDrawable.setAlpha((int) (getAlpha() * 255));
             currentBackgroundDrawable.setBounds(left, top, right, bottom);
-            currentBackgroundDrawable.drawCached(canvas, backgroundCacheParams);
+            final boolean sampleBackdrop = currentMessagesGroup != null && !currentMessagesGroup.transitionParams.backgroundChangeBounds
+                    && getScaleX() == 1f && getScaleY() == 1f && hasStableCrystalBubbleGeometry();
+            final boolean crystalAlbum = usesCrystalAlbumBubble(selected)
+                    && CrystalGlassBubble.draw(canvas, currentBackgroundDrawable, currentBackgroundDrawable.makePath(null),
+                        (View) getParent(), currentMessageObject.isOutOwner(), false, false, sampleBackdrop, getAlpha());
+            if (!crystalAlbum) {
+                currentBackgroundDrawable.drawCached(canvas, backgroundCacheParams);
+            }
             currentBackgroundDrawable.setAlpha(255);
         }
 
@@ -19348,7 +19491,9 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
                         viaSpan1.setColor(color);
                     }
                     if (viaSpan2 != null) {
-                        viaSpan2.setColor(color);
+                        viaSpan2.setColor(Theme.isWegramCrystalGlass(resourcesProvider)
+                                ? getThemedColor(currentMessageObject.isOutOwner() ? Theme.key_chat_messageLinkOut : Theme.key_chat_messageLinkIn)
+                                : color);
                     }
                 }
             }

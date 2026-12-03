@@ -142,6 +142,7 @@ import org.telegram.ui.Components.blur3.drawable.BlurredBackgroundDrawable;
 import org.telegram.ui.Components.blur3.drawable.color.BlurredBackgroundProvider;
 import org.telegram.ui.Components.blur3.drawable.color.BlurredBackgroundProviderBuilder;
 import org.telegram.ui.Components.blur3.drawable.color.impl.BlurredBackgroundProviderImpl;
+import org.telegram.ui.Components.glass.WegramCrystalGlass;
 import org.telegram.utils.glass.source.GlassSourceColor;
 import org.telegram.utils.glass.source.GlassSourceRenderNode;
 import org.telegram.ui.Components.blur3.utils.Blur3Utils;
@@ -1309,7 +1310,8 @@ public class ChatAttachAlert extends BottomSheet implements NotificationCenter.N
         iBlur3SourceColor.setColor(getThemedColor(Theme.key_windowBackgroundWhite));
         glassEngine.addColorSource(iBlur3SourceColor, () -> getThemedColor(Theme.key_windowBackgroundWhite));
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && SharedConfig.chatBlurEnabled()) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && SharedConfig.chatBlurEnabled()
+                && (!Theme.isWegramCrystalGlass(resourcesProvider) || WegramCrystalGlass.isBackdropBlurEnabled(context))) {
             scrollableViewNoiseSuppressor = new DownscaleScrollableNoiseSuppressor();
             glassEngine.addNoiseSuppressor(scrollableViewNoiseSuppressor);
 

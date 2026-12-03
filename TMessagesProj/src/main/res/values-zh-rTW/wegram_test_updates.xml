@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="WgTestUpdatesTitle">測試版更新</string>
+    <string name="WgTestUpdatesSummary">檢查測試來源或選擇已簽署的 APK</string>
+    <string name="WgTestUpdatesCheck">檢查測試版更新</string>
+    <string name="WgTestUpdatesConfigure">測試來源網址</string>
+    <string name="WgTestUpdatesFeedUnset">尚未設定測試來源</string>
+    <string name="WgTestUpdatesFeedSet">本機已設定測試來源</string>
+    <string name="WgTestUpdatesPick">選擇 APK 檔案</string>
+    <string name="WgTestUpdatesPickInfo">選擇使用相同簽章且版本更新的 Wegram APK</string>
+    <string name="WgTestUpdatesFeedHelp">請輸入測試來源 JSON 的 HTTPS 網址。清空網址即可停用測試來源。</string>
+    <string name="WgTestUpdatesInstall">安裝已驗證的測試版</string>
+    <string name="WgTestUpdatesAvailable">有新的測試版</string>
+    <string name="WgTestUpdatesBuild">組建 %1$d</string>
+    <string name="WgTestUpdatesNamedBuild">版本 %1$s（組建 %2$d）</string>
+    <string name="WgTestUpdatesDownload">下載</string>
+    <string name="WgTestUpdatesInstallInfo">Android 會要求您確認更新。更新後會保留已登入帳號和應用程式資料。</string>
+    <string name="WgTestUpdatesInstallButton">開啟 Android 安裝程式</string>
+    <string name="WgTestUpdatesChecking">正在檢查測試來源…</string>
+    <string name="WgTestUpdatesPreparing">正在準備並驗證 APK…</string>
+    <string name="WgTestUpdatesFeedInvalid">請確認測試來源的 HTTPS 網址及 JSON 格式。</string>
+    <string name="WgTestUpdatesTooLarge">此 APK 超過測試版更新的 256 MB 上限。</string>
+    <string name="WgTestUpdatesChecksum">下載的 APK 大小或 SHA-256 與測試來源不符。</string>
+    <string name="WgTestUpdatesWrongPackage">此檔案無法作為目前 Wegram 應用程式的獨立安裝套件。</string>
+    <string name="WgTestUpdatesSigner">此 APK 的簽章和目前應用程式的簽章不符。</string>
+    <string name="WgTestUpdatesVersion">請選擇版本更新且符合測試來源記錄的安裝套件。</string>
+    <string name="WgTestUpdatesNoUpdate">測試來源中沒有適用於目前應用程式的更新版本。</string>
+    <string name="WgTestUpdatesIo">無法讀取測試來源或 APK。請確認網路或檔案後再試一次。</string>
+    <string name="WgTestUpdatesPickerUnavailable">無法開啟 Android 檔案選擇器。</string>
+    <string name="WgTestUpdatesInstallerUnavailable">無法開啟 Android 系統安裝程式。可從檔案管理員開啟原始已簽署 APK。</string>
+</resources>

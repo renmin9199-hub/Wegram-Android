@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.INSTALL_PACKAGE" />
+            <data android:scheme="content" android:mimeType="application/vnd.android.package-archive" />
+        </intent>
+    </queries>
+    <application
+        android:allowBackup="false"
+        android:fullBackupContent="false"
+        android:dataExtractionRules="@xml/wegram_public_beta_data_extraction_rules"
+        tools:remove="android:backupAgent,android:restoreAnyVersion"
+        tools:replace="android:allowBackup">
+        <meta-data android:name="app.wegram.android.DEVELOPER_TOOLS" android:value="true" />
+        <activity android:name="org.telegram.messenger.GoogleVoiceClientActivity" tools:node="remove" />
+        <service android:name="org.telegram.messenger.GoogleVoiceClientService" tools:node="remove" />
+    </application>
+</manifest>

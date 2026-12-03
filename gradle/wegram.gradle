@@ -1,6 +1,8 @@
 // Local client identity. Never use Telegram's example API or signing credentials.
 def local = new Properties()
-def config = rootProject.file('wegram.local.properties')
+def explicitDevConfig = providers.gradleProperty('wegramDev').orNull == 'true' ?
+        providers.environmentVariable('WEGRAM_DEV_PROPERTIES_FILE').orNull : null
+def config = rootProject.file(explicitDevConfig ?: 'wegram.local.properties')
 if (config.exists()) {
     config.withInputStream { local.load(it) }
 }
@@ -15,7 +17,9 @@ if (!(apiId ==~ /\d+/) || (apiId != '0' && !(apiHash ==~ /[a-fA-F0-9]{32}/))) {
 ext.wegramApiId = Integer.parseInt(apiId)
 ext.wegramApiHash = apiHash
 ext.wegramFirebase = read('WEGRAM_FIREBASE_ENABLED', 'false').toBoolean()
-ext.wegramStoreFile = rootProject.file(read('WEGRAM_STORE_FILE', 'private/wegram-test.jks'))
+def configuredStore = new File(read('WEGRAM_STORE_FILE', 'private/wegram-test.jks'))
+ext.wegramStoreFile = explicitDevConfig && !configuredStore.isAbsolute() ?
+        new File(config.parentFile, configuredStore.path) : rootProject.file(configuredStore)
 ext.wegramStorePassword = read('WEGRAM_STORE_PASSWORD', '')
 ext.wegramKeyAlias = read('WEGRAM_KEY_ALIAS', 'wegram-test')
 ext.wegramKeyPassword = read('WEGRAM_KEY_PASSWORD', wegramStorePassword)
@@ -24,7 +28,7 @@ ext.wegramMapsKey = read('WEGRAM_MAPS_KEY', '')
 // A missing API is permitted only for an explicitly requested install/UI smoke build.
 gradle.taskGraph.whenReady { graph ->
     if (providers.gradleProperty('wegramPublicBeta').orNull == 'true' &&
-            graph.hasTask(':TMessagesProj_App:packageAfatRelease') &&
+            (graph.hasTask(':TMessagesProj_App:packageAfatRelease') || graph.hasTask(':TMessagesProj_App:packageAfatWegramDev')) &&
             (wegramApiId == 0 || !wegramStoreFile.isFile() || !wegramStorePassword || !wegramKeyPassword)) {
         throw new GradleException('Configure the Wegram client API and existing distribution signing key for Public Beta.')
     }
