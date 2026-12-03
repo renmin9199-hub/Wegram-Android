@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Lightweight host regression for native forwarding (no Android/Telegram network).
 
-Compiles the actual ForwardingOptions class, the actual MessageObject forwarding
-eligibility method, SendMessagesHelper request-field statements and the actual TL
-forwardMessages serializer. Android state, peers and output transport are small
-test doubles. This does not exercise Android UI rendering or deliver messages.
+Compiles the actual ForwardingOptions class, MessageObject forwarding eligibility,
+extracted UI send arguments and native TL binary methods. Android text and entity
+extraction, peers, paid confirmation and output transport use small test doubles.
+This does not exercise Android UI rendering or deliver messages.
 
 Usage: python forwarding_options_test.py --jdk PATH [--base-root FULL_CHECKOUT]
 On Windows the process and its Java children use idle priority and one
@@ -51,6 +51,27 @@ def lower_resource_use():
 
 
 STUBS = {
+    "android/text/SpannableStringBuilder.java": """package android.text;
+import java.util.*;import org.telegram.tgnet.TLRPC;
+public class SpannableStringBuilder implements CharSequence {
+ public String value;public final ArrayList<TLRPC.MessageEntity> entities;
+ public SpannableStringBuilder(CharSequence source){value=source.toString();
+  entities=source instanceof SpannableStringBuilder ? new ArrayList<>(((SpannableStringBuilder)source).entities) : new ArrayList<>();}
+ public int length(){return value.length();}public char charAt(int i){return value.charAt(i);}
+ public CharSequence subSequence(int a,int b){return value.substring(a,b);}public String toString(){return value;}
+}""",
+    "org/telegram/messenger/MediaDataController.java": """package org.telegram.messenger;
+import android.text.SpannableStringBuilder;import java.util.*;import org.telegram.tgnet.TLRPC;
+public class MediaDataController {
+ public static int accountUsed,parses;
+ public static MediaDataController getInstance(int account){accountUsed=account;return new MediaDataController();}
+ public ArrayList<TLRPC.MessageEntity> getEntities(CharSequence[] text,boolean allowStrike){
+  parses++;
+  SpannableStringBuilder parsed=(SpannableStringBuilder)text[0];
+  text[0]=parsed.toString().trim();
+  return parsed.entities;
+ }
+}""",
     "org/telegram/messenger/UserConfig.java": """package org.telegram.messenger;
 public class UserConfig {
  public static final int MAX_ACCOUNT_COUNT=10; public static int selectedAccount;
@@ -76,14 +97,31 @@ public class MessagesController {
  public static Prefs getNotificationsSettings(int a){return getInstance(a).prefs;}
  public static class Prefs {public final Set<String> enabled=new HashSet<>();public boolean getBoolean(String k,boolean fallback){return enabled.contains(k)||fallback;}}
 }""",
-    "org/telegram/tgnet/InputSerializedData.java": "package org.telegram.tgnet;public class InputSerializedData {}",
+    "org/telegram/tgnet/InputSerializedData.java": """package org.telegram.tgnet;
+public interface InputSerializedData {int readInt32(boolean strict);long readInt64(boolean strict);String readString(boolean strict);}""",
     "org/telegram/tgnet/OutputSerializedData.java": """package org.telegram.tgnet;
 import java.util.*;public class OutputSerializedData {
  public final List<Long> words=new ArrayList<>();
  public void writeInt32(int v){words.add((long)v);}public void writeInt64(long v){words.add(v);}
+ public void writeString(String v){throw new UnsupportedOperationException();}
+}""",
+    "org/telegram/tgnet/SerializedData.java": """package org.telegram.tgnet;
+import java.io.*;
+public class SerializedData extends OutputSerializedData implements InputSerializedData {
+ private final ByteArrayOutputStream buffer;private final DataOutputStream out;private final DataInputStream in;
+ public SerializedData(int size){buffer=new ByteArrayOutputStream(size);out=new DataOutputStream(buffer);in=null;}
+ public SerializedData(byte[] bytes){buffer=null;out=null;in=new DataInputStream(new ByteArrayInputStream(bytes));}
+ public byte[] toByteArray(){return buffer.toByteArray();}
+ public void writeInt32(int v){try{out.writeInt(v);}catch(IOException e){throw new AssertionError(e);}}
+ public void writeInt64(long v){try{out.writeLong(v);}catch(IOException e){throw new AssertionError(e);}}
+ public void writeString(String v){try{out.writeUTF(v);}catch(IOException e){throw new AssertionError(e);}}
+ public int readInt32(boolean e){try{return in.readInt();}catch(IOException ex){throw new AssertionError(ex);}}
+ public long readInt64(boolean e){try{return in.readLong();}catch(IOException ex){throw new AssertionError(ex);}}
+ public String readString(boolean e){try{return in.readUTF();}catch(IOException ex){throw new AssertionError(ex);}}
 }""",
     "org/telegram/tgnet/Vector.java": """package org.telegram.tgnet;
 import java.util.*;public class Vector {
+ public interface TLDeserializer<T>{T deserialize(InputSerializedData s,int constructor,boolean exception);}
  public static void serializeInt(OutputSerializedData s,List<Integer> xs){s.writeInt32(0x1cb5c415);s.writeInt32(xs.size());for(int x:xs)s.writeInt32(x);}
  public static void serializeLong(OutputSerializedData s,List<Long> xs){s.writeInt32(0x1cb5c415);s.writeInt32(xs.size());for(long x:xs)s.writeInt64(x);}
 }""",
@@ -91,6 +129,7 @@ import java.util.*;public class Vector {
 }
 
 HARNESS = r"""package org.telegram.messenger;
+import android.text.SpannableStringBuilder;
 import java.util.*;
 import org.telegram.tgnet.*;
 public class ForwardingRegression {
@@ -121,11 +160,15 @@ public class ForwardingRegression {
   ArrayList<MessagesStorage.TopicKey> returned=frozen.copyTargets();returned.get(0).topicId=777;returned.clear();
   check(frozen.copyMessages().size()==2&&frozen.copyTargets().get(0).topicId==11,"caller cannot mutate stored snapshot containers or target values");
   ArrayList<MessagesStorage.TopicKey> scheduledTargets=targets();StringBuilder scheduledComment=new StringBuilder("scheduled");
-  ForwardingOptions.Snapshot scheduled=frozen.withTargets(scheduledTargets,scheduledComment);
+  options.setHideSource(true);
+  ForwardingOptions.Snapshot scheduled=options.snapshot(9,messages(),scheduledTargets,scheduledComment);
   scheduledTargets.get(0).dialogId=123;scheduledComment.append(" mutated");
   check(scheduled.hideSource&&scheduled.account==9&&scheduled.copyMessages().size()==2,"date callback retains pre-date source and option");
   check(scheduled.copyTargets().get(0).dialogId==-101&&scheduled.comment.equals("scheduled"),"date callback freezes destination/comment");
   check(frozen.comment.equals("original comment"),"retargeting does not mutate earlier snapshot");
+  ArrayList<MessagesStorage.TopicKey> allowed=targets();allowed.remove(1);
+  ForwardingOptions.Snapshot filtered=scheduled.withTargets(allowed);
+  check(filtered.copyTargets().size()==2&&filtered.comment.equals("scheduled"),"permission filtering keeps scheduled content");
   UserConfig.selectedAccount=0;
   check(scheduled.isSessionValid()&&scheduled.account==9,"switching selected slot cannot redirect captured account");
   check(scheduled.beginSend(),"first actual submission accepted");
@@ -236,9 +279,60 @@ public class ForwardingRegression {
    }
   }
  }
+ static void richCommentRequests(){
+  UserConfig.reset();UserConfig.selectedAccount=0;
+  String plain="中😀 粗体、斜体、下划线、网页、剧透";
+  SpannableStringBuilder editable=new SpannableStringBuilder(" "+plain+" ");
+  TLRPC.TL_messageEntityCustomEmoji emoji=new TLRPC.TL_messageEntityCustomEmoji();
+  emoji.document_id=93212448765L;emoji.document=new TLRPC.Document();emoji.document.id=emoji.document_id;
+  TLRPC.TL_messageEntityTextUrl link=new TLRPC.TL_messageEntityTextUrl();link.url="https://example.invalid/转发";
+  TLRPC.MessageEntity[] formatted={emoji,new TLRPC.TL_messageEntityBold(),new TLRPC.TL_messageEntityItalic(),
+      new TLRPC.TL_messageEntityUnderline(),link,new TLRPC.TL_messageEntitySpoiler()};
+  String[] segments={"😀","粗体","斜体","下划线","网页","剧透"};
+  for(int i=0;i<formatted.length;i++){formatted[i].offset=plain.indexOf(segments[i]);formatted[i].length=segments[i].length();editable.entities.add(formatted[i]);}
+  ForwardingOptions options=new ForwardingOptions();options.setHideSource(true);
+  int parseCount=MediaDataController.parses;
+  ArrayList<MessagesStorage.TopicKey> requested=targets();
+  ForwardingOptions.Snapshot captured=options.snapshot(9,messages(),requested,editable);
+  check(MediaDataController.accountUsed==9&&MediaDataController.parses==parseCount+1,"entity parser runs once on the originating account");
+  check(captured.comment.equals(plain)&&editable.toString().equals(" "+plain+" "),"parser normalization freezes the matched text without changing the composer");
+  requested.remove(1);editable.entities.clear();editable.value="edited behind the date/paid dialog";
+  emoji.document_id=1;emoji.document.id=1;link.url="mutated draft URL";formatted[1].offset=0;options.setHideSource(false);
+  ForwardingOptions.Snapshot approved=captured.withTargets(requested);
+  requested.clear();
+  check(approved.comment.equals(plain)&&approved.hideSource&&approved.copyTargets().size()==2,"filtered targets preserve the captured comment and option");
+  for(int entry=0;entry<4;entry++)for(boolean notify:new boolean[]{false,true})for(int date:new int[]{0,1800000000}){
+   if(entry==3&&date!=0) continue;
+   if(entry==0) ActualUiForwardCalls.chat(approved,notify,date,date==0?0:3600);
+   if(entry==1) ActualUiForwardCalls.sharedMedia(approved,notify,date,date==0?0:3600);
+   if(entry==2) ActualUiForwardCalls.search(approved,notify,date,date==0?0:3600);
+   if(entry==3) ActualUiForwardCalls.share(approved,notify);
+   List<SendMessagesHelper.CapturedComment> comments=SendMessagesHelper.sentComments;
+   check(comments.size()==2,"each approved recipient gets a comment after confirmation");
+   for(int i=0;i<comments.size();i++){
+    SendMessagesHelper.CapturedComment request=comments.get(i);
+    SendMessagesHelper.SendMessageParams params=request.params;
+    check(request.account==9&&params.peer==approved.copyTargets().get(i).dialogId,"comment follows the same frozen account and recipient");
+    check(params.message.equals(plain)&&params.entities.size()==segments.length,"wire params have frozen normalized text and all entities");
+    check(params.notify==notify&&params.scheduleDate==date&&params.scheduleRepeatPeriod==(date==0?0:3600)&&params.payStars==7L,
+      "comment retains actual silent/scheduled/repeat/paid request arguments");
+    for(int j=0;j<segments.length;j++){
+     TLRPC.MessageEntity entity=params.entities.get(j);
+     check(entity.getClass()==formatted[j].getClass()&&entity.offset==plain.indexOf(segments[j])&&entity.length==segments[j].length(),
+       "native class, UTF-16 offset and length survive into the outbound request");
+    }
+    TLRPC.TL_messageEntityCustomEmoji requestEmoji=(TLRPC.TL_messageEntityCustomEmoji)params.entities.get(0);
+    check(requestEmoji.document_id==93212448765L&&requestEmoji.document.id==93212448765L,"frozen custom emoji document and document ID survive");
+    check(params.entities.get(4).url.equals("https://example.invalid/转发"),"frozen text-link URL survives");
+    requestEmoji.document.id=77;params.entities.get(4).url="recipient-local change";
+   }
+  }
+  check(MediaDataController.parses==parseCount+1,"target filtering and callbacks never re-read or re-parse the comment");
+  check(options.snapshot(9,messages(),targets(),"  ").comment==null,"a normalized empty comment is not sent or counted");
+ }
  public static void main(String[] args){
   if(args.length>0&&args[0].equals("entry-bridges")){addedEntryCalls();System.out.println("PASS "+checks+" incremental assertions: actual SharedMediaLayout/SearchViewPager invocation expressions -> actual native fields/TL serializer; no Android/UI/network execution claimed.");return;}
-  stateAndFreeze();restrictions();requestParameters();actualUiCalls();addedEntryCalls();
+  stateAndFreeze();restrictions();requestParameters();actualUiCalls();addedEntryCalls();richCommentRequests();
   System.out.println("PASS "+checks+" assertions: real forwarding snapshots/restrictions and extracted native request fields/TL serialization; no UI/device/network test claimed.");
  }
 }
@@ -272,7 +366,18 @@ import org.telegram.tgnet.TLRPC;public class MessageObject {
  public boolean needDrawBluredPreview(){return blurred;}public boolean isLiveLocation(){return liveLocation;}
  public boolean isSponsored(){return sponsored;}public boolean isQuickReply(){return quickReply;}
 """ + "\n".join("public static final int %s=%d;" % (name, i + 1) for i, name in enumerate(constants)) + "\n" + eligibility + "\n}"
-    tlclass = block(source("org/telegram/tgnet/TLRPC.java"), "public static class TL_messages_forwardMessages ")
+    tl_source = source("org/telegram/tgnet/TLRPC.java")
+    tlclass = block(tl_source, "public static class TL_messages_forwardMessages ")
+    entity_names = ["TL_messageEntityBold", "TL_messageEntityItalic", "TL_messageEntityUnderline",
+                    "TL_messageEntityTextUrl", "TL_messageEntitySpoiler", "TL_messageEntityCustomEmoji"]
+    entity_cases = "\n".join(f"case {name}.constructor: result=new {name}();break;" for name in entity_names)
+    entity_types = []
+    for name in entity_names:
+        java = block(tl_source, f"public static class {name} extends")
+        constructor = re.search(r"public static final int constructor = [^;]+;", java).group()
+        optional_fields = "public long document_id;public Document document;" if name == "TL_messageEntityCustomEmoji" else ""
+        entity_types.append(f"public static class {name} extends MessageEntity {{ {constructor} {optional_fields}\n"
+                            + block(java, "public void readParams(") + "\n" + block(java, "public void serializeToStream(") + "\n}")
     files["org/telegram/tgnet/TLRPC.java"] = """package org.telegram.tgnet;
 import java.util.*;public class TLRPC {
  public static class Message {public int id;public boolean noforwards;public Object media;}
@@ -283,12 +388,23 @@ import java.util.*;public class TLRPC {
  public static class InputQuickReplyShortcut extends TLObject {}
  public static class SuggestedPost extends TLObject {}
  public static class Updates {public static Updates TLdeserialize(InputSerializedData s,int c,boolean e){return new Updates();}}
-""" + tlclass + "\n}"
+ public static class Document extends TLObject {
+  public long id;
+  public void serializeToStream(OutputSerializedData s){s.writeInt32(1);s.writeInt64(id);}
+  public static Document TLdeserialize(InputSerializedData s,int c,boolean e){Document d=new Document();d.id=s.readInt64(e);return d;}
+ }
+ public static class MessageEntity extends TLObject {
+  public int offset,length;public String url;
+  public void readParams(InputSerializedData s,boolean e){}
+  public static MessageEntity TLdeserialize(InputSerializedData s,int c,boolean e){MessageEntity result;switch(c){
+""" + entity_cases + "\ndefault:throw new AssertionError(c);}\n  result.readParams(s,e);return result;}\n }\n" + "\n".join(entity_types) + "\n" + tlclass + "\n}"
+    deep_copy = block(source("org/telegram/tgnet/TLObject.java"), "public static <T extends TLObject> T deepCopy(")
     files["org/telegram/tgnet/TLObject.java"] = "package org.telegram.tgnet;public class TLObject {\n" + "\n".join("public static final int FLAG_%d=1<<%d;" % (i,i) for i in range(32)) + """
  public static int setFlag(int flags,int bit,boolean value){return value?flags|bit:flags&~bit;}
  public static boolean hasFlag(int flags,int bit){return (flags&bit)!=0;}
  public void serializeToStream(OutputSerializedData stream){}
-}"""
+ public int getObjectSize(){return 64;}
+""" + deep_copy + "\n}"
     helper = source("org/telegram/messenger/SendMessagesHelper.java")
     request_start = helper.index("final TLRPC.TL_messages_forwardMessages req = new TLRPC.TL_messages_forwardMessages();")
     request = helper[request_start:helper.index("req.with_my_score", request_start)]
@@ -311,15 +427,34 @@ import org.telegram.tgnet.*;public class ActualForwardRequest {
     def invocation(text, marker):
         start = text.index(marker)
         return text[start:text.index(";", start) + 1]
+    def comment_invocations(text, marker, account):
+        start = text.index(marker)
+        end = text.index(f"SendMessagesHelper.getInstance({account}).sendMessage(params);", start)
+        end = text.index(";", end) + 1
+        return text[start:end]
     chat_call = invocation(chat_source, "SendMessagesHelper.getInstance(forwardingAccount).sendMessage(fmessages, did,")
     share_call = invocation(share_source, "SendMessagesHelper.getInstance(currentAccount).sendMessage(sendingMessageObjects, key,")
+    chat_comment = comment_invocations(chat_source, "final SendMessagesHelper.SendMessageParams params = SendMessagesHelper.SendMessageParams.of(message, did, replyTopics.get(a)", "forwardingAccount")
+    share_comment = comment_invocations(share_source, "SendMessagesHelper.SendMessageParams params = SendMessagesHelper.SendMessageParams.of(forwardingSnapshot.comment, key", "currentAccount")
     files["org/telegram/messenger/MessageSuggestionParams.java"] = "package org.telegram.messenger;public class MessageSuggestionParams {}"
+    files["org/telegram/messenger/WegramChatPreferences.java"] = "package org.telegram.messenger;public class WegramChatPreferences {public static boolean isLinkPreviewEnabled(){return true;}}"
     files["org/telegram/messenger/SendMessagesHelper.java"] = """package org.telegram.messenger;
 import java.util.*;import org.telegram.tgnet.*;
 public class SendMessagesHelper {
  public static class Captured {public int account;public TLRPC.TL_messages_forwardMessages request;}
+ public static class SendMessageParams {
+  public String message;public ArrayList<TLRPC.MessageEntity> entities;public long peer,payStars,monoForumPeer;
+  public Object sendMessageChatArguments,suggestionParams;public int scheduleDate,scheduleRepeatPeriod;public boolean notify;
+  public static SendMessageParams of(String text,long peer,MessageObject reply,MessageObject topic,Object page,boolean search,
+     ArrayList<TLRPC.MessageEntity> entities,Object markup,Object extra,boolean notify,int date,int repeat,Object animation,boolean update){
+   SendMessageParams p=new SendMessageParams();p.peer=peer;p.message=text;p.entities=entities;p.notify=notify;p.scheduleDate=date;p.scheduleRepeatPeriod=repeat;return p;
+  }
+ }
+ public static class CapturedComment {public int account;public SendMessageParams params;}
+ public static final List<CapturedComment> sentComments=new ArrayList<>();
  public static final List<Captured> sent=new ArrayList<>();private final int account;
  private SendMessagesHelper(int a){account=a;}public static SendMessagesHelper getInstance(int a){return new SendMessagesHelper(a);}
+ public void sendMessage(SendMessageParams params){CapturedComment c=new CapturedComment();c.account=account;c.params=params;sentComments.add(c);}
  public int sendMessage(ArrayList<MessageObject> messages,long peer,boolean hide,boolean captions,boolean notify,int date,int repeat,MessageObject reply,int timestamp,long price,long mono,MessageSuggestionParams suggestion){
   Captured c=new Captured();c.account=account;c.request=ActualForwardRequest.build(account,peer,hide,captions,notify,date,repeat);
   ActualForwardRequest.applyTopic(c.request,reply);c.request.from_peer=new TLRPC.InputPeer(-700);
@@ -334,17 +469,19 @@ public class SendMessagesHelper {
 import java.util.*;public class ActualUiForwardCalls {
  private static MessageObject reply(MessagesStorage.TopicKey key){if(key.topicId==0)return null;MessageObject m=new MessageObject();m.messageOwner=new org.telegram.tgnet.TLRPC.Message();m.messageOwner.id=(int)key.topicId;return m;}
  public static List<SendMessagesHelper.Captured> chat(ForwardingOptions.Snapshot snapshot,boolean notify,int scheduleDate,int scheduleRepeatPeriod){
-  SendMessagesHelper.sent.clear();final int forwardingAccount=snapshot.account;final ArrayList<MessageObject> fmessages=snapshot.copyMessages();final ArrayList<MessagesStorage.TopicKey> dids=snapshot.copyTargets();
-  ArrayList<MessageObject> replyTopics=new ArrayList<>();ArrayList<Long> monoForumPeers=new ArrayList<>();MessageSuggestionParams suggestion=null;
+  SendMessagesHelper.sent.clear();SendMessagesHelper.sentComments.clear();final int forwardingAccount=snapshot.account;final ArrayList<MessageObject> fmessages=snapshot.copyMessages();final ArrayList<MessagesStorage.TopicKey> dids=snapshot.copyTargets();
+  ArrayList<MessageObject> replyTopics=new ArrayList<>();ArrayList<Long> monoForumPeers=new ArrayList<>();MessageSuggestionParams suggestion=null;Object sendArguments=null;final String message=snapshot.comment;
   for(MessagesStorage.TopicKey target:dids){replyTopics.add(reply(target));monoForumPeers.add(0L);}
-  for(int a=0;a<dids.size();a++){final long did=dids.get(a).dialogId;final Long price=0L;
-""" + chat_call + """
+  for(int a=0;a<dids.size();a++){final long did=dids.get(a).dialogId;final Long price=7L;
+   if(message!=null){
+""" + chat_comment + "\n}\n" + chat_call + """
   }return new ArrayList<>(SendMessagesHelper.sent);
  }
  public static List<SendMessagesHelper.Captured> share(ForwardingOptions.Snapshot forwardingSnapshot,boolean withSound){
-  SendMessagesHelper.sent.clear();final int currentAccount=forwardingSnapshot.account;final ArrayList<MessageObject> sendingMessageObjects=forwardingSnapshot.copyMessages();final int video_timestamp=-1;
-  for(MessagesStorage.TopicKey target:forwardingSnapshot.copyTargets()){long key=target.dialogId;Long price=0L;long monoForumPeerId=0;MessageObject replyTopMsg=reply(target);
-""" + share_call + """
+  SendMessagesHelper.sent.clear();SendMessagesHelper.sentComments.clear();final int currentAccount=forwardingSnapshot.account;final ArrayList<MessageObject> sendingMessageObjects=forwardingSnapshot.copyMessages();final int video_timestamp=-1;
+  for(MessagesStorage.TopicKey target:forwardingSnapshot.copyTargets()){long key=target.dialogId;Long price=7L;long monoForumPeerId=0;MessageObject replyTopMsg=reply(target);boolean searchTextLinks=true;
+   if(forwardingSnapshot.comment!=null){
+""" + share_comment + "\n}\n" + share_call + """
   }return new ArrayList<>(SendMessagesHelper.sent);
  }
 }"""
@@ -352,13 +489,15 @@ import java.util.*;public class ActualUiForwardCalls {
     for component, method_name in (("SharedMediaLayout", "sharedMedia"), ("SearchViewPager", "search")):
         component_source = source("org/telegram/ui/Components/" + component + ".java")
         selected_call = invocation(component_source, "SendMessagesHelper.getInstance(forwardingAccount).sendMessage(messages, did,")
+        selected_comment = comment_invocations(component_source, "SendMessagesHelper.SendMessageParams params = SendMessagesHelper.SendMessageParams.of(snapshot.comment, did", "forwardingAccount")
         entry_bridge = """
  public static List<SendMessagesHelper.Captured> """ + method_name + """(ForwardingOptions.Snapshot snapshot,boolean notify,int scheduleDate,int scheduleRepeatPeriod){
-  SendMessagesHelper.sent.clear();final int forwardingAccount=snapshot.account;final ArrayList<MessageObject> messages=snapshot.copyMessages();final ArrayList<MessagesStorage.TopicKey> targets=snapshot.copyTargets();
+  SendMessagesHelper.sent.clear();SendMessagesHelper.sentComments.clear();final int forwardingAccount=snapshot.account;final ArrayList<MessageObject> messages=snapshot.copyMessages();final ArrayList<MessagesStorage.TopicKey> targets=snapshot.copyTargets();
   ArrayList<MessageObject> replyTopics=new ArrayList<>();ArrayList<Long> monoForumPeers=new ArrayList<>();
   for(MessagesStorage.TopicKey target:targets){replyTopics.add(reply(target));monoForumPeers.add(0L);}
-  for(int i=0;i<targets.size();i++){final long did=targets.get(i).dialogId;final long payStars=0L;
-""" + selected_call + """
+  for(int i=0;i<targets.size();i++){final long did=targets.get(i).dialogId;final long payStars=7L;
+   if(snapshot.comment!=null){
+""" + selected_comment + "\n}\n" + selected_call + """
   }return new ArrayList<>(SendMessagesHelper.sent);
  }
 """

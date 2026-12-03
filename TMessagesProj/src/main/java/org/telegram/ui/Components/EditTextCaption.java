@@ -142,7 +142,7 @@ public class EditTextCaption extends EditTextBoldCursor implements FloatingToolb
 
     public void closeComposerEditMenu() {
         openEmptyUndoMenuOnRelease = false;
-        if (composerHistory != null && floatingActionMode != null) floatingActionMode.finish();
+        if (floatingActionMode != null) floatingActionMode.finish();
     }
 
     @Override
@@ -173,12 +173,12 @@ public class EditTextCaption extends EditTextBoldCursor implements FloatingToolb
     @Override
     protected void onFocusChanged(boolean focused, int direction, Rect previous) {
         super.onFocusChanged(focused, direction, previous);
-        if (!focused) closeComposerEditMenu();
+        if (!focused && composerHistory != null) closeComposerEditMenu();
     }
 
     @Override
     protected void onDetachedFromWindow() {
-        closeComposerEditMenu();
+        if (composerHistory != null) closeComposerEditMenu();
         composerTouchInProgress = false;
         super.onDetachedFromWindow();
     }
@@ -260,7 +260,8 @@ public class EditTextCaption extends EditTextBoldCursor implements FloatingToolb
 
     boolean replaceComposerText(int start, int end, CharSequence replacement) {
         Editable text = getText();
-        if (text == null || start < 0 || start >= end || end > text.length() || hasComposerComposition()) {
+        if (text == null || replacement == null || start < 0 || start > end || end > text.length()
+                || (start == end && replacement.length() == 0) || hasComposerComposition()) {
             return false;
         }
         int unaffectedLength = text.length() - (end - start);
@@ -1186,7 +1187,7 @@ public class EditTextCaption extends EditTextBoldCursor implements FloatingToolb
         boolean batch = composerHistory != null && (id == android.R.id.paste || id == android.R.id.pasteAsPlainText || id == android.R.id.cut);
         if(batch) beginHistoryEdit();
         try {
-        if (id == android.R.id.paste) {
+        if (id == android.R.id.paste && !hasComposerComposition()) {
             ClipboardManager clipboard = (ClipboardManager) getContext().getSystemService(Context.CLIPBOARD_SERVICE);
             ClipData clipData = clipboard.getPrimaryClip();
             if (clipData != null && clipData.getItemCount() == 1 && clipData.getDescription().hasMimeType("text/html")) {
@@ -1200,8 +1201,8 @@ public class EditTextCaption extends EditTextBoldCursor implements FloatingToolb
                             spans[k].applyFontMetrics(getPaint().getFontMetricsInt(), AnimatedEmojiDrawable.getCacheTypeForEnterView());
                         }
                     }
-                    int start = Math.max(0, getSelectionStart());
-                    int end = Math.min(getText().length(), getSelectionEnd());
+                    int start = Math.max(0, Math.min(getSelectionStart(), getSelectionEnd()));
+                    int end = Math.max(start, Math.min(getText().length(), Math.max(getSelectionStart(), getSelectionEnd())));
                     QuoteSpan.QuoteStyleSpan[] quotesInSelection = getText().getSpans(start, end, QuoteSpan.QuoteStyleSpan.class);
                     if (quotesInSelection != null && quotesInSelection.length > 0) {
                         QuoteSpan.QuoteStyleSpan[] quotesToDelete = pasted.getSpans(0, pasted.length(), QuoteSpan.QuoteStyleSpan.class);
@@ -1212,9 +1213,7 @@ public class EditTextCaption extends EditTextBoldCursor implements FloatingToolb
                     } else {
                         QuoteSpan.normalizeQuotes(pasted);
                     }
-                    setText(getText().replace(start, end, pasted));
-                    setSelection(start + pasted.length(), start + pasted.length());
-                    return true;
+                    if (replaceComposerText(start, end, pasted)) return true;
                 } catch (Exception e) {
                     FileLog.e(e);
                 }
@@ -1232,21 +1231,12 @@ public class EditTextCaption extends EditTextBoldCursor implements FloatingToolb
                 setSelection(start, end);
                 return true;
             } catch (Exception e) {}
-        } else if (id == android.R.id.cut) {
+        } else if (id == android.R.id.cut && !hasComposerComposition()) {
             int start = Math.max(0, getSelectionStart());
             int end = Math.min(getText().length(), getSelectionEnd());
             try {
                 AndroidUtilities.addToClipboard(getText().subSequence(start, end));
-                SpannableStringBuilder stringBuilder = new SpannableStringBuilder();
-                if (start != 0) {
-                    stringBuilder.append(getText().subSequence(0, start));
-                }
-                if (end != getText().length()) {
-                    stringBuilder.append(getText().subSequence(end, getText().length()));
-                }
-                setText(stringBuilder);
-                setSelection(start, start);
-                return true;
+                if (replaceComposerText(start, end, "")) return true;
             } catch (Exception e) {}
         }
         return super.onTextContextMenuItem(id);

@@ -5080,7 +5080,7 @@ public class SharedMediaLayout extends FrameLayout implements Theme.Colorable, N
                         final long payStars = price == null ? 0 : price;
                         if (!TextUtils.isEmpty(snapshot.comment)) {
                             SendMessagesHelper.SendMessageParams params = SendMessagesHelper.SendMessageParams.of(snapshot.comment, did,
-                                    replyTopics.get(i), replyTopics.get(i), null, WegramChatPreferences.isLinkPreviewEnabled(), null, null, null, notify,
+                                    replyTopics.get(i), replyTopics.get(i), null, WegramChatPreferences.isLinkPreviewEnabled(), snapshot.copyCommentEntities(), null, null, notify,
                                     scheduleDate, scheduleRepeatPeriod, null, false);
                             params.payStars = payStars;
                             params.monoForumPeer = monoForumPeers.get(i);
@@ -5306,12 +5306,12 @@ public class SharedMediaLayout extends FrameLayout implements Theme.Colorable, N
                 }
 
                 @Override
-                public DialogsActivity.DialogsActivityDelegate prepareForSending(DialogsActivity picker) {
+                public DialogsActivity.DialogsActivityDelegate prepareForSending(DialogsActivity picker,
+                        ArrayList<MessagesStorage.TopicKey> scheduledTargets, CharSequence scheduledComment) {
                     final ForwardingOptions.Snapshot prepared = picker.getForwardingOptions().snapshot(
-                            forwardingAccount, sourceMessages, new ArrayList<>(), null);
+                            forwardingAccount, sourceMessages, scheduledTargets, scheduledComment);
                     return (nextPicker, targets, comment, param, notify, date, repeat, topics) ->
-                            sourceSession.isSessionValid() && sendSelectedForwarding(nextPicker,
-                                    prepared.withTargets(targets, comment), notify, date, repeat);
+                            sourceSession.isSessionValid() && sendSelectedForwarding(nextPicker, prepared, notify, date, repeat);
                 }
 
                 @Override

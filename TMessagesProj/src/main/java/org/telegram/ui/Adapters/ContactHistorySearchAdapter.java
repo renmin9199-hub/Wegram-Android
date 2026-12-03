@@ -13,11 +13,14 @@ import androidx.recyclerview.widget.RecyclerView;
 
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.ContactsController;
+import org.telegram.messenger.LocaleController;
 import org.telegram.messenger.MessageObject;
 import org.telegram.messenger.MessagesController;
 import org.telegram.messenger.MessagesStorage;
 import org.telegram.messenger.R;
+import org.telegram.messenger.UserConfig;
 import org.telegram.messenger.UserObject;
+import org.telegram.messenger.WegramContactFolders;
 import org.telegram.tgnet.ConnectionsManager;
 import org.telegram.tgnet.TLRPC;
 import org.telegram.ui.ActionBar.Theme;
@@ -28,6 +31,8 @@ import org.telegram.ui.Cells.TextCell;
 import org.telegram.ui.Components.RecyclerListView;
 
 import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
 
 /** Search inside the main Contacts tab. The contact picker keeps its own native adapter. */
 public final class ContactHistorySearchAdapter extends RecyclerListView.SelectionAdapter {
@@ -45,10 +50,14 @@ public final class ContactHistorySearchAdapter extends RecyclerListView.Selectio
     private final Theme.ResourcesProvider resourcesProvider;
     private final LongSparseArray<TLRPC.User> selectedContacts;
     private final Runnable onProgress;
+    private final long ownerId;
+    private final String session;
     private final ArrayList<TLRPC.User> contacts = new ArrayList<>();
     private final ArrayList<CharSequence> contactNames = new ArrayList<>();
     private final ArrayList<MessageObject> messages = new ArrayList<>();
     private final LongSparseArray<SparseBooleanArray> seenMessages = new LongSparseArray<>();
+    private LongSparseArray<TLRPC.User> folderMembers;
+    private WegramContactFolders folderStore;
 
     private Runnable pendingSearch;
     private int generation;
@@ -72,9 +81,16 @@ public final class ContactHistorySearchAdapter extends RecyclerListView.Selectio
         this.resourcesProvider = resourcesProvider;
         this.selectedContacts = selectedContacts;
         this.onProgress = onProgress;
+        UserConfig config = UserConfig.getInstance(account);
+        ownerId = config.getClientUserId();
+        session = config.getNotificationSessionId();
     }
 
     public void search(String text) {
+        search(text, null);
+    }
+
+    public void search(String text, List<TLRPC.User> members) {
         final int token = ++generation;
         if (pendingSearch != null) {
             AndroidUtilities.cancelRunOnUIThread(pendingSearch);
@@ -85,6 +101,13 @@ public final class ContactHistorySearchAdapter extends RecyclerListView.Selectio
             requestId = 0;
         }
         query = text == null ? "" : text.trim();
+        folderMembers = members == null ? null : new LongSparseArray<>();
+        folderStore = members == null ? null : WegramContactFolders.forAccount(account);
+        if (folderStore != null) {
+            for (TLRPC.User user : members) {
+                if (folderStore.canAssign(user)) folderMembers.put(user.id, user);
+            }
+        }
         contacts.clear();
         contactNames.clear();
         messages.clear();
@@ -94,29 +117,34 @@ public final class ContactHistorySearchAdapter extends RecyclerListView.Selectio
         offsetDialogId = 0;
         offsetPeer = new TLRPC.TL_inputPeerEmpty();
         historyFailed = false;
-        namesLoading = !query.isEmpty();
-        historyLoading = namesLoading;
+        namesLoading = !query.isEmpty() && isCurrent();
+        historyLoading = namesLoading && (folderMembers == null || folderMembers.size() != 0);
         historyEnd = !historyLoading;
         refresh();
 
-        if (!query.isEmpty()) {
+        if (namesLoading) {
             final String requestedQuery = query;
             AndroidUtilities.runOnUIThread(pendingSearch = () -> {
                 pendingSearch = null;
+                if (token != generation || !isCurrent()) return;
                 loadContacts(requestedQuery, token);
-                loadMessages(token, EMPTY_PAGES_PER_LOAD);
+                if (historyLoading) loadMessages(token, EMPTY_PAGES_PER_LOAD);
             }, 220);
         }
     }
 
     private void loadContacts(String query, int token) {
+        if (folderMembers != null) {
+            loadFolderNames(query);
+            return;
+        }
         final MessagesStorage storage = MessagesStorage.getInstance(account);
         storage.getStorageQueue().postRunnable(() -> {
             final ArrayList<Object> result = new ArrayList<>();
             final ArrayList<CharSequence> names = new ArrayList<>();
             storage.localSearchContacts(query, result, names);
             AndroidUtilities.runOnUIThread(() -> {
-                if (token != generation) return;
+                if (token != generation || !isCurrent()) return;
                 final ContactsController controller = ContactsController.getInstance(account);
                 final MessagesController users = MessagesController.getInstance(account);
                 for (int i = 0; i < result.size(); i++) {
@@ -133,6 +161,57 @@ public final class ContactHistorySearchAdapter extends RecyclerListView.Selectio
         });
     }
 
+    private void loadFolderNames(String query) {
+        boolean usernameOnly = query.startsWith("@");
+        String search = (usernameOnly ? query.substring(1).trim() : query).toLowerCase(Locale.ROOT);
+        LocaleController locale = LocaleController.getInstance();
+        String latinSearch = locale.getTranslitString(search);
+        if (!search.isEmpty()) {
+            for (int i = 0; i < folderMembers.size(); i++) {
+                TLRPC.User user = folderMembers.valueAt(i);
+                if (!canOpenDialog(user.id)) continue;
+                String name = UserObject.getUserName(user).toLowerCase(Locale.ROOT);
+                String username = UserObject.getPublicUsername(user);
+                if (!usernameOnly && (matchesName(name, search) || matchesName(locale.getTranslitString(name), latinSearch))) {
+                    contacts.add(user);
+                    contactNames.add(AndroidUtilities.generateSearchName(user.first_name, user.last_name, search));
+                } else if (username != null && username.toLowerCase(Locale.ROOT).startsWith(search)) {
+                    contacts.add(user);
+                    contactNames.add(AndroidUtilities.generateSearchName("@" + username, null, "@" + search));
+                }
+            }
+        }
+        namesLoading = false;
+        refresh();
+    }
+
+    private static boolean matchesName(String name, String query) {
+        return !query.isEmpty() && (name.startsWith(query) || name.contains(" " + query));
+    }
+
+    private boolean isCurrent() {
+        UserConfig config = UserConfig.getInstance(account);
+        return UserConfig.selectedAccount == account && ownerId > 0 && config.getClientUserId() == ownerId
+                && session.equals(config.getNotificationSessionId())
+                && (folderMembers == null || folderStore != null && folderStore.isActive());
+    }
+
+    private boolean matchesFolder(long dialogId) {
+        TLRPC.User member = folderMembers.get(dialogId);
+        if (member == null) return false;
+        TLRPC.User current = MessagesController.getInstance(account).getUser(dialogId);
+        return folderStore.canAssign(current != null ? current : member);
+    }
+
+    public boolean canOpenDialog(long dialogId) {
+        return isCurrent() && (folderMembers == null
+                ? ContactsController.getInstance(account).contactsDict.containsKey(dialogId) : matchesFolder(dialogId));
+    }
+
+    public boolean canOpenUser(long userId) {
+        return isCurrent() && (folderMembers == null || matchesFolder(userId));
+    }
+
     public void maybeLoadMore(int lastVisiblePosition) {
         if (!historyFailed && lastVisiblePosition >= 0 && lastVisiblePosition >= getItemCount() - 3) {
             loadMore();
@@ -140,7 +219,7 @@ public final class ContactHistorySearchAdapter extends RecyclerListView.Selectio
     }
 
     public void loadMore() {
-        if (hasMoreRow()) {
+        if (hasMoreRow() && isCurrent()) {
             historyFailed = false;
             historyLoading = true;
             refresh();
@@ -160,7 +239,7 @@ public final class ContactHistorySearchAdapter extends RecyclerListView.Selectio
         request.offset_peer = offsetPeer;
         request.limit = PAGE_SIZE;
         requestId = connection.sendRequest(request, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
-            if (token != generation) return;
+            if (token != generation || !isCurrent()) return;
             requestId = 0;
             if (error != null || !(response instanceof TLRPC.messages_Messages)) {
                 historyLoading = false;
@@ -195,7 +274,7 @@ public final class ContactHistorySearchAdapter extends RecyclerListView.Selectio
         }
         for (TLRPC.User user : page.users) {
             users.put(user.id, user);
-            if (registered.contactsDict.containsKey(user.id)) {
+            if (folderMembers == null ? registered.contactsDict.containsKey(user.id) : folderMembers.get(user.id) != null) {
                 controller.putUser(user, false);
             }
         }
@@ -215,7 +294,7 @@ public final class ContactHistorySearchAdapter extends RecyclerListView.Selectio
         int added = 0;
         for (TLRPC.Message message : page.messages) {
             final long dialogId = MessageObject.getDialogId(message);
-            if (dialogId <= 0 || !registered.contactsDict.containsKey(dialogId)
+            if (dialogId <= 0 || !(folderMembers == null ? registered.contactsDict.containsKey(dialogId) : matchesFolder(dialogId))
                     || message.id <= controller.deletedHistory.get(dialogId)) {
                 continue;
             }

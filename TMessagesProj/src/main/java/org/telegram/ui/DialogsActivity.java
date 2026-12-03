@@ -2862,7 +2862,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
 
         default boolean supportsForwardingOptions() { return false; }
         default boolean canForwardContentTo(TLRPC.Chat chat) { return true; }
-        default DialogsActivityDelegate prepareForSending(DialogsActivity fragment) { return this; }
+        default DialogsActivityDelegate prepareForSending(DialogsActivity fragment, ArrayList<MessagesStorage.TopicKey> targets, CharSequence comment) { return this; }
         default boolean canSelectStories() { return false; }
         default boolean didSelectStories(DialogsActivity fragment) { return false; }
     }
@@ -12258,6 +12258,9 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
         return true;
     }
     int groupTargetError(MessagesStorage.TopicKey t) {
+        return groupTargetError(t, commentView != null && !TextUtils.isEmpty(commentView.getFieldText()), forwardingOptions.isHideSource());
+    }
+    int groupTargetError(MessagesStorage.TopicKey t, boolean hasComment, boolean hideSource) {
         long did=t.dialogId;
         if (DialogObject.isChatDialog(did)) {
             TLRPC.Chat chat=getMessagesController().getChat(-did);
@@ -12265,17 +12268,17 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
             if(ChatObject.isNotInChat(chat) || ChatObject.isKickedFromChat(chat)) return R.string.WgLeft;
             if(chat.min) return R.string.WgCheck;
             if(!ChatObject.canSendMessages(chat) && !ChatObject.canSendAnyMedia(chat) && !ChatObject.isChannelAndNotMegaGroup(chat)) return R.string.WgNoSend;
-            if(commentView != null && !TextUtils.isEmpty(commentView.getFieldText()) && !ChatObject.canSendPlain(chat)) return R.string.WgNoSend;
+            if(hasComment && !ChatObject.canSendPlain(chat)) return R.string.WgNoSend;
             if(delegate != null && !delegate.canForwardContentTo(chat)) return R.string.WgNoSend;
             if(!ChatObject.canWriteToChat(chat) || ChatObject.isChannelAndNotMegaGroup(chat) && (cantSendToChannels || hasPoll>=2)) return R.string.WgNoSend;
-            if(chat.slowmode_enabled && !ChatObject.hasAdminRights(chat) && (messagesCount>1 || commentView!=null && !TextUtils.isEmpty(commentView.getFieldText()))) return R.string.Slowmode;
+            if(chat.slowmode_enabled && !ChatObject.hasAdminRights(chat) && (messagesCount>1 || hasComment)) return R.string.Slowmode;
             if(t.topicId!=0) {
                 return groupTopicError(t, chat);
             } else if(getMessagesController().isForum(did) && canSelectTopics) return R.string.WgCheck;
         } else if(DialogObject.isEncryptedDialog(did)) {
             TLRPC.EncryptedChat enc=getMessagesController().getEncryptedChat(DialogObject.getEncryptedChatId(did));
             if(enc==null) return R.string.WgCheck;
-            if(!(enc instanceof TLRPC.TL_encryptedChat) || hasPoll!=0 || hasInvoice || forwardingOptions.isHideSource()) return R.string.WgNoSend;
+            if(!(enc instanceof TLRPC.TL_encryptedChat) || hasPoll!=0 || hasInvoice || hideSource) return R.string.WgNoSend;
             if (t.topicId != 0) return R.string.WgTopicGone;
         } else {
             TLRPC.User user=getMessagesController().getUser(did);
@@ -12656,9 +12659,10 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
                     return;
                 }
                 // Fix the operation before the asynchronous date/repeat picker is opened.
-                final DialogsActivityDelegate scheduledDelegate = delegate.prepareForSending(DialogsActivity.this);
                 final ArrayList<MessagesStorage.TopicKey> scheduledTargets = groupSelection();
-                final String scheduledComment = commentView.getFieldText() == null ? null : commentView.getFieldText().toString();
+                final CharSequence comment = commentView.getFieldText();
+                final DialogsActivityDelegate scheduledDelegate = delegate.prepareForSending(DialogsActivity.this, scheduledTargets, comment);
+                final String scheduledComment = comment == null ? null : comment.toString();
                 AlertsCreator.createScheduleDatePickerDialog(getParentActivity(), onlyMyselfFinal ? getUserConfig().getClientUserId() : -1, new AlertsCreator.ScheduleDatePickerDelegate() {
                     @Override
                     public void didSelectDate(boolean notify, int scheduleDate, int scheduleRepeatPeriod) {

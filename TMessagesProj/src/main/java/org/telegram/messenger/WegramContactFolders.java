@@ -10,6 +10,7 @@ import android.database.sqlite.SQLiteOpenHelper;
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
+import org.telegram.tgnet.TLRPC;
 
 import java.util.ArrayList;
 import java.util.Collection;
@@ -71,10 +72,12 @@ public final class WegramContactFolders {
 
     private final int account;
     private final long ownerId;
+    private final long session;
 
-    private WegramContactFolders(int account, long ownerId) {
+    private WegramContactFolders(int account, long ownerId, long session) {
         this.account = account;
         this.ownerId = ownerId;
+        this.session = session;
     }
 
     /** Capture the account identity once for the lifetime of a screen or picker operation. */
@@ -83,12 +86,41 @@ public final class WegramContactFolders {
                 || account < 0 || account >= UserConfig.MAX_ACCOUNT_COUNT) {
             return null;
         }
-        long ownerId = UserConfig.getInstance(account).getClientUserId();
-        return ownerId > 0 && account == UserConfig.selectedAccount ? new WegramContactFolders(account, ownerId) : null;
+        UserConfig config = UserConfig.getInstance(account);
+        long ownerId = config.getClientUserId();
+        long session = config.getLocalDataSession(ownerId);
+        return ownerId > 0 && session != 0 && account == UserConfig.selectedAccount
+                ? new WegramContactFolders(account, ownerId, session) : null;
     }
 
     public boolean isActive() {
-        return account == UserConfig.selectedAccount && UserConfig.getInstance(account).getClientUserId() == ownerId;
+        return account == UserConfig.selectedAccount && UserConfig.getInstance(account).getLocalDataSession(ownerId) == session;
+    }
+
+    public boolean canAssign(TLRPC.User user) {
+        return user != null && isMemberId(user.id) && !UserObject.isDeleted(user) && !UserObject.isUserSelf(user);
+    }
+
+    public boolean isMemberId(long userId) {
+        return userId > 0 && userId != ownerId;
+    }
+
+    static boolean clearDeletedOwner(long ownerId) {
+        if (ownerId <= 0) return false;
+        try {
+            SQLiteDatabase db = DatabaseHolder.INSTANCE.getWritableDatabase();
+            db.beginTransaction();
+            try {
+                db.delete(FOLDERS, "owner_id = ?", new String[]{decimal(ownerId)});
+                db.setTransactionSuccessful();
+            } finally {
+                db.endTransaction();
+            }
+            return true;
+        } catch (RuntimeException e) {
+            FileLog.e("Wegram contact folders cleanup failed: " + e.getClass().getSimpleName());
+            return false;
+        }
     }
 
     public List<Folder> getFolders() {
@@ -108,6 +140,7 @@ public final class WegramContactFolders {
         if (normalized == null || members == null) return 0;
         long[] created = new long[1];
         return write(db -> {
+            if (!canSaveNewMembers(db, 0, members)) return false;
             created[0] = insertFolder(db, normalized, members, nextFolderOrder(db));
             return true;
         }) ? created[0] : 0;
@@ -121,6 +154,7 @@ public final class WegramContactFolders {
             ContentValues values = new ContentValues();
             values.put("name", normalized);
             if (db.update(FOLDERS, values, OWNED_FOLDER, ownedFolderArgs(id)) != 1) return false;
+            if (!canSaveNewMembers(db, id, members)) return false;
             db.delete(MEMBERS, "folder_id = ?", new String[]{decimal(id)});
             int position = 0;
             for (long member : members) {
@@ -153,7 +187,7 @@ public final class WegramContactFolders {
         LinkedHashSet<Long> members = contactIds(userIds);
         if (id <= 0 || members == null) return false;
         return write(db -> {
-            if (!owns(db, id)) return false;
+            if (!owns(db, id) || !canSaveNewMembers(db, id, members)) return false;
             long position = nextMemberOrder(db, id);
             for (long member : members) {
                 if (insertMember(db, id, member, position) != -1) position++;
@@ -175,7 +209,7 @@ public final class WegramContactFolders {
     /** Commit the complete folder checklist for one contact, keeping unaffected member order. */
     public boolean setFoldersForMember(long userId, Collection<Long> folderIds) {
         LinkedHashSet<Long> desired = positiveIds(folderIds);
-        if (userId <= 0 || userId == ownerId || desired == null) return false;
+        if (!isMemberId(userId) || desired == null) return false;
         return write(db -> {
             if (!loadOwnedFolderIds(db).containsAll(desired)) return false;
             LinkedHashSet<Long> previous = new LinkedHashSet<>();
@@ -188,7 +222,10 @@ public final class WegramContactFolders {
                 if (!desired.contains(id)) removeMember(db, id, userId);
             }
             for (long id : desired) {
-                if (!previous.contains(id)) insertMember(db, id, userId, nextMemberOrder(db, id));
+                if (!previous.contains(id)) {
+                    if (!canAssign(MessagesController.getInstance(account).getUser(userId))) return false;
+                    insertMember(db, id, userId, nextMemberOrder(db, id));
+                }
             }
             return true;
         });
@@ -233,7 +270,7 @@ public final class WegramContactFolders {
                     Object value = users.get(k);
                     if (!(value instanceof String)) return false;
                     long member = Long.parseLong((String) value);
-                    if (member <= 0 || member == ownerId || !decimal(member).equals(value)) return false;
+                    if (!isMemberId(member) || !decimal(member).equals(value)) return false;
                     members.add(member);
                 }
                 if (new LinkedHashSet<>(members).size() != members.size()) return false;
@@ -373,6 +410,19 @@ public final class WegramContactFolders {
     private LinkedHashSet<Long> contactIds(Collection<Long> source) {
         LinkedHashSet<Long> ids = positiveIds(source);
         return ids == null || ids.contains(ownerId) ? null : ids;
+    }
+
+    private boolean canSaveNewMembers(SQLiteDatabase db, long folderId, Collection<Long> members) {
+        MessagesController users = MessagesController.getInstance(account);
+        for (long userId : members) {
+            if (canAssign(users.getUser(userId))) continue;
+            // Stored IDs can become unavailable. Keep them until the owner explicitly removes them.
+            if (folderId == 0 || DatabaseUtils.longForQuery(db, "SELECT COUNT(*) FROM " + MEMBERS
+                    + " WHERE folder_id = ? AND user_id = ?", new String[]{decimal(folderId), decimal(userId)}) == 0) {
+                return false;
+            }
+        }
+        return true;
     }
 
     private static LinkedHashSet<Long> positiveIds(Collection<Long> source) {

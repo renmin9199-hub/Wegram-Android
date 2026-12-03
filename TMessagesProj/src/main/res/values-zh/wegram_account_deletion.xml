@@ -21,6 +21,7 @@
     <string name="WgDeleteRequestFailed">Telegram 尚未确认注销，本机仍保留该账号。请先检查网络和账号状态，再决定是否重试。</string>
     <string name="WgDeleteMyAccount">永久删除我的账号</string>
     <string name="WgDeleteSucceeded">账号已永久注销</string>
+    <string name="WgDeleteCleanupPending">Telegram 已确认注销账号。本机数据尚未清理完毕，Wegram 会自动重试。</string>
     <string name="WgDeleteSecurityWaitTime">Telegram 要求等待 %1$s。账号尚未删除。</string>
     <string name="WgDeleteRateLimitedTime">Telegram 要求等待 %1$s 后重试。账号尚未删除。</string>
     <string name="WgDeleteWaitDuration">%1$s（%2$s）</string>

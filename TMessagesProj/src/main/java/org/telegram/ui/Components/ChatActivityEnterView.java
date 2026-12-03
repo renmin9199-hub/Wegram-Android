@@ -10802,7 +10802,7 @@ public class ChatActivityEnterView extends FrameLayout implements
     }
 
     public boolean replaceWithLocalQuickReply(int start, int end, QuickReplyStore.Reply reply) {
-        if (messageEditText == null || hasComposerComposition() || getSelectionLength() != 0) {
+        if (messageEditText == null || start >= end || hasComposerComposition() || getSelectionLength() != 0) {
             return false;
         }
         final Paint.FontMetricsInt metrics = messageEditText.getPaint().getFontMetricsInt();
@@ -10811,17 +10811,14 @@ public class ChatActivityEnterView extends FrameLayout implements
     }
 
     public void replaceWithText(int start, int len, CharSequence text, boolean parseEmoji) {
-        if (messageEditText == null) {
+        if (messageEditText == null || len < 0 || text == null) {
             return;
         }
         try {
-            SpannableStringBuilder builder = new SpannableStringBuilder(messageEditText.getText());
-            builder.replace(start, start + len, text);
             if (parseEmoji) {
-                Emoji.replaceEmoji(builder, messageEditText.getPaint().getFontMetricsInt(), false, null);
+                text = Emoji.replaceEmoji(text, messageEditText.getPaint().getFontMetricsInt(), false, null);
             }
-            messageEditText.setText(builder);
-            messageEditText.setSelection(start + text.length());
+            messageEditText.replaceComposerText(start, start + len, text);
         } catch (Exception e) {
             FileLog.e(e);
         }
@@ -10972,7 +10969,7 @@ public class ChatActivityEnterView extends FrameLayout implements
     }
 
     private boolean handleRichHtmlPaste() {
-        if (messageEditText == null) return false;
+        if (messageEditText == null || messageEditText.hasComposerComposition()) return false;
         try {
             final ClipboardManager cm = (ClipboardManager) getContext().getSystemService(Context.CLIPBOARD_SERVICE);
             final ClipData clip = cm == null ? null : cm.getPrimaryClip();
@@ -10986,14 +10983,14 @@ public class ChatActivityEnterView extends FrameLayout implements
             final List<BlockRow> rows = RichHtml.parse(html, authors);
             if (rows == null || rows.isEmpty()) return false;
 
+            final int start = Math.max(0, Math.min(messageEditText.getSelectionStart(), messageEditText.getSelectionEnd()));
+            final int end = Math.max(start, Math.min(messageEditText.length(), Math.max(messageEditText.getSelectionStart(), messageEditText.getSelectionEnd())));
             if (RichMessageConvert.isLossy(rows, authors)) {
                 if (!MessagesController.getInstance(currentAccount).richEditorAvailable()) {
                     return false;
                 }
-                final int selStart = Math.max(0, messageEditText.getSelectionStart());
-                final int selEnd = Math.min(messageEditText.getText().length(), messageEditText.getSelectionEnd());
-                final CharSequence before = messageEditText.getText().subSequence(0, Math.min(selStart, selEnd));
-                final CharSequence after = messageEditText.getText().subSequence(Math.max(selStart, selEnd), messageEditText.getText().length());
+                final CharSequence before = messageEditText.getText().subSequence(0, start);
+                final CharSequence after = messageEditText.getText().subSequence(end, messageEditText.length());
                 openRichEditorWithHtml(before, html, after);
                 return true;
             }
@@ -11006,8 +11003,6 @@ public class ChatActivityEnterView extends FrameLayout implements
                     span.applyFontMetrics(messageEditText.getPaint().getFontMetricsInt(), AnimatedEmojiDrawable.getCacheTypeForEnterView());
                 }
             }
-            final int start = Math.max(0, messageEditText.getSelectionStart());
-            final int end = Math.min(messageEditText.getText().length(), messageEditText.getSelectionEnd());
             final QuoteSpan.QuoteStyleSpan[] quotesInSelection = messageEditText.getText().getSpans(start, end, QuoteSpan.QuoteStyleSpan.class);
             if (quotesInSelection != null && quotesInSelection.length > 0) {
                 final QuoteSpan.QuoteStyleSpan[] toDelete = pasted.getSpans(0, pasted.length(), QuoteSpan.QuoteStyleSpan.class);
@@ -11018,9 +11013,7 @@ public class ChatActivityEnterView extends FrameLayout implements
             } else {
                 QuoteSpan.normalizeQuotes(pasted);
             }
-            messageEditText.setText(messageEditText.getText().replace(start, end, pasted));
-            messageEditText.setSelection(Math.min(start + pasted.length(), messageEditText.getText().length()));
-            return true;
+            return messageEditText.replaceComposerText(start, end, pasted);
         } catch (Exception e) {
             FileLog.e(e);
             return false;
@@ -12120,6 +12113,21 @@ public class ChatActivityEnterView extends FrameLayout implements
 
     private EditTextBoldCursor mOverrideEditTextView;
 
+    private EditTextBoldCursor getEmojiInputField() {
+        return mOverrideEditTextView != null ? mOverrideEditTextView : messageEditText;
+    }
+
+    private void insertComposerEmoji(EditTextBoldCursor field, CharSequence emoji) {
+        final int selection = Math.max(0, field.getSelectionEnd());
+        if (field instanceof EditTextCaption) {
+            ((EditTextCaption) field).replaceComposerText(selection, selection, emoji);
+        } else {
+            field.setText(field.getText().insert(selection, emoji));
+            final int caret = Math.min(selection + emoji.length(), field.length());
+            field.setSelection(caret, caret);
+        }
+    }
+
     public void overrideEditTextView(EditTextBoldCursor editText) {
         mOverrideEditTextView = editText;
     }
@@ -12174,41 +12182,35 @@ public class ChatActivityEnterView extends FrameLayout implements
 
             @Override
             public void onEmojiSelected(String symbol) {
-                final EditTextBoldCursor messageEditText = mOverrideEditTextView != null ?
-                    mOverrideEditTextView : ChatActivityEnterView.this.messageEditText;
+                final EditTextBoldCursor messageEditText = getEmojiInputField();
 
                 if (messageEditText == null) {
                     return;
                 }
-                int i = messageEditText.getSelectionEnd();
-                if (i < 0) {
-                    i = 0;
-                }
+                final int previousTextChange = innerTextChange;
                 try {
                     innerTextChange = 2;
                     CharSequence localCharSequence = Emoji.replaceEmoji(symbol, messageEditText.getPaint().getFontMetricsInt(), false, null);
-                    messageEditText.setText(messageEditText.getText().insert(i, localCharSequence));
-                    int j = i + localCharSequence.length();
-                    messageEditText.setSelection(j, j);
+                    insertComposerEmoji(messageEditText, localCharSequence);
                 } catch (Exception e) {
                     FileLog.e(e);
                 } finally {
-                    innerTextChange = 0;
+                    innerTextChange = previousTextChange;
                 }
             }
 
             public void onCustomEmojiSelected(long documentId, TLRPC.Document document,  String emoticon, boolean isRecent) {
-                final EditTextBoldCursor messageEditText = mOverrideEditTextView != null ?
-                    mOverrideEditTextView : ChatActivityEnterView.this.messageEditText;
+                final EditTextBoldCursor messageEditText = getEmojiInputField();
+                final long dialogId = dialog_id;
+                final int account = currentAccount;
+                final MessageObject editingMessage = editingMessageObject;
 
                 AndroidUtilities.runOnUIThread(() -> {
-                    if (messageEditText == null) {
+                    if (destroyed || messageEditText == null || messageEditText != getEmojiInputField()
+                            || dialogId != dialog_id || account != currentAccount || editingMessage != editingMessageObject) {
                         return;
                     }
-                    int i = messageEditText.getSelectionEnd();
-                    if (i < 0) {
-                        i = 0;
-                    }
+                    final int previousTextChange = innerTextChange;
                     try {
                         innerTextChange = 2;
                         SpannableString emoji = new SpannableString(emoticon == null ? "\uD83D\uDE00" : emoticon);
@@ -12223,12 +12225,11 @@ public class ChatActivityEnterView extends FrameLayout implements
                         }
                         span.cacheType = AnimatedEmojiDrawable.getCacheTypeForEnterView();
                         emoji.setSpan(span, 0, emoji.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-                        messageEditText.setText(messageEditText.getText().insert(i, emoji));
-                        messageEditText.setSelection(i + emoji.length(), i + emoji.length());
+                        insertComposerEmoji(messageEditText, emoji);
                     } catch (Exception e) {
                         FileLog.e(e);
                     } finally {
-                        innerTextChange = 0;
+                        innerTextChange = previousTextChange;
                     }
                 });
             }
@@ -14027,13 +14028,7 @@ public class ChatActivityEnterView extends FrameLayout implements
                 emojiView.getLayoutParams().height = stickersExpandedHeight;
             }
             sizeNotifierLayout.requestLayout();
-            int start = 0, end = 0;
-            if (messageEditText != null) {
-                start = messageEditText.getSelectionStart();
-                end = messageEditText.getSelectionEnd();
-                messageEditText.setText(messageEditText.getText()); // dismiss action mode, if any
-                messageEditText.setSelection(start, end);
-            }
+            closeComposerMenuForPanel();
             AnimatorSet anims = new AnimatorSet();
             if (windowInsetsInAppController != null) {
                 anims.playTogether(
@@ -14069,6 +14064,15 @@ public class ChatActivityEnterView extends FrameLayout implements
     public void setStickersExpanded(boolean expanded, boolean animated, boolean byDrag) {
         setStickersExpanded(expanded, animated, byDrag, true);
     }
+
+    private void closeComposerMenuForPanel() {
+        if (messageEditText == null) return;
+        final int start = messageEditText.getSelectionStart();
+        final int end = messageEditText.getSelectionEnd();
+        messageEditText.closeComposerEditMenu();
+        if (start >= 0 && end >= 0) messageEditText.setSelection(start, end);
+    }
+
     public void setStickersExpanded(boolean expanded, boolean animated, boolean byDrag, boolean stopAllHeavy) {
         if (adjustPanLayoutHelper != null && adjustPanLayoutHelper.animationInProgress() || waitingForKeyboardOpenAfterAnimation) {
             return;
@@ -14106,13 +14110,7 @@ public class ChatActivityEnterView extends FrameLayout implements
             if (shouldDrawBackground) {
                 sizeNotifierLayout.setForeground(new ScrimDrawable());
             }
-            int start = 0, end = 0;
-            if (messageEditText != null) {
-                start = messageEditText.getSelectionStart();
-                end = messageEditText.getSelectionEnd();
-                messageEditText.setText(messageEditText.getText()); // dismiss action mode, if any
-                messageEditText.setSelection(start, end);
-            }
+            closeComposerMenuForPanel();
             if (animated) {
                 AnimatorSet anims = new AnimatorSet();
                 if (windowInsetsInAppController != null) {

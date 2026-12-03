@@ -5,19 +5,134 @@ import android.content.SharedPreferences;
 import android.text.TextUtils;
 import org.telegram.tgnet.TLRPC;
 
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.Map;
+
 public final class WegramLocal {
+    private static final long DELETION_RETRY_DELAY = 60_000;
+    private static final String DELETION_WRITE_MARKER = "wegram_deletion_disk_write";
+    // Accessed under the class lock if a disk write cannot be confirmed yet.
+    private static final HashMap<Long, String> deletionWriteRetries = new HashMap<>();
+    // Accessed on globalQueue only. QuickReplyStore sends its write receipt back to that queue.
+    private static final HashSet<Long> runningDeletions = new HashSet<>();
+
     private WegramLocal() {}
 
     public static SharedPreferences settings(String section, long user) {
         return ApplicationLoader.applicationContext.getSharedPreferences("wegram_" + section + "_" + user, Context.MODE_PRIVATE);
     }
-    static void clearDeletedAccountData(long userId) {
-        if (userId <= 0) return;
-        for (String section : new String[]{"notes", "targets", "managed_folder", "forward_errors", "chat_behavior"}) {
-            settings(section, userId).edit().clear().apply();
+    private static SharedPreferences deletionJournal() {
+        return settings("pending_account_deletion", 0);
+    }
+
+    static boolean commitDeletion(SharedPreferences preferences, SharedPreferences.Editor editor) {
+        // Older Android versions can skip writing an unchanged in-memory value after a failed commit.
+        boolean next = !preferences.getBoolean(DELETION_WRITE_MARKER, false);
+        if (!editor.putBoolean(DELETION_WRITE_MARKER, next).commit()) return false;
+        preferences.edit().remove(DELETION_WRITE_MARKER).apply();
+        return true;
+    }
+
+    static synchronized boolean recordConfirmedDeletion(long userId, int slot, String sessionId) {
+        String marker = slot + ":" + sessionId;
+        deletionWriteRetries.put(userId, marker);
+        return persistDeletionMarker(userId, marker);
+    }
+
+    static void retryConfirmedDeletion(long userId, int slot, String sessionId) {
+        Utilities.globalQueue.postRunnable(() -> AndroidUtilities.runOnUIThread(() ->
+                MessagesController.getInstance(slot).performConfirmedAccountDeletion(userId, sessionId, null)), DELETION_RETRY_DELAY);
+    }
+
+    private static synchronized boolean persistDeletionMarker(long userId, String marker) {
+        try {
+            SharedPreferences journal = deletionJournal();
+            if (commitDeletion(journal, journal.edit().putString(Long.toString(userId), marker))) {
+                deletionWriteRetries.remove(userId);
+                return true;
+            }
+        } catch (RuntimeException e) {
+            FileLog.e("Wegram account deletion marker could not be saved");
         }
-        QuickReplyStore.clearDeletedOwner(userId);
-        settings("download", 0).edit().remove("user_" + userId).apply();
+        return false;
+    }
+
+    private static synchronized String getDeletionMarker(long userId) {
+        String retry = deletionWriteRetries.get(userId);
+        return retry != null ? retry : deletionJournal().getString(Long.toString(userId), null);
+    }
+
+    private static synchronized boolean finishDeletionMarker(long userId, String marker) {
+        try {
+            SharedPreferences journal = deletionJournal();
+            if (commitDeletion(journal, journal.edit().remove(Long.toString(userId)))) {
+                deletionWriteRetries.remove(userId);
+                return true;
+            }
+        } catch (RuntimeException e) {
+            FileLog.e("Wegram account deletion marker could not be removed");
+        }
+        // SharedPreferences can change its in-memory value even if commit failed.
+        deletionWriteRetries.put(userId, marker);
+        persistDeletionMarker(userId, marker);
+        return false;
+    }
+
+    static void clearDeletedAccountData(long userId, Utilities.Callback<Boolean> completion) {
+        Utilities.globalQueue.postRunnable(() -> runDeletion(userId, completion));
+    }
+
+    private static void runDeletion(long userId, Utilities.Callback<Boolean> completion) {
+        String marker = getDeletionMarker(userId);
+        if (marker == null || !runningDeletions.add(userId)) {
+            if (completion != null) AndroidUtilities.runOnUIThread(() -> completion.run(false));
+            return;
+        }
+        persistDeletionMarker(userId, marker);
+        boolean written = WegramContactFolders.clearDeletedOwner(userId);
+        try {
+            for (String section : new String[]{"notes", "targets", "managed_folder", "forward_errors", "chat_behavior"}) {
+                SharedPreferences preferences = settings(section, userId);
+                written &= commitDeletion(preferences, preferences.edit().clear());
+            }
+            SharedPreferences downloads = settings("download", 0);
+            written &= commitDeletion(downloads, downloads.edit().remove("user_" + userId));
+            written &= AuthTokensHelper.clearDeletedLogInTokens(userId);
+        } catch (RuntimeException e) {
+            written = false;
+            FileLog.e("Wegram account deletion preferences could not be cleared");
+        }
+        final boolean otherStoresConfirmed = written;
+        QuickReplyStore.clearDeletedOwner(userId, repliesCleared -> Utilities.globalQueue.postRunnable(() -> {
+            runningDeletions.remove(userId);
+            boolean cleared = otherStoresConfirmed && repliesCleared && finishDeletionMarker(userId, marker);
+            if (!cleared) Utilities.globalQueue.postRunnable(() -> runDeletion(userId, null), DELETION_RETRY_DELAY);
+            if (completion != null) AndroidUtilities.runOnUIThread(() -> completion.run(cleared));
+        }));
+    }
+
+    static void resumeConfirmedDeletions() {
+        Utilities.globalQueue.postRunnable(() -> {
+            for (Map.Entry<String, ?> entry : deletionJournal().getAll().entrySet()) {
+                if (!(entry.getValue() instanceof String)) continue;
+                String marker = (String) entry.getValue();
+                int separator = marker.indexOf(':');
+                if (separator < 1 || separator == marker.length() - 1) continue;
+                try {
+                    long owner = Long.parseLong(entry.getKey());
+                    int slot = Integer.parseInt(marker.substring(0, separator));
+                    if (owner <= 0 || slot < 0 || slot >= UserConfig.MAX_ACCOUNT_COUNT) continue;
+                    String session = marker.substring(separator + 1);
+                    AndroidUtilities.runOnUIThread(() -> {
+                        MessagesController.getInstance(slot).logoutDeletedAccountIfCurrent(owner, session);
+                        clearDeletedAccountData(owner, null);
+                    });
+                } catch (NumberFormatException ignored) {
+                    // Only records written by recordConfirmedDeletion are actionable.
+                }
+            }
+        });
     }
 
     public static long owner(int account) {

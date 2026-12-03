@@ -3,6 +3,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import argparse
 import re
+import sqlite3
 import subprocess
 import xml.etree.ElementTree as ET
 
@@ -27,6 +28,8 @@ def main():
     controller = (src / "messenger" / "MessagesController.java").read_text(encoding="utf-8")
     config = (src / "messenger" / "UserConfig.java").read_text(encoding="utf-8")
     local = (src / "messenger" / "WegramLocal.java").read_text(encoding="utf-8")
+    folders = (src / "messenger" / "WegramContactFolders.java").read_text(encoding="utf-8")
+    tokens = (src / "messenger" / "AuthTokensHelper.java").read_text(encoding="utf-8")
     tl = (src / "tgnet" / "tl" / "TL_account.java").read_text(encoding="utf-8")
 
     keys = set(re.findall(r"R\.string\.(WgDelete\w+)", flow + row))
@@ -47,13 +50,20 @@ def main():
     assert flow.count(".setPositiveButton(text(context, R.string.WgDeleteMyAccount), null)") == 2
     assert "WgDeleteUsernameUnavailable" in flow
     assert "LocaleController.formatPluralString(\"Seconds\", seconds)" in flow
-    assert "if (getMessagesController().performConfirmedAccountDeletion(userId, sessionId))" in flow
+    assert "getMessagesController().performConfirmedAccountDeletion(userId, sessionId," in flow
+    assert "WegramLocal.resumeConfirmedDeletions()" in (src / "messenger/ApplicationLoader.java").read_text(encoding="utf-8")
     assert "TextUtils.equals(input.getText(), keyword)" in block(flow, "private void showFinalConfirmation")
     assert row.index("items.add(InfoCell.Factory.of(BUTTON_LOGOUT") < row.index("items.add(InfoCell.Factory.of(BUTTON_DELETE_ACCOUNT")
 
     java = STUBS.replace("/* TL_REQUEST */", block(tl, "public static class deleteAccountAuthenticated"))
-    java = java.replace("/* SLOT_CLEANUP */", block(controller, "public boolean performConfirmedAccountDeletion"))
-    java = java.replace("/* PREF_CLEANUP */", block(local, "static void clearDeletedAccountData"))
+    java = java.replace("/* SLOT_CLEANUP */", "\n".join(block(controller, signature) for signature in [
+        "public void performConfirmedAccountDeletion", "void logoutDeletedAccountIfCurrent", "public void performLogout(int type)",
+    ]))
+    java = java.replace("/* PREF_CLEANUP */", local[local.index("private static final long DELETION_RETRY_DELAY"):local.index("public static long owner")])
+    java = java.replace("/* FOLDER_CLEANUP */", block(folders, "static boolean clearDeletedOwner"))
+    java = java.replace("/* TOKEN_CLEANUP */", "\n".join(block(tokens, signature) for signature in [
+        "private static TLRPC.TL_auth_authorization decodeLogInToken", "static synchronized boolean clearDeletedLogInTokens",
+    ]))
     java = java.replace("/* FLOW */", "\n".join(block(flow, signature) for signature in [
         "private boolean isSameSession", "private boolean isTargetActive", "private boolean canStart",
         "private void submitDeletion", "private static int messageFor", "private static int waitSeconds",
@@ -66,6 +76,25 @@ def main():
         subprocess.run([str(args.jdk / "bin" / ("javac" + suffix)), "-encoding", "UTF-8", "-d", tmp, str(f)], check=True)
         subprocess.run([str(args.jdk / "bin" / ("java" + suffix)), "-cp", tmp, "DeletionGateTest"], check=True)
     print(f"Localization and deletion wiring assertions passed across {len(keys)} resources in four locales.")
+
+    # Run the exact CREATE TABLE expressions and deletion predicate against real host SQLite.
+    names = dict(re.findall(r'private static final String (FOLDERS|MEMBERS) = "([^"]+)";', folders))
+    schema = block(folders, "public void onCreate(SQLiteDatabase db)")
+    deletion = block(folders, "static boolean clearDeletedOwner")
+    predicate = re.search(r'db\.delete\(FOLDERS, "([^"]+)"', deletion).group(1)
+    with sqlite3.connect(":memory:") as connection:
+        connection.execute("PRAGMA foreign_keys=ON")
+        for expression in re.findall(r'db\.execSQL\((.*?)\);', schema, flags=re.S):
+            sql = "".join(value if value else names[symbol]
+                          for value, symbol in re.findall(r'"([^"]*)"|\b(FOLDERS|MEMBERS)\b', expression))
+            connection.execute(sql)
+        connection.executemany("INSERT INTO contact_folders VALUES (?, ?, ?, 0)", [(1, 111, "A"), (2, 222, "B"), (3, 111, "A2")])
+        connection.executemany("INSERT INTO contact_folder_members VALUES (?, 77, 0)", [(1,), (2,), (3,)])
+        with connection:
+            connection.execute("DELETE FROM " + names["FOLDERS"] + " WHERE " + predicate, (111,))
+        assert connection.execute("SELECT _id,owner_id FROM contact_folders").fetchall() == [(2, 222)]
+        assert connection.execute("SELECT folder_id,user_id FROM contact_folder_members").fetchall() == [(2, 77)]
+    print("Host SQLite verified original schema and owner-scoped ON DELETE CASCADE; Android SQLite API remains stubbed in Java tests.")
 
 STUBS = r'''
 import java.util.*;
@@ -101,11 +130,22 @@ public final class DeletionGateTest {
         static class TL_inputCheckPasswordSRP extends InputCheckPasswordSRP {
             public void serializeToStream(OutputSerializedData stream) { stream.writeInt32(0xd27ff082); }
         }
+        static class User { long id; User(long id) { this.id = id; } }
+        static class auth_Authorization {
+            static auth_Authorization TLdeserialize(SerializedData stream,int constructor,boolean exception) {
+                return new TL_auth_authorization(new User(Long.parseLong(stream.value)));
+            }
+        }
+        static class TL_auth_authorization extends auth_Authorization {
+            User user;
+            TL_auth_authorization(User user) { this.user = user; }
+        }
     }
     static final class TL_account {
         /* TL_REQUEST */
     }
     static final class UserConfig {
+        static final int MAX_ACCOUNT_COUNT = 10;
         static int selectedAccount = 2;
         long uid = 111;
         String session = "first";
@@ -114,38 +154,117 @@ public final class DeletionGateTest {
         String getNotificationSessionId() { return session; }
     }
     static final class WegramLocal {
-        static final Map<String, Map<String, Object>> map = new HashMap<>();
-        static Pref settings(String section, long uid) {
-            return new Pref(map.computeIfAbsent(section + ":" + uid, s -> new HashMap<>()));
-        }
-        static final class Pref {
-            final Map<String, Object> data;
-            Pref(Map<String, Object> data) { this.data = data; }
-            Pref edit() { return this; }
-            Pref clear() { data.clear(); return this; }
-            Pref remove(String key) { data.remove(key); return this; }
-            void apply() {}
-        }
         /* PREF_CLEANUP */
     }
+    static final class SharedPreferences {
+        final Map<String,Object> data = new HashMap<>(), disk = new HashMap<>();
+        int failWrites;
+        boolean getBoolean(String k, boolean alternative) { return (boolean) data.getOrDefault(k, alternative); }
+        int getInt(String k, int alternative) { return (int) data.getOrDefault(k, alternative); }
+        String getString(String k, String alternative) { return (String) data.getOrDefault(k, alternative); }
+        Map<String,?> getAll() { return new HashMap<>(data); }
+        Editor edit() { return new Editor(); }
+        class Editor {
+            boolean clearFirst;
+            final Map<String,Object> writes = new HashMap<>();
+            Editor clear() { clearFirst = true; return this; }
+            Editor remove(String k) { writes.put(k,null); return this; }
+            Editor putString(String k,String v) { writes.put(k,v); return this; }
+            Editor putBoolean(String k,boolean v) { writes.put(k,v); return this; }
+            Editor putInt(String k,int v) { writes.put(k,v); return this; }
+            boolean commit() {
+                Map<String,Object> previous = new HashMap<>(data);
+                if (clearFirst) data.clear();
+                writes.forEach((key, value) -> { if (value == null) data.remove(key); else data.put(key, value); });
+                if (previous.equals(data)) return true;  // Old Android can skip unchanged writes.
+                if (failWrites > 0) { failWrites--; return false; }
+                disk.clear(); disk.putAll(data);
+                return true;
+            }
+            void apply() { commit(); }
+        }
+        void restart() { data.clear(); data.putAll(disk); }
+    }
+    static final class Utilities {
+        interface Callback<T> { void run(T value); }
+        static final Queue globalQueue = new Queue();
+        static String hexToBytes(String value) { return value; }
+    }
+    static final class Queue {
+        final ArrayDeque<Runnable> immediate = new ArrayDeque<>(), delayed = new ArrayDeque<>();
+        void postRunnable(Runnable r) { immediate.add(r); }
+        void postRunnable(Runnable r,long delay) { check(delay > 0); delayed.add(r); }
+        void drain() { while (!immediate.isEmpty()) immediate.remove().run(); }
+        void retry() { immediate.addAll(delayed); delayed.clear(); drain(); }
+    }
+    static final class FileLog { static void e(String msg) {} }
+    static final class TextUtils { static boolean isEmpty(String value) { return value == null || value.isEmpty(); } }
+    static final class SQLiteDatabase {
+        final Map<Long,Set<Long>> owners = new HashMap<>();
+        boolean failWrite, transaction, success;
+        long deleteOwner;
+        void beginTransaction() { check(!transaction); transaction = true; success = false; }
+        int delete(String table, String predicate, String[] args) {
+            check(transaction && table.equals("contact_folders") && predicate.equals("owner_id = ?"));
+            if (failWrite) { failWrite = false; throw new IllegalStateException("fake disk failure"); }
+            deleteOwner = Long.parseLong(args[0]);
+            return owners.getOrDefault(deleteOwner, Set.of()).size();
+        }
+        void setTransactionSuccessful() { success = true; }
+        void endTransaction() {
+            if (success) owners.remove(deleteOwner);
+            transaction = false;
+        }
+        SQLiteDatabase getWritableDatabase() { return this; }
+    }
+    static final class WegramContactFolders {
+        static final String FOLDERS = "contact_folders";
+        static final class DatabaseHolder { static final SQLiteDatabase INSTANCE = new SQLiteDatabase(); }
+        static String decimal(long owner) { return Long.toString(owner); }
+        /* FOLDER_CLEANUP */
+    }
+    static final class SerializedData {
+        final String value;
+        SerializedData(String value) { this.value = value; }
+        int readInt32(boolean exception) { return 0x01; }
+        void cleanup() {}
+    }
+    static final class AuthTokensHelper {
+        /* TOKEN_CLEANUP */
+    }
+    static final class QuickReplyStore {
+        static void clearDeletedOwner(long owner, Utilities.Callback<Boolean> callback) {
+            SharedPreferences replies = WegramLocal.settings("quick_replies", owner);
+            callback.run(WegramLocal.commitDeletion(replies, replies.edit().clear()));
+        }
+    }
     static final class MessagesController {
+        static MessagesController slot;
+        final int currentAccount = 2;
         final UserConfig config;
         int clears;
-        MessagesController(UserConfig config) { this.config = config; }
+        MessagesController(UserConfig config) { this.config = config; slot = this; }
+        static MessagesController getInstance(int account) { check(account == 2); return slot; }
         UserConfig getUserConfig() { return config; }
         void performLogout(int type, boolean clearSharedConfigWhenLast) {
-            check(type == 0 && !clearSharedConfigWhenLast);
+            check(type == 0 && !clearSharedConfigWhenLast || type == 1 && clearSharedConfigWhenLast);
             clears++;
             config.uid = 0;
         }
         /* SLOT_CLEANUP */
     }
-    static final class Context {}
+    static final class Context {
+        static final int MODE_PRIVATE = 0;
+        final Map<String,SharedPreferences> files = new HashMap<>();
+        SharedPreferences getSharedPreferences(String name,int mode) { return files.computeIfAbsent(name, key -> new SharedPreferences()); }
+        void restart() { files.values().forEach(SharedPreferences::restart); }
+    }
     static final class Toast {
         static final int LENGTH_LONG = 1;
-        static int shown;
+        static int shown, pending;
         static Toast makeText(Context context, String message, int length) {
-            check(message.equals("Account permanently deleted"));
+            check(message.equals("Account permanently deleted") || message.equals("Local cleanup pending"));
+            if (message.equals("Local cleanup pending")) pending++;
             return new Toast();
         }
         void show() { shown++; }
@@ -162,7 +281,7 @@ public final class DeletionGateTest {
         static final class string {
             static final int WgDeleteAccountChanged = 1, WgDeleteInProgress = 2, WgDeleteOffline = 3,
                 WgDeletePasswordInvalid = 4, WgDeletePasswordChanged = 5, WgDeleteSecurityWait = 6,
-                WgDeleteRateLimited = 7, WgDeleteRequestFailed = 8, WgDeleteSucceeded = 9;
+                WgDeleteRateLimited = 7, WgDeleteRequestFailed = 8, WgDeleteSucceeded = 9, WgDeleteCleanupPending = 10;
         }
     }
     interface Callback { void complete(TLObject result, TLRPC.TL_error error); }
@@ -201,18 +320,35 @@ public final class DeletionGateTest {
         void setWorking(boolean value) { working = value; }
         void showProblem(int id) { lastProblem = id; }
         void showRequestProblem(TLRPC.TL_error error) { showProblem(messageFor(error)); }
-        static String text(Context context, int id) { return id == R.string.WgDeleteSucceeded ? "Account permanently deleted" : ""; }
+        static String text(Context context, int id) {
+            if (id == R.string.WgDeleteSucceeded) return "Account permanently deleted";
+            if (id == R.string.WgDeleteCleanupPending) return "Local cleanup pending";
+            return "";
+        }
         /* FLOW */
     }
     public static void main(String[] args) {
         for (String section : new String[]{"notes", "targets", "managed_folder", "forward_errors", "chat_behavior"}) {
-            WegramLocal.settings(section, 111).data.put("x", 1);
-            WegramLocal.settings(section, 222).data.put("x", 2);
+            WegramLocal.settings(section, 111).edit().putInt("x", 1).commit();
+            WegramLocal.settings(section, 222).edit().putInt("x", 2).commit();
         }
-        WegramLocal.settings("download", 0).data.put("user_111", 0);
-        WegramLocal.settings("download", 0).data.put("user_222", 7);
-        WegramLocal.settings("download", 0).data.put("migrated", true);
-        WegramLocal.settings("notification_scope", 0).data.put("all", false);
+        WegramLocal.settings("download", 0).edit().putInt("user_111", 0).putInt("user_222", 7).putBoolean("migrated", true).commit();
+        WegramLocal.settings("notification_scope", 0).edit().putBoolean("all", false).commit();
+        WegramLocal.settings("quick_replies", 111).edit().putString("text", "old template").commit();
+        WegramLocal.settings("quick_replies", 222).edit().putString("text", "retained template").commit();
+        var folders = WegramContactFolders.DatabaseHolder.INSTANCE;
+        folders.owners.put(111L, Set.of(1L, 3L));
+        folders.owners.put(222L, Set.of(2L));
+        var login = ApplicationLoader.applicationContext.getSharedPreferences("saved_tokens_login", 0);
+        login.edit().putInt("count", 4).putString("log_in_token_0", "111").putString("log_in_token_1", "222")
+                .putString("log_in_token_2", "invalid").putString("log_in_token_3", "111").commit();
+        var loggedOut = ApplicationLoader.applicationContext.getSharedPreferences("saved_tokens", 0);
+        loggedOut.edit().putString("anonymous", "keep").commit();
+        UserConfig regular = new UserConfig();
+        new MessagesController(regular).performLogout(1);
+        Utilities.globalQueue.drain();
+        check(regular.uid == 0 && folders.owners.containsKey(111L) && login.getInt("count", 0) == 4);
+        check(WegramLocal.settings("notes", 111).data.containsKey("x") && WegramLocal.deletionJournal().data.isEmpty());
         UserConfig original = new UserConfig();
         AccountDeletionActivity page = new AccountDeletionActivity(original);
         ApplicationLoader.online = false;
@@ -250,29 +386,85 @@ public final class DeletionGateTest {
         check(secure.tokens.equals(List.of(0xa2c0cf74, 1, "", 0xd27ff082)));
         page.connections.pending.complete(new TLRPC.TL_boolTrue(), new TLRPC.TL_error("PASSWORD_HASH_INVALID"));
         check(page.controller.clears == 0 && page.lastProblem == R.string.WgDeletePasswordInvalid);
+        check(WegramLocal.deletionJournal().data.isEmpty() && folders.owners.containsKey(111L) && login.getInt("count", 0) == 4);
+
         page.submitDeletion(null);
+        Callback delayed = page.connections.pending;
         original.uid = 222;
         original.session = "replacement";
-        page.connections.pending.complete(new TLRPC.TL_boolTrue(), null);
+        AccountDeletionActivity replacement = new AccountDeletionActivity(original);
+        replacement.submitDeletion(null);
+        check(replacement.working && replacement.connections.sent == 1);
+        folders.failWrite = true;
+        login.failWrites = 1;
+        delayed.complete(new TLRPC.TL_boolTrue(), null);
+        Utilities.globalQueue.drain();
         check(page.controller.clears == 0 && original.uid == 222 && WegramLocal.settings("notes", 222).data.size() == 1);
+        check(replacement.working && AccountDeletionActivity.submittedDeletions.get(2) == replacement);
+        check(Toast.shown == 1 && Toast.pending == 1 && folders.owners.containsKey(111L));
+        check(WegramLocal.deletionJournal().disk.containsKey("111") && login.disk.get("count").equals(4));
+        check(WegramLocal.settings("quick_replies", 111).disk.isEmpty());
+
+        // Simulate interruption after partial cleanup. The new process only has committed markers.
+        Utilities.globalQueue.delayed.clear();
+        WegramLocal.deletionWriteRetries.clear();
+        WegramLocal.runningDeletions.clear();
+        ApplicationLoader.applicationContext.restart();
+        WegramLocal.resumeConfirmedDeletions();
+        Utilities.globalQueue.drain();
+        check(!folders.owners.containsKey(111L) && folders.owners.get(222L).equals(Set.of(2L)));
+        check(login.disk.equals(Map.of("count", 2,"log_in_token_0", "222", "log_in_token_1", "invalid")));
+        check(WegramLocal.deletionJournal().disk.isEmpty() && loggedOut.disk.equals(Map.of("anonymous", "keep")));
+        check(page.controller.clears == 0 && replacement.controller.clears == 0 && original.uid == 222);
+        check(WegramLocal.settings("quick_replies", 222).disk.equals(Map.of("text", "retained template")));
+        replacement.connections.pending.complete(null, new TLRPC.TL_error("PASSWORD_HASH_INVALID"));
+
         original.uid = 111;
         original.session = "first";
         page.submitDeletion(null);
         original.session = "new login for same ID";
         page.connections.pending.complete(new TLRPC.TL_boolTrue(), null);
-        check(page.controller.clears == 0 && WegramLocal.settings("notes", 111).data.size() == 1 && Toast.shown == 0);
+        Utilities.globalQueue.drain();
+        check(page.controller.clears == 0 && original.uid == 111 && Toast.shown == 2 && Toast.pending == 1);
+
+        // In-process retry must force a write when Android memory was modified despite a failed commit.
+        var notes = WegramLocal.settings("notes", 111);
+        notes.edit().putInt("x", 1).commit();
+        notes.failWrites = 1;
         original.session = "first";
         page.submitDeletion(null);
         UserConfig.selectedAccount = 3;
         page.active = false;
         page.connections.pending.complete(new TLRPC.TL_boolTrue(), null);
-        check(page.controller.clears == 1 && original.uid == 0 && UserConfig.selectedAccount == 3 && Toast.shown == 1);
+        Utilities.globalQueue.drain();
+        check(page.controller.clears == 1 && original.uid == 0 && UserConfig.selectedAccount == 3 && Toast.pending == 2);
+        check(notes.disk.containsKey("x") && WegramLocal.deletionJournal().disk.containsKey("111"));
+        Utilities.globalQueue.retry();
+        check(notes.disk.isEmpty() && WegramLocal.deletionJournal().disk.isEmpty());
         for (String section : new String[]{"notes", "targets", "managed_folder", "forward_errors", "chat_behavior"}) {
             check(WegramLocal.settings(section, 111).data.isEmpty());
             check(WegramLocal.settings(section, 222).data.get("x").equals(2));
         }
         check(WegramLocal.settings("download", 0).data.equals(Map.of("user_222", 7, "migrated", true)));
         check(WegramLocal.settings("notification_scope", 0).data.equals(Map.of("all", false)));
+
+        // A crash before the initial local logout is recovered only for the captured session.
+        original.uid = 111;
+        original.session = "first";
+        MessagesController.slot = page.controller;
+        WegramLocal.recordConfirmedDeletion(111, 2, "first");
+        WegramLocal.resumeConfirmedDeletions();
+        Utilities.globalQueue.drain();
+        check(original.uid == 0 && page.controller.clears == 2 && WegramLocal.deletionJournal().disk.isEmpty());
+        original.uid = 111;
+        notes.edit().putInt("x", 3).commit();
+        WegramLocal.deletionJournal().failWrites = 1;
+        page.controller.performConfirmedAccountDeletion(111, "first", result -> check(!result));
+        Utilities.globalQueue.drain();
+        check(page.controller.clears == 2 && original.uid == 111 && notes.disk.containsKey("x"));
+        check(WegramLocal.deletionJournal().disk.isEmpty() && !Utilities.globalQueue.delayed.isEmpty());
+        Utilities.globalQueue.retry();
+        check(page.controller.clears == 3 && original.uid == 0 && notes.disk.isEmpty() && WegramLocal.deletionJournal().disk.isEmpty());
         check(AccountDeletionActivity.messageFor(new TLRPC.TL_error("SRP_ID_INVALID")) == R.string.WgDeletePasswordChanged);
         check(AccountDeletionActivity.messageFor(new TLRPC.TL_error("SESSION_TOO_FRESH_900")) == R.string.WgDeleteSecurityWait);
         check(AccountDeletionActivity.messageFor(new TLRPC.TL_error("FLOOD_WAIT_60")) == R.string.WgDeleteRateLimited);

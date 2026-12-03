@@ -17,12 +17,15 @@ from pathlib import Path
 
 
 EXPECTED_PACKAGE = "app.wegram.android.beta"
+SMS_RETRIEVER_PERMISSION = "com.google.android.gms.auth.api.phone.permission.SEND"
 
 
-def manifest_attributes(tree: str) -> tuple[dict[str, str], dict[str, str]]:
+def manifest_attributes(tree: str) -> tuple[dict[str, str], dict[str, str], list[dict[str, str]], list[dict[str, str]]]:
     stack: list[tuple[int, str]] = []
     manifest: dict[str, str] = {}
     application: dict[str, str] = {}
+    receivers: list[dict[str, str]] = []
+    permissions: list[dict[str, str]] = []
     manifest_count = application_count = 0
     for line in tree.splitlines():
         element = re.match(r"^(\s*)E:\s+([^\s(]+)", line)
@@ -34,18 +37,30 @@ def manifest_attributes(tree: str) -> tuple[dict[str, str], dict[str, str]]:
             path = tuple(node[1] for node in stack)
             manifest_count += path == ("manifest",)
             application_count += path == ("manifest", "application")
+            if path == ("manifest", "application", "receiver"):
+                receivers.append({})
+            elif path in (("manifest", "uses-permission"), ("manifest", "uses-permission-sdk-23")):
+                permissions.append({})
             continue
         attribute = re.match(r"^\s*A:\s+([^=\s]+)=(.*)$", line)
         if not attribute:
             continue
         name = re.sub(r"\([^)]*\)$", "", attribute.group(1)).rsplit(":", 1)[-1]
         path = tuple(node[1] for node in stack)
-        target = manifest if path == ("manifest",) else application if path == ("manifest", "application") else None
+        target = None
+        if path == ("manifest",):
+            target = manifest
+        elif path == ("manifest", "application"):
+            target = application
+        elif path == ("manifest", "application", "receiver"):
+            target = receivers[-1]
+        elif path in (("manifest", "uses-permission"), ("manifest", "uses-permission-sdk-23")):
+            target = permissions[-1]
         if target is not None:
             target[name] = attribute.group(2).strip()
     if manifest_count != 1 or application_count != 1:
         raise ValueError("Expected exactly one root manifest and one direct application element")
-    return manifest, application
+    return manifest, application, receivers, permissions
 
 
 def string_value(raw: str | None) -> str:
@@ -88,7 +103,7 @@ def main() -> int:
         if result.returncode:
             print(f"ERROR: aapt2 could not read the packaged manifest (exit {result.returncode})", file=sys.stderr)
             return 2
-        manifest, application = manifest_attributes(result.stdout)
+        manifest, application, receivers, permissions = manifest_attributes(result.stdout)
         package = string_value(manifest.get("package"))
         version_name = string_value(manifest.get("versionName"))
         raw_version_code = manifest.get("versionCode", "")
@@ -104,12 +119,19 @@ def main() -> int:
             failures.append("A positive android:versionCode is required")
         if not version_name.strip():
             failures.append("A nonempty android:versionName is required")
+        sms_receiver = [receiver for receiver in receivers
+                        if string_value(receiver.get("name")) == "org.telegram.messenger.SmsReceiver"]
+        if len(sms_receiver) != 1 or string_value(sms_receiver[0].get("permission")) != SMS_RETRIEVER_PERMISSION:
+            failures.append("The merged SmsReceiver must require the Play services sender permission")
+        if any(string_value(permission.get("name")) == SMS_RETRIEVER_PERMISSION for permission in permissions):
+            failures.append("The app must not request the Play services sender permission")
         for message in failures:
             print("FAIL: " + message)
         if failures:
             return 1
         print(f"PASS: {args.apk.name}: {package}, versionCode={version_code}, versionName={version_name}")
         print("PASS: packaged manifest is standalone and android:testOnly is absent or false")
+        print("PASS: SmsReceiver enforces the SMS Retriever sender permission without requesting it for the app")
         print("Scope: manifest checks only; no installation, device, login, or notification test was performed")
         return 0
     except (OSError, subprocess.TimeoutExpired, ValueError) as error:

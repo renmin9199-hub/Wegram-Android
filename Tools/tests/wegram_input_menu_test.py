@@ -41,13 +41,15 @@ public class InputMenuHarness {
         Native plain = new Native(PASTE_PLAIN, "Paste as plain text");
         Native quote = new Native(QUOTE, "引用");
         Native clear = new Native(CLEAR_FORMATTING, "Clear");
+        Native undo = new Native(UNDO, "撤销");
         Native external = new Native(987654, "Dictionary");
         Native secondExternal = new Native(789456, "OEM action");
         List<Native> available = Arrays.asList(paste, quote, external, copy, clear, plain, secondExternal);
         SharedPreferences store = WegramLocal.settings("input_edit_menu", 0);
         SharedPreferences messageMenu = WegramLocal.settings("message_menu", 0);
 
-        check(InputMenuPreferences.catalog().size() == 15 && InputMenuPreferences.catalog().contains(FORMATTED_DATE), "catalog contains only known native operations");
+        check(InputMenuPreferences.catalog().size() == 16 && InputMenuPreferences.catalog().containsAll(List.of(FORMATTED_DATE, UNDO)), "catalog contains native operations and Undo");
+        check(UNDO.menuItemId == android.R.id.undo && InputMenuPreferences.Action.forMenuItemId(undo.id) == UNDO, "reuse Android's Undo action");
         check(InputMenuPreferences.Action.forMenuItemId(copy.id) == COPY, "native action mapping");
         check(InputMenuPreferences.Action.forMenuItemId(external.id) == null, "unknown action type stays uncataloged");
         check(!InputMenuPreferences.load().custom && InputMenuPreferences.project(available, Native::id) == null, "fresh profile leaves native rendering unchanged");
@@ -83,13 +85,16 @@ public class InputMenuHarness {
         projection = InputMenuPreferences.project(Arrays.asList(clear, copy, paste), Native::id);
         check(projection.more.isEmpty() && projection.favorites.equals(Arrays.asList(copy, clear, paste)), "when every available favorite fits, there is no explicit More group");
 
-        store.edit().putString("layout_v1", "future_action:1,quote:0,copy:1,quote:1,bad,formatted_date:9").apply();
+        store.edit().putString("layout_v1", "future_action:1,quote:0,redo:1,copy:1,quote:1,bad,formatted_date:9").apply();
         custom = InputMenuPreferences.load();
         check(custom.custom && custom.order.subList(0, 2).equals(Arrays.asList(QUOTE, COPY)), "partially supported stored layouts keep earlier action order");
         check(custom.favorites.equals(EnumSet.of(COPY)), "explicit false preserved and unseen new actions start in More");
-        projection = InputMenuPreferences.project(Arrays.asList(quote, copy, new Native(FORMATTED_DATE, "new"), external), Native::id);
-        check(projection.favorites.equals(List.of(copy)) && projection.more.size() == 3, "previously unchecked, newly added, and unknown operations all remain accessible");
-        check(InputMenuPreferences.save(custom.order, custom.favorites) && store.getString("layout_v1", "").contains("future_action:1"), "ordinary edit preserves unknown stored future preference");
+        check(custom.order.get(custom.order.size() - 1) == UNDO && !custom.favorites.contains(UNDO), "introduce Undo in More without moving saved actions");
+        projection = InputMenuPreferences.project(Arrays.asList(quote, copy, new Native(FORMATTED_DATE, "new"), external, undo), Native::id);
+        check(projection.favorites.equals(List.of(copy)) && projection.more.size() == 4 && projection.more.contains(undo), "previously unchecked, newly added, and unknown operations all remain accessible");
+        check(InputMenuPreferences.save(custom.order, EnumSet.of(COPY, UNDO)), "Undo can become a favorite");
+        check(InputMenuPreferences.project(List.of(undo, copy), Native::id).favorites.equals(List.of(copy, undo)), "same Undo object and saved order when promoted");
+        check(store.getString("layout_v1", "").contains("future_action:1") && !store.getString("layout_v1", "").contains("redo:"), "retired Redo is dropped while unknown preferences persist");
         String persisted = store.getString("layout_v1", "");
         store.failNextCommit();
         check(!InputMenuPreferences.save(custom.order, EnumSet.of(QUOTE)) && store.getString("layout_v1", "").equals(persisted), "failed disk commit rolls back the memory snapshot");

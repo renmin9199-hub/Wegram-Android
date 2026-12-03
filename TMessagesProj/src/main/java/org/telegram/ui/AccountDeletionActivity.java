@@ -250,15 +250,18 @@ final class AccountDeletionActivity extends BaseFragment {
         submittedDeletions.put(currentAccount, this);
         setWorking(true);
         getConnectionsManager().sendRequest(request, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
-            if (submittedDeletions.get(currentAccount) != this) return;
-            submittedDeletions.remove(currentAccount);
-            setWorking(false);
+            boolean currentRequest = submittedDeletions.get(currentAccount) == this;
+            if (currentRequest) {
+                submittedDeletions.remove(currentAccount);
+                setWorking(false);
+            }
             if (error == null && response instanceof TLRPC.TL_boolTrue) {
-                if (getMessagesController().performConfirmedAccountDeletion(userId, sessionId)) {
+                getMessagesController().performConfirmedAccountDeletion(userId, sessionId, localCleared -> {
                     Context context = ApplicationLoader.applicationContext;
-                    Toast.makeText(context, text(context, R.string.WgDeleteSucceeded), Toast.LENGTH_LONG).show();
-                }
-            } else if (isUiActive() && isTargetActive()) {
+                    int title = localCleared ? R.string.WgDeleteSucceeded : R.string.WgDeleteCleanupPending;
+                    Toast.makeText(context, text(context, title), Toast.LENGTH_LONG).show();
+                });
+            } else if (currentRequest && isUiActive() && isTargetActive()) {
                 showRequestProblem(error);
             }
         }), REQUEST_FLAGS);

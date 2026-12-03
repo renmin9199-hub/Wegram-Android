@@ -70,6 +70,13 @@ STUBS = {
     """,
     "androidx/annotation/StringRes.java": "package androidx.annotation; public @interface StringRes {}",
     "androidx/annotation/UiThread.java": "package androidx.annotation; public @interface UiThread {}",
+    "androidx/annotation/Nullable.java": "package androidx.annotation; public @interface Nullable {}",
+    "org/telegram/messenger/ApplicationLoader.java": """
+        package org.telegram.messenger;
+        public class ApplicationLoader {
+            public static android.content.Context applicationContext = new android.content.Context();
+        }
+    """,
     "org/telegram/messenger/AndroidUtilities.java": """
         package org.telegram.messenger;
         public class AndroidUtilities {
@@ -93,6 +100,7 @@ STUBS = {
             public boolean isFollowingSystemLanguage() { return followingSystem; }
             public static LocaleController getInstance() { return INSTANCE; }
             public java.util.Locale getCurrentLocale() { return locale; }
+            public java.util.Locale getSystemDefaultLocale() { return locale; }
             public LocaleInfo getCurrentLocaleInfo() { return info; }
             public static class LocaleInfo { public String shortName, baseLangCode, pluralLangCode; }
         }

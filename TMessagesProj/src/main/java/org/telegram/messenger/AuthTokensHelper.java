@@ -54,7 +54,7 @@ public class AuthTokensHelper {
         }
     }
 
-    public static ArrayList<TLRPC.TL_auth_authorization> getSavedLogInTokens() {
+    public static synchronized ArrayList<TLRPC.TL_auth_authorization> getSavedLogInTokens() {
         SharedPreferences preferences = ApplicationLoader.applicationContext.getSharedPreferences("saved_tokens_login", Context.MODE_PRIVATE);
         int count = preferences.getInt("count", 0);
 
@@ -65,21 +65,46 @@ public class AuthTokensHelper {
         ArrayList<TLRPC.TL_auth_authorization> tokens = new ArrayList<>();
         for (int i = 0; i < count; i++) {
             String value = preferences.getString("log_in_token_" + i, "");
-            try {
-                SerializedData serializedData = new SerializedData(Utilities.hexToBytes(value));
-                TLRPC.auth_Authorization token = TLRPC.auth_Authorization.TLdeserialize(serializedData, serializedData.readInt32(true), true);
-                if (token instanceof TLRPC.TL_auth_authorization) {
-                    tokens.add((TLRPC.TL_auth_authorization) token);
-                }
-            } catch (Exception e) {
-                FileLog.e(e);
-            }
+            TLRPC.TL_auth_authorization token = decodeLogInToken(value);
+            if (token != null) tokens.add(token);
         }
 
         return tokens;
     }
 
-    public static void saveLogInToken(TLRPC.TL_auth_authorization token) {
+    private static TLRPC.TL_auth_authorization decodeLogInToken(String value) {
+        SerializedData data = null;
+        try {
+            data = new SerializedData(Utilities.hexToBytes(value));
+            TLRPC.auth_Authorization token = TLRPC.auth_Authorization.TLdeserialize(data, data.readInt32(true), true);
+            return token instanceof TLRPC.TL_auth_authorization ? (TLRPC.TL_auth_authorization) token : null;
+        } catch (RuntimeException e) {
+            FileLog.e("Could not decode a saved login authorization");
+            return null;
+        } finally {
+            if (data != null) data.cleanup();
+        }
+    }
+
+    static synchronized boolean clearDeletedLogInTokens(long userId) {
+        if (userId <= 0) return false;
+        SharedPreferences preferences = ApplicationLoader.applicationContext.getSharedPreferences("saved_tokens_login", Context.MODE_PRIVATE);
+        SharedPreferences.Editor editor = preferences.edit();
+        int count = preferences.getInt("count", 0);
+        int retained = 0;
+        for (int i = 0; i < count; i++) {
+            String value = preferences.getString("log_in_token_" + i, null);
+            if (value == null) continue;
+            TLRPC.TL_auth_authorization token = decodeLogInToken(value);
+            if (token != null && token.user != null && token.user.id == userId) continue;
+            // Keep unknown records too because their owner cannot be established.
+            editor.putString("log_in_token_" + retained++, value);
+        }
+        for (int i = retained; i < count; i++) editor.remove("log_in_token_" + i);
+        return WegramLocal.commitDeletion(preferences, editor.putInt("count", retained));
+    }
+
+    public static synchronized void saveLogInToken(TLRPC.TL_auth_authorization token) {
         ArrayList<TLRPC.TL_auth_authorization> tokens = getSavedLogInTokens();
         if (tokens == null) {
             tokens = new ArrayList<>();
@@ -117,7 +142,7 @@ public class AuthTokensHelper {
         BackupAgent.requestBackup();
     }
 
-    public static void clearLogInTokens() {
+    public static synchronized void clearLogInTokens() {
         ApplicationLoader.applicationContext.getSharedPreferences("saved_tokens_login", Context.MODE_PRIVATE).edit().clear().apply();
         ApplicationLoader.applicationContext.getSharedPreferences("saved_tokens", Context.MODE_PRIVATE).edit().clear().apply();
     }

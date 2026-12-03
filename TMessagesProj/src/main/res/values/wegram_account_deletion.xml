@@ -21,6 +21,7 @@
     <string name="WgDeleteRequestFailed">Telegram did not confirm deletion. This device still has the account. Check your connection and account state before trying again.</string>
     <string name="WgDeleteMyAccount">Permanently delete my account</string>
     <string name="WgDeleteSucceeded">Account permanently deleted</string>
+    <string name="WgDeleteCleanupPending">Telegram confirmed the account deletion. Wegram is still clearing the local data and will retry automatically.</string>
     <string name="WgDeleteSecurityWaitTime">Telegram requires you to wait %1$s. The account has yet to be deleted.</string>
     <string name="WgDeleteRateLimitedTime">Telegram asks you to wait %1$s before trying again. The account has yet to be deleted.</string>
     <string name="WgDeleteWaitDuration">%1$s (%2$s)</string>

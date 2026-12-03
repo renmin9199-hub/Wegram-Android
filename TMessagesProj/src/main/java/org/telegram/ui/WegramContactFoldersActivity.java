@@ -62,7 +62,7 @@ public final class WegramContactFoldersActivity extends ContactFolderPage {
     public static void showAssignment(BaseFragment parent, long userId, Runnable onChanged) {
         int account = parent.getCurrentAccount();
         WegramContactFolders store = WegramContactFolders.forAccount(account);
-        if (userId <= 0 || store == null || !store.isActive()) return;
+        if (store == null || !store.isActive() || !store.canAssign(parent.getMessagesController().getUser(userId))) return;
         if (store.getFolders().isEmpty()) {
             parent.presentFragment(new WegramContactFoldersActivity(account));
         } else {
@@ -78,9 +78,15 @@ public final class WegramContactFoldersActivity extends ContactFolderPage {
     @Override
     protected void fillItems(ArrayList<UItem> items, UniversalAdapter adapter) {
         List<WegramContactFolders.Folder> folders = store.getFolders();
+        LinkedHashSet<Long> members = new LinkedHashSet<>();
         int id = 100;
         for (WegramContactFolders.Folder folder : folders) {
-            UItem row = UItem.asButton(id++, R.drawable.msg_folders, folder.name, Integer.toString(folder.userIds.size()));
+            int visibleMembers = 0;
+            for (long userId : folder.userIds) {
+                members.add(userId);
+                if (store.canAssign(getMessagesController().getUser(userId))) visibleMembers++;
+            }
+            UItem row = UItem.asButton(id++, R.drawable.msg_folders, folder.name, Integer.toString(visibleMembers));
             row.object = folder;
             items.add(row);
         }
@@ -90,6 +96,7 @@ public final class WegramContactFoldersActivity extends ContactFolderPage {
         items.add(UItem.asButton(ROW_EXPORT, text(R.string.WgContactFolderExport)));
         items.add(UItem.asButton(ROW_IMPORT, text(R.string.WgContactFolderImport)));
         items.add(UItem.asShadow(text(R.string.WgContactFolderBackupHelp)));
+        loadUnavailableMembers(members, this::refreshRows);
     }
 
     @Override
@@ -338,12 +345,25 @@ public final class WegramContactFoldersActivity extends ContactFolderPage {
             WegramContactFolders.Folder folder = store.getFolder(folderId);
             if (folder == null) return false;
             selected.addAll(folder.userIds);
+            updateCandidates();
+            loadUnavailableMembers(selected, () -> {
+                updateCandidates();
+                refreshRows();
+            });
+            return true;
+        }
+
+        private void updateCandidates() {
+            contacts.clear();
+            privateChats.clear();
+            missing.clear();
             LinkedHashMap<Long, TLRPC.User> users = new LinkedHashMap<>();
             for (TLRPC.TL_contact contact : getContactsController().contacts) addUser(users, contact.user_id);
             contacts.addAll(users.values());
             for (TLRPC.Dialog dialog : getMessagesController().getAllDialogs()) {
                 if (DialogObject.isUserDialog(dialog.id)) addUser(users, dialog.id);
             }
+            for (long id : selected) addUser(users, id);
             LinkedHashSet<Long> listedContacts = new LinkedHashSet<>();
             for (TLRPC.User user : contacts) listedContacts.add(user.id);
             for (TLRPC.User user : users.values()) {
@@ -356,13 +376,12 @@ public final class WegramContactFoldersActivity extends ContactFolderPage {
             Collator collator = Collator.getInstance(locale != null ? locale : Locale.getDefault());
             contacts.sort((left, right) -> collator.compare(UserObject.getUserName(left), UserObject.getUserName(right)));
             privateChats.sort((left, right) -> collator.compare(UserObject.getUserName(left), UserObject.getUserName(right)));
-            return true;
         }
 
         private void addUser(LinkedHashMap<Long, TLRPC.User> users, long id) {
-            if (id <= 0 || id == getUserConfig().getClientUserId() || users.containsKey(id)) return;
+            if (!store.isMemberId(id) || users.containsKey(id)) return;
             TLRPC.User user = getMessagesController().getUser(id);
-            if (user != null && !UserObject.isDeleted(user)) users.put(id, user);
+            if (store.canAssign(user)) users.put(id, user);
         }
 
         @Override
@@ -420,6 +439,7 @@ public final class WegramContactFoldersActivity extends ContactFolderPage {
             boolean addedHeader = false;
             String usernameQuery = query.startsWith("@") ? query.substring(1) : query;
             for (TLRPC.User user : candidates) {
+                if (!store.canAssign(getMessagesController().getUser(user.id))) continue;
                 String username = UserObject.getPublicUsername(user);
                 if (!query.isEmpty() && !UserObject.getUserName(user).toLowerCase(Locale.ROOT).contains(query)
                         && (username == null || usernameQuery.isEmpty() || !username.toLowerCase(Locale.ROOT).contains(usernameQuery))) continue;
@@ -439,9 +459,12 @@ public final class WegramContactFoldersActivity extends ContactFolderPage {
                 saveMembers();
                 return;
             }
-            long id = item.object instanceof TLRPC.User ? ((TLRPC.User) item.object).id
-                    : item.object instanceof Long ? (Long) item.object : 0;
-            if (id > 0) {
+            if (item.object instanceof TLRPC.User) {
+                long id = ((TLRPC.User) item.object).id;
+                if (!selected.remove(id) && store.canAssign(getMessagesController().getUser(id))) selected.add(id);
+                refreshRows();
+            } else if (item.object instanceof Long) {
+                Long id = (Long) item.object;
                 if (!selected.add(id)) selected.remove(id);
                 refreshRows();
             }
@@ -458,6 +481,7 @@ public final class WegramContactFoldersActivity extends ContactFolderPage {
 abstract class ContactFolderPage extends UniversalFragment implements NotificationCenter.NotificationCenterDelegate {
 
     protected final WegramContactFolders store;
+    private final LinkedHashSet<Long> requestedMembers = new LinkedHashSet<>();
 
     ContactFolderPage(int account) {
         setCurrentAccount(account);
@@ -510,6 +534,22 @@ abstract class ContactFolderPage extends UniversalFragment implements Notificati
 
     protected void refreshRows() {
         if (listView != null && store != null && store.isActive()) listView.adapter.update(true);
+    }
+
+    protected void loadUnavailableMembers(Iterable<Long> memberIds, Runnable callback) {
+        ArrayList<Long> missing = new ArrayList<>();
+        for (long id : memberIds) {
+            if (store.isMemberId(id) && getMessagesController().getUser(id) == null && requestedMembers.add(id)) missing.add(id);
+        }
+        if (missing.isEmpty()) return;
+        getMessagesStorage().getStorageQueue().postRunnable(() -> {
+            ArrayList<TLRPC.User> loaded = getMessagesStorage().getUsers(missing);
+            AndroidUtilities.runOnUIThread(() -> {
+                if (isFinished || !store.isActive()) return;
+                getMessagesController().putUsers(loaded, true);
+                callback.run();
+            });
+        });
     }
 
     protected void showError() {

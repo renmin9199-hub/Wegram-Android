@@ -16176,15 +16176,26 @@ public class MessagesController extends BaseController implements NotificationCe
         }
     }
 
-    public boolean performConfirmedAccountDeletion(long userId, String sessionId) {
-        UserConfig config = getUserConfig();
-        if (userId <= 0 || !config.isClientActivated() || config.getClientUserId() != userId
-                || !sessionId.equals(config.getNotificationSessionId())) {
-            return false;
+    public void performConfirmedAccountDeletion(long userId, String sessionId, Utilities.Callback<Boolean> completion) {
+        if (userId <= 0 || TextUtils.isEmpty(sessionId)) {
+            if (completion != null) completion.run(false);
+            return;
         }
-        performLogout(0, false);
-        WegramLocal.clearDeletedAccountData(userId);
-        return true;
+        if (!WegramLocal.recordConfirmedDeletion(userId, currentAccount, sessionId)) {
+            if (completion != null) completion.run(false);
+            WegramLocal.retryConfirmedDeletion(userId, currentAccount, sessionId);
+            return;
+        }
+        logoutDeletedAccountIfCurrent(userId, sessionId);
+        WegramLocal.clearDeletedAccountData(userId, completion);
+    }
+
+    void logoutDeletedAccountIfCurrent(long userId, String sessionId) {
+        UserConfig config = getUserConfig();
+        if (config.isClientActivated() && config.getClientUserId() == userId
+                && sessionId.equals(config.getNotificationSessionId())) {
+            performLogout(0, false);
+        }
     }
 
     public void performLogout(int type) {

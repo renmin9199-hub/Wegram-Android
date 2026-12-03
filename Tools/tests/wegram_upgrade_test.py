@@ -51,13 +51,16 @@ public class WegramChecks {
  }
  static class UserConfig {
   static final int MAX_ACCOUNT_COUNT=10;
+  static int selectedAccount;
   static UserConfig[] slots=new UserConfig[10];
+  String session="fixture";String getNotificationSessionId(){return session;}
   long uid; void loadConfig(){} long getClientUserId(){return uid;}
   boolean isClientActivated(){return uid!=0;} static UserConfig getInstance(int i){return slots[i];}
  }
  static class Utilities {static class Queue{void postRunnable(Runnable r){r.run();}} static Queue stageQueue=new Queue();}
  static class MessagesController {
   static int syncs;static MessagesController getInstance(int id){return new MessagesController();} void getDifference(){syncs++;}
+  boolean richEditorAvailable(){return true;}
   static SharedPreferences getMainSettings(int i){return WegramLocal.settings("slot",i);}
  }
  static class WegramLocal {
@@ -67,6 +70,7 @@ public class WegramChecks {
  }
  static class TextUtils {static boolean isEmpty(String s){return s==null||s.isEmpty();}}
  static class TLRPC {
+  static class Document {final long id;Document(long id){this.id=id;}}
   static class Message{long random_id=123,uid=-50;int send_state;Map<String,String> params=new HashMap<>();}
   static class TL_error {String text;int code;TL_error(int c,String t){code=c;text=t;}}
   static class Rights {int flags;}
@@ -98,69 +102,145 @@ public class WegramChecks {
  @ARRANGE@
  @BOUNDARY@
  static class CharacterStyle {} interface ParagraphStyle{} interface NoCopySpan{}
- static class Spanned {static final int SPAN_COMPOSING=256;}
+ static class Spanned {static final int SPAN_COMPOSING=256,SPAN_EXCLUSIVE_EXCLUSIVE=33;}
  static class Editable implements CharSequence {
-  String content;Map<Object,int[]> spans=new LinkedHashMap<>();
+  String content;Map<Object,int[]> spans=new LinkedHashMap<>();EditTextCaption owner;
   Editable(String s){content=s;}public String toString(){return content;}
+  Editable(CharSequence s){this(s.toString());if(s instanceof Editable t)spans.putAll(t.spans);}
   public int length(){return content.length();}public char charAt(int p){return content.charAt(p);}
   public CharSequence subSequence(int a,int b){return content.subSequence(a,b);}
-  Object[] getSpans(int a,int b,Class<?> clazz){return spans.keySet().stream().filter(clazz::isInstance).toArray();}
+  <T> T[] getSpans(int a,int b,Class<T> clazz){return spans.keySet().stream().filter(clazz::isInstance)
+    .filter(s -> getSpanStart(s)<b && getSpanEnd(s)>a).map(clazz::cast)
+    .toArray(size -> (T[])java.lang.reflect.Array.newInstance(clazz,size));}
   void setSpan(Object o,int a,int b,int f){spans.put(o,new int[]{a,b,f});}
+  void removeSpan(Object span){spans.remove(span);}
+  Editable insert(int position,CharSequence text){return replace(position,position,text);}
+  Editable replace(int start,int end,CharSequence replacement){
+   if(owner!=null)owner.composerHistory.beforeTextChanged(this,start,end-start,replacement.length());
+   var changed=new LinkedHashMap<Object,int[]>(); int delta=replacement.length()-(end-start);
+   spans.forEach((span,r) -> {if(r[1]<=start)changed.put(span,r);else if(r[0]>=end)changed.put(span,new int[]{r[0]+delta,r[1]+delta,r[2]});});
+   if(replacement instanceof Editable added)added.spans.forEach((span,r) -> changed.put(span,new int[]{start+r[0],start+r[1],r[2]}));
+   content=content.substring(0,start)+replacement+content.substring(end);spans=changed;
+   if(owner!=null)owner.composerHistory.afterTextChanged(this);
+   return this;
+  }
   int getSpanStart(Object o){return spans.get(o)[0];} int getSpanEnd(Object o){return spans.get(o)[1];}
   int getSpanFlags(Object o){return spans.get(o)[2];}
  }
- static class SpannableStringBuilder extends Editable {SpannableStringBuilder(String s){super(s);}}
+ static class SpannableStringBuilder extends Editable {SpannableStringBuilder(CharSequence s){super(s);}}
+ static class SpannableString extends Editable {SpannableString(CharSequence s){super(s);}}
  static class TextStyleSpan extends CharacterStyle {
   static class TextStyleRun {int flags;String lng;TextStyleRun(){}TextStyleRun(TextStyleRun r){flags=r.flags;lng=r.lng;}}
   TextStyleRun run;TextStyleSpan(TextStyleRun r){run=r;}TextStyleRun getTextStyleRun(){return run;}
  }
  static class AnimatedEmojiSpan extends CharacterStyle {
-  long id;AnimatedEmojiSpan(long id){this.id=id;}
+  long id;boolean fromEmojiKeyboard;int cacheType;
+  AnimatedEmojiSpan(long id){this.id=id;} AnimatedEmojiSpan(long id,Object metrics){this(id);}
+  AnimatedEmojiSpan(TLRPC.Document document,Object metrics){this(document.id);}
+  void applyFontMetrics(Object metrics,int cache){}
   static AnimatedEmojiSpan cloneSpan(AnimatedEmojiSpan s,Object fm){return new AnimatedEmojiSpan(s.id);}
  }
  static class URLSpanReplacement extends CharacterStyle {
   String url;TextStyleSpan.TextStyleRun run;URLSpanReplacement(String u,TextStyleSpan.TextStyleRun r){url=u;run=r;}
   String getURL(){return url;}TextStyleSpan.TextStyleRun getTextStyleRun(){return run;}
  }
+ static class URLSpanUserMention extends CharacterStyle {
+  final long id;URLSpanUserMention(long id){this.id=id;}
+ }
  static class InputMethodManager {void restartInput(EditTextCaption f){}}
  static class android {
   static class text {static class Annotation{}}
+  static class view {static class inputmethod {static class BaseInputConnection {static int getComposingSpanStart(Editable e){return -1;}}}}
   static class content {static class Context {static String INPUT_METHOD_SERVICE="IME";Object getSystemService(String s){return new InputMethodManager();}}}
  }
- static class EditTextCaption {
+ enum BufferType {EDITABLE}
+ static class EditTextBoldCursor {
   int pos,end;Editable value=new Editable("");int getSelectionStart(){return pos;}int getSelectionEnd(){return end;}
+  int length(){return value.length();}void setSelection(int p){setSelection(p,p);}
   void setSelection(int p,int e){pos=p;end=e;} Editable getText(){return value;}
-  void setText(Editable e){value=e;} static class Paint{Object getFontMetricsInt(){return null;}}
+  void setText(CharSequence e){setText(e,BufferType.EDITABLE);}
+  void setText(CharSequence e,BufferType type){value=new Editable(e==null?"":e);if(this instanceof EditTextCaption f)value.owner=f;}
+  static class Paint{Object getFontMetricsInt(){return null;}}
   Paint getPaint(){return new Paint();}android.content.Context getContext(){return new android.content.Context();}
+ }
+ static class EditTextCaption extends EditTextBoldCursor {
+  final History composerHistory=new History(this);boolean replacingComposerText,openEmptyUndoMenuOnRelease;int closedMenus;
+  Mode floatingActionMode;
+  class Mode {void finish(){closedMenus++;setSelection(0,0);floatingActionMode=null;}}
+  EditTextCaption(){value.owner=this;}
   void invalidateQuotes(boolean f){} void invalidateSpoilers(){} void notifySpansChanged(){}
+  void onComposerCompositionChanged(){} void onComposerUndoAvailabilityChanged(){}
+  @EDITOR@
  }
  static class SystemClock {static long time;static long uptimeMillis(){return time;}}
  static class History {
-  EditTextCaption field=new EditTextCaption(); boolean applying,composing;int batch,lastEnd=-1,direction;long time;
+  final EditTextCaption field; boolean applying,composing,undoAvailable;int batch,lastEnd=-1,direction;long time;
+  History(EditTextCaption field){this.field=field;}
   @STATE@
-  ArrayDeque<State> past=new ArrayDeque<>(),future=new ArrayDeque<>();
-  static class Bar {void dismiss(){}} Bar bar=new Bar();
-  void refresh(){}
+  ArrayDeque<State> past=new ArrayDeque<>();
   @HISTORY@
+ }
+ static class FileLog {static void e(Exception e){throw new AssertionError(e);}static void w(String s){throw new AssertionError(s);}}
+ static class Emoji {static CharSequence replaceEmoji(CharSequence value,Object metrics,boolean createNew,Object ignored){return value;}}
+ static class AnimatedEmojiDrawable {static int getCacheTypeForEnterView(){return 1;}}
+ static class AndroidUtilities {
+  static Runnable pending;
+  static void runOnUIThread(Runnable r){pending=r;}
+  static void dispatch(){Runnable r=pending;pending=null;r.run();}
+ }
+ static class Context {
+  static final String CLIPBOARD_SERVICE="clip",INPUT_METHOD_SERVICE="IME";
+  Object getSystemService(String service){return new ClipboardManager();}
+ }
+ static class ClipboardManager {ClipData getPrimaryClip(){return new ClipData();}}
+ static class ClipData {
+  int getItemCount(){return 1;}ClipData getDescription(){return this;}ClipData getItemAt(int i){return this;}
+  boolean hasMimeType(String type){return type.equals("text/html");}String getHtmlText(){return "<b>贴</b>";}
+ }
+ static class TL_iv {static class RichText{}}
+ static class BlockRow{}
+ static class RichHtml {static List<BlockRow> parse(String html,Map<Long,TL_iv.RichText> in){return List.of(new BlockRow());}}
+ static class RichMessageConvert {
+  static boolean isLossy(List<BlockRow> rows,Map<Long,TL_iv.RichText> authors){return false;}
+  static CharSequence rowsToCharSequence(List<BlockRow> rows){
+   var rich=new SpannableString("贴");rich.setSpan(new TextStyleSpan(new TextStyleSpan.TextStyleRun()),0,1,33);return rich;
+  }
+ }
+ static class QuoteSpan {static class QuoteStyleSpan {Object span;}static void normalizeQuotes(Editable e){}}
+ static class ComposerUi {
+  EditTextCaption messageEditText=new EditTextCaption();EditTextBoldCursor mOverrideEditTextView;
+  MessageObject editingMessageObject;int currentAccount,innerTextChange;long dialog_id;boolean destroyed;
+  Context getContext(){return new Context();}
+  void openRichEditorWithHtml(CharSequence before,String html,CharSequence after){throw new AssertionError("lossy fixture");}
+  @COMPOSER_UI@
  }
  static class JSONException extends RuntimeException{}
  static class JSONArray {
   final List<Object> list; JSONArray(){list=new ArrayList<>();} JSONArray(List value){list=value;}
+  JSONArray(String raw){this((List)new groovy.json.JsonSlurper().parseText(raw));}
   JSONArray put(long v){list.add(v);return this;} JSONArray put(JSONArray v){list.add(v.list);return this;}
+  JSONArray put(String v){list.add(v);return this;}
   int length(){return list.size();} long optLong(int i){return ((Number)list.get(i)).longValue();}
-  JSONArray optJSONArray(int i){return new JSONArray((List)list.get(i));}
+  Object opt(int i){return i>=0&&i<length()?list.get(i):null;}
+  String optString(int i,String fallback){return opt(i) instanceof String s?s:fallback;}
+  JSONArray optJSONArray(int i){return opt(i) instanceof List<?> l?new JSONArray(l):null;}
+  public String toString(){return groovy.json.JsonOutput.toJson(list);}
  }
  static class JSONObject {
   final Map data; JSONObject(){data=new LinkedHashMap();}
   JSONObject(String text){data=(Map)new groovy.json.JsonSlurper().parseText(text);}
   JSONObject put(String k,Object v){data.put(k,v instanceof JSONArray?((JSONArray)v).list:v);return this;}
+  Object opt(String k){return data.get(k);}
   String optString(String k){return String.valueOf(data.get(k));}
   JSONArray optJSONArray(String k){return data.containsKey(k)?new JSONArray((List)data.get(k)):null;}
   public String toString(){return groovy.json.JsonOutput.toJson(data);}
  }
  static class Groups {
-  final SharedPreferences saved; Groups(long uid){saved=WegramLocal.settings("targets",uid);}
-  boolean active(){return true;} void refreshChips(){}
+  private static final Object WRITE_LOCK=new Object();
+  private static final String ORDER_KEY="group_order";
+  private static final Comparator<Group> BY_NAME=Comparator.comparing((Group group)->group.name,String.CASE_INSENSITIVE_ORDER).thenComparing(group->group.id);
+  final int account;final long owner;final String session;final SharedPreferences preferences;
+  Groups(int account){this.account=account;owner=WegramLocal.owner(account);session=UserConfig.getInstance(account).getNotificationSessionId();preferences=WegramLocal.settings("targets",owner);}
   @GROUPS@
  }
  static class MessageObject {
@@ -206,35 +286,62 @@ public class WegramChecks {
   arrange(labels,ids,icons,new ArrayList<>(Arrays.asList(12,11,10)));
   check(ids.equals(Arrays.asList(11,10,8099)));check(labels.equals(Arrays.asList("pin","forward","unknown")));check(icons.equals(Arrays.asList(53,52,51)));
   check(!ids.contains(12));check(boundary("x😀中",2)==1);check(boundary("x😀中",99)==4);check(boundary("x😀中",-1)==0);
-  History h=new History();h.beforeTextChanged("",0,0,1);h.field.setSelection(1,1);SystemClock.time+=20;h.beforeTextChanged("a",1,0,1);
+  History h=new EditTextCaption().composerHistory;h.beforeTextChanged("",0,0,1);h.field.setSelection(1,1);SystemClock.time+=20;h.beforeTextChanged("a",1,0,1);
   check(h.past.size()==1);h.begin();h.beforeTextChanged("ab",2,0,5);h.end();check(h.past.size()==2);
   h.begin();h.composing=true;for(int i=0;i<4;i++)h.beforeTextChanged("pinyin",0,i,i+1);
   h.finishComposition();check(h.past.size()==3 && h.batch==0);
-  h.future.add(new History.State(h.field));h.beforeTextChanged("你好",0,2,0);check(h.future.isEmpty());
-  for(int i=0;i<50;i++){h.begin();h.end();}check(h.past.size()==40);h.reset();check(h.past.isEmpty()&&h.future.isEmpty());
+  for(int i=0;i<50;i++){h.begin();h.end();}check(h.past.size()==40);h.reset();check(!h.canUndo());
   h.reset();
   Editable old=new Editable("文😀链接");TextStyleSpan.TextStyleRun run=new TextStyleSpan.TextStyleRun();run.flags=3;run.lng="zh";
   old.setSpan(new TextStyleSpan(run),0,1,33);old.setSpan(new AnimatedEmojiSpan(7654321),1,3,33);
   old.setSpan(new URLSpanReplacement("https://example.org",run),3,5,33);
   old.setSpan(new CharacterStyle(),0,1,Spanned.SPAN_COMPOSING);
   h.field.setText(old);h.field.setSelection(1,5);h.begin();h.field.setText(new Editable("新"));h.field.setSelection(1,1);h.end();run.flags=0;
-  h.step(false);check(h.field.getText().toString().equals("文😀链接"));check(h.field.pos==1 && h.field.end==5);
+  h.undo();check(h.field.getText().toString().equals("文😀链接"));check(h.field.pos==1 && h.field.end==5);
   check(h.field.value.spans.size()==3);
   for(Object span:h.field.value.spans.keySet()){
    if(span instanceof AnimatedEmojiSpan)check(((AnimatedEmojiSpan)span).id==7654321 && h.field.value.getSpanStart(span)==1 && h.field.value.getSpanEnd(span)==3);
    if(span instanceof URLSpanReplacement)check(((URLSpanReplacement)span).getURL().equals("https://example.org") && ((URLSpanReplacement)span).run.flags==3);
    if(span instanceof TextStyleSpan)check(((TextStyleSpan)span).run.flags==3 && ((TextStyleSpan)span).run.lng.equals("zh"));
   }
-  h.step(true);check(h.field.getText().toString().equals("新")&&h.field.pos==1&&h.field.end==1);
-  h.reset();h.step(false);check(h.field.getText().toString().equals("新"));
-  Groups ga=new Groups(111),gb=new Groups(222);
+  h.reset();h.undo();check(h.field.getText().toString().equals("文😀链接"));
+  ComposerUi composer=new ComposerUi();EditTextCaption field=composer.messageEditText;History history=field.composerHistory;
+  field.getText().insert(0,"字");field.setSelection(1);
+  field.setText(field.getText().insert(1,"😀"));check(!history.canUndo()); // 73759 emoji and panel path
+  field.setText("");field.getText().insert(0,"字");field.setSelection(1);
+  composer.onEmojiSelected("😀");check(field.getText().toString().equals("字😀") && history.past.size()==2);
+  field.setSelection(0,1);field.floatingActionMode=field.new Mode();composer.closeComposerMenuForPanel();
+  check(field.closedMenus==1 && field.pos==0 && field.end==1 && history.past.size()==2);
+  history.undo();check(field.getText().toString().equals("字"));history.undo();check(field.length()==0 && !history.canUndo());
+  field.getText().insert(0,"@张");field.setSelection(2);
+  var mention=new SpannableString("张三 ");var mentionEntity=new URLSpanUserMention(4242);
+  mention.setSpan(mentionEntity,0,3,33);composer.replaceWithText(0,2,mention,false);
+  check(field.getText().toString().equals("张三 ") && field.value.getSpanEnd(mentionEntity)==3);
+  composer.replaceWithText(3,0,"😀",true);history.undo();check(field.value.getSpanEnd(mentionEntity)==3);
+  composer.onCustomEmojiSelected(8765,null,"😀",false);AndroidUtilities.dispatch();
+  check(field.value.getSpans(0,field.length(),AnimatedEmojiSpan.class)[0].id==8765);
+  check(composer.handleRichHtmlPaste() && field.value.getSpans(0,field.length(),TextStyleSpan.class).length==1);
+  history.undo();check(field.getText().toString().equals("张三 😀") && field.value.getSpans(0,field.length(),AnimatedEmojiSpan.class)[0].id==8765);
+  history.undo();check(field.getText().toString().equals("张三 "));history.undo();check(field.getText().toString().equals("@张"));
+  history.begin();history.composing=true;composer.onEmojiSelected("😀");composer.replaceWithText(0,2,"替换",false);
+  check(!composer.handleRichHtmlPaste() && field.getText().toString().equals("@张"));history.finishComposition();
+  composer.onCustomEmojiSelected(8765,null,"😀",false);composer.currentAccount=1;field.resetComposerHistory();field.setText("另一会话");
+  AndroidUtilities.dispatch();history.undo();check(field.getText().toString().equals("另一会话") && !history.canUndo());
+  String id="69fbf92d-69bb-4747-a7dc-a1faa9769107",otherId="dbb26f30-8dc1-407d-8cad-09080b514d22";
+  UserConfig.slots[0].uid=111;
+  SharedPreferences oldGroups=WegramLocal.settings("targets",111);
+  oldGroups.edit().putString(id,"{\"name\":\"News\",\"targets\":[[-558899,42],[-558899,42],[9007199254740997,0]]}").apply();
+  Groups ga=new Groups(0);
   ArrayList<MessagesStorage.TopicKey> chosen=new ArrayList<>();
   chosen.add(MessagesStorage.TopicKey.of(-558899,42));chosen.add(MessagesStorage.TopicKey.of(-558899,42));chosen.add(MessagesStorage.TopicKey.of(9007199254740997L,0));
-  check(ga.save("a","News",chosen));check(!ga.save("b","nEwS",chosen));check(gb.save("a","News",new ArrayList<>()));
-  check(ga.targets(ga.group("a")).size()==2);check(ga.targets(ga.group("a")).get(1).dialogId==9007199254740997L);
-  check(ga.targets(ga.group("a")).get(0).topicId==42);check(gb.targets(gb.group("a")).isEmpty());
-  chosen.remove(2);check(ga.save("a","Renamed",chosen));ga=new Groups(111);check(ga.group("a").optString("name").equals("Renamed"));
-  check(ga.targets(ga.group("a")).size()==1);ga.saved.edit().remove("a").apply();check(!new Groups(111).saved.contains("a")&&gb.saved.contains("a"));
+  check(ga.list().size()==1 && ga.get(id).targets.size()==2);check(ga.get(id).targets.get(1).dialogId==9007199254740997L);
+  check(ga.get(id).targets.get(0).topicId==42 && !ga.save(otherId,"nEwS",chosen));
+  UserConfig.selectedAccount=1;Groups gb=new Groups(1);check(gb.get(id)==null && ga.get(id)==null);
+  check(!gb.save(id,"Other",Collections.emptyList()) && gb.save(id,"Other",chosen));
+  UserConfig.selectedAccount=0;chosen.remove(2);check(ga.update(id,"Renamed",chosen));ga=new Groups(0);
+  check(ga.get(id).name.equals("Renamed") && ga.get(id).targets.size()==1);check(ga.save(otherId,"Second",chosen));
+  check(ga.reorder(List.of(otherId,id)) && new Groups(0).list().get(0).id.equals(otherId));check(ga.remove(id) && new Groups(0).get(id)==null);
+  UserConfig.selectedAccount=1;check(gb.get(id).name.equals("Other"));UserConfig.selectedAccount=0;
   MessageObject m=new MessageObject();m.id=-7;Entry e=new Entry(m,8);check(!e.canRetry()&&!e.sent());m.messageOwner.send_state=2;check(!e.canRetry());
   e.rejection="CHAT_WRITE_FORBIDDEN";check(e.canRetry());m.id=7;check(e.sent()&&!e.canRetry());m.id=-7;e.confirmed=true;check(e.sent()&&!e.canRetry());
   UserConfig.slots[0].uid=111;m=new MessageObject();m.id=-9;m.messageOwner.send_state=2;m.messageOwner.params.put("wg_owner","111");
@@ -257,7 +364,13 @@ def insert(key, file, markers):
     global harness
     harness = harness.replace("@"+key+"@", "\n".join(method(file,m) for m in markers))
 
-insert("GROUPS","ui/ForwardGroups",["private JSONObject group","private ArrayList<TopicKey> targets","private boolean save"])
+insert("GROUPS","ui/ForwardGroupStore",[
+    "public boolean isActive()", "public List<Group> list()", "public Group get(String id)",
+    "public boolean save(String id", "public boolean update(String id", "private boolean save(String id",
+    "public boolean remove(String id)", "public boolean reorder(", "private static boolean validId(",
+    "private static List<Group> readGroups(", "private static Map<String, Integer> readOrder(",
+    "private static Group readGroup(", "private static Long storedLong(", "public static final class Group",
+])
 start=harness.index(" static class Groups"); end=harness.index(" static class MessageObject",start)
 harness=harness[:start]+re.sub(r"(?<![.\w])TopicKey\b", "MessagesStorage.TopicKey", harness[start:end])+harness[end:]
 insert("ALLOW","messenger/ForwardReceipt",["private static boolean owns","private static String errorKey","static boolean allowNativeRetry","static void rejected"])
@@ -267,13 +380,29 @@ insert("LOCAL","messenger/WegramLocal",["public static long owner","public stati
 insert("NATIVE","messenger/ChatObject",["private static boolean isForbidden","public static boolean isNotInChat","public static boolean isCommunity(TLRPC.Chat","public static boolean isChannel(TLRPC.Chat","public static boolean isMegagroup(TLRPC.Chat","public static boolean isChannelAndNotMegaGroup(TLRPC.Chat","public static boolean hasAdminRights(TLRPC.Chat"])
 insert("SENDRIGHTS","ui/DialogsActivity",["public static boolean canForwardGroupContent"])
 insert("MATCH","ui/ManagedChatsActivity",["static boolean matches"])
-insert("DOWNLOAD","messenger/DownloadController",["private int networkSwitches","static void migrateActiveAccounts","public void prepareLogin","private void rememberNetworkSwitches","public int getCurrentDownloadMask"])
+insert("DOWNLOAD","messenger/DownloadController",["private int networkSwitches","static void migrateActiveAccounts","public void prepareLogin","public void rememberNetworkSwitches","public int getCurrentDownloadMask"])
+harness=harness.replace("DownloadController controller =", "Downloads controller =")
 insert("TOPIC","messenger/MessagesStorage",["public static class TopicKey"])
 insert("SELECTION","ui/DialogsActivity",["ArrayList<MessagesStorage.TopicKey> groupSelection","void addGroupTarget","void removeGroupTarget"])
 insert("ARRANGE","ui/WegramMenu",["static void arrange"])
 insert("BOUNDARY","ui/Components/ComposerHistory",["static int boundary"])
 insert("STATE","ui/Components/ComposerHistory",["private static final class State"])
-insert("HISTORY","ui/Components/ComposerHistory",["void reset()","private void push","void boundary()","void begin()","void end()","private void finishComposition","public void beforeTextChanged","void step(boolean forward)"])
+insert("HISTORY","ui/Components/ComposerHistory",[
+    "void reset()", "private void capture()", "void boundary()", "void begin()", "void end()",
+    "private void finishComposition()", "public void beforeTextChanged(", "public void afterTextChanged(",
+    "boolean inComposition()", "boolean applying()", "boolean canUndo()", "private void notifyUndoAvailability()", "void undo()",
+])
+insert("EDITOR", "ui/Components/EditTextCaption", [
+    "public void resetComposerHistory()", "public void closeComposerEditMenu()",
+    "public void setText(CharSequence text, BufferType type)", "private void beginHistoryEdit()", "private void endHistoryEdit()",
+    "boolean hasComposerComposition()", "boolean isProgrammaticComposerEdit()", "boolean replaceComposerText(",
+])
+insert("COMPOSER_UI", "ui/Components/ChatActivityEnterView", [
+    "private EditTextBoldCursor getEmojiInputField()", "private void insertComposerEmoji(", "public void onEmojiSelected(",
+    "public void onCustomEmojiSelected(", "public void replaceWithText(", "private boolean handleRichHtmlPaste()",
+    "private void closeComposerMenuForPanel()",
+])
+harness=harness.replace("ComposerHistory h =", "History h =")
 p=ArgumentParser(); p.add_argument("--jdk",type=Path,required=True); args=p.parse_args()
 with tempfile.TemporaryDirectory() as d:
     f=Path(d)/"WegramChecks.java"; f.write_text(harness,encoding="utf8")
@@ -301,3 +430,11 @@ assert "if (canForwardWithoutSource())" in chat and "case OPTION_FORWARD_NO_SOUR
 assert "ForwardingOptions.getRestriction" in method("ui/ChatActivity","private boolean canForwardWithoutSource")
 assert "OPTION_FORWARD_NO_SOURCE" in source("ui/WegramMenu")
 print("PASS SQLite old-dialog lookup and message-menu forwarding shortcut wiring.")
+enter=source("ui/Components/ChatActivityEnterView")
+assert "messageEditText.setText(messageEditText.getText());" not in enter
+assert "resetComposerHistory()" in method("ui/Components/ChatActivityEnterView", "public void setDialogId(")
+assert "resetComposerHistory()" in method("ui/Components/ChatActivityEnterView", "public void setEditingMessageObject(")
+assert "messageEditText.setText(text);" in method("ui/Components/ChatActivityEnterView", "public void setFieldText(CharSequence text, boolean ignoreChange, boolean fromDraft)")
+assert "!messageEditText.isProgrammaticComposerEdit() && sendByEnter" in enter
+assert "chatActivityEnterView.replaceWithText(start, len, spannable, false)" in chat
+print("PASS composer history wiring for panel close, context reset, draft load, mentions and send-by-Enter protection.")

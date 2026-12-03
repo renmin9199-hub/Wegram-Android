@@ -2898,7 +2898,7 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
         final Map<TLRPC.Dialog, TLRPC.TL_forumTopic> selectedDialogTopics = new HashMap<>(this.selectedDialogTopics);
         final ArrayList<MessageObject> sendingMessageObjects = this.sendingMessageObjects == null ? null : new ArrayList<>(this.sendingMessageObjects);
         if (selectedDialogs.isEmpty()) return;
-        final boolean includeComment = frameLayout2.getTag() != null && commentTextView.length() > 0;
+        final boolean commentVisible = frameLayout2.getTag() != null && commentTextView.length() > 0;
         final ForwardingOptions.Snapshot forwardingSnapshot;
         final Map<Long, MessageObject> forwardingReplyTopics = new HashMap<>();
         final Map<Long, Long> forwardingMonoForumPeers = new HashMap<>();
@@ -2914,11 +2914,12 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
                 if (replyTopic != null) replyTopic.isTopicMainMessage = true;
                 forwardingReplyTopics.put(did, replyTopic);
             }
-            forwardingSnapshot = forwardingOptions.snapshot(currentAccount, sendingMessageObjects, targets, commentTextView.getText());
+            forwardingSnapshot = forwardingOptions.snapshot(currentAccount, sendingMessageObjects, targets, commentVisible ? commentTextView.getText() : null);
             if (!checkForwardingAllowed(forwardingSnapshot)) return;
         } else {
             forwardingSnapshot = null;
         }
+        final boolean includeComment = forwardingSnapshot == null ? commentVisible : forwardingSnapshot.comment != null;
         for (int a = 0; a < selectedDialogs.size(); a++) {
             long key = selectedDialogs.keyAt(a);
             if (AlertsCreator.checkSlowMode(getContext(), currentAccount, key, includeComment)) {
@@ -2926,8 +2927,9 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
             }
         }
 
-        CharSequence[] text = new CharSequence[] { new SpannableStringBuilder(commentTextView.getText()) };
-        ArrayList<TLRPC.MessageEntity> entities = MediaDataController.getInstance(currentAccount).getEntities(text, true);
+        final CharSequence[] text = forwardingSnapshot == null
+                ? new CharSequence[] {new SpannableStringBuilder(commentTextView.getText())} : null;
+        final ArrayList<TLRPC.MessageEntity> entities = text == null ? null : MediaDataController.getInstance(currentAccount).getEntities(text, true);
         final int video_timestamp;
         if (timestampCheckbox != null && timestampCheckbox.isChecked()) {
             video_timestamp = timestamp;
@@ -3018,7 +3020,7 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
                         MessageObject replyTopMsg = forwardingReplyTopics.get(key);
                         int result;
                         if (includeComment) {
-                            SendMessagesHelper.SendMessageParams params = SendMessagesHelper.SendMessageParams.of(text[0] == null ? null : text[0].toString(), key, replyTopMsg, replyTopMsg, null, searchTextLinks, entities, null, null, withSound, 0, 0, null, false);
+                            SendMessagesHelper.SendMessageParams params = SendMessagesHelper.SendMessageParams.of(forwardingSnapshot.comment, key, replyTopMsg, replyTopMsg, null, searchTextLinks, forwardingSnapshot.copyCommentEntities(), null, null, withSound, 0, 0, null, false);
                             params.payStars = price == null ? 0 : price;
                             params.monoForumPeer = monoForumPeerId;
                             SendMessagesHelper.getInstance(currentAccount).sendMessage(params);

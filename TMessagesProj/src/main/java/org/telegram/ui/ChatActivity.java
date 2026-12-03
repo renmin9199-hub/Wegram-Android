@@ -35816,16 +35816,17 @@ public class ChatActivity extends BaseFragment implements
     }
 
     @Override
-    public DialogsActivity.DialogsActivityDelegate prepareForSending(DialogsActivity fragment) {
+    public DialogsActivity.DialogsActivityDelegate prepareForSending(DialogsActivity fragment,
+            ArrayList<MessagesStorage.TopicKey> scheduledTargets, CharSequence scheduledComment) {
         if (fragment.isQuote) return this;
         final ForwardingOptions.Snapshot prepared = fragment.getForwardingOptions().snapshot(
-                currentAccount, collectForwardingMessages(), new ArrayList<>(), null);
+                currentAccount, collectForwardingMessages(), scheduledTargets, scheduledComment);
         final SendMessageChatArguments sendArguments = getMessageChatSendParams();
         final long monoForumPeer = getSendMonoForumPeerId();
         final MessageSuggestionParams suggestion = getSendMessageSuggestionParams();
         return (picker, targets, comment, param, notify, date, repeat, topics) -> didSelectDialogs(
                 picker, targets, comment, param, notify, date, repeat, topics,
-                prepared.withTargets(targets, comment), sendArguments, monoForumPeer, suggestion);
+                prepared, sendArguments, monoForumPeer, suggestion);
     }
 
     private boolean checkForwardingAllowed(ForwardingOptions.Snapshot snapshot, BaseFragment fragment) {
@@ -35948,7 +35949,7 @@ public class ChatActivity extends BaseFragment implements
                         final long did = dids.get(a).dialogId;
                         final Long price = prices == null ? (Long) 0L : prices.get(did);
                         if (message != null) {
-                            final SendMessagesHelper.SendMessageParams params = SendMessagesHelper.SendMessageParams.of(message, did, replyTopics.get(a), replyTopics.get(a), null, WegramChatPreferences.isLinkPreviewEnabled(), null, null, null, notify, scheduleDate, scheduleRepeatPeriod, null, false);
+                            final SendMessagesHelper.SendMessageParams params = SendMessagesHelper.SendMessageParams.of(message, did, replyTopics.get(a), replyTopics.get(a), null, WegramChatPreferences.isLinkPreviewEnabled(), snapshot.copyCommentEntities(), null, null, notify, scheduleDate, scheduleRepeatPeriod, null, false);
                             params.sendMessageChatArguments = sendArguments;
                             params.payStars = price == null ? 0 : price;
                             params.monoForumPeer = monoForumPeers.get(a);

@@ -995,9 +995,10 @@ public class ContactsActivity extends BaseFragment implements FactorAnimator.Tar
 
     private void refreshContactFolders() {
         if (contactFolderTabs == null) return;
+        final boolean sameSession = isContactFolderAccountActive();
         contactFolderStore = WegramContactFolders.forAccount(currentAccount);
         long userId = contactFolderStore != null ? getUserConfig().getClientUserId() : 0;
-        if (displayedContactFolderAccount != userId) {
+        if (!sameSession || displayedContactFolderAccount != userId) {
             selectedContactFolderId = 0;
             requestedContactFolderUsers.clear();
             displayedContactFolderAccount = userId;
@@ -1057,7 +1058,9 @@ public class ContactsActivity extends BaseFragment implements FactorAnimator.Tar
 
     private void searchContactResults(String query) {
         if (contactHistorySearchAdapter != null) {
-            contactHistorySearchAdapter.search(query);
+            final List<TLRPC.User> members = isContactFolderAccountActive() && selectedContactFolderId != 0
+                    && folderContactsAdapter != null ? folderContactsAdapter.users : null;
+            contactHistorySearchAdapter.search(query, members);
         } else if (searchListViewAdapter != null) {
             searchListViewAdapter.searchDialogs(query);
         }
@@ -1081,13 +1084,14 @@ public class ContactsActivity extends BaseFragment implements FactorAnimator.Tar
         final Bundle args = new Bundle();
         if (item instanceof MessageObject) {
             final MessageObject message = (MessageObject) item;
-            if (!getContactsController().contactsDict.containsKey(message.getDialogId())) {
+            if (!contactHistorySearchAdapter.canOpenDialog(message.getDialogId())) {
                 return;
             }
             args.putLong("user_id", message.getDialogId());
             args.putInt("message_id", message.getId());
         } else if (item instanceof TLRPC.User) {
             final TLRPC.User user = (TLRPC.User) item;
+            if (!contactHistorySearchAdapter.canOpenUser(user.id)) return;
             args.putLong("user_id", user.id);
         } else {
             return;
@@ -1125,6 +1129,7 @@ public class ContactsActivity extends BaseFragment implements FactorAnimator.Tar
         final ArrayList<Long> missing = new ArrayList<>();
         if (folder != null) {
             for (long id : folder.userIds) {
+                if (!contactFolderStore.isMemberId(id)) continue;
                 TLRPC.User user = getMessagesController().getUser(id);
                 if (user == null) {
                     if (requestedContactFolderUsers.add(id)) missing.add(id);
@@ -1145,14 +1150,14 @@ public class ContactsActivity extends BaseFragment implements FactorAnimator.Tar
                     if (isFinished || currentAccount != account || !store.isActive() || displayedContactFolderAccount != userId) return;
                     getMessagesController().putUsers(loaded, true);
                     updateFolderContacts();
+                    if (searchWas && !loaded.isEmpty()) searchContactResults(searchQuery);
                 });
             });
         }
     }
 
     private boolean canAssignContactFolder(TLRPC.User user) {
-        return user != null && user.id > 0 && !user.bot && !UserObject.isDeleted(user) && !UserObject.isUserSelf(user)
-                && user.id != getUserConfig().getClientUserId();
+        return isContactFolderAccountActive() && contactFolderStore.canAssign(user);
     }
 
     private void showContactFolderAssignment(TLRPC.User user) {

@@ -4746,13 +4746,13 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
                 String savedCode = null;
                 if (!TextUtils.isEmpty(hash)) {
                     savedCode = preferences.getString("sms_hash_code", null);
-                    if (savedCode != null && savedCode.contains(hash + "|") && !newAccount) {
+                    if (savedCode != null && savedCode.startsWith(hash + "|") && !newAccount) {
                         savedCode = savedCode.substring(savedCode.indexOf('|') + 1);
                     } else {
                         savedCode = null;
                     }
                 }
-                if (savedCode != null) {
+                if (isExpectedSmsCode(savedCode)) {
                     codeFieldContainer.setCode(savedCode);
                     onNextPressed(null);
                 } else {
@@ -5396,7 +5396,8 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
                 return;
             }
             if (id == NotificationCenter.didReceiveSmsCode) {
-                codeFieldContainer.setText("" + args[0]);
+                if (args.length == 0 || !(args[0] instanceof String) || !isExpectedSmsCode((String) args[0])) return;
+                codeFieldContainer.setText((String) args[0]);
                 onNextPressed(null);
             } else if (id == NotificationCenter.didReceiveCall) {
                 String num = "" + args[0];
@@ -5410,6 +5411,14 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
                 onNextPressed(num);
                 CallReceiver.clearLastCall();
             }
+        }
+
+        private boolean isExpectedSmsCode(String code) {
+            if (code == null || code.length() != length) return false;
+            for (int i = 0; i < code.length(); i++) {
+                if (code.charAt(i) < '0' || code.charAt(i) > '9') return false;
+            }
+            return true;
         }
 
         @Override

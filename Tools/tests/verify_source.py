@@ -295,14 +295,15 @@ def verify_native_factory(repo: Path, compiler: str) -> str:
     except ImportError:
         pass
 
-    with tempfile.TemporaryDirectory(prefix="native-factory-", dir=Path(__file__).resolve().parent) as folder:
+    with tempfile.TemporaryDirectory(prefix="native-factory-") as folder:
         temporary = Path(folder)
         harness = temporary / "factory.cpp"
         executable = temporary / ("factory.exe" if os.name == "nt" else "factory")
         harness.write_text(macro + "\n" + textwrap.dedent(NATIVE_HARNESS_PREFIX) + "\n"
                            + definition + "\n" + textwrap.dedent(NATIVE_HARNESS_SUFFIX), encoding="utf-8")
         compile_result = run([compiler_path, "-std=c++17", "-pthread", "-Wall", "-Wextra", "-Werror",
-                              str(harness), *(["-static"] if os.name == "nt" else []), "-o", str(executable)], cwd=temporary)
+                              str(harness), *(["-static"] if os.name == "nt" else []), "-o", str(executable)],
+                             cwd=temporary, timeout=300)
         require(compile_result.returncode == 0,
                 f"Extracted factory did not compile:\n{compile_result.stdout}{compile_result.stderr}")
         behavior = run([str(executable)], cwd=temporary)

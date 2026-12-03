@@ -45,6 +45,7 @@ class Preferences {
 }
 class UserConfig {
  final Object sync=new Object(); String notificationSessionId; final Preferences prefs;
+ long localDataSession=1; Object currentUser; long clientUserId;
  static final int MAX_ACCOUNT_COUNT=10; static int selectedAccount;
  static final UserConfig[] instances=new UserConfig[10];
  static UserConfig getInstance(int a){if(instances[a]==null)instances[a]=new UserConfig(a);return instances[a];}

@@ -85,18 +85,10 @@ public class NativeLoader {
             final File directory = new File(context.getFilesDir(), "lib");
             directory.mkdirs();
             final File fallback = new File(directory, FALLBACK_LIB_SO_NAME);
-            if (fallback.isFile()) {
-                try {
-                    if (!fallback.setReadOnly()) {
-                        throw new IOException("Could not mark cached native library read-only: " + fallback);
-                    }
-                    System.load(fallback.getAbsolutePath());
-                    nativeLoaded = true;
-                    return null;
-                } catch (IOException | UnsatisfiedLinkError | SecurityException e) {
-                    recordLoadFailure(primaryFailure, e);
-                    fallback.delete();
-                }
+            // An in-place upgrade can leave an old extraction with the same library name.
+            // When normal loading fails, use only the library from the installed APK.
+            if (fallback.exists() && !fallback.delete()) {
+                throw new IOException("Could not replace the cached native library: " + fallback);
             }
             extractFromApk(context, fallback, getAbiFolder());
             try {

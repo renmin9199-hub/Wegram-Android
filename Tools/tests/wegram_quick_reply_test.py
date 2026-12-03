@@ -171,11 +171,13 @@ STUBS = {
         import android.content.SharedPreferences;
         public class WegramLocal {
             static java.util.Map<Long,SharedPreferences> data=new java.util.concurrent.ConcurrentHashMap<>();
+            static boolean commitDeletion(SharedPreferences p,SharedPreferences.Editor e){return e.commit();}
             public static SharedPreferences settings(String section,long id){
                 if (!section.equals("quick_replies")) throw new AssertionError(section);
                 return data.computeIfAbsent(id,ignored->new SharedPreferences());
             }
         }""",
+    "org/telegram/messenger/Utilities.java": "package org.telegram.messenger; public class Utilities { public interface Callback<T> { void run(T result); } }",
     "org/telegram/messenger/FileLog.java": "package org.telegram.messenger; public class FileLog { public static void e(String e){} }",
     "org/telegram/messenger/MediaDataController.java": """package org.telegram.messenger;
         import android.text.SpannableStringBuilder;
@@ -433,8 +435,10 @@ public class QuickReplyTest {
         priorCallback.run();
         check(receive(stale)==WriteResult.STALE,"same owner in new slot session cannot receive old completion");
 
-        QuickReplyStore.clearDeletedOwner(owner);
+        BlockingQueue<Boolean> cleared=new LinkedBlockingQueue<>();
+        QuickReplyStore.clearDeletedOwner(owner,cleared::add);
         check(save(1,other,0,"other","other","","kept"),"wait for ordered confirmed-account delete");
+        check(Boolean.TRUE.equals(cleared.poll(3,TimeUnit.SECONDS)),"deletion reports confirmed persistence");
         check(prefs.onDisk("replies")==null&&prefs.onDisk("replies_last_good")==null,"confirmed account deletion clears only its data and backup");
         check(QuickReplyStore.list(1,other).size()==2,"unrelated owner's library intact");
     }

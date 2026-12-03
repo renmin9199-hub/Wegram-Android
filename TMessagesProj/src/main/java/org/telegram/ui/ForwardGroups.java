@@ -227,7 +227,7 @@ public final class ForwardGroups {
         ArrayList<TopicKey> allowed = new ArrayList<>();
         ArrayList<String> errors = new ArrayList<>();
         for (TopicKey target : input.copyTargets()) {
-            int error = picker.groupTargetError(target);
+            int error = picker.groupTargetError(target, !TextUtils.isEmpty(input.comment), input.hideSource);
             if (error == 0) {
                 allowed.add(target);
             } else {
@@ -242,7 +242,7 @@ public final class ForwardGroups {
         } else {
             BulletinFactory.of(picker).createErrorBulletin(TextUtils.join("\n", errors)).show();
         }
-        return input.withTargets(allowed, input.comment);
+        return input.withTargets(allowed);
     }
 
     void manualChange(long dialogId) {

@@ -197,13 +197,17 @@ public final class QuickReplyStore {
         });
     }
 
-    static synchronized void clearDeletedOwner(long owner) {
+    static synchronized void clearDeletedOwner(long owner, Utilities.Callback<Boolean> callback) {
         if (!deleting.add(owner)) {
+            callback.run(false);
             return;
         }
         writer.execute(() -> {
+            boolean saved = false;
             try {
-                if (!WegramLocal.settings(SECTION, owner).edit().clear().commit()) {
+                SharedPreferences preferences = WegramLocal.settings(SECTION, owner);
+                saved = WegramLocal.commitDeletion(preferences, preferences.edit().clear());
+                if (!saved) {
                     FileLog.e("Could not persist confirmed deletion of the quick reply library");
                 }
             } catch (RuntimeException e) {
@@ -215,6 +219,7 @@ public final class QuickReplyStore {
                     deleting.remove(owner);
                 }
             }
+            callback.run(saved);
         });
     }
 
