@@ -25,7 +25,9 @@ import org.telegram.messenger.ImageReceiver;
 import org.telegram.messenger.R;
 import org.telegram.messenger.Utilities;
 import org.telegram.tgnet.TLRPC;
+import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.Components.blur3.drawable.BlurredBackgroundDrawable;
+import org.telegram.ui.Components.glass.WegramCrystalGlass;
 
 @SuppressLint("ViewConstructor")
 public class EditCoverButton extends View {
@@ -33,14 +35,18 @@ public class EditCoverButton extends View {
     private final Text text;
     private final Drawable arrowDrawable;
     private final ImageReceiver imageReceiver;
+    private final Theme.ResourcesProvider resourcesProvider;
     private final Rect bounds = new Rect();
 
     private final RectF imageBounds = new RectF();
+    private final RectF surfaceBounds = new RectF();
+    private WegramCrystalGlass.ButtonMaterial buttonMaterial;
 
     private BlurredBackgroundDrawable blurredBackgroundDrawable;
 
-    public EditCoverButton(Context context, CharSequence text, boolean withArrow) {
+    public EditCoverButton(Context context, CharSequence text, boolean withArrow, Theme.ResourcesProvider resourcesProvider) {
         super(context);
+        this.resourcesProvider = resourcesProvider;
 
         imageReceiver = new ImageReceiver(this);
         imageReceiver.setRoundRadius(dp(22.66f));
@@ -59,6 +65,14 @@ public class EditCoverButton extends View {
         this.blurredBackgroundDrawable = blurredBackgroundDrawable
             .setPadding(dp(4))
             .setRadius(dp(11));
+    }
+
+    @Override
+    protected void drawableStateChanged() {
+        super.drawableStateChanged();
+        if (buttonMaterial != null) {
+            invalidate();
+        }
     }
 
     @Override
@@ -121,6 +135,16 @@ public class EditCoverButton extends View {
 
         if (blurredBackgroundDrawable != null) {
             blurredBackgroundDrawable.setBounds(bounds);
+        }
+        if (Theme.isWegramCrystalGlass(resourcesProvider)) {
+            if (buttonMaterial == null) {
+                buttonMaterial = new WegramCrystalGlass.ButtonMaterial();
+            }
+            surfaceBounds.set(left, top, left + width, top + height);
+            final float press = isPressed() ? 1f : isFocused() ? .38f : 0f;
+            buttonMaterial.drawHighContrast(canvas, surfaceBounds, dp(11), isEnabled() ? 1f : .6f,
+                press, true, blurredBackgroundDrawable);
+        } else if (blurredBackgroundDrawable != null) {
             blurredBackgroundDrawable.draw(canvas);
         }
 
@@ -132,8 +156,10 @@ public class EditCoverButton extends View {
 
         text.draw(canvas, left + leftPadding, cy, 0xFFFFFFFF, 1.0f);
 
-        arrowDrawable.setBounds(left + width - dp(17), cy - dp(6), left + width - dp(5), cy + dp(6));
-        arrowDrawable.draw(canvas);
+        if (arrowDrawable != null) {
+            arrowDrawable.setBounds(left + width - dp(17), cy - dp(6), left + width - dp(5), cy + dp(6));
+            arrowDrawable.draw(canvas);
+        }
     }
 
     @Override

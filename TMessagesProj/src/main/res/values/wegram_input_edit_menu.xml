@@ -6,4 +6,5 @@
     <string name="WgInputCut">Cut</string>
     <string name="WgInputPastePlain">Paste as plain text</string>
     <string name="WgInputClearFormatting">Clear formatting</string>
+    <string name="WgInputUndo">Undo</string>
 </resources>

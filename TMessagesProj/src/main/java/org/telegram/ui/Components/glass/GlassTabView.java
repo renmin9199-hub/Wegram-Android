@@ -16,6 +16,7 @@ import android.text.TextPaint;
 import android.text.TextUtils;
 import android.util.TypedValue;
 import android.view.Gravity;
+import android.view.View;
 import android.widget.FrameLayout;
 import android.widget.TextView;
 
@@ -133,6 +134,7 @@ public class GlassTabView extends FrameLayout implements MainTabsLayout.Tab, Fac
     private boolean hasGestureSelectedOverride;
     private float gestureSelectedOverride;
     private boolean skipDrawSelector;
+    private WegramCrystalGlass.ButtonMaterial localSelectionMaterial;
 
     public void setGestureSelectedOverride(float gestureSelectedOverride, boolean allow) {
         this.gestureSelectedOverride = gestureSelectedOverride;
@@ -160,8 +162,16 @@ public class GlassTabView extends FrameLayout implements MainTabsLayout.Tab, Fac
             final float s = lerp(0.6f, 1, selectedFactor) * MathUtils.clamp(attachScale, 0, 1);
             canvas.save();
             canvas.scale(s, s, tmpRectF.centerX(), tmpRectF.centerY());
-            if (!(getParent() instanceof MainTabsLayout)
-                    || !((MainTabsLayout) getParent()).drawCrystalSelectedTab(this, canvas, tmpRectF, r, alpha, isPressed() ? 1f : 0f)) {
+            if (getParent() instanceof MainTabsLayout) {
+                if (!((MainTabsLayout) getParent()).drawCrystalSelectedTab(canvas, tmpRectF, r, alpha, isPressed() ? 1f : 0f)) {
+                    canvas.drawRoundRect(tmpRectF, r, r, paintCounterBackground);
+                }
+            } else if (Theme.isWegramCrystalGlass(resourcesProvider)) {
+                if (localSelectionMaterial == null) localSelectionMaterial = new WegramCrystalGlass.ButtonMaterial();
+                float press = WegramCrystalGlass.ButtonMaterial.pressFor(this);
+                if (getParent() instanceof View) press = Math.max(press, WegramCrystalGlass.ButtonMaterial.pressFor((View) getParent()));
+                localSelectionMaterial.draw(canvas, tmpRectF, r, alpha, press);
+            } else {
                 canvas.drawRoundRect(tmpRectF, r, r, paintCounterBackground);
             }
             canvas.restore();
@@ -259,7 +269,7 @@ public class GlassTabView extends FrameLayout implements MainTabsLayout.Tab, Fac
     @Override
     protected void drawableStateChanged() {
         super.drawableStateChanged();
-        if (getParent() instanceof MainTabsLayout && Theme.isWegramCrystalGlass(resourcesProvider)) {
+        if (Theme.isWegramCrystalGlass(resourcesProvider)) {
             invalidate();
         }
     }

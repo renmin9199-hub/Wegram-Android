@@ -86,6 +86,7 @@ import org.telegram.ui.Components.ItemOptions;
 import org.telegram.ui.Components.LayoutHelper;
 import org.telegram.ui.LaunchActivity;
 import org.telegram.ui.Components.glass.WegramCrystalGlass;
+import org.telegram.ui.Components.glass.CrystalGlassButtonBackground;
 import org.telegram.utils.glass.BaseFragmentSimpleGlass;
 import org.telegram.utils.glass.GlassEngine;
 
@@ -1227,7 +1228,8 @@ public class BottomSheet extends Dialog implements BaseFragment.AttachedSheet {
                 ThemeBind.textColor(textView, Theme.key_featuredStickers_buttonText, resourcesProvider);
                 textView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14);
                 textView.setTypeface(AndroidUtilities.bold());
-                textView.setBackground(Theme.AdaptiveRipple.filledRect(getThemedColor(Theme.key_featuredStickers_addButton), 6));
+                textView.setBackground(CrystalGlassButtonBackground.adapt(resourcesProvider, 6,
+                        Theme.AdaptiveRipple.filledRect(getThemedColor(Theme.key_featuredStickers_addButton), 6)));
                 addView(textView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT, 0, 16, 16, 16, 16));
             }
         }

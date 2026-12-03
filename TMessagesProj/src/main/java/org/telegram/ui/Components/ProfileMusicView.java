@@ -39,8 +39,9 @@ import org.telegram.tgnet.TLRPC;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.Components.blur3.BlurredBackgroundDrawableViewFactory;
 import org.telegram.ui.Components.blur3.drawable.BlurredBackgroundDrawable;
+import org.telegram.ui.Components.glass.WegramCrystalGlass;
 
-public class ProfileMusicView extends View {
+public class ProfileMusicView extends View implements Theme.Colorable {
 
     private final Theme.ResourcesProvider resourcesProvider;
     private final PorterDuffColorFilter filterColorWhite = new PorterDuffColorFilter(Color.WHITE, PorterDuff.Mode.SRC_IN);
@@ -74,6 +75,7 @@ public class ProfileMusicView extends View {
 
     private final Paint backgroundPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Path clipPath = new Path();
+    private WegramCrystalGlass.ButtonMaterial crystalButtonMaterial;
 
     private final ButtonBounce bounce = new ButtonBounce(this);
 
@@ -140,12 +142,18 @@ public class ProfileMusicView extends View {
     }
 
     private void checkTextColor() {
-        final boolean useBlackText = parentExpanded < 0.8f && isButtonColorLight();
+        final boolean useBlackText = parentExpanded < 0.8f
+                && (Theme.isWegramCrystalGlass(resourcesProvider) || isButtonColorLight());
         textColor = useBlackText ? Color.BLACK : Color.WHITE;
         icon.setColorFilter(useBlackText ? filterColorBlack : filterColorWhite);
         iconPaint.setColor(textColor);
         arrowPaint.setColor(Theme.multAlpha(textColor, 0.85f));
         invalidate();
+    }
+
+    @Override
+    public void updateColors() {
+        checkTextColor();
     }
 
     public void setParentExpanded(float expanded) {
@@ -344,8 +352,14 @@ public class ProfileMusicView extends View {
         canvas.save();
         canvas.scale(scale, scale, rect.centerX(), getHeight() / 2f);
 
-        if (glass != null) {
-            final float radius = rect.height() / 2f;
+        final float radius = rect.height() / 2f;
+        if (Theme.isWegramCrystalGlass(resourcesProvider)) {
+            if (crystalButtonMaterial == null) {
+                crystalButtonMaterial = new WegramCrystalGlass.ButtonMaterial();
+            }
+            ProfileButtonsGlass.drawActionMaterial(canvas, crystalButtonMaterial, rect, radius, alpha,
+                    bounce.isPressedProgress(), parentExpanded >= .8f ? 1f : 0f, glass);
+        } else if (glass != null) {
             if (glassRadius != radius) {
                 glassRadius = radius;
                 glass.setRadius(radius);

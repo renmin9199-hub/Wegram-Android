@@ -60,7 +60,7 @@ public class PhotoViewerCoverEditor extends FrameLayout {
         button.setRound();
         addView(button, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 48, Gravity.FILL_HORIZONTAL | Gravity.BOTTOM, 16, 10, 16, 16));
 
-        openGalleryButton = new EditCoverButton(context, getString(R.string.EditorSetCoverGallery), true);
+        openGalleryButton = new EditCoverButton(context, getString(R.string.EditorSetCoverGallery), true, resourcesProvider);
         openGalleryButton.setOnClickListener(v -> {
             if (gallerySheet == null) {
                 gallerySheet = new GallerySheet(context, resourcesProvider, getString(R.string.VideoChooseCover), true, aspectRatio);

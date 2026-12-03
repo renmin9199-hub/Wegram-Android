@@ -12,6 +12,7 @@ import android.graphics.RectF;
 import android.graphics.drawable.Drawable;
 import android.view.Gravity;
 import android.view.View;
+import android.view.ViewOutlineProvider;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 
@@ -156,11 +157,21 @@ public class FragmentFloatingButton extends FrameLayout implements FactorAnimato
     private int themedIconColor;
     private boolean themedIconColorSet;
     private int themedBackgroundColor, themedBackgroundPressedColor;
+    private boolean useCalmCrystalMaterial;
     private WegramCrystalGlass.ButtonMaterial crystalButton;
     private RectF crystalButtonBounds;
     private @Nullable Supplier<BlurredBackgroundDrawable> crystalBackdropFactory;
     private @Nullable BooleanSupplier crystalBackdropAvailable;
     private @Nullable BlurredBackgroundDrawable crystalBackdrop;
+
+    public void setUseCalmCrystalMaterial(boolean enabled) {
+        if (useCalmCrystalMaterial != enabled) {
+            useCalmCrystalMaterial = enabled;
+            if (Theme.isWegramCrystalGlass(resourcesProvider)) {
+                updateColors();
+            }
+        }
+    }
 
     public void setCrystalBackdropFactory(Supplier<BlurredBackgroundDrawable> factory, BooleanSupplier available) {
         crystalBackdropFactory = factory;
@@ -198,7 +209,14 @@ public class FragmentFloatingButton extends FrameLayout implements FactorAnimato
         if (imageView == null || progressView == null) {
             return;
         }
-        if (Theme.isWegramCrystalGlass(resourcesProvider)) {
+        final boolean crystalTheme = Theme.isWegramCrystalGlass(resourcesProvider);
+        if (!isSubButton) {
+            final ViewOutlineProvider outline = crystalTheme ? null : ViewOutlineProviderImpl.BOUNDS_OVAL;
+            if (getOutlineProvider() != outline) {
+                setOutlineProvider(outline);
+            }
+        }
+        if (crystalTheme) {
             if (crystalButton == null) {
                 crystalButton = new WegramCrystalGlass.ButtonMaterial();
                 crystalButtonBounds = new RectF();
@@ -211,7 +229,8 @@ public class FragmentFloatingButton extends FrameLayout implements FactorAnimato
             imageView.setColorFilter(icon, PorterDuff.Mode.SRC_IN);
             progressView.setProgressColor(icon);
             setBackground(themedBackground = Theme.createInsetRoundRectDrawable(Theme.getColor(Theme.key_listSelector, resourcesProvider),
-                    dp(isSubButton ? 18 : 26), dp(isSubButton ? 6 : 0)));
+                    dp(isSubButton ? 18 : 56),
+                    dp(isSubButton ? 6 : WegramCrystalGlass.ButtonMaterial.SOFT_INSET_DP)));
             invalidate();
             return;
         } else if (crystalButton != null) {
@@ -326,9 +345,10 @@ public class FragmentFloatingButton extends FrameLayout implements FactorAnimato
     public void draw(@NonNull Canvas canvas) {
         if (crystalButton != null && Theme.isWegramCrystalGlass(resourcesProvider)) {
             final float radius = crystalButtonBounds.height() * .5f;
-            final BlurredBackgroundDrawable backdrop = canvas.isHardwareAccelerated() && crystalBackdrop != null
+            final float press = WegramCrystalGlass.ButtonMaterial.pressFor(this);
+            final BlurredBackgroundDrawable backdrop = !useCalmCrystalMaterial && crystalBackdrop != null && crystalBackdropAvailable != null
                     && crystalBackdropAvailable.getAsBoolean() ? crystalBackdrop : null;
-            crystalButton.drawWithBackdrop(canvas, crystalButtonBounds, radius, 1f, isPressed() ? 1f : 0f, backdrop);
+            crystalButton.drawFloatingButton(canvas, crystalButtonBounds, radius, isEnabled() ? 1f : .6f, press, backdrop);
         } else if (iBlur3Background != null) {
             iBlur3Background.draw(canvas);
         }

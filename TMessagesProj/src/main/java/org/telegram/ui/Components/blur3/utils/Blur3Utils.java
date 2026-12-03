@@ -7,6 +7,7 @@ import android.graphics.Matrix;
 import android.graphics.Rect;
 import android.graphics.RectF;
 import android.graphics.drawable.Drawable;
+import android.graphics.drawable.DrawableWrapper;
 import android.view.View;
 import android.view.ViewGroup;
 
@@ -80,10 +81,9 @@ public class Blur3Utils {
     }
 
     public static Drawable wrapCenteredDrawable(Drawable drawable, int w, int h) {
-        return new Drawable() {
+        return new DrawableWrapper(drawable) {
             @Override
             protected void onBoundsChange(@NonNull Rect bounds) {
-                super.onBoundsChange(bounds);
                 final int x = (bounds.width() - w) / 2;
                 final int y = (bounds.height() - h) / 2;
                 drawable.setBounds(x, y, x + w, y + h);

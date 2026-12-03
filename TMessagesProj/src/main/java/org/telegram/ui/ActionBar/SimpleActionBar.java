@@ -10,6 +10,7 @@ import android.graphics.Paint;
 import android.graphics.PorterDuff;
 import android.graphics.PorterDuffColorFilter;
 import android.graphics.RectF;
+import android.graphics.Rect;
 import android.graphics.drawable.Drawable;
 import android.text.Editable;
 import android.text.TextUtils;
@@ -43,6 +44,8 @@ import org.telegram.ui.Components.blur3.BlurredBackgroundDrawableViewFactory;
 import org.telegram.utils.glass.source.GlassSourceCrossfade;
 import org.telegram.ui.Components.blur3.drawable.BlurredBackgroundDrawable;
 import org.telegram.ui.Components.blur3.drawable.color.BlurredBackgroundColorProvider;
+import org.telegram.ui.Components.glass.WegramCrystalGlass;
+import androidx.core.graphics.ColorUtils;
 
 import me.vkryl.android.animator.BoolAnimator;
 import me.vkryl.android.animator.FactorAnimator;
@@ -84,6 +87,9 @@ public class SimpleActionBar extends FrameLayout implements FactorAnimator.Targe
     private BlurredBackgroundDrawable glassBack;
     private BlurredBackgroundDrawable glassMenu;
     private BlurredBackgroundDrawable glassDone;
+    private WegramCrystalGlass.ButtonMaterial buttonMaterial;
+    private final Rect buttonSampleBounds = new Rect();
+    private final RectF buttonFaceBounds = new RectF();
     private float glassMenuRadius = -1;
     private BlurredBackgroundDrawableViewFactory glassFactory;
     private BlurredBackgroundColorProvider glassColorProvider;
@@ -341,7 +347,7 @@ public class SimpleActionBar extends FrameLayout implements FactorAnimator.Targe
             final float hw = backButton.getWidth() / 2f * backButton.getScaleX(), hh = backButton.getHeight() / 2f * backButton.getScaleY();
             glassBack.setBounds((int) (cx - hw) - p, (int) (cy - hh) - p, (int) (cx + hw) + p, (int) (cy + hh) + p);
             glassBack.setAlpha((int) (255 * backButton.getAlpha()));
-            glassBack.draw(canvas);
+            drawGlassButton(canvas, glassBack, backButton, backButton.getAlpha());
         }
 
         if (glassDone != null && doneButton != null && doneButton.drawsGlass() && doneButton.getVisibility() == VISIBLE && doneButton.getAlpha() > 0) {
@@ -349,7 +355,7 @@ public class SimpleActionBar extends FrameLayout implements FactorAnimator.Targe
             final float hw = doneButton.getWidth() / 2f * doneButton.getScaleX(), hh = doneButton.getHeight() / 2f * doneButton.getScaleY();
             glassDone.setBounds((int) (cx - hw) - p, (int) (cy - hh) - p, (int) (cx + hw) + p, (int) (cy + hh) + p);
             glassDone.setAlpha((int) (255 * doneButton.getAlpha()));
-            glassDone.draw(canvas);
+            drawGlassButton(canvas, glassDone, doneButton, doneButton.getAlpha());
         }
 
         if (glassMenu != null) {
@@ -364,11 +370,29 @@ public class SimpleActionBar extends FrameLayout implements FactorAnimator.Targe
                 }
                 glassMenu.setBounds((int) menuPillRect.left - p, (int) menuPillRect.top - p, (int) menuPillRect.right + p, (int) menuPillRect.bottom + p);
                 glassMenu.setAlpha((int) (255 * alpha));
-                glassMenu.draw(canvas);
+                drawGlassButton(canvas, glassMenu, null, alpha);
             }
         }
 
         super.dispatchDraw(canvas);
+    }
+
+    private void drawGlassButton(Canvas canvas, BlurredBackgroundDrawable backdrop, View view, float alpha) {
+        if (!Theme.isWegramCrystalGlass(resourcesProvider)) {
+            backdrop.draw(canvas);
+            return;
+        }
+        if (buttonMaterial == null) buttonMaterial = new WegramCrystalGlass.ButtonMaterial();
+        backdrop.getBoundsWithPaddingInset(buttonSampleBounds);
+        buttonFaceBounds.set(buttonSampleBounds);
+        final float radius = buttonFaceBounds.height() * .5f;
+        final float press = view == null ? 0f : WegramCrystalGlass.ButtonMaterial.pressFor(view);
+        if (view != null && !view.isEnabled()) alpha *= .6f;
+        if (ColorUtils.calculateLuminance(getItemsColor(getActionModeFactor() > .5f)) > .55f) {
+            buttonMaterial.drawHighContrast(canvas, buttonFaceBounds, radius, alpha, press, true, backdrop);
+        } else {
+            buttonMaterial.drawWithBackdrop(canvas, buttonFaceBounds, radius, alpha, press, backdrop);
+        }
     }
 
     private final RectF menuPillRect = new RectF();

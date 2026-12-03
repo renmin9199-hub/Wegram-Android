@@ -23,6 +23,8 @@ import java.util.function.BooleanSupplier;
 import java.util.function.IntSupplier;
 
 public class BlurredBackgroundProviderImpl {
+    private static final int CRYSTAL_FOLDER_OPACITY = 82;
+
     public static int crystalGlassSurface(Theme.ResourcesProvider resourcesProvider, int plainKey, int opacity) {
         return crystalGlassSurface(resourcesProvider, plainKey, opacity, UserConfig.selectedAccount);
     }
@@ -104,11 +106,18 @@ public class BlurredBackgroundProviderImpl {
     }
 
     public static BlurredBackgroundProvider folderTabs(Theme.ResourcesProvider resourcesProvider) {
-        return topPanel(resourcesProvider, 82);
+        return topPanel(resourcesProvider, CRYSTAL_FOLDER_OPACITY);
     }
 
     public static BlurredBackgroundProvider folderTabs(Theme.ResourcesProvider resourcesProvider, int currentAccount) {
-        return topPanel(resourcesProvider, 82, () -> currentAccount);
+        return topPanel(resourcesProvider, CRYSTAL_FOLDER_OPACITY, () -> currentAccount);
+    }
+
+    public static BlurredBackgroundProvider profileTabs(Theme.ResourcesProvider resourcesProvider, int currentAccount,
+                                                        boolean simpleActionBar) {
+        return simpleActionBar
+                ? simpleActionBar(resourcesProvider, CRYSTAL_FOLDER_OPACITY, () -> currentAccount)
+                : folderTabs(resourcesProvider, currentAccount);
     }
 
     private static BlurredBackgroundProvider topPanel(Theme.ResourcesProvider resourcesProvider, int crystalFillAlpha) {
@@ -329,9 +338,16 @@ public class BlurredBackgroundProviderImpl {
     }
 
     public static BlurredBackgroundProvider simpleActionBar(Theme.ResourcesProvider resourcesProvider) {
+        return simpleActionBar(resourcesProvider, 173, () -> UserConfig.selectedAccount);
+    }
+
+    private static BlurredBackgroundProvider simpleActionBar(Theme.ResourcesProvider resourcesProvider, int crystalOpacity,
+                                                            IntSupplier account) {
         return new BlurredBackgroundProviderBuilder(resourcesProvider)
             .setBackgroundColor((r, isDark) -> {
-                if (Theme.isWegramCrystalGlass(r)) return crystalGlassSurface(r, Theme.key_windowBackgroundWhite, 173);
+                if (Theme.isWegramCrystalGlass(r)) {
+                    return crystalGlassSurface(r, Theme.key_windowBackgroundWhite, crystalOpacity, account.getAsInt());
+                }
                 final float alpha = LiteMode.isEnabled(LiteMode.FLAG_LIQUID_GLASS) ? 0.85f : 0.80f;
                 final int colorBg = Theme.getColor(Theme.key_windowBackgroundGray, r);
                 final int colorTarget = Theme.getColor(Theme.key_windowBackgroundWhite, r);

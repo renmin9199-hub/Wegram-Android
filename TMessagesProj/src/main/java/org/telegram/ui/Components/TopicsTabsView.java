@@ -67,6 +67,7 @@ import org.telegram.ui.AvatarSpan;
 import org.telegram.ui.ChatActivity;
 import org.telegram.ui.Components.Forum.ForumUtilities;
 import org.telegram.ui.Components.blur3.drawable.BlurredBackgroundDrawable;
+import org.telegram.ui.Components.glass.WegramCrystalGlass;
 import org.telegram.ui.GradientClip;
 import org.telegram.ui.TopicCreateFragment;
 
@@ -146,6 +147,7 @@ public class TopicsTabsView extends FrameLayout implements NotificationCenter.No
             private final AnimatedFloat animatedClipR = new AnimatedFloat(this, 320, CubicBezierInterpolator.EASE_OUT_QUINT);
             private final RectF lineRect = new RectF();
             private final Paint linePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+            private WegramCrystalGlass.ButtonMaterial crystalSelection;
             private final AnimatedFloat animateTab = new AnimatedFloat(this, 420, CubicBezierInterpolator.EASE_OUT_QUINT);
             @Override
             protected void dispatchDraw(Canvas canvas) {
@@ -156,7 +158,10 @@ public class TopicsTabsView extends FrameLayout implements NotificationCenter.No
                     canvas.saveLayerAlpha(0, 0, getWidth(), getHeight(), 0xFF, Canvas.ALL_SAVE_FLAG);
                 }
                 drawPinnedBackground(canvas);
-                super.dispatchDraw(canvas);
+                final boolean crystal = Theme.isWegramCrystalGlass(resourcesProvider);
+                if (!crystal) {
+                    super.dispatchDraw(canvas);
+                }
                 if (lastSelectedTopicId != currentTopicId) {
                     animateFromSelectedTopicId = lastSelectedTopicId;
                     animateTab.force(0.0f);
@@ -192,8 +197,18 @@ public class TopicsTabsView extends FrameLayout implements NotificationCenter.No
                             fromSelectedTab.getY() + getHeight() - dp(4));
                         lerp(AndroidUtilities.rectTmp, lineRect, animateTab.set(1.0f), lineRect);
                     }
-                    linePaint.setColor(ColorUtils.setAlphaComponent(Theme.getColor(Theme.key_featuredStickers_addButton, resourcesProvider), 31));
-                    canvas.drawRoundRect(lineRect, dp(14), dp(14), linePaint);
+                    if (crystal) {
+                        if (crystalSelection == null) {
+                            crystalSelection = new WegramCrystalGlass.ButtonMaterial();
+                        }
+                        crystalSelection.drawSoftPill(canvas, lineRect, dp(14), 1f, selectedTab.isPressed() ? 1f : 0f);
+                    } else {
+                        linePaint.setColor(ColorUtils.setAlphaComponent(Theme.getColor(Theme.key_featuredStickers_addButton, resourcesProvider), 31));
+                        canvas.drawRoundRect(lineRect, dp(14), dp(14), linePaint);
+                    }
+                }
+                if (crystal) {
+                    super.dispatchDraw(canvas);
                 }
                 if (needClip) {
                     canvas.save();
@@ -545,12 +560,14 @@ public class TopicsTabsView extends FrameLayout implements NotificationCenter.No
         this.sideMenuBackgroundDrawable = sideMenuBackgroundDrawable;
         this.sideMenuBackgroundDrawable.setRadius(dp(16));
         this.sideMenuBackgroundDrawable.setPadding(dp(7));
+        FilterTabsView.configureCrystalContainer(this.sideMenuBackgroundDrawable, this, currentAccount, resourcesProvider);
     }
 
-    public void setTopMenuBackgroundDrawable(BlurredBackgroundDrawable sideMenuBackgroundDrawable) {
-        this.topMenuBackgroundDrawable = sideMenuBackgroundDrawable;
+    public void setTopMenuBackgroundDrawable(BlurredBackgroundDrawable topMenuBackgroundDrawable) {
+        this.topMenuBackgroundDrawable = topMenuBackgroundDrawable;
         this.topMenuBackgroundDrawable.setRadius(dp(18));
         this.topMenuBackgroundDrawable.setPadding(dp(7));
+        FilterTabsView.configureCrystalContainer(this.topMenuBackgroundDrawable, this, currentAccount, resourcesProvider);
     }
 
 
@@ -1166,11 +1183,33 @@ public class TopicsTabsView extends FrameLayout implements NotificationCenter.No
         private final AvatarDrawable avatarDrawable;
         private final TextView textView;
         private final View lineView;
+        private final RectF crystalSelectionBounds = new RectF();
+        private WegramCrystalGlass.ButtonMaterial crystalSelection;
 
         private boolean reorder;
         public void setReorder(boolean value) {
             this.reorder = value;
             layout.invalidate();
+        }
+
+        @Override
+        protected void dispatchDraw(Canvas canvas) {
+            if (selectT > 0f && Theme.isWegramCrystalGlass(resourcesProvider)) {
+                if (crystalSelection == null) {
+                    crystalSelection = new WegramCrystalGlass.ButtonMaterial();
+                }
+                crystalSelectionBounds.set(dp(3), dp(2), getWidth() - dp(3), getHeight() - dp(2));
+                crystalSelection.drawSoftPill(canvas, crystalSelectionBounds, dp(14), selectT, isPressed() ? 1f : 0f);
+            }
+            super.dispatchDraw(canvas);
+        }
+
+        @Override
+        protected boolean drawChild(Canvas canvas, View child, long drawingTime) {
+            if (child == lineView && Theme.isWegramCrystalGlass(resourcesProvider)) {
+                return false;
+            }
+            return super.drawChild(canvas, child, drawingTime);
         }
 
         public VerticalTabView(Context context, int currentAccount, Theme.ResourcesProvider resourcesProvider) {

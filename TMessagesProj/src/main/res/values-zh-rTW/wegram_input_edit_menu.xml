@@ -6,4 +6,5 @@
     <string name="WgInputCut">剪下</string>
     <string name="WgInputPastePlain">貼上為純文字</string>
     <string name="WgInputClearFormatting">清除格式</string>
+    <string name="WgInputUndo">撤銷</string>
 </resources>

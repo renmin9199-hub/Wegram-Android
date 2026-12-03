@@ -985,7 +985,6 @@ public class ContactsActivity extends BaseFragment implements FactorAnimator.Tar
         ImageView addFolder = new ImageView(context);
         addFolder.setImageResource(R.drawable.msg_add);
         addFolder.setScaleType(ImageView.ScaleType.CENTER);
-        addFolder.setBackground(Theme.getSelectorDrawable(false, getResourceProvider()));
         addFolder.setContentDescription(WegramStrings.getString(context, R.string.WgContactFolders));
         addFolder.setOnClickListener(v -> openContactFolderManager());
         ThemeBind.colorFilter(addFolder, Theme.key_windowBackgroundWhiteBlueIcon, getResourceProvider(), PorterDuff.Mode.SRC_IN);

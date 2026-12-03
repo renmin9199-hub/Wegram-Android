@@ -232,6 +232,7 @@ import org.telegram.ui.Components.AvatarsListDrawable;
 import org.telegram.ui.Components.chat.ChatActivityDraftMessageMeasureController;
 import org.telegram.ui.Components.glass.CrystalGlassBubble;
 import org.telegram.ui.Components.glass.CrystalGlassRim;
+import org.telegram.ui.Components.glass.WegramCrystalGlass;
 import org.telegram.ui.Components.poll.PollAttachedMediaPack;
 import org.telegram.ui.Components.poll.PollUtils;
 import org.telegram.ui.Components.poll.buttons.PollAddButtonDrawable;
@@ -1600,6 +1601,7 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
     private boolean sideButtonVisible;
     private int drawSideButton2;
     private boolean sideButtonPressed;
+    private static WegramCrystalGlass.ButtonMaterial crystalSideButtonMaterial;
     boolean drawSummarizeButton;
     private boolean summarizeButtonPressed;
     private int pressedSideButton;
@@ -18258,6 +18260,13 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
 
     private Drawable compactSideCommentDrawable;
 
+    private static void drawCrystalSideButton(Canvas canvas, RectF bounds, float alpha, boolean pressed) {
+        if (crystalSideButtonMaterial == null) {
+            crystalSideButtonMaterial = new WegramCrystalGlass.ButtonMaterial();
+        }
+        crystalSideButtonMaterial.drawFloatingButton(canvas, bounds, dp(16), alpha, pressed ? 1f : 0f, null);
+    }
+
     public void drawCommentButton(Canvas canvas, float alpha) {
         if (drawSideButton != 3) {
             return;
@@ -18269,24 +18278,10 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
         }
 
         rect.set(sideStartX, sideStartY, sideStartX + dp(32), sideStartY + height);
-        applyServiceShaderMatrix();
-        if (alpha != 1f) {
-            int oldAlpha = getThemedPaint(Theme.key_paint_chatActionBackground).getAlpha();
-            getThemedPaint(Theme.key_paint_chatActionBackground).setAlpha((int) (alpha * oldAlpha));
-            canvas.drawRoundRect(rect, dp(16), dp(16), getThemedPaint(Theme.key_paint_chatActionBackground));
-            getThemedPaint(Theme.key_paint_chatActionBackground).setAlpha(oldAlpha);
+        if (Theme.isWegramCrystalGlass(resourcesProvider)) {
+            drawCrystalSideButton(canvas, rect, alpha, sideButtonPressed);
         } else {
-            canvas.drawRoundRect(rect, dp(16), dp(16), getThemedPaint(sideButtonPressed ? Theme.key_paint_chatActionBackgroundSelected : Theme.key_paint_chatActionBackground));
-        }
-        if (hasGradientService()) {
-            if (alpha != 1f) {
-                int oldAlpha = Theme.chat_actionBackgroundGradientDarkenPaint.getAlpha();
-                Theme.chat_actionBackgroundGradientDarkenPaint.setAlpha((int) (alpha * oldAlpha));
-                canvas.drawRoundRect(rect, dp(16), dp(16), Theme.chat_actionBackgroundGradientDarkenPaint);
-                Theme.chat_actionBackgroundGradientDarkenPaint.setAlpha(oldAlpha);
-            } else {
-                canvas.drawRoundRect(rect, dp(16), dp(16), Theme.chat_actionBackgroundGradientDarkenPaint);
-            }
+            drawServiceBackground(canvas, rect, dp(16), alpha);
         }
 
         Drawable commentStickerDrawable = Theme.getThemeDrawable(Theme.key_drawable_commentSticker);
@@ -19053,8 +19048,12 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
                 restoreToSponosoredAlpha = canvas.saveLayerAlpha(sideStartX, sideStartY, sideStartX + dp(32), sideStartY + dp(64), sponosoredAlpha);
             }
 
-            applyServiceShaderMatrix();
-            if (drawSideButton == SIDE_BUTTON_SPONSORED_CLOSE && drawSideButton2 == SIDE_BUTTON_SPONSORED_MORE && sideButtonPressed) {
+            final boolean crystalButton = drawSideButton != SIDE_BUTTON_SPONSORED_CLOSE
+                && Theme.isWegramCrystalGlass(resourcesProvider);
+            if (crystalButton) {
+                drawCrystalSideButton(canvas, rect, 1f, sideButtonPressed);
+            } else if (drawSideButton == SIDE_BUTTON_SPONSORED_CLOSE && drawSideButton2 == SIDE_BUTTON_SPONSORED_MORE && sideButtonPressed) {
+                applyServiceShaderMatrix();
                 if (sideButtonPath1 == null) {
                     sideButtonPath1 = new Path();
                 } else {
@@ -19085,11 +19084,11 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
                     canvas.drawPath(sideButtonPath1, getThemedPaint(Theme.key_paint_chatActionBackground));
                     canvas.drawPath(sideButtonPath2, getThemedPaint(Theme.key_paint_chatActionBackgroundSelected));
                 }
+                if (hasGradientService()) {
+                    canvas.drawRoundRect(rect, dp(16), dp(16), Theme.chat_actionBackgroundGradientDarkenPaint);
+                }
             } else {
-                canvas.drawRoundRect(rect, dp(16), dp(16), getThemedPaint(sideButtonPressed ? Theme.key_paint_chatActionBackgroundSelected : Theme.key_paint_chatActionBackground));
-            }
-            if (hasGradientService()) {
-                canvas.drawRoundRect(rect, dp(16), dp(16), Theme.chat_actionBackgroundGradientDarkenPaint);
+                drawServiceBackground(canvas, rect, dp(16), 1f);
             }
 
             if (drawSideButton == 2) {
@@ -19140,10 +19139,10 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
         if (drawSummarizeButton && sideButtonVisible) {
             rect.set(summarizeButtonX, summarizeButtonY, summarizeButtonX + dp(32), summarizeButtonY + dp(32));
 
-            applyServiceShaderMatrix();
-            canvas.drawRoundRect(rect, dp(16), dp(16), getThemedPaint(sideButtonPressed ? Theme.key_paint_chatActionBackgroundSelected : Theme.key_paint_chatActionBackground));
-            if (hasGradientService()) {
-                canvas.drawRoundRect(rect, dp(16), dp(16), Theme.chat_actionBackgroundGradientDarkenPaint);
+            if (Theme.isWegramCrystalGlass(resourcesProvider)) {
+                drawCrystalSideButton(canvas, rect, 1f, summarizeButtonPressed);
+            } else {
+                drawServiceBackground(canvas, rect, dp(16), 1f);
             }
 
             if (summarizeIcon == null) {

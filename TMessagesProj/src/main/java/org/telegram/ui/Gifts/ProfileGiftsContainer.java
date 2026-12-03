@@ -103,8 +103,6 @@ import org.telegram.ui.Components.UniversalAdapter;
 import org.telegram.ui.Components.UniversalRecyclerView;
 import org.telegram.ui.Components.ViewPagerFixed;
 import org.telegram.ui.Components.blur3.BlurredBackgroundDrawableViewFactory;
-import org.telegram.ui.Components.blur3.drawable.BlurredBackgroundDrawable;
-import org.telegram.ui.Components.blur3.drawable.color.BlurredBackgroundColorProviderThemed;
 import org.telegram.ui.LaunchActivity;
 import org.telegram.ui.PeerColorActivity;
 import org.telegram.ui.ProfileActivity;
@@ -1081,7 +1079,7 @@ public class ProfileGiftsContainer extends FrameLayout implements NotificationCe
         this.list.load();
         this.resourcesProvider = resourcesProvider;
 
-        viewPager = new ViewPagerFixed(context) {
+        viewPager = new ViewPagerFixed(context, resourcesProvider) {
             @Override
             public void onTabAnimationUpdate(boolean manual) {
                 super.onTabAnimationUpdate(manual);
@@ -1227,6 +1225,7 @@ public class ProfileGiftsContainer extends FrameLayout implements NotificationCe
         addView(viewPager, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT, Gravity.FILL));
 
         tabsView = viewPager.createTabsView(true, 10);
+        tabsView.setCrystalCategoryContainer(buttonGlassFactory, currentAccount);
         tabsView.setColors(
             Theme.key_profile_tabSelectedLine,
             Theme.key_windowBackgroundWhiteBlackText,
@@ -1345,10 +1344,7 @@ public class ProfileGiftsContainer extends FrameLayout implements NotificationCe
         addView(tabsView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 42, Gravity.TOP));
 
         ProfileActivity.Button2 button2 = new ProfileActivity.Button2(context);
-        BlurredBackgroundDrawable drawable = buttonGlassFactory.create(button2, new BlurredBackgroundColorProviderThemed(resourcesProvider, Theme.key_windowBackgroundWhite));
-        drawable.setPadding(dp(8));
-        drawable.setRadius(dp(22));
-        button2.setBackground(drawable);
+        button2.setButtonGlass(buttonGlassFactory, resourcesProvider);
         ScaleStateListAnimator.apply(button2, .02f, 1.2f);
 
         buttonContainer = new FrameLayout(context);
@@ -1422,7 +1418,8 @@ public class ProfileGiftsContainer extends FrameLayout implements NotificationCe
         button = new ButtonWithCounterView(context, resourcesProvider);
         button.setUseWrapContent(true);
         button.setPadding(dp(16), 0, dp(16), 0);
-        button.setRoundRadius(dp(19));
+        button.setRoundRadius(19);
+        button.useParentCrystalBackground();
         button.setText(sendGiftsToFriendsText, false);
         button.setStateListAnimator(null);
         button2.addView(button, LayoutHelper.createFrame(LayoutHelper.WRAP_CONTENT, LayoutHelper.MATCH_PARENT, Gravity.CENTER));
@@ -1908,14 +1905,16 @@ public class ProfileGiftsContainer extends FrameLayout implements NotificationCe
 //        setBackgroundColor(backgroundColor = Theme.getColor(Theme.key_windowBackgroundGray, resourcesProvider));
 //        tabsView.setBackgroundColor(backgroundColor);
         button.updateColors();
-        final int buttonColor = processColor(Theme.getColor(Theme.key_featuredStickers_addButton, resourcesProvider));
-        if (button.getBackground() instanceof android.graphics.drawable.ShapeDrawable) {
-            if (((android.graphics.drawable.ShapeDrawable) button.getBackground()).getPaint().getColor() != buttonColor) {
-                Theme.setDrawableColor(button.getBackground(), buttonColor);
-                button.invalidate();
+        if (!Theme.isWegramCrystalGlass(resourcesProvider)) {
+            final int buttonColor = processColor(Theme.getColor(Theme.key_featuredStickers_addButton, resourcesProvider));
+            if (button.getBackground() instanceof android.graphics.drawable.ShapeDrawable) {
+                if (((android.graphics.drawable.ShapeDrawable) button.getBackground()).getPaint().getColor() != buttonColor) {
+                    Theme.setDrawableColor(button.getBackground(), buttonColor);
+                    button.invalidate();
+                }
+            } else {
+                button.setBackground(Theme.createRoundRectDrawable(dp(19), buttonColor));
             }
-        } else {
-            button.setBackground(Theme.createRoundRectDrawable(dp(19), buttonColor));
         }
         View[] pages = viewPager.getViewPages();
         if (pages != null) {

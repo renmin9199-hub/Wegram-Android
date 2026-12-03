@@ -21,6 +21,7 @@ import android.graphics.Canvas;
 import android.graphics.PorterDuff;
 import android.graphics.PorterDuffColorFilter;
 import android.graphics.Rect;
+import android.graphics.RectF;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.ShapeDrawable;
 import android.os.Build;
@@ -88,6 +89,7 @@ import org.telegram.ui.Components.Reactions.ReactionsLayoutInBubble;
 import org.telegram.ui.Components.blur3.BlurredBackgroundDrawableViewFactory;
 import org.telegram.ui.Components.blur3.drawable.color.BlurredBackgroundProvider;
 import org.telegram.ui.Components.blur3.drawable.color.impl.BlurredBackgroundProviderImpl;
+import org.telegram.ui.Components.glass.WegramCrystalGlass;
 
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -2435,12 +2437,22 @@ public class ActionBarMenuItem extends FrameLayout {
 
         private int mBackgroundColor;
         private int mBackgroundRadius;
+        private WegramCrystalGlass.ButtonMaterial filterMaterial;
+        private final RectF filterBounds = new RectF();
         private boolean mDrawGradient;
         private GradientProtectionDrawable mGradientProtectionDrawable;
 
         @Override
         protected void dispatchDraw(@NonNull Canvas canvas) {
-            canvas.drawRoundRect(0, 0, getWidth(), getHeight(), mBackgroundRadius, mBackgroundRadius, Theme.fillingPaint(mBackgroundColor));
+            if (Theme.isWegramCrystalGlass(resourcesProvider)) {
+                if (filterMaterial == null) filterMaterial = new WegramCrystalGlass.ButtonMaterial();
+                filterBounds.set(0, 0, getWidth(), getHeight());
+                float selected = animatorIsSelected.getFloatValue();
+                filterMaterial.draw(canvas, filterBounds, mBackgroundRadius, .7f + .3f * selected,
+                        Math.max(WegramCrystalGlass.ButtonMaterial.pressFor(this), .5f * selected));
+            } else {
+                canvas.drawRoundRect(0, 0, getWidth(), getHeight(), mBackgroundRadius, mBackgroundRadius, Theme.fillingPaint(mBackgroundColor));
+            }
             super.dispatchDraw(canvas);
             /*if (isCommunity && mDrawGradient) {
                 if (mGradientProtectionDrawable == null) {

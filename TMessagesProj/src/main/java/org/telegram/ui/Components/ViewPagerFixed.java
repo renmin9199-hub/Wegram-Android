@@ -54,7 +54,10 @@ import org.telegram.tgnet.ConnectionsManager;
 import org.telegram.tgnet.TLRPC;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.ActionBar.ThemeBind;
+import org.telegram.ui.Components.blur3.BlurredBackgroundDrawableViewFactory;
 import org.telegram.ui.Components.blur3.drawable.BlurredBackgroundDrawable;
+import org.telegram.ui.Components.blur3.drawable.color.impl.BlurredBackgroundProviderImpl;
+import org.telegram.ui.Components.glass.WegramCrystalGlass;
 import org.telegram.ui.Stories.recorder.HintView2;
 
 import java.util.ArrayList;
@@ -2014,97 +2017,155 @@ public class ViewPagerFixed extends FrameLayout {
         }
 
         private final Paint selectorPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final RectF crystalSelectionBounds = new RectF();
+        private WegramCrystalGlass.ButtonMaterial crystalSelection;
+        private BlurredBackgroundDrawable crystalCategoryContainer;
+
+        /** The album strip is standalone; the main search and other grouped strips keep their parent's backdrop. */
+        public void setCrystalCategoryContainer(BlurredBackgroundDrawableViewFactory factory, int account) {
+            if (factory == null) return;
+            crystalCategoryContainer = factory.create(this, BlurredBackgroundProviderImpl.folderTabs(resourcesProvider, account));
+            crystalCategoryContainer.setRadius(dp(18));
+            crystalCategoryContainer.setPadding(dp(4));
+            crystalCategoryContainer.setCallback(this);
+            FilterTabsView.configureCrystalContainer(crystalCategoryContainer, this, account, resourcesProvider);
+            invalidate();
+        }
+
+        @Override
+        protected boolean verifyDrawable(@NonNull Drawable drawable) {
+            return drawable == crystalCategoryContainer || super.verifyDrawable(drawable);
+        }
+
+        private void drawCrystalCategoryContainer(Canvas canvas, boolean crystal) {
+            if (crystalCategoryContainer == null) return;
+            if (crystal && !tabs.isEmpty()) {
+                crystalCategoryContainer.setBounds(getPaddingLeft() + dp(4), 0,
+                        getWidth() - getPaddingRight() - dp(4), getHeight());
+                crystalCategoryContainer.draw(canvas);
+            } else {
+                crystalCategoryContainer.setBounds(0, 0, 0, 0);
+            }
+        }
 
         @Override
         protected boolean drawChild(Canvas canvas, View child, long drawingTime) {
-            boolean result = super.drawChild(canvas, child, drawingTime);
-            if (child == listView) {
-                final int height = getMeasuredHeight();
-                boolean invalidate = false;
-                if (isInHiddenMode && hideProgress != 1f) {
-                    hideProgress += 0.1f;
-                    if (hideProgress > 1f) {
-                        hideProgress = 1f;
-                    }
-                    invalidate();
-                } else if (!isInHiddenMode && hideProgress != 0) {
-                    hideProgress -= 0.12f;
-                    if (hideProgress < 0) {
-                        hideProgress = 0;
-                    }
-                    invalidate();
+            if (child != listView) {
+                return super.drawChild(canvas, child, drawingTime);
+            }
+            final boolean crystal = Theme.isWegramCrystalGlass(resourcesProvider);
+            drawCrystalCategoryContainer(canvas, crystal);
+            if (crystal) {
+                drawSelection(canvas, true);
+            }
+            final boolean result = super.drawChild(canvas, child, drawingTime);
+            if (!crystal) {
+                drawSelection(canvas, false);
+            }
+            return result;
+        }
+
+        private void drawSelection(Canvas canvas, boolean crystal) {
+            final int height = getMeasuredHeight();
+            if (isInHiddenMode && hideProgress != 1f) {
+                hideProgress += 0.1f;
+                if (hideProgress > 1f) {
+                    hideProgress = 1f;
                 }
-                selectorDrawable.setAlpha((int) (255 * listView.getAlpha()));
-                int indicatorX = 0;
-                int indicatorWidth = 0;
-                if (animatingIndicator || manualScrollingToPosition != -1) {
-                    int position = layoutManager.findFirstVisibleItemPosition();
-                    if (position != RecyclerListView.NO_POSITION) {
-                        RecyclerListView.ViewHolder holder = listView.findViewHolderForAdapterPosition(position);
-                        if (holder != null) {
-                            int idx1;
-                            int idx2;
-                            if (animatingIndicator) {
-                                idx1 = previousPosition;
-                                idx2 = currentPosition;
-                            } else {
-                                idx1 = currentPosition;
-                                idx2 = manualScrollingToPosition;
-                            }
-                            int prevX = positionToX.get(idx1);
-                            int newX = positionToX.get(idx2);
-                            int prevW = positionToWidth.get(idx1);
-                            int newW = positionToWidth.get(idx2);
-                            if (additionalTabWidth != 0) {
-                                indicatorX = (int) (prevX + (newX - prevX) * animatingIndicatorProgress) + dp(tabMarginDp);
-                            } else {
-                                int x = positionToX.get(position);
-                                indicatorX = (int) (prevX + (newX - prevX) * animatingIndicatorProgress) - (x - holder.itemView.getLeft()) + dp(tabMarginDp);
-                            }
-                            indicatorWidth = (int) (prevW + (newW - prevW) * animatingIndicatorProgress);
-                        }
-                    }
-                } else {
-                    RecyclerListView.ViewHolder holder = listView.findViewHolderForAdapterPosition(currentPosition);
+                invalidate();
+            } else if (!isInHiddenMode && hideProgress != 0) {
+                hideProgress -= 0.12f;
+                if (hideProgress < 0) {
+                    hideProgress = 0;
+                }
+                invalidate();
+            }
+            selectorDrawable.setAlpha((int) (255 * listView.getAlpha()));
+            int indicatorX = 0;
+            int indicatorWidth = 0;
+            boolean pressed = false;
+            if (animatingIndicator || manualScrollingToPosition != -1) {
+                int position = layoutManager.findFirstVisibleItemPosition();
+                if (position != RecyclerListView.NO_POSITION) {
+                    RecyclerListView.ViewHolder holder = listView.findViewHolderForAdapterPosition(position);
                     if (holder != null) {
-                        TabView tabView = (TabView) holder.itemView;
-                        indicatorWidth = tabView.tabWidth;
-                        indicatorX = (int) (tabView.getX() + (tabView.getMeasuredWidth() - indicatorWidth) / 2);
+                        int idx1;
+                        int idx2;
+                        if (animatingIndicator) {
+                            idx1 = previousPosition;
+                            idx2 = currentPosition;
+                        } else {
+                            idx1 = currentPosition;
+                            idx2 = manualScrollingToPosition;
+                        }
+                        int prevX = positionToX.get(idx1);
+                        int newX = positionToX.get(idx2);
+                        int prevW = positionToWidth.get(idx1);
+                        int newW = positionToWidth.get(idx2);
+                        if (additionalTabWidth != 0) {
+                            indicatorX = (int) (prevX + (newX - prevX) * animatingIndicatorProgress) + dp(tabMarginDp);
+                        } else {
+                            int x = positionToX.get(position);
+                            indicatorX = (int) (prevX + (newX - prevX) * animatingIndicatorProgress) - (x - holder.itemView.getLeft()) + dp(tabMarginDp);
+                        }
+                        indicatorWidth = (int) (prevW + (newW - prevW) * animatingIndicatorProgress);
                     }
                 }
-                indicatorX += listView.getX();
-                if (indicatorWidth != 0) {
-                    if (selectorType == 9 || selectorType == 10) {
-                        selectorPaint.setColor(Theme.multAlpha(textPaint.getColor(), .15f));
-                        final float cy = height / 2f, h = dp(26);
-                        AndroidUtilities.rectTmp.set(indicatorX - dp(12), cy - h / 2f, indicatorX + indicatorWidth + dp(12), cy + h / 2f);
-                        canvas.drawRoundRect(AndroidUtilities.rectTmp, AndroidUtilities.rectTmp.height() / 2f, AndroidUtilities.rectTmp.height() / 2f, selectorPaint);
+            } else {
+                RecyclerListView.ViewHolder holder = listView.findViewHolderForAdapterPosition(currentPosition);
+                if (holder != null) {
+                    TabView tabView = (TabView) holder.itemView;
+                    indicatorWidth = tabView.tabWidth;
+                    indicatorX = (int) (tabView.getX() + (tabView.getMeasuredWidth() - indicatorWidth) / 2);
+                    pressed = tabView.isPressed();
+                }
+            }
+            indicatorX += listView.getX();
+            if (indicatorWidth != 0) {
+                if (crystal) {
+                    final float alpha = listView.getAlpha() * (1f - hideProgress);
+                    if (alpha <= 0f) return;
+                    if (crystalSelection == null) {
+                        crystalSelection = new WegramCrystalGlass.ButtonMaterial();
+                    }
+                    final float halfHeight = Math.min(dp(14), height / 2f);
+                    final float halfPadding = dp(11) + additionalTabWidth / 2f;
+                    final float middleY = height / 2f;
+                    crystalSelectionBounds.set(indicatorX - halfPadding, middleY - halfHeight,
+                            indicatorX + indicatorWidth + halfPadding, middleY + halfHeight);
+                    final int save = canvas.save();
+                    canvas.clipRect(listView.getLeft(), 0, listView.getRight(), height);
+                    crystalSelection.drawSoftPill(canvas, crystalSelectionBounds, halfHeight,
+                            alpha, pressed ? 1f : 0f);
+                    canvas.restoreToCount(save);
+                } else if (selectorType == 9 || selectorType == 10) {
+                    selectorPaint.setColor(Theme.multAlpha(textPaint.getColor(), .15f));
+                    final float cy = height / 2f, h = dp(26);
+                    AndroidUtilities.rectTmp.set(indicatorX - dp(12), cy - h / 2f, indicatorX + indicatorWidth + dp(12), cy + h / 2f);
+                    canvas.drawRoundRect(AndroidUtilities.rectTmp, AndroidUtilities.rectTmp.height() / 2f, AndroidUtilities.rectTmp.height() / 2f, selectorPaint);
+                } else {
+                    lastDrawnIndicatorX = indicatorX;
+                    lastDrawnIndicatorW = indicatorWidth;
+                    if (indicatorProgress2 != 1f) {
+                        indicatorX = (int) AndroidUtilities.lerp(lastDrawnIndicatorX, indicatorX, indicatorProgress2);
+                        indicatorWidth = (int) AndroidUtilities.lerp(lastDrawnIndicatorW, indicatorWidth, indicatorProgress2);
+                    }
+                    if (selectorType == SELECTOR_TYPE_BUBBLE_STYLE) {
+                        final float TAB_INTERNAL_PADDING = 12.5f;
+                        final float add = additionalTabWidth / 2f;
+                        final int y = height / 2 - dp(14);
+                        selectorDrawable.setBounds(
+                            (int) (indicatorX - dp(TAB_INTERNAL_PADDING) - add), y,
+                            (int) (indicatorX + indicatorWidth + dp(TAB_INTERNAL_PADDING) + add),
+                            y + dp(28));
+                        selectorDrawable.setAlpha(31);
+                        selectorDrawable.draw(canvas);
                     } else {
-                        lastDrawnIndicatorX = indicatorX;
-                        lastDrawnIndicatorW = indicatorWidth;
-                        if (indicatorProgress2 != 1f) {
-                            indicatorX = (int) AndroidUtilities.lerp(lastDrawnIndicatorX, indicatorX, indicatorProgress2);
-                            indicatorWidth = (int) AndroidUtilities.lerp(lastDrawnIndicatorW, indicatorWidth, indicatorProgress2);
-                        }
-                        if (selectorType == SELECTOR_TYPE_BUBBLE_STYLE) {
-                            final float TAB_INTERNAL_PADDING = 12.5f;
-                            final float add = additionalTabWidth / 2f;
-                            final int y = height / 2 - dp(14);
-                            selectorDrawable.setBounds(
-                                (int) (indicatorX - dp(TAB_INTERNAL_PADDING) - add), y,
-                                (int) (indicatorX + indicatorWidth + dp(TAB_INTERNAL_PADDING) + add),
-                                y + dp(28));
-                            selectorDrawable.setAlpha(31);
-                            selectorDrawable.draw(canvas);
-                        } else {
-                            selectorDrawable.setBounds(indicatorX, (int) (height - AndroidUtilities.dpr(4) + hideProgress * AndroidUtilities.dpr(4)), indicatorX + indicatorWidth, (int) (height + hideProgress * AndroidUtilities.dpr(4)));
-                            selectorDrawable.draw(canvas);
-                        }
+                        selectorDrawable.setBounds(indicatorX, (int) (height - AndroidUtilities.dpr(4) + hideProgress * AndroidUtilities.dpr(4)), indicatorX + indicatorWidth, (int) (height + hideProgress * AndroidUtilities.dpr(4)));
+                        selectorDrawable.draw(canvas);
                     }
                 }
             }
-
-            return result;
         }
 
         @Override
@@ -2132,6 +2193,9 @@ public class ViewPagerFixed extends FrameLayout {
         public void updateColors() {
             if (blurredBackgroundDrawable != null) {
                 blurredBackgroundDrawable.updateColors();
+            }
+            if (crystalCategoryContainer != null) {
+                crystalCategoryContainer.updateColors();
             }
             if (selectorDrawable != null) {
                 selectorDrawable.setColor(Theme.getColor(tabLineColorKey, resourcesProvider));

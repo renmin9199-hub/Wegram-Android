@@ -410,13 +410,6 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
         tabsViewBackground.setRadius(dp(DialogsActivity.MAIN_TABS_HEIGHT / 2f));
         tabsViewBackground.setPadding(dp(DialogsActivity.MAIN_TABS_MARGIN - 0.334f));
         tabsView.setBackground(tabsViewBackground);
-        tabsView.setCrystalBackdropFactory(owner -> {
-            BlurredBackgroundDrawable lens = iBlur3FactoryGlass.create(owner);
-            lens.setLocalLiquidGlassRequest(this::shouldDrawCrystalDockLiquidGlass);
-            lens.setThickness(dp(5));
-            lens.setIntensity(.56f);
-            return lens;
-        }, this::shouldDrawCrystalDockLiquidGlass);
 
         BlurredBackgroundDrawableViewFactory iBlur3FactoryFade = new BlurredBackgroundDrawableViewFactory(iBlur3SourceColor);
         iBlur3FactoryFade.setSourceRootView(viewPositionWatcher, contentView);

@@ -45,7 +45,7 @@ import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.Cells.ChatMessageCell;
 import org.telegram.ui.Components.blur3.BlurredBackgroundDrawableViewFactory;
 import org.telegram.ui.Components.blur3.drawable.BlurredBackgroundDrawable;
-import org.telegram.ui.Components.glass.CrystalGlassSurface;
+import org.telegram.ui.Components.glass.WegramCrystalGlass;
 
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -68,6 +68,7 @@ public class ProfileActionsView extends View {
     @Nullable
     private BlurredBackgroundDrawableViewFactory glassFactory;
     private final ArrayList<BlurredBackgroundDrawable> glass = new ArrayList<>();
+    private WegramCrystalGlass.ButtonMaterial crystalButtonMaterial;
     private int glassUsed;
 
     private int activeCount = 0;
@@ -151,14 +152,14 @@ public class ProfileActionsView extends View {
         invalidate();
     }
 
-    private void drawGlass(Canvas canvas, RectF rect, float radius, float alpha) {
+    private BlurredBackgroundDrawable prepareGlass(RectF rect, float radius, float alpha) {
         if (glassUsed == glass.size()) {
             glass.add(glassFactory.create(this, ProfileButtonsGlass.NO_COLORS).setRadius(radius));
         }
         final BlurredBackgroundDrawable drawable = glass.get(glassUsed++);
         drawable.setBounds((int) rect.left, (int) rect.top, (int) Math.ceil(rect.right), (int) Math.ceil(rect.bottom));
         drawable.setAlpha((int) (0xFF * alpha));
-        drawable.draw(canvas);
+        return drawable;
     }
 
     /** The glass of the buttons that are not drawn any more is out of the capture. */
@@ -296,7 +297,11 @@ public class ProfileActionsView extends View {
             return;
         }
 
-        final boolean crystalMaterial = parentExpanded <= .75f && Theme.isWegramCrystalGlass(resourcesProvider);
+        final boolean crystalMaterial = Theme.isWegramCrystalGlass(resourcesProvider);
+        final float photoBlend = MathUtils.clamp((parentExpanded - .75f) / .25f, 0f, 1f);
+        if (crystalMaterial && crystalButtonMaterial == null) {
+            crystalButtonMaterial = new WegramCrystalGlass.ButtonMaterial();
+        }
         for (int i = 0; i < c; i++) {
             Action action = actions.get(i);
             if (action.isDeleted) {
@@ -307,13 +312,16 @@ public class ProfileActionsView extends View {
                 action.rect.width() / 2.0f * (1.0f - action.getScale()),
                 action.rect.height() / 2.0f * (1.0f - action.getScale())
             );
+            final float backgroundAlpha = action.getAlpha() * alphaFraction1;
             if (crystalMaterial) {
-                CrystalGlassSurface.drawButton(canvas, this, AndroidUtilities.rectTmp, r, resourcesProvider,
-                        action.getAlpha() * alphaFraction1);
+                final BlurredBackgroundDrawable backdrop = glassFactory == null ? null
+                        : prepareGlass(AndroidUtilities.rectTmp, r, backgroundAlpha);
+                ProfileButtonsGlass.drawActionMaterial(canvas, crystalButtonMaterial, AndroidUtilities.rectTmp, r,
+                        backgroundAlpha, action.bounce.isPressedProgress(), photoBlend, backdrop);
                 continue;
             }
             if (glassFactory != null) {
-                drawGlass(canvas, AndroidUtilities.rectTmp, r, action.getAlpha() * alphaFraction1);
+                prepareGlass(AndroidUtilities.rectTmp, r, backgroundAlpha).draw(canvas);
                 continue;
             }
             int wasAlpha = paint.getAlpha();
@@ -337,7 +345,7 @@ public class ProfileActionsView extends View {
         float alphaFraction2 = Utilities.clamp01((fraction - 0.4f) / 0.6f);
         if (alphaFraction2 > 0f) {
             for (int i = 0; i < c; i++) {
-                drawAction(canvas, actions.get(i), fraction, alphaFraction2, crystalMaterial);
+                drawAction(canvas, actions.get(i), fraction, alphaFraction2, crystalMaterial && parentExpanded <= .75f);
             }
         }
     }
@@ -429,7 +437,7 @@ public class ProfileActionsView extends View {
         }
 
         canvas.restore();
-        drawLoading(canvas, action, alpha);
+        drawLoading(canvas, action, alpha, crystalMaterial ? textColor : Color.WHITE);
     }
 
     private void drawActionDrawable(Canvas canvas, Drawable drawable, float alpha) {
@@ -444,7 +452,7 @@ public class ProfileActionsView extends View {
         drawable.draw(canvas);
     }
 
-    private void drawLoading(Canvas canvas, Action action, float alpha) {
+    private void drawLoading(Canvas canvas, Action action, float alpha, int color) {
         if (action.stopDelay > 0 && System.currentTimeMillis() > action.stopDelay + action.startTime) {
             action.isLoading = false;
         }
@@ -453,12 +461,6 @@ public class ProfileActionsView extends View {
             if (action.loadingDrawable == null) {
                 action.loadingDrawable = new LoadingDrawable();
                 action.loadingDrawable.setCallback(this);
-                action.loadingDrawable.setColors(
-                        Theme.multAlpha(Color.WHITE, .1f),
-                        Theme.multAlpha(Color.WHITE, .3f),
-                        Theme.multAlpha(Color.WHITE, .35f),
-                        Theme.multAlpha(Color.WHITE, .8f)
-                );
                 action.loadingDrawable.setAppearByGradient(true);
                 action.loadingDrawable.strokePaint.setStrokeWidth(dpf2(1.25f));
             } else if (action.loadingDrawable.isDisappeared() || action.loadingDrawable.isDisappearing()) {
@@ -470,6 +472,15 @@ public class ProfileActionsView extends View {
         }
 
         if (action.loadingDrawable != null) {
+            if (action.loadingColor != color) {
+                action.loadingColor = color;
+                action.loadingDrawable.setColors(
+                        Theme.multAlpha(color, .1f),
+                        Theme.multAlpha(color, .3f),
+                        Theme.multAlpha(color, .35f),
+                        Theme.multAlpha(color, .8f)
+                );
+            }
             action.loadingDrawable.setBounds(action.rect);
             action.loadingDrawable.setRadii(getRoundRadius());
             action.loadingDrawable.setAlpha((int) (0xFF * alpha));
@@ -1008,6 +1019,7 @@ public class ProfileActionsView extends View {
         float iconScale = 1f;
 
         LoadingDrawable loadingDrawable;
+        int loadingColor;
         boolean isLoading;
         boolean supportsLoading;
         int supportsAnimate;

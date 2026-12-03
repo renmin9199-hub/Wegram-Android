@@ -9,6 +9,7 @@ import android.graphics.BlendModeColorFilter;
 import android.graphics.Canvas;
 import android.graphics.PorterDuff;
 import android.graphics.PorterDuffColorFilter;
+import android.graphics.RectF;
 import android.graphics.drawable.RippleDrawable;
 import android.os.Build;
 import android.view.Gravity;
@@ -28,6 +29,7 @@ import org.telegram.ui.Components.LayoutHelper;
 import org.telegram.ui.Components.blur3.BlurredBackgroundDrawableViewFactory;
 import org.telegram.ui.Components.blur3.drawable.BlurredBackgroundDrawable;
 import org.telegram.ui.Components.blur3.drawable.color.BlurredBackgroundColorProvider;
+import org.telegram.ui.Components.glass.WegramCrystalGlass;
 
 import me.vkryl.android.animator.BoolAnimator;
 import me.vkryl.android.animator.FactorAnimator;
@@ -50,22 +52,40 @@ public class ChatActivityBlurredRoundButton extends FrameLayout implements Facto
     private @Nullable ImageView loadingIndicatorView;
     private CircularProgressDrawable loadingIndicatorDrawable;
     private Theme.ResourcesProvider resourcesProvider;
+    private WegramCrystalGlass.ButtonMaterial buttonMaterial;
+    private final RectF buttonBounds = new RectF();
 
     @Override
     protected void onSizeChanged(int w, int h, int oldw, int oldh) {
         super.onSizeChanged(w, h, oldw, oldh);
-        backgroundDrawable.setBounds(0, 0, w, h);
+        if (backgroundDrawable != null) {
+            backgroundDrawable.setBounds(0, 0, w, h);
+        }
+        buttonBounds.set(dp(CLICK_ZONE_MARGIN), dp(CLICK_ZONE_MARGIN),
+            w - dp(CLICK_ZONE_MARGIN), h - dp(CLICK_ZONE_MARGIN));
     }
 
     @Override
     public void draw(@NonNull Canvas canvas) {
-        backgroundDrawable.draw(canvas);
+        if (Theme.isWegramCrystalGlass(resourcesProvider)) {
+            if (buttonMaterial == null) {
+                buttonMaterial = new WegramCrystalGlass.ButtonMaterial();
+            }
+            final float press = isPressed() ? 1f : isFocused() ? .38f : 0f;
+            buttonMaterial.drawFloatingButton(canvas, buttonBounds, dp(BUTTON_SIZE / 2f),
+                lerp(.6f, 1f, animatorIsEnabled.getFloatValue()), press, backgroundDrawable);
+        } else if (backgroundDrawable != null) {
+            backgroundDrawable.draw(canvas);
+        }
         super.draw(canvas);
     }
 
     @Override
-    protected void dispatchDraw(@NonNull Canvas canvas) {
-        super.dispatchDraw(canvas);
+    protected void drawableStateChanged() {
+        super.drawableStateChanged();
+        if (buttonMaterial != null) {
+            invalidate();
+        }
     }
 
     public void setIcon(@DrawableRes int resId) {
@@ -161,6 +181,7 @@ public class ChatActivityBlurredRoundButton extends FrameLayout implements Facto
         if (id == ANIMATOR_ID_IS_ENABLED) {
             checkUi_IconViewVisibility();
             checkUi_LoadingViewVisibility();
+            invalidate();
         }
     }
     public static ChatActivityBlurredRoundButton create(

@@ -2357,6 +2357,8 @@ public class SharedMediaLayout extends FrameLayout implements Theme.Colorable, N
             storiesContainer = new ProfileStoriesCollectionTabs(
                 context,
                 getStoriesController().getStoryAlbumsList(dialog_id),
+                resourcesProvider,
+                iBlur3FactoryLiquidGlass,
                 new ProfileStoriesCollectionTabs.Delegate() {
                     @Override
                     public void onTabAlbumSelected(int albumId, boolean forward) {
@@ -3555,9 +3557,12 @@ public class SharedMediaLayout extends FrameLayout implements Theme.Colorable, N
                 setVisibleHeight(lastVisibleHeight);
             });
 
-            BlurredBackgroundDrawable filterTabsViewBackground = iBlur3FactoryLiquidGlass.create(scrollSlidingTextTabStrip, glassColors);
+            final int account = parent.getCurrentAccount();
+            BlurredBackgroundDrawable filterTabsViewBackground = iBlur3FactoryLiquidGlass.create(scrollSlidingTextTabStrip,
+                    BlurredBackgroundProviderImpl.profileTabs(resourcesProvider, account, simpleActionBar != null));
             filterTabsViewBackground.setRadius(dp(18));
             filterTabsViewBackground.setPadding(dp(6.666f));
+            FilterTabsView.configureCrystalContainer(filterTabsViewBackground, scrollSlidingTextTabStrip, account, resourcesProvider);
             scrollSlidingTextTabStrip.setPadding(0, dp(7), 0, dp(7));
             scrollSlidingTextTabStrip.setClipToPadding(false);
             scrollSlidingTextTabStrip.setBackground(null);

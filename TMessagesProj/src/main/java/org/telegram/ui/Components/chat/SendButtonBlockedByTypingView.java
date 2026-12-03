@@ -7,6 +7,7 @@ import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
+import android.graphics.RectF;
 import android.graphics.drawable.Drawable;
 import android.view.Gravity;
 import android.view.View;
@@ -17,6 +18,7 @@ import org.telegram.messenger.utils.DrawableUtils;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.Components.CubicBezierInterpolator;
 import org.telegram.ui.Components.TypingDotsDrawable;
+import org.telegram.ui.Components.glass.WegramCrystalGlass;
 
 import me.vkryl.android.animator.BoolAnimator;
 
@@ -28,6 +30,8 @@ public class SendButtonBlockedByTypingView extends View {
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Theme.ResourcesProvider resourcesProvider;
     private final TypingDotsDrawable typingDotsDrawable;
+    private final RectF buttonBounds = new RectF();
+    private WegramCrystalGlass.ButtonMaterial buttonMaterial;
 
     public SendButtonBlockedByTypingView(Context context, Theme.ResourcesProvider resourcesProvider) {
         super(context);
@@ -73,19 +77,32 @@ public class SendButtonBlockedByTypingView extends View {
         final float cy = getHeight() / 2f;
 
         super.onDraw(canvas);
-        paint.setColor(Theme.getColor(Theme.key_chat_messagePanelSend, resourcesProvider));
-        canvas.drawCircle(cx, cy, dp(19), paint);
+        final float radius = dp(19);
+        int foreground = Color.WHITE;
+        if (Theme.isWegramCrystalGlass(resourcesProvider)) {
+            if (buttonMaterial == null) {
+                buttonMaterial = new WegramCrystalGlass.ButtonMaterial();
+            }
+            buttonBounds.set(cx - radius, cy - radius, cx + radius, cy + radius);
+            final float press = isPressed() ? 1f : isFocused() ? .38f : 0f;
+            buttonMaterial.draw(canvas, buttonBounds, radius, isEnabled() ? 1f : .6f, press);
+            foreground = Theme.getColor(Theme.key_chat_messagePanelSendForeground, resourcesProvider);
+        } else {
+            paint.setColor(Theme.getColor(Theme.key_chat_messagePanelSend, resourcesProvider));
+            canvas.drawCircle(cx, cy, radius, paint);
+        }
 
         final float factorStop = animatorStopAllowed.getFloatValue();
         final float factorDots = 1f - factorStop;
         if (factorDots > 0) {
+            typingDotsDrawable.setColor(foreground);
             DrawableUtils.drawWithScale(canvas, typingDotsDrawable, 1.35f * factorDots);
             invalidate();
         }
         if (factorStop > 0) {
             final float s = dp(6.666f) * factorStop;
             final float r = dp(2.666f) * factorStop;
-            canvas.drawRoundRect(cx - s, cy - s, cx + s, cy + s, r, r, Theme.fillingPaint(0xFFFFFFFF));
+            canvas.drawRoundRect(cx - s, cy - s, cx + s, cy + s, r, r, Theme.fillingPaint(foreground));
         }
     }
 }

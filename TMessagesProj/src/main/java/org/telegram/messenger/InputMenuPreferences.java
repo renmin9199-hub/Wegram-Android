@@ -19,6 +19,7 @@ import java.util.function.ToIntFunction;
 /** Device-wide preferences for the editor's native text menu. */
 public final class InputMenuPreferences {
     private static final String LAYOUT = "layout_v1";
+    private static final String RETIRED_REDO = "redo";
 
     public enum Action {
         CUT("cut", android.R.id.cut, R.string.WgInputCut),
@@ -35,7 +36,8 @@ public final class InputMenuPreferences {
         UNDERLINE("underline", R.id.menu_underline, R.string.Underline),
         LINK("link", R.id.menu_link, R.string.CreateLink),
         FORMATTED_DATE("formatted_date", R.id.menu_date, R.string.FormattedDate),
-        CLEAR_FORMATTING("clear_formatting", R.id.menu_regular, R.string.WgInputClearFormatting);
+        CLEAR_FORMATTING("clear_formatting", R.id.menu_regular, R.string.WgInputClearFormatting),
+        UNDO("undo", android.R.id.undo, R.string.WgInputUndo);
 
         public final String id;
         public final int menuItemId;
@@ -232,8 +234,9 @@ public final class InputMenuPreferences {
                     continue;
                 }
                 char group = entry.charAt(delimiter + 1);
-                if (group == '0' || group == '1') {
-                    values.putIfAbsent(entry.substring(0, delimiter), group == '1');
+                String actionId = entry.substring(0, delimiter);
+                if (!RETIRED_REDO.equals(actionId) && (group == '0' || group == '1')) {
+                    values.putIfAbsent(actionId, group == '1');
                 }
             }
         }

@@ -3518,15 +3518,13 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
             bottomButton = new ButtonWithCounterView[2];
             for (int a = 0; a < 2; ++a) {
                 Button2 button2 = new Button2(context);
-                BlurredBackgroundDrawable drawable = getBaseSimpleGlass().factory.create(button2, new BlurredBackgroundColorProviderThemed(resourcesProvider, Theme.key_windowBackgroundWhite));
-                drawable.setPadding(dp(8));
-                drawable.setRadius(dp(22));
-                button2.setBackground(drawable);
+                button2.setButtonGlass(getBaseSimpleGlass().factory, resourcesProvider);
 
                 bottomButtonContainer[a] = new FrameLayout(context);
 
-                    bottomButton[a] = new ButtonWithCounterView(context, resourcesProvider);
-                bottomButton[a].setRoundRadius(dp(19));
+                bottomButton[a] = new ButtonWithCounterView(context, resourcesProvider);
+                bottomButton[a].setRoundRadius(19);
+                bottomButton[a].useParentCrystalBackground();
                 bottomButton[a].setUseWrapContent(true);
                 bottomButton[a].setPadding(dp(16), 0, dp(16), 0);
                 if (a == 0) {
@@ -17137,10 +17135,57 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
 
     /* * */
 
-    public static class Button2 extends FrameLayout {
+    public static class Button2 extends FrameLayout implements Theme.Colorable {
+        private static final int GLASS_INSET_DP = 8;
+        private static final int GLASS_RADIUS_DP = 22;
+        private BlurredBackgroundDrawable glass;
+        private Theme.ResourcesProvider glassResourcesProvider;
+        private WegramCrystalGlass.ButtonMaterial material;
+        private final RectF glassBounds = new RectF();
+
         public Button2(@NonNull Context context) {
             super(context);
             setPadding(dp(8 + 3), dp(8 + 3), dp(8 + 3), dp(8 + 3));
+        }
+
+        public void setButtonGlass(BlurredBackgroundDrawableViewFactory factory, Theme.ResourcesProvider provider) {
+            glassResourcesProvider = provider;
+            glass = factory.create(this,
+                    new BlurredBackgroundColorProviderThemed(provider, Theme.key_windowBackgroundWhite));
+            glass.setPadding(dp(GLASS_INSET_DP)).setRadius(dp(GLASS_RADIUS_DP));
+            setWillNotDraw(false);
+            updateColors();
+        }
+
+        @Override
+        public void updateColors() {
+            if (glass == null) return;
+            final Drawable background = Theme.isWegramCrystalGlass(glassResourcesProvider) ? null : glass;
+            if (getBackground() != background) {
+                setBackground(background);
+            }
+            invalidate();
+        }
+
+        @Override
+        protected void drawableStateChanged() {
+            super.drawableStateChanged();
+            if (glass != null) {
+                invalidate();
+            }
+        }
+
+        @Override
+        protected void onDraw(@NonNull Canvas canvas) {
+            super.onDraw(canvas);
+            if (glass == null || !Theme.isWegramCrystalGlass(glassResourcesProvider)) return;
+            if (material == null) {
+                material = new WegramCrystalGlass.ButtonMaterial();
+            }
+            final int inset = dp(GLASS_INSET_DP);
+            glassBounds.set(inset, inset, getWidth() - inset, getHeight() - inset);
+            final float press = isPressed() ? 1f : isFocused() ? .38f : 0f;
+            material.drawWithBackdrop(canvas, glassBounds, dp(GLASS_RADIUS_DP), isEnabled() ? 1f : .6f, press, glass);
         }
     }
 

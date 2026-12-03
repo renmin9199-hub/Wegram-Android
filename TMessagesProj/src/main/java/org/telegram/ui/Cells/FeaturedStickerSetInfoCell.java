@@ -131,6 +131,9 @@ public class FeaturedStickerSetInfoCell extends FrameLayout implements Theme.Col
 
         setWillNotDraw(false);
         updateColors();
+        if (addButton != null) {
+            addButton.useCrystalMaterial(14, resourcesProvider);
+        }
     }
 
     @Override

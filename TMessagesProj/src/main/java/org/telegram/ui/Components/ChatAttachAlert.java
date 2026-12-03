@@ -1179,6 +1179,12 @@ public class ChatAttachAlert extends BottomSheet implements NotificationCenter.N
         public AttachButtonBase(@NonNull Context context) {
             super(context);
         }
+
+        @Override
+        protected void drawableStateChanged() {
+            super.drawableStateChanged();
+            if (glassTabView != null) glassTabView.invalidate();
+        }
     }
 
     private class AttachButton extends AttachButtonBase {

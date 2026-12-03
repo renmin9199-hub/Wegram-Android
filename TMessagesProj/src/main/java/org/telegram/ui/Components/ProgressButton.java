@@ -6,17 +6,22 @@ import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.RectF;
-import android.os.Build;
+import android.graphics.drawable.Drawable;
 import android.util.TypedValue;
 import android.widget.Button;
 
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.ui.ActionBar.Theme;
+import org.telegram.ui.Components.glass.CrystalGlassButtonBackground;
 
-public class ProgressButton extends Button {
+public class ProgressButton extends Button implements Theme.Colorable {
 
     private final RectF progressRect;
     private final Paint progressPaint;
+    private int progressColor;
+    private Drawable nativeButtonBackground;
+    private CrystalGlassButtonBackground glassBackground;
+    private Theme.ResourcesProvider resourcesProvider;
 
     private boolean drawProgress;
     private float progressAlpha;
@@ -37,6 +42,7 @@ public class ProgressButton extends Button {
 
         progressRect = new RectF();
         progressPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        progressColor = progressPaint.getColor();
         progressPaint.setStrokeCap(Paint.Cap.ROUND);
         progressPaint.setStyle(Paint.Style.STROKE);
         progressPaint.setStrokeWidth(dp(2));
@@ -48,6 +54,9 @@ public class ProgressButton extends Button {
         if (drawProgress || progressAlpha != 0) {
             int x = getMeasuredWidth() - dp(11);
             progressRect.set(x, dp(3), x + dp(8), dp(8 + 3));
+            progressPaint.setColor(glassBackground != null && getBackground() == glassBackground
+                    ? Theme.getColor(Theme.key_windowBackgroundWhiteBlackText, resourcesProvider)
+                    : progressColor);
             progressPaint.setAlpha(Math.min(255, (int) (progressAlpha * 255)));
             canvas.drawArc(progressRect, angle, 220, false, progressPaint);
             long newTime = System.currentTimeMillis();
@@ -82,11 +91,39 @@ public class ProgressButton extends Button {
     }
 
     public void setBackgroundRoundRect(int backgroundColor, int pressedBackgroundColor, float radius) {
-        setBackground(Theme.AdaptiveRipple.filledRect(backgroundColor, radius));
+        final Drawable nativeBackground = Theme.AdaptiveRipple.filledRect(backgroundColor, radius);
+        if (glassBackground == null) {
+            setBackground(nativeBackground);
+        } else {
+            nativeButtonBackground = nativeBackground;
+            updateColors();
+        }
+    }
+
+    /** Opt in after binding the native filled action. Text-only and destructive actions keep their selectors. */
+    public void useCrystalMaterial(float radiusDp, Theme.ResourcesProvider resourcesProvider) {
+        this.resourcesProvider = resourcesProvider;
+        nativeButtonBackground = getBackground();
+        glassBackground = new CrystalGlassButtonBackground(radiusDp);
+        updateColors();
+    }
+
+    public Drawable getNativeButtonBackground() {
+        return glassBackground == null ? getBackground() : nativeButtonBackground;
+    }
+
+    @Override
+    public void updateColors() {
+        if (glassBackground == null) return;
+        final Drawable background = Theme.isWegramCrystalGlass(resourcesProvider)
+                ? glassBackground : nativeButtonBackground;
+        if (getBackground() != background) {
+            setBackground(background);
+        }
     }
 
     public void setProgressColor(int progressColor) {
-        progressPaint.setColor(progressColor);
+        this.progressColor = progressColor;
     }
 
     public void setDrawProgress(boolean drawProgress, boolean animated) {

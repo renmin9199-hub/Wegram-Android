@@ -35,6 +35,7 @@ import android.view.ActionMode;
 import android.view.Gravity;
 import android.view.Menu;
 import android.view.MenuItem;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.accessibility.AccessibilityNodeInfo;
@@ -56,10 +57,12 @@ import org.telegram.tgnet.TLRPC;
 import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.ActionBar.AlertDialogDecor;
 import org.telegram.ui.ActionBar.BaseFragment;
+import org.telegram.ui.ActionBar.FloatingActionMode;
 import org.telegram.ui.ActionBar.FloatingToolbar;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.ActionBar.ThemeBind;
 import org.telegram.ui.LaunchActivity;
+import org.telegram.ui.WegramUi;
 
 import java.util.List;
 
@@ -123,12 +126,38 @@ public class EditTextCaption extends EditTextBoldCursor implements FloatingToolb
     }
 
     private ComposerHistory composerHistory;
+    private boolean composerTouchInProgress;
+    private boolean openEmptyUndoMenuOnRelease;
+
     public void enableComposerHistory() {
-        if (composerHistory == null) composerHistory = new ComposerHistory(this, resourcesProvider);
+        if (composerHistory == null) composerHistory = new ComposerHistory(this);
     }
+
     public void resetComposerHistory() {
-        if (composerHistory != null) composerHistory.reset();
+        if (composerHistory != null) {
+            closeComposerEditMenu();
+            composerHistory.reset();
+        }
     }
+
+    public void closeComposerEditMenu() {
+        openEmptyUndoMenuOnRelease = false;
+        if (composerHistory != null && floatingActionMode != null) floatingActionMode.finish();
+    }
+
+    @Override
+    protected boolean hasComposerUndoMenu() {
+        return composerHistory != null;
+    }
+
+    protected boolean isComposerMenuActive() {
+        return isAttachedToWindow() && isShown() && isEnabled() && hasFocus();
+    }
+
+    void onComposerUndoAvailabilityChanged() {
+        if (floatingActionMode != null && isComposerMenuActive()) floatingActionMode.invalidate();
+    }
+
     @Override
     public void setText(CharSequence text, BufferType type) {
         ComposerHistory h = composerHistory;
@@ -142,9 +171,75 @@ public class EditTextCaption extends EditTextBoldCursor implements FloatingToolb
         return composerHistory==null?ic:composerHistory.wrap(ic);
     }
     @Override
-    protected void onFocusChanged(boolean focus,int direction,android.graphics.Rect old) {
-        super.onFocusChanged(focus,direction,old);
-        if(composerHistory!=null) composerHistory.refresh();
+    protected void onFocusChanged(boolean focused, int direction, Rect previous) {
+        super.onFocusChanged(focused, direction, previous);
+        if (!focused) closeComposerEditMenu();
+    }
+
+    @Override
+    protected void onDetachedFromWindow() {
+        closeComposerEditMenu();
+        composerTouchInProgress = false;
+        super.onDetachedFromWindow();
+    }
+
+    @Override
+    public void hideActionMode() {
+        if (composerHistory != null) closeComposerEditMenu();
+        else super.hideActionMode();
+    }
+
+    @Override
+    public boolean onTouchEvent(MotionEvent event) {
+        if (composerHistory == null) return super.onTouchEvent(event);
+        int action = event.getActionMasked();
+        if (action == MotionEvent.ACTION_DOWN) {
+            composerTouchInProgress = true;
+            openEmptyUndoMenuOnRelease = false;
+        }
+        boolean handled = super.onTouchEvent(event);
+        if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+            boolean open = action == MotionEvent.ACTION_UP && openEmptyUndoMenuOnRelease;
+            composerTouchInProgress = false;
+            openEmptyUndoMenuOnRelease = false;
+            if (open && showEmptyUndoMenu()) return true;
+        }
+        return handled;
+    }
+
+    @Override
+    public boolean performLongClick() {
+        boolean handled = super.performLongClick();
+        if (!canShowEmptyUndoMenu()) return handled;
+        if (composerTouchInProgress) {
+            // Android can create the insertion menu itself when the finger is lifted.
+            openEmptyUndoMenuOnRelease = true;
+            return handled;
+        }
+        return showEmptyUndoMenu() || handled;
+    }
+
+    private boolean canShowEmptyUndoMenu() {
+        return composerHistory != null && composerHistory.canUndo() && length() == 0
+                && floatingActionMode == null && isComposerMenuActive();
+    }
+
+    private boolean showEmptyUndoMenu() {
+        if (!canShowEmptyUndoMenu()) return false;
+        return startActionMode(new ActionMode.Callback2() {
+            @Override
+            public boolean onCreateActionMode(ActionMode mode, Menu menu) {
+                if (mode instanceof FloatingActionMode) {
+                    ((FloatingActionMode) mode).setOutsideTouchable(true, () -> {
+                        if (floatingActionMode == mode) mode.finish();
+                    });
+                }
+                return true;
+            }
+            @Override public boolean onPrepareActionMode(ActionMode mode, Menu menu) { return false; }
+            @Override public boolean onActionItemClicked(ActionMode mode, MenuItem item) { return false; }
+            @Override public void onDestroyActionMode(ActionMode mode) {}
+        }) != null;
     }
     private void beginHistoryEdit(){if(composerHistory!=null)composerHistory.begin();}
     private void endHistoryEdit(){if(composerHistory!=null)composerHistory.end();}
@@ -796,22 +891,51 @@ public class EditTextCaption extends EditTextBoldCursor implements FloatingToolb
 
     }
 
+    private void updateComposerUndoItem(Menu menu) {
+        if (composerHistory == null) return;
+        menu.removeItem(android.R.id.redo);
+        String title = WegramUi.text(getContext(), R.string.WgInputUndo);
+        MenuItem undo = menu.findItem(android.R.id.undo);
+        if (undo == null) {
+            undo = menu.add(Menu.NONE, android.R.id.undo, Menu.CATEGORY_SECONDARY | 999, title);
+        } else if (!TextUtils.equals(undo.getTitle(), title)) {
+            undo.setTitle(title);
+        }
+        if (undo.getIcon() == null) undo.setIcon(R.drawable.iv_undo);
+        undo.setEnabled(composerHistory.canUndo());
+    }
+
+    private abstract static class CaptionActionModeCallback extends ActionMode.Callback2 {}
+
     private ActionMode.Callback overrideCallback(final ActionMode.Callback callback) {
+        if (composerHistory != null && callback instanceof CaptionActionModeCallback) return callback;
         ActionMode.Callback wrap = new ActionMode.Callback() {
             @Override
             public boolean onCreateActionMode(ActionMode mode, Menu menu) {
                 copyPasteShowed = true;
                 onContextMenuOpen();
-                return callback.onCreateActionMode(mode, menu);
+                boolean created = callback.onCreateActionMode(mode, menu);
+                updateComposerUndoItem(menu);
+                return created;
             }
 
             @Override
             public boolean onPrepareActionMode(ActionMode mode, Menu menu) {
-                return callback.onPrepareActionMode(mode, menu);
+                boolean prepared = callback.onPrepareActionMode(mode, menu);
+                updateComposerUndoItem(menu);
+                return prepared;
             }
 
             @Override
             public boolean onActionItemClicked(ActionMode mode, MenuItem item) {
+                if (composerHistory != null && item.getItemId() == android.R.id.undo) {
+                    if (mode == floatingActionMode && item.isEnabled() && isComposerMenuActive() && composerHistory.canUndo()) {
+                        // Native action-mode cleanup may collapse the selection before history restores it.
+                        mode.finish();
+                        composerHistory.undo();
+                    }
+                    return true;
+                }
                 if (performMenuAction(item.getItemId())) {
                     mode.finish();
                     return true;
@@ -832,7 +956,7 @@ public class EditTextCaption extends EditTextBoldCursor implements FloatingToolb
             }
         };
         if (Build.VERSION.SDK_INT >= 23) {
-            return new ActionMode.Callback2() {
+            return new CaptionActionModeCallback() {
                 @Override
                 public boolean onCreateActionMode(ActionMode mode, Menu menu) {
                     return wrap.onCreateActionMode(mode, menu);
@@ -1052,8 +1176,12 @@ public class EditTextCaption extends EditTextBoldCursor implements FloatingToolb
 
     @Override
     public boolean onTextContextMenuItem(int id) {
-        if (composerHistory != null && (id == android.R.id.undo || id == android.R.id.redo)) {
-            composerHistory.step(id == android.R.id.redo); return true;
+        if (composerHistory != null && id == android.R.id.undo) {
+            if (isComposerMenuActive() && composerHistory.canUndo()) {
+                closeComposerEditMenu();
+                composerHistory.undo();
+            }
+            return true;
         }
         boolean batch = composerHistory != null && (id == android.R.id.paste || id == android.R.id.pasteAsPlainText || id == android.R.id.cut);
         if(batch) beginHistoryEdit();

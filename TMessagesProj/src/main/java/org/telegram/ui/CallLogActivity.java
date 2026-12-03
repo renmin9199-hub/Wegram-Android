@@ -617,6 +617,7 @@ public class CallLogActivity extends BaseFragment implements NotificationCenter.
 			button.setProgressColor(Theme.getColor(Theme.key_featuredStickers_buttonProgress));
 			button.setBackgroundRoundRect(Theme.getColor(Theme.key_telegram_color), Theme.getColor(Theme.key_featuredStickers_addButtonPressed), 16);
 			ThemeBind.fillBackground(button, button.getBackground(), ThemeBind.of(Theme.key_telegram_color));
+			button.useCrystalMaterial(16, null);
 			button.setPadding(AndroidUtilities.dp(14), 0, AndroidUtilities.dp(14), 0);
 			addView(button, LayoutHelper.createFrameRelatively(LayoutHelper.WRAP_CONTENT, 28, Gravity.TOP | Gravity.END, 0, 16, 14, 0));
 		}

@@ -104,7 +104,7 @@ final class WegramInputEditMenuActivity extends UniversalFragment implements Not
     }
 
     private String actionLabel(Action action) {
-        if (action == Action.CUT || action == Action.PASTE_PLAIN || action == Action.CLEAR_FORMATTING) {
+        if (action == Action.CUT || action == Action.PASTE_PLAIN || action == Action.CLEAR_FORMATTING || action == Action.UNDO) {
             return text(action.labelRes);
         }
         return LocaleController.getString(action.labelRes);

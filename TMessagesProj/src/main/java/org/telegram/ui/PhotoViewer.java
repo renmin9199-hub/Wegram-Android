@@ -310,6 +310,7 @@ import org.telegram.ui.Components.VideoTimelinePlayView;
 import org.telegram.ui.Components.ViewHelper;
 import org.telegram.ui.Components.blur3.Blur3HashImpl;
 import org.telegram.ui.Components.blur3.BlurredBackgroundDrawableViewFactory;
+import org.telegram.ui.Components.glass.CrystalGlassButtonBackground;
 import org.telegram.ui.Components.blur3.DownscaleScrollableNoiseSuppressor;
 import org.telegram.ui.Components.blur3.drawable.BlurredBackgroundDrawable;
 import org.telegram.ui.Components.blur3.drawable.color.impl.BlurredBackgroundProviderImpl;
@@ -6483,7 +6484,7 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
                     .setRadius(dp(20)).setPadding(dp(7)), dp(54), dp(54)));
         }
 
-        editCoverButton = new EditCoverButton(parentActivity, LocaleController.getString(R.string.EditorSetCover), true) {
+        editCoverButton = new EditCoverButton(parentActivity, LocaleController.getString(R.string.EditorSetCover), true, resourcesProvider) {
             @Override
             public void setVisibility(int visibility) {
                 super.setVisibility(visibility);
@@ -6693,10 +6694,10 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
         muteButton.setScaleType(ImageView.ScaleType.CENTER);
         muteButton.setImageDrawable(muteDrawable = new MuteDrawable(parentActivity));
         muteButton.setColorFilter(new PorterDuffColorFilter(0xFFFFFFFF, PorterDuff.Mode.SRC_IN));
-        muteButton.setBackground(iBlur3FactoryFrostedLiquidGlass.create(muteButton)
+        muteButton.setBackground(CrystalGlassButtonBackground.adaptMedia(resourcesProvider, 16, iBlur3FactoryFrostedLiquidGlass.create(muteButton)
             .setColorProvider(BlurredBackgroundProviderImpl.photoViewer(null))
             .setPadding(dp(4))
-            .setRadius(dp(16)));
+            .setRadius(dp(16))));
         ScaleStateListAnimator.apply(muteButton);
         containerView.addView(muteButton, LayoutHelper.createFrame(40, 40, Gravity.LEFT | Gravity.BOTTOM, 8, 0, 0, -4));
         muteButton.setOnClickListener(v -> {
@@ -6741,6 +6742,7 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
         });
 
         livePhotoButton = new LivePhotoButton(containerView.getContext());
+        livePhotoButton.setBackground(CrystalGlassButtonBackground.adaptMedia(resourcesProvider, 20, new ColorDrawable(Color.TRANSPARENT)));
         livePhotoButton.setOnClickListener(v -> {
             setUnalivePhoto(!isUnalivePhoto());
             livePhotoButton.setValue(!isUnalivePhoto(), true);
@@ -7463,12 +7465,14 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
         });
 
         pollAttachButtons = new PhotoViewerPollAttachButtons(parentActivity);
-        pollAttachButtons.editButton.setBackground(iBlur3FactoryFrostedLiquidGlass.create(pollAttachButtons.editButton)
+        pollAttachButtons.editButton.setBackground(CrystalGlassButtonBackground.adaptMedia(resourcesProvider, 18,
+            iBlur3FactoryFrostedLiquidGlass.create(pollAttachButtons.editButton)
             .setColorProvider(BlurredBackgroundProviderImpl.photoViewer(resourcesProvider))
-            .setRadius(dp(18)).setPadding(dp(7)));
-        pollAttachButtons.replaceButton.setBackground(iBlur3FactoryFrostedLiquidGlass.create(pollAttachButtons.replaceButton)
+            .setRadius(dp(18)).setPadding(dp(7))));
+        pollAttachButtons.replaceButton.setBackground(CrystalGlassButtonBackground.adaptMedia(resourcesProvider, 18,
+                iBlur3FactoryFrostedLiquidGlass.create(pollAttachButtons.replaceButton)
                 .setColorProvider(BlurredBackgroundProviderImpl.photoViewer(resourcesProvider))
-                .setRadius(dp(18)).setPadding(dp(7)));
+                .setRadius(dp(18)).setPadding(dp(7))));
         pollAttachButtons.setVisibility(View.GONE);
         pollAttachButtons.editButton.setOnClickListener(v -> animatorPollAttachButtonsVisibility.setValue(false, true));
         pollAttachButtons.replaceButton.setOnClickListener(v -> {
@@ -7537,10 +7541,10 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
         };
         itemsLayout.setOrientation(LinearLayout.HORIZONTAL);
         itemsLayout.setPadding(dp(2), 0, dp(2), 0);
-        itemsLayout.setBackground(iBlur3FactoryFrostedLiquidGlass.create(itemsLayout)
+        itemsLayout.setBackground(CrystalGlassButtonBackground.adaptMedia(resourcesProvider, 22, iBlur3FactoryFrostedLiquidGlass.create(itemsLayout)
             .setColorProvider(BlurredBackgroundProviderImpl.photoViewer(resourcesProvider))
             .setPadding(dp(2))
-            .setRadius(dp(22)));
+            .setRadius(dp(22))));
 
         pickerView.addView(itemsLayout, LayoutHelper.createFrame(LayoutHelper.WRAP_CONTENT, 48, Gravity.CENTER_HORIZONTAL | Gravity.BOTTOM, 0, 3, 63, 0));
 
@@ -15248,9 +15252,9 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
         final boolean needGlass = sendPhotoTypeIsPollMedia;
         if (needGlass && actionBarBackButtonDrawableGlass == null) {
             actionBarBackButtonDrawableGlass = Blur3Utils.wrapCenteredDrawable(
-                iBlur3FactoryFrostedLiquidGlass.create(actionBarBackButton)
+                CrystalGlassButtonBackground.adaptMedia(resourcesProvider, 20, iBlur3FactoryFrostedLiquidGlass.create(actionBarBackButton)
                     .setColorProvider(BlurredBackgroundProviderImpl.photoViewer(resourcesProvider))
-                    .setRadius(dp(20)).setPadding(dp(7)), dp(54), dp(54));
+                    .setRadius(dp(20)).setPadding(dp(7))), dp(54), dp(54));
         }
         if (needGlass) {
             ScaleStateListAnimator.apply(actionBarBackButton);

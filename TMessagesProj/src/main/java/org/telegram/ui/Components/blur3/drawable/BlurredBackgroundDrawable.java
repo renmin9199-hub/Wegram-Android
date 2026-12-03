@@ -28,9 +28,11 @@ import androidx.annotation.RequiresApi;
 import androidx.core.graphics.ColorUtils;
 import androidx.core.math.MathUtils;
 
+import org.telegram.messenger.ApplicationLoader;
 import org.telegram.messenger.utils.RadiiUtils;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.Components.glass.CrystalGlassRim;
+import org.telegram.ui.Components.glass.WegramCrystalGlass;
 import org.telegram.ui.Components.blur3.Blur3HashImpl;
 import org.telegram.ui.Components.blur3.BlurredBackgroundDrawableViewFactory;
 import org.telegram.ui.Components.blur3.LiquidGlassEffect;
@@ -856,6 +858,44 @@ public class BlurredBackgroundDrawable extends GlassDrawable implements Theme.Co
 
 
     /* Drawing */
+
+    private Path backdropClip;
+
+    /** Draw the tracked, frosted source beneath an independently painted button face. */
+    public void drawBackdrop(@NonNull Canvas canvas, @NonNull RectF face, float cornerRadius, float alpha) {
+        if (alpha <= 0f || face.isEmpty() || !canvas.isHardwareAccelerated()
+                || !WegramCrystalGlass.isBackdropBlurEnabled(ApplicationLoader.applicationContext)) {
+            return;
+        }
+        checkGlassSettings();
+        if (!getGlassSettings().isBlurEnabled) {
+            return;
+        }
+        final GlassSource backdrop = unwrap(frostedSource);
+        if (backdrop == null || backdrop instanceof GlassSourceColor) {
+            return;
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && backdrop instanceof GlassSourceRenderNode
+                && ((GlassSourceRenderNode) backdrop).inRecording()) {
+            return;
+        }
+        if (backdropClip == null) {
+            backdropClip = new Path();
+        }
+        backdropClip.rewind();
+        backdropClip.addRoundRect(face, cornerRadius, cornerRadius, Path.Direction.CW);
+
+        final float x = getSourceOffsetX();
+        final float y = getSourceOffsetY();
+        final int save = alpha >= 1f ? canvas.save() : canvas.saveLayerAlpha(face, Math.round(255 * alpha));
+        try {
+            canvas.clipPath(backdropClip);
+            canvas.translate(-x, -y);
+            backdrop.draw(canvas, face.left + x, face.top + y, face.right + x, face.bottom + y);
+        } finally {
+            canvas.restoreToCount(save);
+        }
+    }
 
     @Override
     public void draw(@NonNull Canvas canvas) {

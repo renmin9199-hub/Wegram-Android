@@ -19,6 +19,7 @@ import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.Components.blur3.BlurredBackgroundDrawableViewFactory;
 import org.telegram.ui.Components.blur3.drawable.BlurredBackgroundDrawable;
 import org.telegram.ui.Components.blur3.drawable.color.BlurredBackgroundColorProvider;
+import org.telegram.ui.Components.glass.WegramCrystalGlass;
 import org.telegram.utils.glass.BaseFragmentSimpleGlass;
 import org.telegram.utils.glass.GlassCaptureSourceCanvas;
 import org.telegram.utils.glass.GlassEngine;
@@ -39,6 +40,26 @@ import me.vkryl.core.reference.ReferenceList;
  * Without a capture (before Android 12) the photo under them is darkened as the capture has it, without the blur.
  */
 public final class ProfileButtonsGlass {
+    /** The shared face fades through the existing photo source as the avatar opens. */
+    static void drawActionMaterial(Canvas canvas, WegramCrystalGlass.ButtonMaterial material, RectF bounds,
+                                   float radius, float alpha, float press, float photoBlend,
+                                   @Nullable BlurredBackgroundDrawable backdrop) {
+        if (photoBlend <= 0f) {
+            material.drawWithBackdrop(canvas, bounds, radius, alpha, press, backdrop);
+        } else if (photoBlend >= 1f) {
+            material.drawHighContrast(canvas, bounds, radius, alpha, press, true, backdrop);
+        } else if (backdrop != null) {
+            backdrop.draw(canvas);
+            if (photoBlend < .5f) {
+                material.draw(canvas, bounds, radius, alpha * (1f - 2f * photoBlend), press);
+            } else {
+                material.drawHighContrast(canvas, bounds, radius, alpha * (2f * photoBlend - 1f), press, true);
+            }
+        } else {
+            material.drawHighContrast(canvas, bounds, radius, alpha, press, photoBlend >= .5f);
+        }
+    }
+
     /** What the photo under the buttons goes through, as the blur of the photo under the action buttons had it. */
     private static final float PHOTO_SATURATION = .65f;
     private static final float PHOTO_BRIGHTNESS = .5f;

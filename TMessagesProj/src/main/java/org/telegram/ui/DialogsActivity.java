@@ -4935,6 +4935,9 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
         contentView.addView(floatingButtonStories, FragmentFloatingButton.createSubButtonLayoutParams());
 
         floatingButton3 = new FragmentFloatingButton(context, resourceProvider);
+        final boolean mainComposeButton = !onlySelect && initialDialogsType == DIALOGS_TYPE_DEFAULT
+                && folderId == 0 && communityId == 0 && isMainDialogList();
+        floatingButton3.setUseCalmCrystalMaterial(mainComposeButton);
         if (initialDialogsType == DIALOGS_TYPE_WIDGET) {
             floatingButton3.setImageResource(R.drawable.floating_check);
             floatingButton3.setContentDescription(getString(R.string.Done));
@@ -4944,7 +4947,9 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && supportsCrystalGlassListMaterial()) {
             setCrystalFloatingButtonBackdrop(floatingButtonStories);
-            setCrystalFloatingButtonBackdrop(floatingButton3);
+            if (!mainComposeButton) {
+                setCrystalFloatingButtonBackdrop(floatingButton3);
+            }
         }
         contentView.addView(floatingButton3, FragmentFloatingButton.createDefaultLayoutParams());
         floatingButton3.setOnClickListener(v -> {

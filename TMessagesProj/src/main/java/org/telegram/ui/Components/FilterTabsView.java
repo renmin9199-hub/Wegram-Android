@@ -28,6 +28,7 @@ import android.graphics.PorterDuffColorFilter;
 import android.graphics.RectF;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.InsetDrawable;
 import android.os.Build;
 import android.os.SystemClock;
 import android.text.Layout;
@@ -1192,12 +1193,11 @@ public class FilterTabsView extends FrameLayout {
     private BlurredBackgroundDrawable crystalSelectorBackdrop;
     private WegramCrystalGlass.ButtonMaterial crystalSelectorMaterial;
     private final RectF crystalSelectorBounds = new RectF();
+    private View localAction;
 
     public void setBlurredBackground(BlurredBackgroundDrawable drawable, @Nullable BlurredBackgroundDrawableViewFactory crystalFactory) {
         if (crystalFactory != null) {
-            drawable.setCrystalRim(resourcesProvider, .52f);
-            drawable.setLocalTranslucentFallback(this::needsCrystalFallback,
-                    () -> WegramCrystalGlass.CHAT_FOLDER_FALLBACK_TINT);
+            configureCrystalContainer(drawable, this, currentAccount, resourcesProvider);
             crystalSelectorMaterial = new WegramCrystalGlass.ButtonMaterial();
             crystalSelectorBackdrop = crystalFactory.create(this);
             crystalSelectorBackdrop.setRadius(dpf2(14)).setThickness(dp(3));
@@ -1208,10 +1208,21 @@ public class FilterTabsView extends FrameLayout {
     }
 
     private boolean needsCrystalFallback() {
-        return Theme.isWegramCrystalGlass(resourcesProvider) && (!isAttachedToWindow() || !isHardwareAccelerated()
+        return needsCrystalFallback(this, currentAccount, resourcesProvider);
+    }
+
+    static void configureCrystalContainer(BlurredBackgroundDrawable drawable, View owner, int account,
+                                          Theme.ResourcesProvider provider) {
+        drawable.setCrystalRim(provider, .52f);
+        drawable.setLocalTranslucentFallback(() -> needsCrystalFallback(owner, account, provider),
+                () -> WegramCrystalGlass.CHAT_FOLDER_FALLBACK_TINT);
+    }
+
+    private static boolean needsCrystalFallback(View owner, int account, Theme.ResourcesProvider provider) {
+        return Theme.isWegramCrystalGlass(provider) && (!owner.isAttachedToWindow() || !owner.isHardwareAccelerated()
                 || !GlassEngine.getCurrentGlassSettings().isBlurEnabled
-                || !WegramCrystalGlass.isBackdropBlurEnabled(getContext())
-                || !BlurredBackgroundProviderImpl.checkBlurEnabled(currentAccount, resourcesProvider));
+                || !WegramCrystalGlass.isBackdropBlurEnabled(owner.getContext())
+                || !BlurredBackgroundProviderImpl.checkBlurEnabled(account, provider));
     }
 
     private boolean hasCrystalSelector() {
@@ -1360,11 +1371,25 @@ public class FilterTabsView extends FrameLayout {
     }
 
     public void setLocalAction(View action, int width) {
+        localAction = action;
+        updateLocalActionSelector();
         FrameLayout.LayoutParams listParams = (FrameLayout.LayoutParams) listView.getLayoutParams();
         listParams.setMarginEnd(AndroidUtilities.dp(width));
         listView.setLayoutParams(listParams);
         FrameLayout.LayoutParams params = new FrameLayout.LayoutParams(AndroidUtilities.dp(width), -1, android.view.Gravity.END);
         addView(action, params);
+    }
+
+    private void updateLocalActionSelector() {
+        if (localAction == null) return;
+        if (!Theme.isWegramCrystalGlass(resourcesProvider)) {
+            localAction.setBackground(Theme.getSelectorDrawable(false, resourcesProvider));
+            return;
+        }
+        final int ripple = Theme.getColor(Theme.key_listSelector, resourcesProvider);
+        localAction.setBackground(new InsetDrawable(
+                Theme.createSelectorDrawable(ripple, Theme.RIPPLE_MASK_ROUNDRECT_6DP, dp(14)),
+                dp(6), dp(9), dp(6), dp(9)));
     }
 
     public void setDefaultTabTitle(String title) {
@@ -1667,7 +1692,7 @@ public class FilterTabsView extends FrameLayout {
         }
         final int save = canvas.save();
         canvas.clipRect(listView.getLeft(), 0, listView.getRight(), getHeight());
-        crystalSelectorMaterial.drawDockSelection(canvas, crystalSelectorBounds, radius, alpha, press,
+        crystalSelectorMaterial.drawWithBackdrop(canvas, crystalSelectorBounds, radius, alpha, press,
                 sample ? crystalSelectorBackdrop : null);
         canvas.restoreToCount(save);
     }
@@ -1698,6 +1723,7 @@ public class FilterTabsView extends FrameLayout {
         if (blurredBackgroundDrawable != null) {
             blurredBackgroundDrawable.updateColors();
         }
+        updateLocalActionSelector();
         invalidate();
     }
 

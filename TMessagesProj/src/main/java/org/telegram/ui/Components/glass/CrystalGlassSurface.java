@@ -49,6 +49,7 @@ public final class CrystalGlassSurface {
     private static final LinearGradient edge = new LinearGradient(0, 0, .24f, 1,
             new int[]{0xc0ffffff, 0x54ffffff, 0x2277828b}, new float[]{0, .47f, 1}, Shader.TileMode.CLAMP);
     private static Bitmap backing;
+    private static WegramCrystalGlass.ButtonMaterial buttonMaterial;
 
     private CrystalGlassSurface() {}
 
@@ -136,8 +137,14 @@ public final class CrystalGlassSurface {
 
     public static void drawButton(Canvas canvas, View coordinateView, RectF bounds, float radius,
                                   Theme.ResourcesProvider provider, float alpha) {
-        final int fill = 0x00f4f4f4 | (Math.round((100 - WegramCrystalGlass.materialButtonTransparency()) * 2.55f) << 24);
-        drawMaterial(canvas, coordinateView, bounds, radius, radius, alpha, fill, provider);
+        drawButton(canvas, coordinateView, bounds, radius, provider, alpha, WegramCrystalGlass.ButtonMaterial.pressFor(coordinateView));
+    }
+
+    public static void drawButton(Canvas canvas, View coordinateView, RectF bounds, float radius,
+                                  Theme.ResourcesProvider provider, float alpha, float press) {
+        if (!Theme.isWegramCrystalGlass(provider) || alpha <= 0f || bounds.isEmpty()) return;
+        if (buttonMaterial == null) buttonMaterial = new WegramCrystalGlass.ButtonMaterial();
+        buttonMaterial.drawWithWaterlight(canvas, coordinateView, bounds, radius, alpha, press);
     }
 
     public static void drawListSurface(Canvas canvas, View coordinateView, RectF bounds, float radius, Theme.ResourcesProvider provider) {

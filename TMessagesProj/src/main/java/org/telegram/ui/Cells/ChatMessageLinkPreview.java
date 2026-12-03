@@ -20,6 +20,7 @@ import android.graphics.Path;
 import android.graphics.PorterDuff;
 import android.graphics.PorterDuffColorFilter;
 import android.graphics.Rect;
+import android.graphics.RectF;
 import android.graphics.Shader;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
@@ -58,10 +59,13 @@ import org.telegram.ui.Components.MediaActionDrawable;
 import org.telegram.ui.Components.MotionBackgroundDrawable;
 import org.telegram.ui.Components.ReplyMessageLine;
 import org.telegram.ui.Components.URLSpanBotCommand;
+import org.telegram.ui.Components.glass.WegramCrystalGlass;
 import org.telegram.ui.Components.spoilers.SpoilerEffect;
 import org.telegram.ui.Stories.recorder.DominantColors;
 
 class ChatMessageLinkPreview {
+
+    private static WegramCrystalGlass.ButtonMaterial crystalActionMaterial;
 
     private final ChatMessageCell cell;
 
@@ -717,12 +721,18 @@ class ChatMessageLinkPreview {
                     );
                 }
             }
+            final boolean crystalAction = Theme.isWegramCrystalGlass(cell.resourcesProvider)
+                && (linkTextColor != 0 || cell.currentMessageObject.isUnsupported());
             if (drawInstantButtonInside) {
                 int instantY = startY + linkPreviewHeight + dp(14);
                 int wasAlpha = Theme.chat_instantViewPaint.getAlpha();
                 Theme.chat_instantViewPaint.setAlpha((int) (wasAlpha * .18f));
                 canvas.drawRect(linkX + dp(3 + 7), startY + linkPreviewHeight + dp(2), linkX + width - dp(7), startY + linkPreviewHeight + dp(2) + Math.max(1, dp(0.66f)), Theme.chat_instantViewPaint);
                 Theme.chat_instantViewPaint.setAlpha(wasAlpha);
+                if (crystalAction) {
+                    AndroidUtilities.rectTmp.set(linkX + dp(8), instantY - dp(9), linkX + width - dp(6), instantY + dp(24));
+                    drawCrystalAction(canvas, AndroidUtilities.rectTmp, alpha);
+                }
                 final float textWidth = dp(cell.drawInstantViewType == 27 ? 20 : cell.drawInstantViewType == 0 ? 15 : 0) + cell.instantViewLayoutWidth;
                 float l = linkX + (width - textWidth) / 2f;
                 if (cell.drawInstantViewType == 0) {
@@ -769,6 +779,9 @@ class ChatMessageLinkPreview {
                 }
                 cell.selectorDrawableMaskType[0] = 0;
                 cell.createSelectorDrawable(0);
+                if (crystalAction) {
+                    drawCrystalAction(canvas, cell.instantButtonRect, alpha);
+                }
                 cell.selectorDrawable[0].setBounds(linkX, instantY, linkX + cell.instantWidth, instantY + dp(36));
                 cell.selectorDrawable[0].draw(canvas);
                 if (instantButtonLoading != null && !instantButtonLoading.isDisappeared()) {
@@ -777,7 +790,9 @@ class ChatMessageLinkPreview {
                     instantButtonLoading.draw(canvas);
                     cell.invalidate();
                 }
-                canvas.drawRoundRect(cell.instantButtonRect, dp(6), dp(6), Theme.chat_instantViewButtonPaint);
+                if (!crystalAction) {
+                    canvas.drawRoundRect(cell.instantButtonRect, dp(6), dp(6), Theme.chat_instantViewButtonPaint);
+                }
                 if (cell.drawInstantViewType == 0) {
                     cell.setDrawableBounds(instantDrawable, cell.instantTextLeftX + cell.instantTextX + linkX - dp(15), instantY + dp(11.5f), dp(9), dp(13));
                     instantDrawable.setAlpha((int) (0xFF * alpha));
@@ -816,6 +831,14 @@ class ChatMessageLinkPreview {
         }
 
         canvas.restoreToCount(restoreCount);
+    }
+
+    private void drawCrystalAction(Canvas canvas, RectF bounds, float alpha) {
+        if (crystalActionMaterial == null) {
+            crystalActionMaterial = new WegramCrystalGlass.ButtonMaterial();
+        }
+        final float press = cell.instantButtonBounce == null ? 0f : cell.instantButtonBounce.isPressedProgress();
+        crystalActionMaterial.draw(canvas, bounds, dp(6), alpha, press);
     }
 
     private static void drawLinkText(Canvas canvas, StaticLayout layout, int linkTextColor, float alpha) {

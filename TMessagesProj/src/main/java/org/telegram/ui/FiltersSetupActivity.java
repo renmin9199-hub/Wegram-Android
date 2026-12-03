@@ -71,7 +71,6 @@ import org.telegram.ui.Components.ProgressButton;
 import org.telegram.ui.Components.RLottieImageView;
 import org.telegram.ui.Components.RecyclerListView;
 import org.telegram.ui.Components.UndoView;
-import org.telegram.ui.Components.glass.CrystalGlassButtonBackground;
 import org.telegram.utils.glass.BaseFragmentSimpleGlass;
 
 import java.util.ArrayList;
@@ -187,9 +186,7 @@ public class FiltersSetupActivity extends BaseFragment implements NotificationCe
         private TextView textView;
         private TextView valueTextView;
         private final ProgressButton addButton;
-        private final Drawable nativeAddBackground;
         private final Theme.ResourcesProvider resourcesProvider;
-        private CrystalGlassButtonBackground glassAddBackground;
         private boolean needDivider;
         private TLRPC.TL_dialogFilterSuggested suggestedFilter;
 
@@ -220,8 +217,8 @@ public class FiltersSetupActivity extends BaseFragment implements NotificationCe
             addButton = new ProgressButton(context);
             addButton.setText(LocaleController.getString(R.string.Add));
             addButton.setBackgroundRoundRect(Theme.getColor(Theme.key_featuredStickers_addButton), Theme.getColor(Theme.key_featuredStickers_addButtonPressed));
-            nativeAddBackground = addButton.getBackground();
-            ThemeBind.selectorBackground(addButton, nativeAddBackground, ThemeBind.of(Theme.key_featuredStickers_addButton), null);
+            ThemeBind.selectorBackground(addButton, addButton.getBackground(), ThemeBind.of(Theme.key_featuredStickers_addButton), null);
+            addButton.useCrystalMaterial(14, resourcesProvider);
             addView(addButton, LayoutHelper.createFrameRelatively(LayoutHelper.WRAP_CONTENT, 28, Gravity.TOP | Gravity.END, 0, 18, 14, 0));
             updateColors();
         }
@@ -269,13 +266,6 @@ public class FiltersSetupActivity extends BaseFragment implements NotificationCe
         @Override
         public void updateColors() {
             final boolean glassAddButton = Theme.isWegramCrystalGlass(resourcesProvider);
-            if (glassAddButton && glassAddBackground == null) {
-                glassAddBackground = new CrystalGlassButtonBackground(14);
-            }
-            final Drawable background = glassAddButton ? glassAddBackground : nativeAddBackground;
-            if (addButton.getBackground() != background) {
-                addButton.setBackground(background);
-            }
             if (glassAddButton) {
                 final int ink = Theme.getColor(Theme.key_windowBackgroundWhiteBlackText, resourcesProvider);
                 addButton.setTextColor(ink);

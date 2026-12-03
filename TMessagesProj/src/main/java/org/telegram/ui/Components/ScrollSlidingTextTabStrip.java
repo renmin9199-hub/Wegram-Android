@@ -48,6 +48,7 @@ import org.telegram.messenger.FileLog;
 import org.telegram.messenger.NotificationCenter;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.Components.blur3.drawable.BlurredBackgroundDrawable;
+import org.telegram.ui.Components.glass.WegramCrystalGlass;
 import org.telegram.ui.Stories.recorder.HintView2;
 
 import java.util.ArrayList;
@@ -454,6 +455,8 @@ public class ScrollSlidingTextTabStrip extends HorizontalScrollView implements T
     public final Path clipPath = new Path();
     private final RectF prevRect = new RectF();
     private final RectF rect = new RectF();
+    private final RectF crystalSelectionBounds = new RectF();
+    private WegramCrystalGlass.ButtonMaterial crystalSelection;
     private final AnimatedFloat rectT = new AnimatedFloat(this, 420, CubicBezierInterpolator.EASE_OUT_QUINT);
     private final AnimatedFloat left = new AnimatedFloat(this, 420, CubicBezierInterpolator.EASE_OUT_QUINT);
     private final AnimatedFloat open = new AnimatedFloat(this, 420, CubicBezierInterpolator.EASE_OUT_QUINT);
@@ -744,38 +747,48 @@ public class ScrollSlidingTextTabStrip extends HorizontalScrollView implements T
 
     @Override
     protected boolean drawChild(Canvas canvas, View child, long drawingTime) {
-        if (child == tabsContainer) {
-            final boolean result = super.drawChild(canvas, child, drawingTime);
-
-            final int height = getMeasuredHeight();
-            float l = indicatorX + indicatorXAnimationDx;
-            float r = l + indicatorWidth + indicatorWidthAnimationDx;
-
-            final View current = tabsContainer.getChildAt(currentPosition);
-            if (reordering && current != null) {
-                l += current.getTranslationX();
-                r += current.getTranslationX();
-            }
-            int wasAlpha = selectorDrawable.getAlpha();
-            selectorDrawable.setAlpha((int) (wasAlpha * tabsContainer.getAlpha()));
-//            selectorDrawable.setBounds(
-//                (int) l,
-//                height - dpr(4),
-//                (int) r,
-//                height
-//            );
-            selectorDrawable.setBounds(
-                getPaddingLeft() + (int) l + dp(4),
-                getPaddingTop() + dp(4),
-                getPaddingLeft() + (int) r - dp(4),
-                height - getPaddingBottom() - dp(4)
-            );
-            selectorDrawable.draw(canvas);
-            selectorDrawable.setAlpha(wasAlpha);
-
-            return result;
+        if (child != tabsContainer) {
+            return super.drawChild(canvas, child, drawingTime);
         }
-        return super.drawChild(canvas, child, drawingTime);
+        final boolean crystal = Theme.isWegramCrystalGlass(resourcesProvider);
+        if (crystal) {
+            drawSelection(canvas, true);
+        }
+        final boolean result = super.drawChild(canvas, child, drawingTime);
+        if (!crystal) {
+            drawSelection(canvas, false);
+        }
+        return result;
+    }
+
+    private void drawSelection(Canvas canvas, boolean crystal) {
+        float l = indicatorX + indicatorXAnimationDx;
+        float r = l + indicatorWidth + indicatorWidthAnimationDx;
+        final View current = tabsContainer.getChildAt(currentPosition);
+        if (reordering && current != null) {
+            l += current.getTranslationX();
+            r += current.getTranslationX();
+        }
+        final int left = getPaddingLeft() + (int) l + dp(4);
+        final int right = getPaddingLeft() + (int) r - dp(4);
+        final int top = getPaddingTop() + dp(4);
+        final int bottom = getMeasuredHeight() - getPaddingBottom() - dp(4);
+        final float alpha = tabsContainer.getAlpha();
+        if (crystal) {
+            if (current == null || left >= right || top >= bottom || alpha <= 0f) return;
+            if (crystalSelection == null) {
+                crystalSelection = new WegramCrystalGlass.ButtonMaterial();
+            }
+            crystalSelectionBounds.set(left, top, right, bottom);
+            crystalSelection.drawSoftPill(canvas, crystalSelectionBounds, (bottom - top) / 2f,
+                    alpha, current.isPressed() ? 1f : 0f);
+            return;
+        }
+        final int wasAlpha = selectorDrawable.getAlpha();
+        selectorDrawable.setAlpha((int) (wasAlpha * alpha));
+        selectorDrawable.setBounds(left, top, right, bottom);
+        selectorDrawable.draw(canvas);
+        selectorDrawable.setAlpha(wasAlpha);
     }
 
     @Override

@@ -13,6 +13,7 @@ import android.graphics.drawable.Drawable;
 import android.os.Build;
 import android.os.PowerManager;
 import android.os.SystemClock;
+import android.view.View;
 
 import androidx.core.graphics.ColorUtils;
 
@@ -22,6 +23,7 @@ import org.telegram.messenger.NotificationCenter;
 import org.telegram.messenger.SharedConfig;
 import org.telegram.messenger.WegramDeveloperTools;
 import org.telegram.ui.ActionBar.Theme;
+import org.telegram.ui.Components.blur3.drawable.BlurredBackgroundDrawable;
 
 /** Material shared by Crystal Glass chrome. Nothing here modifies a foreground View or its render node. */
 public final class WegramCrystalGlass {
@@ -278,136 +280,159 @@ public final class WegramCrystalGlass {
         return Math.round(255f * (100 - percent) / 100f);
     }
 
-    /** Shared by the live preview and the original navigation selection renderer. */
+    /** Shared neutral finish for button faces, leaving content and touch handling with the caller. */
     public static final class ButtonMaterial {
+        public static final int SOFT_INSET_DP = 1;
+
         private final Paint fillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint edgePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint highlightPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint shadowPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final RectF insetBounds = new RectF();
         private final Path buttonPath = new Path();
-        private final CrystalGlassRim crystalRim = new CrystalGlassRim();
-        private final float[] insetRadii = new float[8];
+        private SoftRim softRim;
         private final Matrix matrix = new Matrix();
-        private final Matrix shadowMatrix = new Matrix();
         private final LinearGradient fill = new LinearGradient(0, 0, 0, 1,
                 new int[]{0xfff9f9f9, 0xffececec, 0xffdedede},
                 new float[]{0f, 0.55f, 1f}, Shader.TileMode.CLAMP);
-        private final LinearGradient edge = new LinearGradient(0, 0.15f, 1, 0.75f,
-                new int[]{0x80ffffff, 0x23ffffff, 0x465a5a5a},
-                new float[]{0f, 0.58f, 1f}, Shader.TileMode.CLAMP);
-        private final LinearGradient highlight = new LinearGradient(0, 0, 0, 1,
-                new int[]{0xe0ffffff, 0x65ffffff, 0x00ffffff},
-                new float[]{0f, 0.16f, 0.42f}, Shader.TileMode.CLAMP);
-        private final LinearGradient shadow = new LinearGradient(0, 0, 0, 1,
-                new int[]{0x00606060, 0x20606060, 0x00606060},
-                new float[]{0f, 0.60f, 1f}, Shader.TileMode.CLAMP);
+        private LinearGradient darkFill;
 
-        public ButtonMaterial() {
-            fillPaint.setShader(fill);
-            edgePaint.setShader(edge);
-            edgePaint.setStyle(Paint.Style.STROKE);
-            edgePaint.setStrokeWidth(AndroidUtilities.dpf2(0.85f));
-            highlightPaint.setShader(highlight);
-            highlightPaint.setStyle(Paint.Style.STROKE);
-            highlightPaint.setStrokeWidth(AndroidUtilities.dpf2(0.65f));
-            shadowPaint.setShader(shadow);
+        public static float pressFor(View view) {
+            return !view.isEnabled() ? 0f : view.isPressed() ? 1f : view.isFocused() ? .38f : 0f;
         }
 
         public void draw(Canvas canvas, RectF bounds, float radius, float selection, float press) {
-            drawWithBackdrop(canvas, bounds, radius, selection, press, null);
+            drawSoftPill(canvas, bounds, radius, selection, press);
         }
 
         public void drawWithBackdrop(Canvas canvas, RectF bounds, float radius, float selection, float press, Drawable backdrop) {
-            drawWithBackdrop(canvas, bounds, radius, selection, press, backdrop, false);
+            drawSoftButton(canvas, bounds, radius, null, selection, press, false, false, backdrop, null);
         }
 
-        public void drawDockSelection(Canvas canvas, RectF bounds, float radius, float selection, float press, Drawable backdrop) {
-            drawWithBackdrop(canvas, bounds, radius, selection, press, backdrop, true);
+        public void drawSoftPill(Canvas canvas, RectF bounds, float radius, float selection, float press) {
+            drawSoftButton(canvas, bounds, radius, null, selection, press, false, false, null, null);
         }
 
-        private void drawWithBackdrop(Canvas canvas, RectF bounds, float radius, float selection, float press,
-                                      Drawable backdrop, boolean dockSelection) {
-            if (bounds.isEmpty() || selection <= 0f) return;
-            matrix.setScale(bounds.width(), bounds.height());
-            matrix.postTranslate(bounds.left, bounds.top);
-            fill.setLocalMatrix(matrix);
-            fillPaint.setAlpha(Math.round(alphaForTransparency(materialButtonTransparency()) * selection * (1f - 0.05f * press)));
-            canvas.drawRoundRect(bounds, radius, radius, fillPaint);
-            if (backdrop != null && canvas.isHardwareAccelerated()) {
-                crystalRim.drawRefractedRoundEdge(canvas, bounds, radius, backdrop, .53f * selection);
-            }
-            if (dockSelection) {
-                crystalRim.drawDockButton(canvas, bounds, radius, selection, 1f - .26f * press);
-            } else {
-                crystalRim.drawRoundRect(canvas, bounds, radius, selection, 1f - .26f * press);
-            }
+        public void drawSoftFloatingButton(Canvas canvas, RectF bounds, float radius, float press) {
+            drawFloatingButton(canvas, bounds, radius, 1f, press, null);
         }
 
-        /** Keep the established inline keyboard button material and its native corner radii. */
+        public void drawFloatingButton(Canvas canvas, RectF bounds, float radius, float selection, float press, Drawable backdrop) {
+            drawSoftButton(canvas, bounds, radius, null, selection, press, true, false, backdrop, null);
+        }
+
+        public void drawHighContrast(Canvas canvas, RectF bounds, float radius, float selection, float press, boolean lightForeground) {
+            drawHighContrast(canvas, bounds, radius, selection, press, lightForeground, null);
+        }
+
+        public void drawHighContrast(Canvas canvas, RectF bounds, float radius, float selection, float press,
+                                     boolean lightForeground, Drawable backdrop) {
+            drawSoftButton(canvas, bounds, radius, null, selection, press, true, lightForeground, backdrop, null);
+        }
+
+        void drawWithWaterlight(Canvas canvas, View owner, RectF bounds, float radius, float selection, float press) {
+            drawSoftButton(canvas, bounds, radius, null, selection, press, false, false, null, owner);
+        }
+
+        /** Uses the native joined corners of inline keyboards, including top and bottom rows. */
         public void draw(Canvas canvas, RectF bounds, float[] cornerRadii, float selection, float press) {
-            draw(canvas, bounds, 0f, cornerRadii, selection, press);
+            drawSoftButton(canvas, bounds, 0f, cornerRadii, selection, press, false, false, null, null);
         }
 
-        private void draw(Canvas canvas, RectF bounds, float radius, float[] cornerRadii, float selection, float press) {
+        private void drawSoftButton(Canvas canvas, RectF bounds, float radius, float[] cornerRadii, float selection, float press,
+                                    boolean strongerFill, boolean darkFace, Drawable backdrop, View waterlightOwner) {
             if (bounds.isEmpty() || selection <= 0f) return;
-
-            matrix.setScale(bounds.width(), bounds.height());
-            matrix.postTranslate(bounds.left, bounds.top);
-            fill.setLocalMatrix(matrix);
-            edge.setLocalMatrix(matrix);
-            highlight.setLocalMatrix(matrix);
-
-            insetBounds.set(bounds);
-            insetBounds.inset(AndroidUtilities.dpf2(0.8f), 0);
-            insetBounds.offset(0, AndroidUtilities.dpf2(0.9f) * (1f - press));
-            final float shadowHeight = AndroidUtilities.dpf2(3.5f);
-            final float shadowTop = insetBounds.bottom - shadowHeight;
-            shadowMatrix.setScale(1f, shadowHeight);
-            shadowMatrix.postTranslate(0, shadowTop);
-            shadow.setLocalMatrix(shadowMatrix);
-            shadowPaint.setAlpha(Math.round(255 * selection * (1f - 0.60f * press)));
-            int shadowLayer = canvas.save();
-            canvas.clipRect(insetBounds.left, shadowTop, insetBounds.right, insetBounds.bottom);
-            drawShape(canvas, insetBounds, radius, cornerRadii, shadowPaint);
-            canvas.restoreToCount(shadowLayer);
-
-            fillPaint.setAlpha(Math.round(alphaForTransparency(materialButtonTransparency()) * selection * (1f - 0.05f * press)));
-            drawShape(canvas, bounds, radius, cornerRadii, fillPaint);
-
-            float inset = edgePaint.getStrokeWidth() / 2f;
+            final float inset = AndroidUtilities.dp(SOFT_INSET_DP);
             insetBounds.set(bounds);
             insetBounds.inset(inset, inset);
-            if (!insetBounds.isEmpty()) {
-                edgePaint.setAlpha(Math.round(255 * selection));
-                highlightPaint.setAlpha(materialHighlightAlpha(255 * selection * (1f - 0.33f * press)));
+            if (insetBounds.isEmpty()) return;
+
+            final float faceRadius = Math.max(0f, Math.min(radius, Math.min(bounds.width(), bounds.height()) * .5f) - inset);
+            if (softRim == null) {
+                softRim = new SoftRim();
+            }
+            softRim.drawShadow(canvas, insetBounds, faceRadius, cornerRadii, inset * (1f - .55f * press), selection);
+
+            if (backdrop instanceof BlurredBackgroundDrawable && canvas.isHardwareAccelerated()) {
+                ((BlurredBackgroundDrawable) backdrop).drawBackdrop(canvas, insetBounds, faceRadius, selection);
+            } else if (waterlightOwner != null) {
+                final int saved = canvas.save();
+                buttonPath.rewind();
+                buttonPath.addRoundRect(insetBounds, faceRadius, faceRadius, Path.Direction.CW);
+                canvas.clipPath(buttonPath);
+                CrystalGlassSurface.drawSample(canvas, waterlightOwner, insetBounds, selection);
+                canvas.restoreToCount(saved);
+            }
+
+            matrix.setScale(insetBounds.width(), insetBounds.height());
+            matrix.postTranslate(insetBounds.left, insetBounds.top);
+            if (darkFace && darkFill == null) {
+                darkFill = new LinearGradient(0, 0, 0, 1, 0xff34383f, 0xff24262b, Shader.TileMode.CLAMP);
+            }
+            final LinearGradient face = darkFace ? darkFill : fill;
+            face.setLocalMatrix(matrix);
+            fillPaint.setShader(face);
+            int opacity = alphaForTransparency(materialButtonTransparency());
+            if (strongerFill) {
+                // Keep some background color without exposing the underlying list text at full contrast.
+                opacity = (255 + opacity) / 2;
+            }
+            fillPaint.setAlpha(Math.round(opacity * selection * (1f - .05f * press)));
+            softRim.drawShape(canvas, insetBounds, faceRadius, cornerRadii, inset, fillPaint);
+
+            softRim.drawEdge(canvas, insetBounds, faceRadius, cornerRadii, inset, selection, press);
+        }
+
+        private static final class SoftRim {
+            private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+            private final RectF contour = new RectF();
+            private final Matrix matrix = new Matrix();
+            private final Path path = new Path();
+            private final float[] radii = new float[8];
+            private final LinearGradient shadow = new LinearGradient(0, 0, 0, 1,
+                    new int[]{0x00545860, 0x00545860, 0x28545860, 0x00545860},
+                    new float[]{0f, .78f, .94f, 1f}, Shader.TileMode.CLAMP);
+            private final LinearGradient edge = new LinearGradient(0, 0, 0, 1,
+                    new int[]{0x54ffffff, 0x16ffffff, 0x1a545860, 0x2a545860},
+                    new float[]{0f, .40f, .82f, 1f}, Shader.TileMode.CLAMP);
+
+            void drawShadow(Canvas canvas, RectF face, float radius, float[] cornerRadii, float offset, float selection) {
+                contour.set(face);
+                contour.offset(0f, offset);
+                matrix.setScale(1f, contour.height());
+                matrix.postTranslate(0f, contour.top);
+                shadow.setLocalMatrix(matrix);
+                paint.setShader(shadow);
+                paint.setStyle(Paint.Style.FILL);
+                paint.setAlpha(Math.round(255f * selection));
+                drawShape(canvas, contour, radius, cornerRadii, AndroidUtilities.dp(SOFT_INSET_DP), paint);
+            }
+
+            void drawEdge(Canvas canvas, RectF face, float radius, float[] cornerRadii, float inset, float selection, float press) {
+                final float strokeWidth = AndroidUtilities.dpf2(.64f);
+                final float halfStroke = strokeWidth * .5f;
+                contour.set(face);
+                contour.inset(halfStroke, halfStroke);
+                if (contour.isEmpty()) return;
+                matrix.setScale(1f, contour.height());
+                matrix.postTranslate(0f, contour.top);
+                edge.setLocalMatrix(matrix);
+                paint.setShader(edge);
+                paint.setStyle(Paint.Style.STROKE);
+                paint.setStrokeWidth(strokeWidth);
+                paint.setAlpha(materialHighlightAlpha(255f * selection * (1f - .23f * press)));
+                final float insetRadius = Math.max(0f, radius - halfStroke);
+                drawShape(canvas, contour, insetRadius, cornerRadii, inset + halfStroke, paint);
+            }
+            void drawShape(Canvas canvas, RectF bounds, float radius, float[] cornerRadii, float inset, Paint paint) {
                 if (cornerRadii == null) {
-                    float rimRadius = Math.max(0, radius - inset);
-                    canvas.drawRoundRect(insetBounds, rimRadius, rimRadius, edgePaint);
-                    canvas.drawRoundRect(insetBounds, rimRadius, rimRadius, highlightPaint);
+                    canvas.drawRoundRect(bounds, radius, radius, paint);
                 } else {
-                    for (int i = 0; i < insetRadii.length; i++) {
-                        insetRadii[i] = Math.max(0, cornerRadii[i] - inset);
+                    for (int i = 0; i < radii.length; i++) {
+                        radii[i] = Math.max(0, cornerRadii[i] - inset);
                     }
-                    setButtonPath(insetBounds, insetRadii);
-                    canvas.drawPath(buttonPath, edgePaint);
-                    canvas.drawPath(buttonPath, highlightPaint);
+                    path.rewind();
+                    path.addRoundRect(bounds, radii, Path.Direction.CW);
+                    canvas.drawPath(path, paint);
                 }
             }
-        }
-
-        private void drawShape(Canvas canvas, RectF bounds, float radius, float[] cornerRadii, Paint paint) {
-            if (cornerRadii == null) {
-                canvas.drawRoundRect(bounds, radius, radius, paint);
-            } else {
-                setButtonPath(bounds, cornerRadii);
-                canvas.drawPath(buttonPath, paint);
-            }
-        }
-
-        private void setButtonPath(RectF bounds, float[] cornerRadii) {
-            buttonPath.rewind();
-            buttonPath.addRoundRect(bounds, cornerRadii, Path.Direction.CW);
         }
     }
 

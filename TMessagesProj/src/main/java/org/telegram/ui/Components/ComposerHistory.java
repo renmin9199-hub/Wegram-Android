@@ -1,21 +1,26 @@
 package org.telegram.ui.Components;
 
+import android.content.Context;
 import android.os.SystemClock;
-import android.text.*;
-import android.text.style.*;
-import android.view.*;
-import android.view.inputmethod.*;
-import android.widget.*;
-import org.telegram.messenger.*;
-import org.telegram.ui.ActionBar.Theme;
+import android.text.Editable;
+import android.text.NoCopySpan;
+import android.text.SpannableStringBuilder;
+import android.text.Spanned;
+import android.text.TextWatcher;
+import android.text.style.CharacterStyle;
+import android.text.style.ParagraphStyle;
+import android.view.inputmethod.InputConnection;
+import android.view.inputmethod.InputConnectionWrapper;
+import android.view.inputmethod.InputMethodManager;
+import android.view.inputmethod.TextAttribute;
+
 import java.util.ArrayDeque;
 
 final class ComposerHistory implements TextWatcher {
     private final EditTextCaption field;
-    private final ArrayDeque<State> past=new ArrayDeque<>(), future=new ArrayDeque<>();
-    private final PopupWindow bar;
-    private final ImageButton undo,redo;
+    private final ArrayDeque<State> past = new ArrayDeque<>();
     private boolean applying, composing;
+    private boolean undoAvailable;
     int batch;
     private long time;
     private int lastEnd=-1, direction;
@@ -51,40 +56,28 @@ final class ComposerHistory implements TextWatcher {
             return p>0 && p<s.length() && Character.isHighSurrogate(s.charAt(p-1)) && Character.isLowSurrogate(s.charAt(p)) ? p-1:p;
         }
     }
-    ComposerHistory(EditTextCaption f, Theme.ResourcesProvider theme){
-        field=f;
-        LinearLayout strip=new LinearLayout(f.getContext());
-        strip.setBackground(Theme.createRoundRectDrawable(AndroidUtilities.dp(16),Theme.getColor(Theme.key_actionBarDefaultSubmenuBackground,theme)));
-        undo=button(strip,R.drawable.iv_undo,R.string.Undo,theme);
-        redo=button(strip,R.drawable.iv_redo,R.string.Redo,theme);
-        bar=new PopupWindow(strip,AndroidUtilities.dp(80),AndroidUtilities.dp(36),false);
-        bar.setInputMethodMode(PopupWindow.INPUT_METHOD_NOT_NEEDED);
-        bar.setElevation(AndroidUtilities.dp(4));
-        undo.setOnClickListener(v->step(false)); redo.setOnClickListener(v->step(true));
-        f.addTextChangedListener(this);
-        f.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener(){
-            public void onViewAttachedToWindow(View v){refresh();}
-            public void onViewDetachedFromWindow(View v){bar.dismiss();}
-        });
+    ComposerHistory(EditTextCaption field) {
+        this.field = field;
+        field.addTextChangedListener(this);
     }
-    private ImageButton button(LinearLayout strip,int icon,int label,Theme.ResourcesProvider theme){
-        ImageButton b=new ImageButton(field.getContext());
-        b.setImageResource(icon);b.setScaleType(ImageView.ScaleType.CENTER);
-        b.setColorFilter(Theme.getColor(Theme.key_actionBarDefaultSubmenuItem,theme));
-        b.setBackground(Theme.createSelectorDrawable(Theme.getColor(Theme.key_listSelector,theme),1));
-        b.setContentDescription(LocaleController.getString(label));strip.addView(b,AndroidUtilities.dp(40),-1);
-        return b;
+
+    void reset() {
+        past.clear();
+        if (composing) batch--;
+        composing = false;
+        boundary();
+        notifyUndoAvailability();
     }
-    void reset(){past.clear();future.clear();if(composing)batch--;composing=false;lastEnd=-1;bar.dismiss();}
-    private void push(ArrayDeque<State> q){
-        if(q.size()>=40)q.removeFirst();
-        q.addLast(new State(field));
+
+    private void capture() {
+        if (past.size() >= 40) past.removeFirst();
+        past.addLast(new State(field));
     }
     void boundary(){ lastEnd=-1; }
     void begin(){
-        if(batch++==0 && !applying){push(past);future.clear();boundary();}
+        if(batch++==0 && !applying){capture();boundary();}
     }
-    void end(){batch--;refresh();}
+    void end(){batch--;notifyUndoAvailability();}
     InputConnection wrap(InputConnection delegate){
         if(delegate==null)return null;
         return new InputConnectionWrapper(delegate,false){
@@ -130,36 +123,39 @@ final class ComposerHistory implements TextWatcher {
         int dir=count==0 && after<=2?1:after==0 && count<=2?-1:0;
         boolean merge=dir!=0 && dir==direction && SystemClock.uptimeMillis()-time<750
             && field.getSelectionStart()==field.getSelectionEnd() && (dir==1?start:start+count)==lastEnd;
-        if(!merge) push(past);
-        future.clear();direction=dir;lastEnd=start+after;time=SystemClock.uptimeMillis();
+        if(!merge) capture();
+        direction=dir;lastEnd=start+after;time=SystemClock.uptimeMillis();
     }
     public void onTextChanged(CharSequence s,int start,int before,int count){}
-    public void afterTextChanged(Editable e){if(!applying && batch==0)refresh();}
+    public void afterTextChanged(Editable e){if(!applying && batch==0)notifyUndoAvailability();}
     boolean inComposition(){return composing;}
     boolean applying(){return applying;}
-    void refresh(){
-        field.removeCallbacks(updateBar);field.post(updateBar);
+    boolean canUndo() {
+        return !past.isEmpty();
     }
-    private final Runnable updateBar=this::display;
-    private void display(){
-        if(!field.hasFocus() || !field.isShown() || !field.isAttachedToWindow() || past.isEmpty() && future.isEmpty()){bar.dismiss();return;}
-        undo.setEnabled(!past.isEmpty());undo.setAlpha(past.isEmpty()?.35f:1f);
-        redo.setEnabled(!future.isEmpty());redo.setAlpha(future.isEmpty()?.35f:1f);
-        if(!bar.isShowing() && field.getWindowToken()!=null)bar.showAsDropDown(field,0,-field.getHeight()-AndroidUtilities.dp(36),Gravity.START);
-    }
-    void step(boolean forward){
-        if(composing) {
-            InputMethodManager imm=(InputMethodManager)field.getContext().getSystemService(android.content.Context.INPUT_METHOD_SERVICE);
-            finishComposition();imm.restartInput(field);
+
+    private void notifyUndoAvailability() {
+        boolean available = canUndo();
+        if (undoAvailable != available) {
+            undoAvailable = available;
+            field.onComposerUndoAvailabilityChanged();
         }
-        ArrayDeque<State> from=forward?future:past, to=forward?past:future;
-        if(from.isEmpty())return;
-        push(to); State state=from.removeLast();
+    }
+
+    void undo() {
+        if (!canUndo()) return;
+        if (composing) {
+            InputMethodManager imm = (InputMethodManager) field.getContext().getSystemService(Context.INPUT_METHOD_SERVICE);
+            finishComposition();
+            if (imm != null) imm.restartInput(field);
+        }
+        State state = past.pollLast();
+        if (state == null) return;
         applying=true;
         try{
             field.setText(state.text);
             field.setSelection(State.boundary(field.getText(),state.start),State.boundary(field.getText(),state.end));
             field.invalidateQuotes(true);field.invalidateSpoilers();field.notifySpansChanged();
-        }finally{applying=false;boundary();refresh();}
+        }finally{applying=false;boundary();notifyUndoAvailability();}
     }
 }

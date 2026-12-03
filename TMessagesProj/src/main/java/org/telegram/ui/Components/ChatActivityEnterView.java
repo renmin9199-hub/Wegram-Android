@@ -187,6 +187,7 @@ import org.telegram.ui.Components.Premium.boosts.BoostRepository;
 import org.telegram.ui.Components.blur3.BlurredBackgroundDrawableViewFactory;
 import org.telegram.ui.Components.blur3.drawable.BlurredBackgroundDrawable;
 import org.telegram.ui.Components.blur3.drawable.color.BlurredBackgroundColorProviderThemed;
+import org.telegram.ui.Components.glass.WegramCrystalGlass;
 import org.telegram.ui.Components.chat.SendButtonBlockedByTypingView;
 import org.telegram.ui.Components.chat.layouts.ChatActivitySideControlsButtonsLayout;
 import org.telegram.ui.Components.inset.WindowInsetsInAppController;
@@ -3059,6 +3060,12 @@ public class ChatActivityEnterView extends FrameLayout implements
             @Override
             public boolean onTouchEvent(MotionEvent motionEvent) {
                 if (isLiveComment) return false;
+                if (Theme.isWegramCrystalGlass(resourcesProvider)) {
+                    final int action = motionEvent.getActionMasked();
+                    if (action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+                        crystalPress.setPressed(action == MotionEvent.ACTION_DOWN);
+                    }
+                }
                 createRecordCircle();
                 if (motionEvent.getAction() == MotionEvent.ACTION_DOWN) {
                     if (recordCircle.isSendButtonVisible()) {
@@ -3287,6 +3294,8 @@ public class ChatActivityEnterView extends FrameLayout implements
 
             private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
             private final RectF backgroundRect = new RectF();
+            private final ButtonBounce crystalPress = new ButtonBounce(this);
+            private WegramCrystalGlass.ButtonMaterial buttonMaterial;
 
             @Override
             protected void dispatchDraw(@NonNull Canvas canvas) {
@@ -3312,7 +3321,15 @@ public class ChatActivityEnterView extends FrameLayout implements
 
                     canvas.save();
                     canvas.scale(s, s, backgroundRect.centerX(), backgroundRect.centerY());
-                    canvas.drawRoundRect(backgroundRect, r, r, paint);
+                    if (Theme.isWegramCrystalGlass(resourcesProvider)) {
+                        if (buttonMaterial == null) {
+                            buttonMaterial = new WegramCrystalGlass.ButtonMaterial();
+                        }
+                        final float press = Math.max(crystalPress.isPressedProgress(), isFocused() ? .38f : 0f);
+                        buttonMaterial.draw(canvas, backgroundRect, r, 1f, press);
+                    } else {
+                        canvas.drawRoundRect(backgroundRect, r, r, paint);
+                    }
                     canvas.restore();
                 }
                 super.dispatchDraw(canvas);
@@ -3513,6 +3530,7 @@ public class ChatActivityEnterView extends FrameLayout implements
             }
         };
         audioVideoSendButton.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        audioVideoSendButton.setColorFilter(new PorterDuffColorFilter(getAudioVideoButtonColor(), PorterDuff.Mode.SRC_IN));
 //        audioVideoSendButton.setFocusable(true);
 //        audioVideoSendButton.setAccessibilityDelegate(mediaMessageButtonsDelegate);
         padding = dp(10f);
@@ -5381,6 +5399,12 @@ public class ChatActivityEnterView extends FrameLayout implements
             super(context, resourcesProvider);
         }
 
+        @Override
+        protected boolean isComposerMenuActive() {
+            return !destroyed && (parentFragment == null || !isPaused)
+                    && messageEditText == this && super.isComposerMenuActive();
+        }
+
         CanvasButton canvasButton;
 
         @Override
@@ -6622,6 +6646,7 @@ public class ChatActivityEnterView extends FrameLayout implements
             MediaDataController.getInstance(currentAccount).setDraftVoiceRegion(dialog_id, parentFragment != null && parentFragment.isTopic ? parentFragment.getTopicId() : 0, audioTimelineView == null ? 0.0f : audioTimelineView.getAudioLeft(), audioTimelineView == null ? 1.0f : audioTimelineView.getAudioRight());
         }
         destroyed = true;
+        if (messageEditText != null) messageEditText.closeComposerEditMenu();
         NotificationCenter.getInstance(currentAccount).removeObserver(this, NotificationCenter.recordStarted);
         NotificationCenter.getInstance(currentAccount).removeObserver(this, NotificationCenter.recordPaused);
         NotificationCenter.getInstance(currentAccount).removeObserver(this, NotificationCenter.recordResumed);
@@ -6705,8 +6730,7 @@ public class ChatActivityEnterView extends FrameLayout implements
 
         audioVideoButtonContainer.setAlpha(audioVideoButtonContainerForbidden ? 0.5f : 1.0f);
         audioVideoButtonContainer.invalidate();
-        audioVideoSendButton.setColorFilter(new PorterDuffColorFilter(audioVideoButtonContainerForbidden ?
-            getThemedColor(Theme.key_glass_defaultIcon) : Color.WHITE, PorterDuff.Mode.SRC_IN));
+        audioVideoSendButton.setColorFilter(new PorterDuffColorFilter(getAudioVideoButtonColor(), PorterDuff.Mode.SRC_IN));
         audioVideoSendButton.invalidate();
         updateFieldHint(false);
         boolean currentModeVideo = isInVideoMode;
@@ -6743,6 +6767,7 @@ public class ChatActivityEnterView extends FrameLayout implements
 
     public void onPause() {
         isPaused = true;
+        if (messageEditText != null) messageEditText.closeComposerEditMenu();
         if (senderSelectPopupWindow != null) {
             senderSelectPopupWindow.setPauseNotifications(false);
             senderSelectPopupWindow.dismiss();
@@ -10600,7 +10625,7 @@ public class ChatActivityEnterView extends FrameLayout implements
             botKeyboardView.updateColors();
         }
         // emojiButton / deleteRichDraftButton / sendOutlineView icon colors are ThemeBind bindings
-        final int audioVideoColor = audioVideoButtonContainerForbidden ? getThemedColor(Theme.key_glass_defaultIcon) : Color.WHITE;
+        final int audioVideoColor = getAudioVideoButtonColor();
         if (audioVideoSendButton != null && (!audioVideoColorApplied || audioVideoColor != lastAudioVideoColor)) {
             audioVideoColorApplied = true;
             lastAudioVideoColor = audioVideoColor;
@@ -10622,6 +10647,14 @@ public class ChatActivityEnterView extends FrameLayout implements
     private int lastDoneCheckColor, lastAudioVideoColor, lastEmojiSelectorColor;
     private Drawable lastDoneCheckDrawable;
     private boolean audioVideoColorApplied, emojiSelectorApplied;
+
+    private int getAudioVideoButtonColor() {
+        if (audioVideoButtonContainerForbidden) {
+            return getThemedColor(Theme.key_glass_defaultIcon);
+        }
+        return Theme.isWegramCrystalGlass(resourcesProvider)
+            ? getThemedColor(Theme.key_chat_messagePanelSendForeground) : Color.WHITE;
+    }
     @Override
     public void addColorKeys(HashSet<Integer> colors) {
         colors.add(Theme.key_chat_messagePanelBackground);
@@ -15227,6 +15260,7 @@ public class ChatActivityEnterView extends FrameLayout implements
         public boolean center;
 
         private final Paint backgroundPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private WegramCrystalGlass.ButtonMaterial buttonMaterial;
 
         public SendButton(Context context, int resId, Theme.ResourcesProvider resourcesProvider) {
             this(context, resId, resourcesProvider, false);
@@ -15295,6 +15329,7 @@ public class ChatActivityEnterView extends FrameLayout implements
                 drawable = getContext().getResources().getDrawable(resId).mutate();
                 inactiveDrawable = getContext().getResources().getDrawable(resId).mutate();
                 drawableInverse = getContext().getResources().getDrawable(resId).mutate();
+                drawableColor = inactiveDrawableColor = drawableInverseColor = 0;
                 invalidate();
             }
         }
@@ -15490,8 +15525,15 @@ public class ChatActivityEnterView extends FrameLayout implements
             }
             updateColors();
             checkBackgroundRect();
+            final boolean crystal = Theme.isWegramCrystalGlass(resourcesProvider);
+            final float press = Math.max(bounce.isPressedProgress(), isFocused() ? .38f : 0f);
+            final float buttonVisibility = isEnabled() && !isInactive() ? 1f : .6f;
             if (isNewDesignSendButton) {
-                canvas.drawRoundRect(backgroundRect, dp(RADIUS), dp(RADIUS), backgroundPaint);
+                if (crystal) {
+                    drawCrystalSurface(canvas, backgroundRect, dp(RADIUS), buttonVisibility, press);
+                } else {
+                    canvas.drawRoundRect(backgroundRect, dp(RADIUS), dp(RADIUS), backgroundPaint);
+                }
             }
 
             final boolean inactive = isInactive();
@@ -15579,15 +15621,21 @@ public class ChatActivityEnterView extends FrameLayout implements
                     AndroidUtilities.rectTmp.round(AndroidUtilities.rectTmp2);
                     AndroidUtilities.rectTmp2.inset(-dp(7), -dp(7));
                     blurredBackgroundDrawable.setBounds(AndroidUtilities.rectTmp2);
-                    blurredBackgroundDrawable.draw(canvas);
+                    if (!crystal) {
+                        blurredBackgroundDrawable.draw(canvas);
+                    }
                 }
 
                 if (!isNewDesignSendButton) {
-                    canvas.drawPath(path, backgroundPaint);
+                    if (!crystal) {
+                        canvas.drawPath(path, backgroundPaint);
+                    } else {
+                        drawCrystalSurface(canvas, AndroidUtilities.rectTmp, r, buttonVisibility, press);
+                    }
                 }
                 canvas.clipPath(path);
                 if (loadingShown > 0) {
-                    loadingPaint.setColor(0xFFFFFFFF);
+                    loadingPaint.setColor(crystal ? drawableInverseColor : Color.WHITE);
                     loadingPaint.setAlpha((int) (0xFF * loadingShown));
                     final float R = dp(8.66f);
                     AndroidUtilities.rectTmp.set(right - w / 2.0f - R, cy - R, right - w / 2.0f + R, cy + R);
@@ -15711,6 +15759,18 @@ public class ChatActivityEnterView extends FrameLayout implements
 
         private BlurredBackgroundDrawable blurredBackgroundDrawable;
 
+        private void drawCrystalSurface(Canvas canvas, RectF bounds, float radius, float visibility, float press) {
+            if (buttonMaterial == null) {
+                buttonMaterial = new WegramCrystalGlass.ButtonMaterial();
+            }
+            if (blurredBackgroundDrawable == null) {
+                buttonMaterial.draw(canvas, bounds, radius, visibility, press);
+            } else {
+                // The photo viewer's send button sits directly over the selected photo or video.
+                buttonMaterial.drawHighContrast(canvas, bounds, radius, visibility, press, true, blurredBackgroundDrawable);
+            }
+        }
+
         public void setBlurredBackgroundDrawable(BlurredBackgroundDrawable blurredBackgroundDrawable) {
             this.blurredBackgroundDrawable = blurredBackgroundDrawable;
             this.blurredBackgroundDrawable.setRadius(dp(22));
@@ -15750,11 +15810,26 @@ public class ChatActivityEnterView extends FrameLayout implements
         }
 
         private int drawableColor, inactiveDrawableColor, drawableInverseColor;
+        private int priceTextColor = Color.WHITE;
+        private int countTextColor = Color.WHITE;
 
         public void updateColors() {
             int color = Theme.getColor(isNewDesignSendButton ? Theme.key_chat_messagePanelSendForeground : Theme.key_chat_messagePanelSend, resourcesProvider);
             int c = Theme.getColor(Theme.key_glass_defaultIcon, resourcesProvider);
             int inverseColor = Theme.getColor(Theme.key_chat_messagePanelVoicePressed, resourcesProvider);
+            final boolean crystal = Theme.isWegramCrystalGlass(resourcesProvider);
+            if (crystal) {
+                inverseColor = blurredBackgroundDrawable == null
+                    ? Theme.getColor(Theme.key_chat_messagePanelSendForeground, resourcesProvider) : Color.WHITE;
+            }
+            final int priceColor = crystal ? inverseColor : Color.WHITE;
+            if (priceTextColor != priceColor) {
+                priceText.setTextColor(priceTextColor = priceColor);
+            }
+            final int countColor = crystal && isNewDesignSendButton ? inverseColor : Color.WHITE;
+            if (countTextColor != countColor) {
+                count.setTextColor(countTextColor = countColor);
+            }
             if (color != drawableColor || c != inactiveDrawableColor || inverseColor != drawableInverseColor) {
                 drawableColor = color;
                 inactiveDrawableColor = c;

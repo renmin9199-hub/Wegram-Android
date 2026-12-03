@@ -25,6 +25,7 @@ import android.view.animation.LinearInterpolator;
 import android.widget.FrameLayout;
 import android.widget.TextView;
 
+import androidx.annotation.NonNull;
 import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowInsetsCompat;
@@ -47,8 +48,6 @@ import org.telegram.ui.Components.ProfileBalanceView;
 import org.telegram.ui.Components.ScaleStateListAnimator;
 import org.telegram.ui.Components.ScrimOptions;
 import org.telegram.ui.Components.blur3.BlurredBackgroundDrawableViewFactory;
-import org.telegram.ui.Components.blur3.drawable.BlurredBackgroundDrawable;
-import org.telegram.ui.Components.blur3.drawable.color.BlurredBackgroundColorProviderThemed;
 import org.telegram.utils.glass.source.GlassSourceBitmap;
 import org.telegram.ui.Components.blur3.utils.Blur3Utils;
 import org.telegram.ui.Components.chat.ViewPositionWatcher;
@@ -232,24 +231,27 @@ public class ProfileWalletCardDialog extends Dialog {
         buttonBlurFactory = new BlurredBackgroundDrawableViewFactory(buttonBlur);
         buttonBlurFactory.setSourceRootView(new ViewPositionWatcher(root), root);
         sendPill = new ProfileActivity.Button2(getContext());
-        BlurredBackgroundDrawable background = buttonBlurFactory.create(sendPill,
-                new BlurredBackgroundColorProviderThemed(fragment.getResourceProvider(), Theme.key_windowBackgroundWhite));
-        background.setPadding(dp(8));
-        background.setRadius(dp(22));
-        sendPill.setBackground(background);
+        sendPill.setButtonGlass(buttonBlurFactory, fragment.getResourceProvider());
         ScaleStateListAnimator.apply(sendPill, .02f, 1.2f);
         ButtonWithCounterView send = new ButtonWithCounterView(getContext(), fragment.getResourceProvider());
         send.setUseWrapContent(true);
         send.setPadding(dp(16), 0, dp(16), 0);
         send.setRoundRadius(19);
+        send.useParentCrystalBackground();
         final String buttonText = getString(isSelf ? R.string.WalletOpenMyMoney : showSendMoney ? R.string.WalletSendMoney : R.string.HowDoesItWork);
         if (!showSendMoney) {
             send.setText(buttonText, false);
         } else {
             SpannableStringBuilder label = new SpannableStringBuilder("G  ").append(buttonText);
-            ColoredImageSpan icon = new ColoredImageSpan(R.drawable.mini_gram_24);
+            ColoredImageSpan icon = new ColoredImageSpan(R.drawable.mini_gram_24) {
+                @Override
+                public void draw(@NonNull Canvas canvas, CharSequence text, int start, int end, float x,
+                                 int top, int y, int bottom, @NonNull Paint paint) {
+                    setOverrideColor(Theme.isWegramCrystalGlass(fragment.getResourceProvider()) ? 0 : Color.WHITE);
+                    super.draw(canvas, text, start, end, x, top, y, bottom, paint);
+                }
+            };
             icon.setSize(dp(20));
-            icon.setOverrideColor(Color.WHITE);
             label.setSpan(icon, 0, 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
             send.setText(label, false);
         }

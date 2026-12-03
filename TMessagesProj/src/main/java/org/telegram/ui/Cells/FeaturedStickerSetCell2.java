@@ -139,6 +139,7 @@ public class FeaturedStickerSetCell2 extends FrameLayout implements Notification
         addView(unlockButton, LayoutHelper.createFrameRelatively(LayoutHelper.WRAP_CONTENT, 28, Gravity.TOP | Gravity.END, 0, 16, 10, 0));
 
         updateColors();
+        addButton.useCrystalMaterial(14, resourcesProvider);
     }
 
     public TextView getTextView() {
@@ -426,7 +427,7 @@ public class FeaturedStickerSetCell2 extends FrameLayout implements Notification
         addButton.setProgressColor(Theme.getColor(Theme.key_featuredStickers_buttonProgress));
         if (!recolorAddButtonBackground()) {
             addButton.setBackgroundRoundRect(Theme.getColor(Theme.key_featuredStickers_addButton), Theme.getColor(Theme.key_featuredStickers_addButtonPressed));
-            addButtonBackground = addButton.getBackground();
+            addButtonBackground = addButton.getNativeButtonBackground();
         }
     }
 
@@ -435,7 +436,7 @@ public class FeaturedStickerSetCell2 extends FrameLayout implements Notification
     // recolors the existing AdaptiveRipple background in place (same result as recreating it, without allocating a new one)
     private boolean recolorAddButtonBackground() {
         try {
-            final Drawable background = addButton.getBackground();
+            final Drawable background = addButton.getNativeButtonBackground();
             if (background == null || background != addButtonBackground || !(background instanceof android.graphics.drawable.RippleDrawable)) {
                 return false;
             }

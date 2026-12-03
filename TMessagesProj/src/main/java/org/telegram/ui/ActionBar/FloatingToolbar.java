@@ -138,9 +138,19 @@ public final class FloatingToolbar {
     }
 
     private Utilities.Callback0Return<Boolean> inputHasSelection;
+    private boolean composerUndoItem;
+    private boolean showingComposerUndoEnabled;
 
     public void useInputMenuPreferences(Utilities.Callback0Return<Boolean> hasSelection) {
         inputHasSelection = hasSelection;
+    }
+
+    public void enableComposerUndoItem() {
+        composerUndoItem = true;
+    }
+
+    private boolean isComposerUndoItem(MenuItem item) {
+        return composerUndoItem && item.getItemId() == android.R.id.undo;
     }
 
     private final OnLayoutChangeListener mOrientationChangeHandler = new OnLayoutChangeListener() {
@@ -261,11 +271,21 @@ public final class FloatingToolbar {
                 }
             }
         }
-        if (!isCurrentlyShowing(menuItems, directItemLimit) || mWidthChanged) {
+        boolean undoEnabled = false;
+        if (composerUndoItem) {
+            for (MenuItem item : menuItems) {
+                if (isComposerUndoItem(item)) {
+                    undoEnabled = item.isEnabled();
+                    break;
+                }
+            }
+        }
+        if (!isCurrentlyShowing(menuItems, directItemLimit) || showingComposerUndoEnabled != undoEnabled || mWidthChanged) {
             mPopup.dismiss();
             mPopup.layoutMenuItems(menuItems, mMenuItemClickListener, mSuggestedWidth, directItemLimit);
             mShowingMenuItems = menuItems;
             mShowingDirectItemLimit = directItemLimit;
+            showingComposerUndoEnabled = undoEnabled;
         }
         if (!mPopup.isShowing()) {
             mPopup.show(mContentRect);
@@ -312,7 +332,7 @@ public final class FloatingToolbar {
         final List<MenuItem> menuItems = new ArrayList<>();
         for (int i = 0; (menu != null) && (i < menu.size()); i++) {
             final MenuItem menuItem = menu.getItem(i);
-            if (menuItem.isVisible() && menuItem.isEnabled()) {
+            if (menuItem.isVisible() && (menuItem.isEnabled() || isComposerUndoItem(menuItem))) {
                 Menu subMenu = menuItem.getSubMenu();
                 if (subMenu != null) {
                     menuItems.addAll(getVisibleAndEnabledMenuItems(subMenu));
@@ -436,10 +456,9 @@ public final class FloatingToolbar {
         private final View.OnClickListener mMenuItemButtonOnClickListener = new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                if (v.getTag() instanceof MenuItem) {
-                    if (mOnMenuItemClickListener != null) {
-                        mOnMenuItemClickListener.onMenuItemClick((MenuItem) v.getTag());
-                    }
+                if (v.getTag() instanceof MenuItem && mOnMenuItemClickListener != null) {
+                    MenuItem item = (MenuItem) v.getTag();
+                    if (item.isEnabled()) mOnMenuItemClickListener.onMenuItemClick(item);
                 }
             }
         };
@@ -1295,6 +1314,17 @@ public final class FloatingToolbar {
             overflowPanel.setDivider(null);
             overflowPanel.setDividerHeight(0);
             final ArrayAdapter<MenuItem> adapter = new ArrayAdapter<MenuItem>(mContext, 0) {
+                @Override
+                public boolean areAllItemsEnabled() {
+                    return false;
+                }
+
+                @Override
+                public boolean isEnabled(int position) {
+                    MenuItem item = getItem(position);
+                    return item != null && item.isEnabled();
+                }
+
                 @NonNull
                 @Override
                 public View getView(int position, View convertView, @NonNull ViewGroup parent) {
@@ -1306,6 +1336,7 @@ public final class FloatingToolbar {
             overflowPanel.setAdapter(adapter);
             overflowPanel.setOnItemClickListener((parent, view, position, id) -> {
                 MenuItem menuItem = (MenuItem) overflowPanel.getAdapter().getItem(position);
+                if (menuItem == null || !menuItem.isEnabled()) return;
                 if (premiumLockClickListener != null && premiumOptions.contains(menuItem.getItemId())) {
                     AndroidUtilities.shakeViewSpring(view, shiftDp = -shiftDp);
                     BotWebViewVibrationEffect.APP_ERROR.vibrate();
@@ -1570,7 +1601,7 @@ public final class FloatingToolbar {
         return menuItemButton;
     }
 
-    private static void updateMenuItemButton(View menuItemButton, MenuItem menuItem, int iconTextSpacing, boolean containsPremium) {
+    private void updateMenuItemButton(View menuItemButton, MenuItem menuItem, int iconTextSpacing, boolean containsPremium) {
         ViewGroup viewGroup = (ViewGroup) menuItemButton;
         final TextView buttonText = (TextView) viewGroup.getChildAt(0);
         buttonText.setEllipsize(null);
@@ -1581,6 +1612,18 @@ public final class FloatingToolbar {
             buttonText.setText(menuItem.getTitle());
         }
         buttonText.setPaddingRelative(0, 0, 0, 0);
+        if (composerUndoItem) {
+            Drawable icon = null;
+            if (isComposerUndoItem(menuItem)) {
+                icon = buttonText.getContext().getDrawable(R.drawable.iv_undo).mutate();
+                icon.setBounds(0, 0, dp(18), dp(18));
+                icon.setTint(buttonText.getCurrentTextColor());
+            }
+            buttonText.setCompoundDrawablesRelative(icon, null, null, null);
+            buttonText.setCompoundDrawablePadding(icon == null ? 0 : iconTextSpacing);
+            menuItemButton.setEnabled(menuItem.isEnabled());
+            menuItemButton.setAlpha(menuItem.isEnabled() ? 1f : .45f);
+        }
 
         final boolean premium = containsPremium && premiumOptions.contains(menuItem.getItemId());
         viewGroup.getChildAt(2).setVisibility(premium ? View.VISIBLE : View.GONE);

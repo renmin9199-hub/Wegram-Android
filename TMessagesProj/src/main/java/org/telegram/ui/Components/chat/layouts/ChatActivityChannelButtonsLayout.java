@@ -27,6 +27,7 @@ import org.telegram.ui.Components.blur3.BlurredBackgroundDrawableViewFactory;
 import org.telegram.ui.Components.blur3.drawable.BlurredBackgroundDrawable;
 import org.telegram.ui.Components.blur3.drawable.color.BlurredBackgroundColorProvider;
 import org.telegram.ui.Components.chat.buttons.ChatActivityBlurredRoundButton;
+import org.telegram.ui.Components.glass.WegramCrystalGlass;
 
 import java.util.HashSet;
 
@@ -408,6 +409,7 @@ public class ChatActivityChannelButtonsLayout extends FrameLayout implements Fac
 
     private static final RectF tmpRect = new RectF();
     private final Paint backgroundAccentPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private WegramCrystalGlass.ButtonMaterial buttonMaterial;
 
     public interface OnButtonFullyVisibleListener {
         void onButtonFullyVisible(View v, int buttonId, boolean firstTime);
@@ -423,7 +425,26 @@ public class ChatActivityChannelButtonsLayout extends FrameLayout implements Fac
 
             tmpRect.round(AndroidUtilities.rectTmp2);
             containerDrawable.setBounds(AndroidUtilities.rectTmp2);
-            containerDrawable.draw(canvas);
+            if (!Theme.isWegramCrystalGlass(resourcesProvider)) {
+                containerDrawable.draw(canvas);
+            } else {
+                final float accent = animatorCenterAccentBackground.getFloatValue();
+                if (accent > 0f) {
+                    final int oldAlpha = containerDrawable.getAlpha();
+                    containerDrawable.setAlpha(Math.round(oldAlpha * accent));
+                    containerDrawable.draw(canvas);
+                    containerDrawable.setAlpha(oldAlpha);
+                }
+                // The wrap-content bot start control already owns its accent surface.
+                final float visibility = (1f - accent) * (1f - animatorWrappingButton.getFloatValue());
+                if (visibility > 0f) {
+                    if (buttonMaterial == null) {
+                        buttonMaterial = new WegramCrystalGlass.ButtonMaterial();
+                    }
+                    tmpRect.inset(dp(6), dp(6));
+                    buttonMaterial.drawWithBackdrop(canvas, tmpRect, dp(22), visibility, 0f, containerDrawable);
+                }
+            }
         }
 
         return super.drawChild(canvas, child, drawingTime);
