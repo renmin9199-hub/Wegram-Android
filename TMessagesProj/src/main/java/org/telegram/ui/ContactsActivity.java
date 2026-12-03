@@ -703,8 +703,8 @@ public class ContactsActivity extends BaseFragment implements FactorAnimator.Tar
         });
         listView.setOnItemLongClickListener((view, position) -> {
             if (listView.getAdapter() == folderContactsAdapter) {
-                final TLRPC.User user = folderContactsAdapter.getUser(position);
-                if (user == null || !(view instanceof UserCell) || ((UserCell) view).getDialogId() != user.id) {
+                final TLRPC.User user = getCurrentFolderContact(position, view);
+                if (user == null) {
                     return false;
                 }
                 if (user.contact) {
@@ -1168,9 +1168,22 @@ public class ContactsActivity extends BaseFragment implements FactorAnimator.Tar
         });
     }
 
+    private TLRPC.User getCurrentFolderContact(int position, View view) {
+        final TLRPC.User boundUser = folderContactsAdapter.getUser(position);
+        if (!isContactFolderAccountActive() || boundUser == null || !(view instanceof UserCell) || ((UserCell) view).getDialogId() != boundUser.id) {
+            return null;
+        }
+        final TLRPC.User currentUser = getMessagesController().getUser(boundUser.id);
+        if (!canAssignContactFolder(currentUser)) {
+            updateFolderContacts();
+            return null;
+        }
+        return currentUser;
+    }
+
     private void openFolderContact(int position, View view) {
-        final TLRPC.User user = folderContactsAdapter.getUser(position);
-        if (!isContactFolderAccountActive() || user == null || !(view instanceof UserCell) || ((UserCell) view).getDialogId() != user.id) return;
+        final TLRPC.User user = getCurrentFolderContact(position, view);
+        if (user == null) return;
         if (!selectedContacts.isEmpty()) {
             if (user.contact) showOrUpdateActionMode(view);
             return;
