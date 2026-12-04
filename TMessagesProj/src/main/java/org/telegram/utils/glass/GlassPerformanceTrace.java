@@ -41,6 +41,10 @@ public final class GlassPerformanceTrace {
     public static final int ENGINE_REGION_CHANGED = 30;
     public static final int LIST_RELOAD = 31;
     public static final int ROW_OUTSIDE_SAMPLE_SKIPPED = 32;
+    public static final int ROW_SAMPLE_UNAVAILABLE = 33;
+    public static final int ROW_SAMPLE_UNSAFE_SCOPE = 34;
+    public static final int ROW_SAMPLE_CURRENT_OVERLAP = 35;
+    public static final int ROW_LIVE_RENDER_NODE_REUSED = 36;
 
     private static final String[] COUNTERS = BuildConfig.WEGRAM_GLASS_DIAGNOSTICS ? new String[] {
         "hostDraw", "contentDirty", "scrollDirty", "networkDirty", "rowAnimationDirty", "unreadDirty",
@@ -49,7 +53,8 @@ public final class GlassPerformanceTrace {
         "enginePositionsDirty", "engineScrollDirty", "engineCaptureDispatch", "canvasCapture", "canvasRawRecord",
         "canvasWrapperRecord", "nativeRawRecord", "nativeWrapperRecord", "rowAvatarAnimationDraw", "rowEmojiDraw",
         "rowTypingInvalidate", "rowSpoilerInvalidate", "rowUnreadInvalidate", "enginePolicyDirty", "engineRegionChanged",
-        "listReload", "rowOutsideSampleSkipped"
+        "listReload", "rowOutsideSampleSkipped", "rowSampleUnavailable", "rowSampleUnsafeScope",
+        "rowSampleCurrentOverlap", "rowLiveRenderNodeReused"
     } : null;
     static {
         if (BuildConfig.WEGRAM_GLASS_DIAGNOSTICS) {
