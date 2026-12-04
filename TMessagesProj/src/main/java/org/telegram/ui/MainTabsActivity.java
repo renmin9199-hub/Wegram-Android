@@ -259,7 +259,7 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
 
                 super.dispatchDraw(canvas);
                 blur3_invalidateBlur();
-                blur3_updateFadeColors();
+                blur3_updateFadeColors(color);
             }
         };
     }
@@ -1385,15 +1385,18 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
         }
     }
 
-    private void blur3_updateFadeColors() {
-        iBlur3SourceColor.setColor(getEstBackgroundColor());
+    private void blur3_updateFadeColors(int color) {
+        if (Theme.isWegramCrystalGlass(resourceProvider) && iBlur3SourceColor.getColor() == color) {
+            return;
+        }
+        iBlur3SourceColor.setColor(color);
         if (fadeView != null) {
             fadeView.invalidate();
         }
     }
 
     private void blur3_updateColors() {
-        blur3_updateFadeColors();
+        blur3_updateFadeColors(getEstBackgroundColor());
         if (tabsViewBackground != null) {
             tabsViewBackground.updateColors();
         }
