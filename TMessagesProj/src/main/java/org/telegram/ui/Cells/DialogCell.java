@@ -62,9 +62,11 @@ import androidx.core.math.MathUtils;
 
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.ApplicationLoader;
+import org.telegram.messenger.BuildConfig;
 import org.telegram.messenger.ChatObject;
 import org.telegram.messenger.ChatThemeController;
 import org.telegram.utils.code.highlight.CodeHighlighting;
+import org.telegram.utils.glass.GlassPerformanceTrace;
 import org.telegram.messenger.ContactsController;
 import org.telegram.messenger.DialogObject;
 import org.telegram.messenger.DownloadController;
@@ -3687,6 +3689,7 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
                 countAnimator = ValueAnimator.ofFloat(0, 1f);
                 countAnimator.addUpdateListener(valueAnimator -> {
                     countChangeProgress = (float) valueAnimator.getAnimatedValue();
+                    GlassPerformanceTrace.count(GlassPerformanceTrace.ROW_UNREAD_INVALIDATE);
                     invalidate();
                 });
                 countAnimator.addListener(new AnimatorListenerAdapter() {
@@ -3873,6 +3876,14 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
         }
         if (!visibleOnScreen) {
             return;
+        }
+
+        if (BuildConfig.WEGRAM_GLASS_DIAGNOSTICS && ((animatedEmojiStack != null && !animatedEmojiStack.isEmpty())
+                || (animatedEmojiStack2 != null && !animatedEmojiStack2.isEmpty())
+                || (animatedEmojiStack3 != null && !animatedEmojiStack3.isEmpty())
+                || (animatedEmojiStackName != null && !animatedEmojiStackName.isEmpty())
+                || emojiStatus.getDrawable() instanceof AnimatedEmojiDrawable)) {
+            GlassPerformanceTrace.count(GlassPerformanceTrace.ROW_EMOJI_DRAW);
         }
 
         boolean needInvalidate = false;
@@ -4386,6 +4397,7 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
                             canvas.translate(statusDrawableLeft, top + (dp(18) - statusDrawable.getIntrinsicHeight()) / 2f);
                         }
                         statusDrawable.draw(canvas);
+                        GlassPerformanceTrace.count(GlassPerformanceTrace.ROW_TYPING_INVALIDATE);
                         invalidate();
                         canvas.restore();
                     }
@@ -4780,6 +4792,7 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
                         thumbSpoiler.setColor(ColorUtils.setAlphaComponent(sColor, (int) (Color.alpha(sColor) * 0.325f)));
                         thumbSpoiler.setBounds((int) thumbImage[i].getImageX(), (int) thumbImage[i].getImageY(), (int) thumbImage[i].getImageX2(), (int) thumbImage[i].getImageY2());
                         thumbSpoiler.draw(canvas);
+                        GlassPerformanceTrace.count(GlassPerformanceTrace.ROW_SPOILER_INVALIDATE);
                         invalidate();
 
                         canvas.restore();
@@ -4816,6 +4829,9 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
         }
 
         if (drawAvatar && (!(isTopic && forumTopic != null && forumTopic.id == 1) || archivedChatsDrawable == null || !archivedChatsDrawable.isDraw())) {
+            if (BuildConfig.WEGRAM_GLASS_DIAGNOSTICS && avatarImage.isAnimationRunning()) {
+                GlassPerformanceTrace.count(GlassPerformanceTrace.ROW_AVATAR_ANIMATION_DRAW);
+            }
             if (drawMonoforumAvatar) {
                 if (bubbleClip == null) {
                     bubbleClip = new PhotoBubbleClip();

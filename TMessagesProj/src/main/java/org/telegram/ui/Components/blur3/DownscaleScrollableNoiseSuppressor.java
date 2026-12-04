@@ -19,6 +19,7 @@ import org.telegram.messenger.MediaDataController;
 import org.telegram.messenger.utils.RenderNodeEffects;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.Components.blur3.capture.IBlur3Capture;
+import org.telegram.utils.glass.GlassPerformanceTrace;
 import org.telegram.utils.glass.positions.GlassPositionsArray;
 
 import java.util.ArrayList;
@@ -212,11 +213,13 @@ public class DownscaleScrollableNoiseSuppressor {
             lastHash = hash;
 
             renderNodeOriginalWithOffset.setPosition(0, 0, originalWidth, originalHeight);
+            GlassPerformanceTrace.count(GlassPerformanceTrace.NATIVE_WRAPPER_RECORD);
             canvas = renderNodeOriginalWithOffset.beginRecording(originalWidth, originalHeight);
             canvas.drawRenderNode(renderNode);
             renderNodeOriginalWithOffset.endRecording();
 
             renderNodeDownsampled[0].setPosition(0, 0, downsampledWidth, downsampledHeight);
+            GlassPerformanceTrace.count(GlassPerformanceTrace.NATIVE_WRAPPER_RECORD);
             canvas = renderNodeDownsampled[0].beginRecording(downsampledWidth, downsampledHeight);
             canvas.scale(scaleX, scaleY);
             canvas.drawRenderNode(renderNodeOriginalWithOffset);
@@ -224,6 +227,7 @@ public class DownscaleScrollableNoiseSuppressor {
 
             for (int a = 0; a < renderNodeDownsampled.length; a++) {
                 renderNodeDownsampled[a].setPosition(0, 0, downsampledWidth, downsampledHeight);
+                GlassPerformanceTrace.count(GlassPerformanceTrace.NATIVE_WRAPPER_RECORD);
                 canvas = renderNodeDownsampled[a].beginRecording(downsampledWidth, downsampledHeight);
                 if (a > 0) {
                     canvas.drawRenderNode(renderNodeDownsampled[0]);
@@ -240,6 +244,7 @@ public class DownscaleScrollableNoiseSuppressor {
                     renderNodeDownsampled[a].setPivotY(0);
                 } else {
                     renderNodeRestored[a].setPosition(0, 0, originalWidth, originalHeight);
+                    GlassPerformanceTrace.count(GlassPerformanceTrace.NATIVE_WRAPPER_RECORD);
                     canvas = renderNodeRestored[a].beginRecording(originalWidth, originalHeight);
                     canvas.scale(scaleRevX, scaleRevY);
                     canvas.drawRenderNode(renderNodeDownsampled[a]);
@@ -347,6 +352,7 @@ public class DownscaleScrollableNoiseSuppressor {
         for (int a = 0; a < resultRenderNodes.length; a++) {
             RenderNode renderNode = resultRenderNodes[a];
             renderNode.setPosition(0, 0, width, height);
+            GlassPerformanceTrace.count(GlassPerformanceTrace.NATIVE_WRAPPER_RECORD);
             Canvas canvas = renderNode.beginRecording(width, height);
 
             for (int b = 0; b < rectRenderNodesCount; b++) {
@@ -400,13 +406,19 @@ public class DownscaleScrollableNoiseSuppressor {
 
             sourcePart.lastHash = hash;
 
-            Canvas c = beginRecordingRect(a);
-            c.save();
-            c.translate(-position.left, -position.top);
+            GlassPerformanceTrace.count(GlassPerformanceTrace.NATIVE_RAW_RECORD);
+            final boolean trace = GlassPerformanceTrace.begin("WG.Glass.Native.record");
+            try {
+                Canvas c = beginRecordingRect(a);
+                c.save();
+                c.translate(-position.left, -position.top);
 
-            capture.capture(c, tmpRectF);
-            c.restore();
-            endRecordingRect();
+                capture.capture(c, tmpRectF);
+                c.restore();
+                endRecordingRect();
+            } finally {
+                GlassPerformanceTrace.end(trace);
+            }
 
             updatedCount++;
         }

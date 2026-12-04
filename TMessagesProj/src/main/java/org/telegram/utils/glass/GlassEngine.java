@@ -61,6 +61,7 @@ public class GlassEngine {
     }
 
     public void invalidateCapturePositions() {
+        GlassPerformanceTrace.count(GlassPerformanceTrace.ENGINE_POSITIONS_DIRTY);
         externalCapturePositionInvalidated = true;
     }
 
@@ -97,10 +98,12 @@ public class GlassEngine {
     public void setExternalCapturePosition(@Nullable RectF position) {
         if (position == null) {
             if (!externalCapturePosition.isEmpty()) {
+                GlassPerformanceTrace.count(GlassPerformanceTrace.ENGINE_REGION_CHANGED);
                 externalCapturePosition.setEmpty();
                 externalCapturePositionInvalidated = true;
             }
         } else if (!externalCapturePosition.equals(position)) {
+            GlassPerformanceTrace.count(GlassPerformanceTrace.ENGINE_REGION_CHANGED);
             externalCapturePosition.set(position);
             externalCapturePositionInvalidated = true;
         }
@@ -266,10 +269,12 @@ public class GlassEngine {
     }
 
     public void invalidate() {
+        GlassPerformanceTrace.count(GlassPerformanceTrace.ENGINE_OTHER_DIRTY);
         otherGenerationId++;
     }
 
     public void invalidateScroll() {
+        GlassPerformanceTrace.count(GlassPerformanceTrace.ENGINE_SCROLL_DIRTY);
         scrollGenerationId++;
     }
 
@@ -287,6 +292,7 @@ public class GlassEngine {
     private void onDraw() {
         final boolean captureAvailable = captureAvailability == null || captureAvailability.getAsBoolean();
         if (lastCaptureAvailable != captureAvailable) {
+            GlassPerformanceTrace.count(GlassPerformanceTrace.ENGINE_POLICY_DIRTY);
             lastCaptureAvailable = captureAvailable;
             externalCapturePositionInvalidated = true;
         }
@@ -381,10 +387,16 @@ public class GlassEngine {
         if (flags != 0 || hasInvalidatedDrawables) {
             if (flags != 0) {
                 Trace.beginSection("G.Listeners");
-                if (glassInvalidationListener != null) {
-                    glassInvalidationListener.onGlassInvalidated(flags);
+                final boolean trace = GlassPerformanceTrace.begin("WG.Glass.Engine.listeners");
+                try {
+                    if (glassInvalidationListener != null) {
+                        GlassPerformanceTrace.count(GlassPerformanceTrace.ENGINE_CAPTURE_DISPATCH);
+                        glassInvalidationListener.onGlassInvalidated(flags);
+                    }
+                } finally {
+                    GlassPerformanceTrace.end(trace);
+                    Trace.endSection();
                 }
-                Trace.endSection();
             }
 
             final boolean invalidateAll = BitwiseUtils.hasFlag(flags, FLAG_INVALIDATED_POSITIONS);

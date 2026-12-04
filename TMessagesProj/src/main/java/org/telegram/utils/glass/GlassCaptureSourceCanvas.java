@@ -187,15 +187,21 @@ public class GlassCaptureSourceCanvas {
         if (capture == null || width <= 0 || height <= 0 || positionsCount == 0) {
             return clearCapture();
         }
-        for (int a = 0; a < positionsCount; a++) {
-            final Position position = positions.get(a);
-            position.capture(capture, frostedFilteredRequested, width, height);
+        GlassPerformanceTrace.count(GlassPerformanceTrace.CANVAS_CAPTURE);
+        final boolean trace = GlassPerformanceTrace.begin("WG.Glass.Canvas.capture");
+        try {
+            for (int a = 0; a < positionsCount; a++) {
+                final Position position = positions.get(a);
+                position.capture(capture, frostedFilteredRequested, width, height);
+            }
+            hasCapture = true;
+            if (debugRenderNode != null) {
+                recordDebugCapture(width, height);
+            }
+            return true;
+        } finally {
+            GlassPerformanceTrace.end(trace);
         }
-        hasCapture = true;
-        if (debugRenderNode != null) {
-            recordDebugCapture(width, height);
-        }
-        return true;
     }
 
     /** Drops the exported sample until the caller collects active capture regions again. */
@@ -518,6 +524,7 @@ public class GlassCaptureSourceCanvas {
             frostedGlassHeight = Math.max(1, Math.round(normalizedPositionFrostedGlassWithOffset.height() / frostedGlassDownsample));
 
             renderNode.setPosition(0, 0, glassWidth, glassHeight);
+            GlassPerformanceTrace.count(GlassPerformanceTrace.CANVAS_RAW_RECORD);
             RecordingCanvas recordingCanvas = renderNode.beginRecording();
             recordingCanvas.save();
             recordingCanvas.scale(
@@ -567,6 +574,7 @@ public class GlassCaptureSourceCanvas {
 
         private static void recordWrapper(RenderNode node, RenderNode source, int width, int height,
                                           float x, float y, float scale) {
+            GlassPerformanceTrace.count(GlassPerformanceTrace.CANVAS_WRAPPER_RECORD);
             node.setPosition(0, 0, width, height);
             final RecordingCanvas canvas = node.beginRecording();
             canvas.translate(x, y);

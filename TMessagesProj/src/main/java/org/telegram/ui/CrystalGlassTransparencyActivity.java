@@ -18,6 +18,7 @@ import android.widget.TextView;
 
 import androidx.core.view.accessibility.AccessibilityNodeInfoCompat;
 
+import org.telegram.messenger.BuildConfig;
 import org.telegram.messenger.LocaleController;
 import org.telegram.messenger.R;
 import org.telegram.ui.ActionBar.Theme;
@@ -31,6 +32,7 @@ import org.telegram.ui.Components.UniversalAdapter;
 import org.telegram.ui.Components.UniversalFragment;
 import org.telegram.ui.Components.glass.CrystalGlassSurface;
 import org.telegram.ui.Components.glass.WegramCrystalGlass;
+import org.telegram.utils.glass.GlassPerformanceTrace;
 
 import java.text.NumberFormat;
 import java.util.ArrayList;
@@ -42,6 +44,8 @@ public final class CrystalGlassTransparencyActivity extends UniversalFragment {
     private static final int ROW_DEVELOPER_TUNING = 2;
     private static final int ROW_RESET_DEVELOPER_TUNING = 3;
     private static final int ROW_BUBBLE_PREVIEW_MODE = 4;
+    private static final int ROW_LEGACY_CAPTURE = 20;
+    private static final int ROW_LEGACY_FADE = 21;
 
     private final boolean developerTuning;
     private final ArrayList<TransparencySlider> developerSliders = new ArrayList<>();
@@ -158,10 +162,26 @@ public final class CrystalGlassTransparencyActivity extends UniversalFragment {
         if (WegramCrystalGlass.isDeveloperTuningEnabled()) {
             items.add(UItem.asButton(ROW_DEVELOPER_TUNING, WegramUi.text(getContext(), R.string.WgCrystalDevTuning)));
         }
+        if (BuildConfig.WEGRAM_GLASS_DIAGNOSTICS) {
+            items.add(UItem.asHeader("Glass trace diagnostics"));
+            items.add(UItem.asCheck(ROW_LEGACY_CAPTURE, "Legacy host-driven capture")
+                    .setChecked(GlassPerformanceTrace.useLegacyHostCapture()));
+            items.add(UItem.asCheck(ROW_LEGACY_FADE, "Legacy dock fade")
+                    .setChecked(GlassPerformanceTrace.useLegacyDockFade()));
+        }
     }
 
     @Override
     protected void onClick(UItem item, View view, int position, float x, float y) {
+        if (BuildConfig.WEGRAM_GLASS_DIAGNOSTICS && (item.id == ROW_LEGACY_CAPTURE || item.id == ROW_LEGACY_FADE)) {
+            if (item.id == ROW_LEGACY_CAPTURE) {
+                GlassPerformanceTrace.toggleLegacyHostCapture();
+            } else {
+                GlassPerformanceTrace.toggleLegacyDockFade();
+            }
+            listView.adapter.update(true);
+            return;
+        }
         if (item.id == ROW_DEVELOPER_TUNING && !developerTuning && WegramCrystalGlass.isDeveloperTuningEnabled()) {
             presentFragment(new CrystalGlassTransparencyActivity(true));
         } else if (item.id == ROW_RESET_DEVELOPER_TUNING && developerTuning) {

@@ -153,6 +153,7 @@ android {
         buildConfigField 'String', 'WEGRAM_API_HASH', '"' + rootProject.wegramApiHash + '"'
         buildConfigField 'boolean', 'WEGRAM_FIREBASE_ENABLED', rootProject.wegramFirebase.toString()
         buildConfigField 'boolean', 'WEGRAM_PUBLIC_BETA', (providers.gradleProperty('wegramPublicBeta').orNull == 'true').toString()
+        buildConfigField 'boolean', 'WEGRAM_GLASS_DIAGNOSTICS', (providers.gradleProperty('wegramGlassDiagnostics').orNull == 'true').toString()
         minSdkVersion 23
         targetSdkVersion 36
 
