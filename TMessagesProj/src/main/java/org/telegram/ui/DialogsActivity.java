@@ -70,6 +70,7 @@ import android.view.VelocityTracker;
 import android.view.View;
 import android.view.ViewConfiguration;
 import android.view.ViewGroup;
+import android.view.ViewParent;
 import android.view.ViewTreeObserver;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.view.animation.Interpolator;
@@ -289,7 +290,9 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
 import me.vkryl.android.animator.BoolAnimator;
@@ -455,6 +458,10 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
             super.onDescendantInvalidated(child, target);
             if ((child == listView || child == animationSupportListView)
                     && getVisibility() == VISIBLE && getAlpha() > 0f && !recordingCrystalBackdrop) {
+                if (child == listView && canSkipCrystalBackdropRow(this, target)) {
+                    GlassPerformanceTrace.count(GlassPerformanceTrace.ROW_OUTSIDE_SAMPLE_SKIPPED);
+                    return;
+                }
                 if (BuildConfig.WEGRAM_GLASS_DIAGNOSTICS && target instanceof DialogCell && ((DialogCell) target).isMoving()) {
                     GlassPerformanceTrace.count(GlassPerformanceTrace.ROW_ANIMATION_DIRTY);
                 }
@@ -1787,6 +1794,9 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
 
         @Override
         protected void onDetachedFromWindow() {
+            if (fragmentView == this) {
+                clearCrystalBackdropRows();
+            }
             super.onDetachedFromWindow();
             if (statusDrawable != null) {
                 statusDrawable.detach();
@@ -2226,6 +2236,15 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
         private void clearUnreadFirstTouch() {
             AndroidUtilities.cancelRunOnUIThread(releaseUnreadFirstTouch);
             unreadFirstTouch = false;
+        }
+
+        @Override
+        protected void captureChild(Canvas canvas, View child, long drawingTime) {
+            if (recordingCrystalBackdrop && crystalBackdropRows != null && crystalBackdropRows.list == this
+                    && child instanceof DialogCell) {
+                crystalBackdropRows.recordedRows.add(child);
+            }
+            super.captureChild(canvas, child, drawingTime);
         }
 
         private boolean drawMovingViewsOverlayed() {
@@ -3215,6 +3234,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
             fragmentView.removeCallbacks(publishCrystalMainTabsGlass);
         }
         crystalMainTabsGlassPublishPending = false;
+        clearCrystalBackdropRows();
         super.onFragmentDestroy();
         if (observersGroup != null) {
             observersGroup.removeAllObservers();
@@ -4248,6 +4268,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
         });
 
         crystalBackdropContentDirty = false;
+        clearCrystalBackdropRows();
         ContentView contentView = new ContentView(context);
         if (supportsCrystalGlassListMaterial()) {
             iBlur3FactoryLiquidGlass.setCrystalGlassMaterial(resourceProvider);
@@ -4258,6 +4279,9 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
 
         final PointF tmpPoint = new PointF();
         iBlur3Capture = (canvas, position) -> {
+            if (recordingCrystalBackdrop && crystalBackdropRows != null && crystalBackdropRows.list != null) {
+                crystalBackdropRows.recordBand(position);
+            }
             if (hasCrystalGlassListMaterial()) {
                 // Native capture draws the recycler children directly, so compose the same page backing first.
                 final int saved = canvas.save();
@@ -14725,6 +14749,137 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
     private IBlur3Capture iBlur3Capture;
     private boolean crystalBackdropContentDirty;
     private boolean recordingCrystalBackdrop;
+    private CrystalBackdropRows crystalBackdropRows;
+
+    private static boolean hasOnlyCrystalBackdropTranslation(View view) {
+        return view.getAnimation() == null && view.getScaleX() == 1f && view.getScaleY() == 1f
+                && view.getRotation() == 0f && view.getRotationX() == 0f && view.getRotationY() == 0f
+                && view.getTranslationZ() == 0f;
+    }
+
+    private boolean hasStableCrystalBackdropRows(@Nullable ViewPage page) {
+        if (fragmentView == null || !fragmentView.isAttachedToWindow() || !hasCrystalChatListChrome()
+                || GlassPerformanceTrace.useLegacyHostCapture() || page == null || viewPages == null
+                || viewPages.length == 0 || viewPages[0] != page
+                || page.getParent() != fragmentView || page.getVisibility() != View.VISIBLE || page.getAlpha() != 1f
+                || !hasOnlyCrystalBackdropTranslation(fragmentView) || !hasOnlyCrystalBackdropTranslation(page)
+                || inPreviewMode || slideFragmentProgress != 1f || getRightSlidingProgress() != 0f
+                || rightFragmentTransitionInProgress || progressToActionMode != 0f
+                || searchIsShowed || searchAnimationProgress != 0f || startedTracking || tabsAnimationInProgress
+                || searchViewPager != null && searchViewPager.getVisibility() == View.VISIBLE && searchViewPager.getAlpha() > 0f) {
+            return false;
+        }
+        if (viewPages.length > 1 && viewPages[1] != null && viewPages[1].getVisibility() == View.VISIBLE
+                && viewPages[1].getAlpha() > 0f) {
+            return false;
+        }
+        final DialogsRecyclerView list = page.listView;
+        return list != null && list.getParent() == page && list.isAttachedToWindow()
+                && list.getVisibility() == View.VISIBLE && list.getAlpha() == 1f && hasOnlyCrystalBackdropTranslation(list)
+                && list.animationSupportListView == null
+                && list.getScrollX() == 0 && list.getScrollY() == 0 && list.getItemDecorationCount() == 0
+                && list.getScrollState() == RecyclerView.SCROLL_STATE_IDLE && !list.isLayoutRequested()
+                && !list.isComputingLayout() && !list.hasPendingAdapterUpdates() && !list.isAnimating()
+                && !list.hasActiveEdgeEffects();
+    }
+
+    private boolean canSkipCrystalBackdropRow(ViewPage page, View target) {
+        final CrystalBackdropRows captured = crystalBackdropRows;
+        final DialogsRecyclerView list = page.listView;
+        if (crystalBackdropContentDirty || captured == null || !captured.ready || captured.list != list
+                || captured.host != fragmentView) {
+            return false;
+        }
+        final DialogCell row = findDirectCrystalBackdropRow(list, target);
+        return row != null && !captured.recordedRows.contains(row)
+                && row.isAttachedToWindow() && row.getVisibility() == View.VISIBLE
+                && !row.isLayoutRequested() && !row.isMoving() && hasOnlyCrystalBackdropTranslation(row)
+                && hasStableCrystalBackdropRows(page)
+                && captured.missesBands(row);
+    }
+
+    private static DialogCell findDirectCrystalBackdropRow(View list, View target) {
+        for (int depth = 0; target != list && depth < 4; depth++) {
+            final ViewParent parent = target.getParent();
+            if (parent == list) {
+                return target instanceof DialogCell ? (DialogCell) target : null;
+            }
+            if (!(parent instanceof View)) {
+                break;
+            }
+            target = (View) parent;
+        }
+        return null;
+    }
+
+    private void clearCrystalBackdropRows() {
+        if (crystalBackdropRows != null) {
+            crystalBackdropRows.clear();
+        }
+    }
+
+    private static final class CrystalBackdropRows {
+        final Set<View> recordedRows = Collections.newSetFromMap(new IdentityHashMap<>());
+        final RectF[] bands = {new RectF(), new RectF()};
+        final PointF offset = new PointF();
+        View list;
+        View host;
+        int count;
+        int width, height;
+        boolean ready;
+
+        void begin(View list, View host) {
+            this.list = list;
+            this.host = host;
+            width = host.getMeasuredWidth();
+            height = host.getMeasuredHeight();
+        }
+
+        void recordBand(RectF position) {
+            if (count == bands.length || position.isEmpty()) {
+                clear();
+                return;
+            }
+            bands[count++].set(position);
+        }
+
+        void finish(int expected) {
+            if (list == null || count == 0 || count != expected) {
+                clear();
+                return;
+            }
+            ready = true;
+        }
+
+        boolean missesBands(View row) {
+            if (host.getMeasuredWidth() != width || host.getMeasuredHeight() != height
+                    || row.getWidth() <= 0 || row.getHeight() <= 0 || !(host instanceof ViewGroup)
+                    || !ViewPositionWatcher.computeCoordinatesInParent(list, (ViewGroup) host, offset)) {
+                return false;
+            }
+            // Match captureRelativeParent's list-local rectangle and captureChildren's direct bounds.
+            final float left = row.getX();
+            final float top = row.getY();
+            final float right = left + row.getWidth();
+            final float bottom = top + row.getHeight();
+            for (int i = 0; i < count; i++) {
+                final RectF band = bands[i];
+                if (left < band.right - offset.x && right > band.left - offset.x
+                        && top < band.bottom - offset.y && bottom > band.top - offset.y) {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        void clear() {
+            recordedRows.clear();
+            count = 0;
+            ready = false;
+            list = null;
+            host = null;
+        }
+    }
 
     private void markCrystalBackdropContentDirty() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !crystalBackdropContentDirty && !recordingCrystalBackdrop
@@ -14795,6 +14950,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
 
     private void updateBlurCapture(int flags) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S || scrollableViewNoiseSuppressor == null || !canCaptureGlassBackdrop()) {
+            clearCrystalBackdropRows();
             return;
         }
 
@@ -14841,12 +14997,25 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
             android.util.Log.i("WegramGlassProof", "event=dock-backdrop radiusDp=" + (reducedDockBlur ? 10 : 40) + " part=1");
         }
         final boolean structureChanged;
+        final ViewPage page = viewPages == null || viewPages.length == 0 ? null : viewPages[0];
+        clearCrystalBackdropRows();
+        if (hasStableCrystalBackdropRows(page)) {
+            if (crystalBackdropRows == null) {
+                crystalBackdropRows = new CrystalBackdropRows();
+            }
+            crystalBackdropRows.begin(page.listView, fragmentView);
+        }
         recordingCrystalBackdrop = true;
+        boolean recorded = false;
         try {
             structureChanged = scrollableViewNoiseSuppressor.invalidateResultRenderNodes(iBlur3Capture,
                     fragmentView.getMeasuredWidth(), fragmentView.getMeasuredHeight());
+            recorded = true;
         } finally {
             recordingCrystalBackdrop = false;
+            if (crystalBackdropRows != null) {
+                crystalBackdropRows.finish(recorded ? scrollableViewNoiseSuppressor.getRenderNodesCount() : 0);
+            }
         }
         if (hasMainTabs && (structureChanged || dockBlurChanged || crystalMainTabsGlassCallback != null && !crystalMainTabsGlassReady)) {
             // The native page renderer changes its existing nodes in place during ordinary scrolling.
