@@ -9,4 +9,6 @@ public interface IBlur3Capture {
     default void captureCalculateHash(IBlur3Hash builder, RectF position) {
         builder.unsupported();
     }
+
+    default void onCaptureHashReused() {}
 }

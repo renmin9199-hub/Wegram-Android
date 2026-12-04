@@ -72,6 +72,8 @@ public class DownscaleScrollableNoiseSuppressor {
     }
 
     public boolean hasLostDisplayLists;
+    // The engine consumes hasLostDisplayLists when scheduling the capture callback.
+    private boolean recoverDisplayLists;
     public void drawInline(Canvas canvas, int index) {
         final int a;
         if (!isLiquidGlassEnabled && simpleMode) {
@@ -98,6 +100,7 @@ public class DownscaleScrollableNoiseSuppressor {
 
             if (!rn.hasDisplayList()) {
                 hasLostDisplayLists = true;
+                recoverDisplayLists = true;
             }
 
             canvas.drawRenderNode(rn);
@@ -400,7 +403,9 @@ public class DownscaleScrollableNoiseSuppressor {
             capture.captureCalculateHash(builder, tmpRectF);
             final long hash = builder.get();
 
-            if (!builder.isUnsupported() && sourcePart.lastHash == hash && sourcePart.renderNode.hasDisplayList()) {
+            if (!recoverDisplayLists && !builder.isUnsupported() && sourcePart.lastHash == hash
+                    && sourcePart.renderNode.hasDisplayList()) {
+                capture.onCaptureHashReused();
                 continue;
             }
 
@@ -424,7 +429,9 @@ public class DownscaleScrollableNoiseSuppressor {
         }
 
         if (updatedCount > 0) {
-            return invalidateResultRenderNodes(width, height);
+            final boolean updated = invalidateResultRenderNodes(width, height);
+            recoverDisplayLists = false;
+            return updated;
         }
         return false;
     }

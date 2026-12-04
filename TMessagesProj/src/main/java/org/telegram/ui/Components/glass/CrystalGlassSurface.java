@@ -28,6 +28,7 @@ import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.ApplicationLoader;
 import org.telegram.messenger.R;
 import org.telegram.ui.ActionBar.Theme;
+import org.telegram.ui.Components.blur3.capture.IBlur3Hash;
 import org.telegram.ui.Components.SizeNotifierFrameLayout;
 
 /** Draws only backing material. The framework draws the row, controls and message text afterward. */
@@ -181,6 +182,32 @@ public final class CrystalGlassSurface {
     /** A floating list owns its waterlight without filling the rest of its transparent window. */
     public static void drawListPage(Canvas canvas, View coordinateView, RectF bounds, float topRadius, Theme.ResourcesProvider provider) {
         drawMaterial(canvas, coordinateView, bounds, topRadius, 0, 1f, listFillColor(), provider, true);
+    }
+
+    /** Inputs baked into the main list's stationary waterlight and surface display list. */
+    public static boolean addListBackdropCaptureHash(IBlur3Hash hash, View host) {
+        final Drawable background = host.getBackground();
+        if (!isWaterBackground(background)) {
+            // Other owners may supply a moving wallpaper through the ancestor lookup.
+            return false;
+        }
+        hash.add(Theme.getThemeGenerationId());
+        hash.add(listFillColor());
+        hash.add(WegramCrystalGlass.materialHighlightAlpha(255f));
+        hash.addF(AndroidUtilities.dpf2(1f));
+        final boolean sample = Build.VERSION.SDK_INT >= 33 && !Hardware.unavailable
+                && WegramCrystalGlass.isBackdropBlurEnabled(host);
+        hash.add(sample);
+        if (sample) {
+            final Rect water = background.getBounds();
+            hash.add(water.left);
+            hash.add(water.top);
+            hash.add(water.right);
+            hash.add(water.bottom);
+            hash.addF(WegramCrystalGlass.materialBlurStrength());
+            hash.addF(WegramCrystalGlass.materialRefractionStrength());
+        }
+        return true;
     }
 
     private static int listFillColor() {
