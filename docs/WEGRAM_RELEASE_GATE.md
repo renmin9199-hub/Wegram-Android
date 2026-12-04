@@ -1,0 +1,55 @@
+# Wegram 发布校验
+
+`release-manifest.json` 是 APK、GitHub Release、官网和更新入口的共同数据源。源码版本的输入是 `gradle.properties`，提交前由工具从它推导 Android 构建号并写入源码清单及当前变更记录。README 链接公开下载和 GitHub Releases，避免重复维护发布号。发布清单在最终签名后生成，保存在源码树外。源码清单排除自身，不包含 commit 或 APK 的自引用。
+
+## 1. 锁定源码并构建
+
+在整理后的工作树上创建包含 `zh` 和 `en` 两条真实更新说明的 JSON 文件，并在提交前运行：
+
+```powershell
+python -B Tools/release/generate_release.py source --repo . --notes 'C:\private\release-notes.json'
+```
+
+检查变更并在本地锁定提交。当前工作区使用现有构建脚本，按提交中的源码记录读取版本号。`-ReleaseChannel public-beta` 只准备候选包和 GitHub 说明。省略该参数时为内部测试渠道。
+
+```powershell
+$manifest = Get-Content -Raw -LiteralPath (Join-Path $repo 'WEGRAM_SOURCE_MANIFEST.json') | ConvertFrom-Json
+& $build -SourceRoot $repo -Commit $commit -VersionCode $manifest.versionCode -ReleaseChannel public-beta
+```
+
+构建从受控签名环境读取工具链，记录源码前后快照、完整 Gradle 参数、日志校验值和最终 APK。源码清单过时或存在未纳入的文件时停止。实际 APK 字节和签名是最终发布属性的核验依据。旧构建的证据仅用于历史审计。标准候选、诊断包与开发者包使用不同文件名，后两者只允许测试渠道。
+
+现有 73849 是整改前锁定并构建的内部候选，缺少新流程生成的构建前完整快照。保留原包与历史证据，后续公开候选须使用新的递增构建号，重新锁定源码并完成一轮构建和验收。
+
+## 2. 发布前门禁
+
+在已锁定的源码工作树执行下列一键命令。`$bundle` 指向构建生成的候选目录。默认从 `PATH` 查找 Python 和 Git，从 `ANDROID_HOME` 查找 Build Tools 36.0.0。需要指定时，附加 `-Python`、`-Git`、`-BuildTools`、`-Java` 和 `-SourceRoot`。
+
+```powershell
+& ./Tools/release/Invoke-WegramReleaseGate.ps1 -Stage preflight -Bundle $bundle
+```
+
+只有校验结果为 `PASS` 才进入人工批准和上传阶段。人工核对清单、生成的 GitHub 说明和目标提交，不得覆盖同版本附件、移动旧标签或用普通下载入口暴露测试包。
+
+## 3. 公开回读与官网输出
+
+经人工批准并上传 GitHub 后，用相同候选目录校验实际公开附件。随后把 GitHub 观测到的发布时间写入一个新的清单文件。用已填发布时间的清单再跑一次 `public-github`，为官网绑定最终文件的校验结果。
+
+```powershell
+& ./Tools/release/Invoke-WegramReleaseGate.ps1 -Stage public-github -Bundle $bundle
+if ($LASTEXITCODE) { throw 'Public GitHub verification failed.' }
+python -B Tools/release/generate_release.py record-publication `
+  --manifest (Join-Path $bundle 'release-manifest.json') `
+  --receipt (Join-Path $bundle 'public-github-verification.json') `
+  --out (Join-Path $published 'release-manifest.json')
+if ($LASTEXITCODE) { throw 'Publication metadata could not be recorded.' }
+& ./Tools/release/Invoke-WegramReleaseGate.ps1 -Stage public-github -Bundle $published
+```
+
+官网使用最终的 `release-manifest.json` 和同字节摘要的 `public-github-verification.json`。中文、英文从清单读取同一 APK 名、大小、SHA-256、签名和固定源码地址，各自显示清单中的更新说明。生产环境部署须另经人工批准。任何 GitHub 回读失败都停止官网更新与推广。
+
+生产部署完成后，再执行 `-Stage public-all`，核对 GitHub、`wegram.cc`、`wegram.tech` 双语入口，以及清单中真实存在的匿名镜像与更新接口。私有 R2 测试链接和开发者更新配置不纳入匿名生产入口。如果今后启用公开镜像或生产更新接口，应先将它们写入 `Tools/release/public-config.json` 并审查匿名下载。
+
+## 4. CI 门禁
+
+`.github/workflows/release-verification.yml` 运行离线回归测试。手动校验使用标签为 `wegram-release-verification` 的专用可信 self-hosted runner，仅从主分支进入 `wegram-release-review` 人工审查环境。项目维护者需将该环境限制到主分支，配置必需审批，并为该 runner 提供 `WEGRAM_RELEASE_BUNDLE_ROOT`、`WEGRAM_RELEASE_SOURCE_ROOT` 和 Android/Java 相关环境变量。私有证据目录按构建号命名，由操作人员在受控设备上准备。流水线只有仓库读权限，不接收签名私钥、不打包工作区，也不上传 APK 或发布版本。审批、发布权限和必检状态的仓库级配置需由维护者启用。

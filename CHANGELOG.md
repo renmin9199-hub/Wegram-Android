@@ -1,5 +1,24 @@
 # Changelog
 
+<!-- wegram-release:73849 -->
+## 13.2.2 (73849)
+
+### English
+
+- Internal candidate source record. Reuses structurally unchanged Liquid Glass capture bands and retains the existing visual design.
+- The previously distributed 73849 test APK belongs to its original build commit. These release-tool changes do not create a new APK.
+
+### 中文
+
+- 内部候选源码记录。复用结构未变化的液态玻璃背景采样带，沿用既有视觉。
+- 先前分发的 73849 测试 APK 仍对应其原始构建提交。本次发布工具整改未生成新 APK。
+
+## 13.2.2 (73759) Public Beta
+
+Published on 2026-12-03. Unified Liquid Glass buttons across chats, Contacts, profiles, toolbars, menus and media controls. Moved composer Undo into the long-press edit menu and removed Wegram's floating Undo/Redo strip. Preserved menu order, favorites, and the established Android package and signing identity.
+
+[Published release and original verification notes](https://github.com/renmin9199-hub/Wegram-Android/releases/tag/v13.2.2-beta.73759) · [Source used for the published APK](https://github.com/renmin9199-hub/Wegram-Android/tree/d356cb04c7b5d9e2a63e0ea0682c6e8a1c3ceb10)
+
 ## 13.2.2 (73209) Public Beta
 
 - Route Wegram update and compatibility prompts to the website download section.
