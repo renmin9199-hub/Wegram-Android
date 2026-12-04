@@ -45,6 +45,15 @@ public final class GlassPerformanceTrace {
     public static final int ROW_SAMPLE_UNSAFE_SCOPE = 34;
     public static final int ROW_SAMPLE_CURRENT_OVERLAP = 35;
     public static final int ROW_LIVE_RENDER_NODE_REUSED = 36;
+    public static final int ROW_SAMPLE_PRODUCER_SCOPE = 37;
+    public static final int ROW_SAMPLE_PRODUCER_GEOMETRY = 38;
+    public static final int ROW_SAMPLE_PRODUCER_INCOMPLETE = 39;
+    public static final int ROW_SAMPLE_PRODUCER_READY = 40;
+    public static final int ROW_SAMPLE_QUERY_OWNER = 41;
+    public static final int ROW_SAMPLE_QUERY_MOTION = 42;
+    public static final int ROW_SAMPLE_QUERY_LAYOUT = 43;
+    public static final int ROW_SAMPLE_QUERY_ROW = 44;
+    public static final int ROW_SAMPLE_QUERY_GEOMETRY = 45;
 
     private static final String[] COUNTERS = BuildConfig.WEGRAM_GLASS_DIAGNOSTICS ? new String[] {
         "hostDraw", "contentDirty", "scrollDirty", "networkDirty", "rowAnimationDirty", "unreadDirty",
@@ -54,7 +63,9 @@ public final class GlassPerformanceTrace {
         "canvasWrapperRecord", "nativeRawRecord", "nativeWrapperRecord", "rowAvatarAnimationDraw", "rowEmojiDraw",
         "rowTypingInvalidate", "rowSpoilerInvalidate", "rowUnreadInvalidate", "enginePolicyDirty", "engineRegionChanged",
         "listReload", "rowOutsideSampleSkipped", "rowSampleUnavailable", "rowSampleUnsafeScope",
-        "rowSampleCurrentOverlap", "rowLiveRenderNodeReused"
+        "rowSampleCurrentOverlap", "rowLiveRenderNodeReused", "rowSampleProducerScope", "rowSampleProducerGeometry",
+        "rowSampleProducerIncomplete", "rowSampleProducerReady", "rowSampleQueryOwner", "rowSampleQueryMotion",
+        "rowSampleQueryLayout", "rowSampleQueryRow", "rowSampleQueryGeometry"
     } : null;
     static {
         if (BuildConfig.WEGRAM_GLASS_DIAGNOSTICS) {

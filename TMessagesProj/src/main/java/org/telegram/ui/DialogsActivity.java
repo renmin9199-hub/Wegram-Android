@@ -4288,9 +4288,6 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
 
         final PointF tmpPoint = new PointF();
         iBlur3Capture = (canvas, position) -> {
-            if (recordingCrystalBackdrop && crystalBackdropRows != null && crystalBackdropRows.list != null) {
-                crystalBackdropRows.recordBand(position);
-            }
             if (hasCrystalGlassListMaterial()) {
                 // Native capture draws the recycler children directly, so compose the same page backing first.
                 final int saved = canvas.save();
@@ -4299,6 +4296,12 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
                 canvas.restoreToCount(saved);
             }
             final int searchViewAlpha = getCrystalBackdropSearchAlpha();
+            final boolean observeRows = recordingCrystalBackdrop && shouldTrackCrystalBackdropRows();
+            final ViewPage nativePage = observeRows ? findCrystalBackdropCapturePage(canvas, contentView, searchViewAlpha) : null;
+            if (observeRows && nativePage == null) {
+                clearCrystalBackdropRows();
+                GlassPerformanceTrace.count(GlassPerformanceTrace.ROW_SAMPLE_PRODUCER_SCOPE);
+            }
 
             for (ViewPage viewPage : viewPages) {
                 if (viewPage != null && viewPage.getVisibility() == View.VISIBLE && viewPage.getAlpha() > 0f) {
@@ -4314,6 +4317,9 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
                         viewPage.listView.dispatchDraw(canvas);
                         canvas.restore();
                     } else {
+                        if (viewPage == nativePage) {
+                            recordCrystalBackdropBand(viewPage.listView, contentView, position, searchViewAlpha);
+                        }
                         Blur3Utils.captureRelativeParent(viewPage.listView, canvas, position, viewPage.listView, contentView, 255 - searchViewAlpha);
                     }
                 }
@@ -14766,32 +14772,95 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
                 && view.getTranslationZ() == 0f;
     }
 
+    private boolean shouldTrackCrystalBackdropRows() {
+        return Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && hasCrystalChatListChrome()
+                && !GlassPerformanceTrace.useLegacyHostCapture();
+    }
+
+    private ViewPage findCrystalBackdropCapturePage(Canvas canvas, ContentView host, int searchAlpha) {
+        if (!(canvas instanceof RecordingCanvas) || !canvas.isHardwareAccelerated() || fragmentView != host
+                || !host.isAttachedToWindow() || viewPages == null || viewPages.length == 0 || searchAlpha >= 255
+                || searchViewPager != null && searchViewPager.getVisibility() == View.VISIBLE && searchViewPager.getAlpha() > 0f) {
+            return null;
+        }
+        final ViewPage page = viewPages[0];
+        if (page == null || page.getParent() != host || page.getVisibility() != View.VISIBLE || page.getAlpha() <= 0f
+                || page.animationSupportListView != null && getRightSlidingProgress() > 0f) {
+            return null;
+        }
+        for (int i = 1; i < viewPages.length; i++) {
+            final ViewPage other = viewPages[i];
+            if (other != null && other.getVisibility() == View.VISIBLE && other.getAlpha() > 0f) {
+                return null;
+            }
+        }
+        final DialogsRecyclerView list = page.listView;
+        if (list == null || list.getParent() != page || !list.isAttachedToWindow() || !list.isHardwareAccelerated()
+                || list.getVisibility() != View.VISIBLE || list.getItemDecorationCount() != 0
+                || list.animationSupportListView != null
+                || list.hasActiveEdgeEffects() && list.getOverScrollMode() != View.OVER_SCROLL_NEVER) {
+            return null;
+        }
+        return page;
+    }
+
+    private void recordCrystalBackdropBand(DialogsRecyclerView list, ContentView host, RectF position, int searchAlpha) {
+        if (crystalBackdropRows == null) {
+            crystalBackdropRows = new CrystalBackdropRows();
+        }
+        final CrystalBackdropRows captured = crystalBackdropRows;
+        if (captured.list == null) {
+            captured.begin(list, host, searchAlpha);
+        }
+        if (captured.list != list || captured.host != host || !captured.sameSourceGeometry(searchAlpha)
+                || !captured.recordBand(position)) {
+            captured.clear();
+            GlassPerformanceTrace.count(GlassPerformanceTrace.ROW_SAMPLE_PRODUCER_GEOMETRY);
+        }
+    }
+
     private boolean hasStableCrystalBackdropRows(@Nullable ViewPage page) {
-        if (fragmentView == null || !fragmentView.isAttachedToWindow() || !hasCrystalChatListChrome()
-                || GlassPerformanceTrace.useLegacyHostCapture() || page == null || viewPages == null
-                || viewPages.length == 0 || viewPages[0] != page
-                || page.getParent() != fragmentView || page.getVisibility() != View.VISIBLE || page.getAlpha() != 1f
-                || !hasOnlyCrystalBackdropTranslation(fragmentView) || !hasOnlyCrystalBackdropTranslation(page)
-                || inPreviewMode || slideFragmentProgress != 1f || getRightSlidingProgress() != 0f
+        if (fragmentView == null || !fragmentView.isAttachedToWindow() || !shouldTrackCrystalBackdropRows()
+                || page == null || viewPages == null || viewPages.length == 0 || viewPages[0] != page
+                || page.getParent() != fragmentView || page.getVisibility() != View.VISIBLE || page.getAlpha() != 1f) {
+            GlassPerformanceTrace.count(GlassPerformanceTrace.ROW_SAMPLE_QUERY_OWNER);
+            return false;
+        }
+        if (inPreviewMode || slideFragmentProgress != 1f || getRightSlidingProgress() != 0f
                 || rightFragmentTransitionInProgress || progressToActionMode != 0f
                 || searchIsShowed || searchAnimationProgress != 0f || startedTracking || tabsAnimationInProgress
                 || searchViewPager != null && searchViewPager.getVisibility() == View.VISIBLE && searchViewPager.getAlpha() > 0f) {
+            GlassPerformanceTrace.count(GlassPerformanceTrace.ROW_SAMPLE_QUERY_MOTION);
             return false;
         }
         if (viewPages.length > 1 && viewPages[1] != null && viewPages[1].getVisibility() == View.VISIBLE
                 && viewPages[1].getAlpha() > 0f) {
+            GlassPerformanceTrace.count(GlassPerformanceTrace.ROW_SAMPLE_QUERY_MOTION);
             return false;
         }
         final DialogsRecyclerView list = page.listView;
-        return list != null && list.getParent() == page && list.isAttachedToWindow() && list.isHardwareAccelerated()
-                && list.getLayerType() != View.LAYER_TYPE_SOFTWARE && page.getLayerType() != View.LAYER_TYPE_SOFTWARE
-                && fragmentView.getLayerType() != View.LAYER_TYPE_SOFTWARE
-                && list.getVisibility() == View.VISIBLE && list.getAlpha() == 1f && hasOnlyCrystalBackdropTranslation(list)
-                && list.animationSupportListView == null
-                && list.getScrollX() == 0 && list.getScrollY() == 0 && list.getItemDecorationCount() == 0
-                && list.getScrollState() == RecyclerView.SCROLL_STATE_IDLE && !list.isLayoutRequested()
-                && !list.isComputingLayout() && !list.hasPendingAdapterUpdates() && !list.isAnimating()
-                && !list.hasActiveEdgeEffects();
+        if (list == null || list.getParent() != page || !list.isAttachedToWindow() || !list.isHardwareAccelerated()
+                || list.getLayerType() == View.LAYER_TYPE_SOFTWARE || page.getLayerType() == View.LAYER_TYPE_SOFTWARE
+                || fragmentView.getLayerType() == View.LAYER_TYPE_SOFTWARE || list.getVisibility() != View.VISIBLE
+                || list.getAlpha() != 1f || list.getItemDecorationCount() != 0) {
+            GlassPerformanceTrace.count(GlassPerformanceTrace.ROW_SAMPLE_QUERY_OWNER);
+            return false;
+        }
+        if (list.animationSupportListView != null || list.getScrollState() != RecyclerView.SCROLL_STATE_IDLE
+                || list.isAnimating() || list.hasActiveEdgeEffects() && list.getOverScrollMode() != View.OVER_SCROLL_NEVER) {
+            GlassPerformanceTrace.count(GlassPerformanceTrace.ROW_SAMPLE_QUERY_MOTION);
+            return false;
+        }
+        if (list.isLayoutRequested() || list.isComputingLayout() || list.hasPendingAdapterUpdates()) {
+            GlassPerformanceTrace.count(GlassPerformanceTrace.ROW_SAMPLE_QUERY_LAYOUT);
+            return false;
+        }
+        if (!hasOnlyCrystalBackdropTranslation(fragmentView) || !hasOnlyCrystalBackdropTranslation(page)
+                || !hasOnlyCrystalBackdropTranslation(list) || list.getScrollX() != 0 || list.getScrollY() != 0) {
+            GlassPerformanceTrace.count(GlassPerformanceTrace.ROW_SAMPLE_QUERY_GEOMETRY);
+            return false;
+        }
+        return true;
     }
 
     private static boolean canLinkCrystalBackdropRow(DialogCell row) {
@@ -14807,13 +14876,27 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
         }
         final CrystalBackdropRows captured = crystalBackdropRows;
         final DialogsRecyclerView list = page.listView;
-        if (captured == null || !captured.ready || captured.list != list || captured.host != fragmentView) {
+        if (captured == null || !captured.ready) {
             GlassPerformanceTrace.count(GlassPerformanceTrace.ROW_SAMPLE_UNAVAILABLE);
             return false;
         }
+        if (captured.list != list || captured.host != fragmentView) {
+            GlassPerformanceTrace.count(GlassPerformanceTrace.ROW_SAMPLE_QUERY_OWNER);
+            GlassPerformanceTrace.count(GlassPerformanceTrace.ROW_SAMPLE_UNSAFE_SCOPE);
+            return false;
+        }
         final DialogCell row = findDirectCrystalBackdropRow(list, target);
-        if (row == null || !canLinkCrystalBackdropRow(row) || !hasStableCrystalBackdropRows(page)
-                || !captured.sameSourceGeometry(getCrystalBackdropSearchAlpha())) {
+        if (row == null || !canLinkCrystalBackdropRow(row)) {
+            GlassPerformanceTrace.count(GlassPerformanceTrace.ROW_SAMPLE_QUERY_ROW);
+            GlassPerformanceTrace.count(GlassPerformanceTrace.ROW_SAMPLE_UNSAFE_SCOPE);
+            return false;
+        }
+        if (!hasStableCrystalBackdropRows(page)) {
+            GlassPerformanceTrace.count(GlassPerformanceTrace.ROW_SAMPLE_UNSAFE_SCOPE);
+            return false;
+        }
+        if (!captured.sameSourceGeometry(getCrystalBackdropSearchAlpha())) {
+            GlassPerformanceTrace.count(GlassPerformanceTrace.ROW_SAMPLE_QUERY_GEOMETRY);
             GlassPerformanceTrace.count(GlassPerformanceTrace.ROW_SAMPLE_UNSAFE_SCOPE);
             return false;
         }
@@ -14930,12 +15013,12 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
                     && left == offset.x && top == offset.y;
         }
 
-        void recordBand(RectF position) {
+        boolean recordBand(RectF position) {
             if (count == bands.length || position.isEmpty()) {
-                clear();
-                return;
+                return false;
             }
             bands[count++].set(position);
+            return true;
         }
 
         void finish(int expected) {
@@ -15087,14 +15170,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
             android.util.Log.i("WegramGlassProof", "event=dock-backdrop radiusDp=" + (reducedDockBlur ? 10 : 40) + " part=1");
         }
         final boolean structureChanged;
-        final ViewPage page = viewPages == null || viewPages.length == 0 ? null : viewPages[0];
         clearCrystalBackdropRows();
-        if (hasStableCrystalBackdropRows(page)) {
-            if (crystalBackdropRows == null) {
-                crystalBackdropRows = new CrystalBackdropRows();
-            }
-            crystalBackdropRows.begin(page.listView, fragmentView, getCrystalBackdropSearchAlpha());
-        }
         recordingCrystalBackdrop = true;
         boolean recorded = false;
         try {
@@ -15103,8 +15179,13 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
             recorded = true;
         } finally {
             recordingCrystalBackdrop = false;
+            final int expectedBands = recorded ? scrollableViewNoiseSuppressor.getRenderNodesCount() : 0;
             if (crystalBackdropRows != null) {
-                crystalBackdropRows.finish(recorded ? scrollableViewNoiseSuppressor.getRenderNodesCount() : 0);
+                crystalBackdropRows.finish(expectedBands);
+            }
+            if (shouldTrackCrystalBackdropRows() && expectedBands > 0) {
+                GlassPerformanceTrace.count(crystalBackdropRows != null && crystalBackdropRows.ready
+                        ? GlassPerformanceTrace.ROW_SAMPLE_PRODUCER_READY : GlassPerformanceTrace.ROW_SAMPLE_PRODUCER_INCOMPLETE);
             }
         }
         if (hasMainTabs && (structureChanged || dockBlurChanged || crystalMainTabsGlassCallback != null && !crystalMainTabsGlassReady)) {
