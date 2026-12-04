@@ -8,6 +8,8 @@ import android.graphics.BitmapShader;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.ColorFilter;
+import android.graphics.ColorMatrix;
+import android.graphics.ColorMatrixColorFilter;
 import android.graphics.Matrix;
 import android.graphics.Outline;
 import android.graphics.Paint;
@@ -859,7 +861,41 @@ public class BlurredBackgroundDrawable extends GlassDrawable implements Theme.Co
 
     /* Drawing */
 
+    private static final ColorFilter CRYSTAL_CHROME_BACKDROP_FILTER = crystalChromeBackdropFilter();
+
+    private static ColorFilter crystalChromeBackdropFilter() {
+        final ColorMatrix matrix = new ColorMatrix();
+        // The capture uses up to 3x saturation. Keep movement and luminance while reducing color spill.
+        matrix.setSaturation(.25f);
+        return new ColorMatrixColorFilter(matrix);
+    }
+
+    private boolean neutralCrystalBackdrop;
+    private Theme.ResourcesProvider backdropTheme;
+    private Paint backdropLayerPaint;
     private Path backdropClip;
+
+    /** Soften captured colors for chrome that should retain a neutral surface as content scrolls below it. */
+    public void setNeutralCrystalBackdrop(@Nullable Theme.ResourcesProvider resourcesProvider) {
+        neutralCrystalBackdrop = true;
+        backdropTheme = resourcesProvider;
+        invalidateDisplayList();
+        invalidateSelf();
+    }
+
+    @Nullable
+    private ColorFilter getBackdropColorFilter() {
+        return neutralCrystalBackdrop && Theme.isWegramCrystalGlass(backdropTheme) ? CRYSTAL_CHROME_BACKDROP_FILTER : null;
+    }
+
+    private int saveFilteredBackdropLayer(Canvas canvas, ColorFilter filter, float left, float top, float right, float bottom, int alpha) {
+        if (backdropLayerPaint == null) {
+            backdropLayerPaint = new Paint();
+        }
+        backdropLayerPaint.setColorFilter(filter);
+        backdropLayerPaint.setAlpha(alpha);
+        return canvas.saveLayer(left, top, right, bottom, backdropLayerPaint);
+    }
 
     /** Draw the tracked, frosted source beneath an independently painted button face. */
     public void drawBackdrop(@NonNull Canvas canvas, @NonNull RectF face, float cornerRadius, float alpha) {
@@ -887,7 +923,13 @@ public class BlurredBackgroundDrawable extends GlassDrawable implements Theme.Co
 
         final float x = getSourceOffsetX();
         final float y = getSourceOffsetY();
-        final int save = alpha >= 1f ? canvas.save() : canvas.saveLayerAlpha(face, Math.round(255 * alpha));
+        final ColorFilter filter = getBackdropColorFilter();
+        final int save;
+        if (filter != null) {
+            save = saveFilteredBackdropLayer(canvas, filter, face.left, face.top, face.right, face.bottom, Math.round(255 * alpha));
+        } else {
+            save = alpha >= 1f ? canvas.save() : canvas.saveLayerAlpha(face, Math.round(255 * alpha));
+        }
         try {
             canvas.clipPath(backdropClip);
             canvas.translate(-x, -y);
@@ -1185,6 +1227,7 @@ public class BlurredBackgroundDrawable extends GlassDrawable implements Theme.Co
                 shaderMatrix.postTranslate(-getSourceOffsetX(), -getSourceOffsetY());
                 bitmapShader.setLocalMatrix(shaderMatrix);
                 bitmapPaint.setAlpha(alpha);
+                bitmapPaint.setColorFilter(getBackdropColorFilter());
                 boundProps.draw(canvas, bitmapPaint);
             }
 
@@ -1229,12 +1272,13 @@ public class BlurredBackgroundDrawable extends GlassDrawable implements Theme.Co
                 canvas.saveLayerAlpha(b.left, b.top, b.right, b.bottom, alpha);
             }
 
-            canvas.save();
+            final ColorFilter filter = getBackdropColorFilter();
+            final int save = filter != null ? saveFilteredBackdropLayer(canvas, filter, b.left, b.top, b.right, b.bottom, 255) : canvas.save();
             canvas.clipPath(boundProps.path);
             canvas.translate(b.left, b.top);
             canvas.translate(-sL, -sT);
             source.draw(canvas, sL, sT, sR, sB);
-            canvas.restore();
+            canvas.restoreToCount(save);
 
             if (Color.alpha(backgroundColor) > 0) {
                 fillPaint.setColor(backgroundColor);
@@ -1404,6 +1448,9 @@ public class BlurredBackgroundDrawable extends GlassDrawable implements Theme.Co
             }
 
             Canvas c = renderNodeFill.beginRecording();
+            final ColorFilter filter = getBackdropColorFilter();
+            final int backdropLayer = filter == null ? -1 : saveFilteredBackdropLayer(c, filter,
+                0, 0, renderNodeFill.getWidth(), renderNodeFill.getHeight(), 255);
             if (downsample > 1) {
                 sourceBounds.set(sL, sT, sR, sB);
                 ((GlassFadeBlurredDrawable.GlassFadeDownsampledSource) source).drawDownsampled(c, sourceBounds, downsample, originX, originY);
@@ -1412,6 +1459,9 @@ public class BlurredBackgroundDrawable extends GlassDrawable implements Theme.Co
                 c.translate(-sL, -sT);
                 source.draw(c, sL, sT, sR, sB);
                 c.restore();
+            }
+            if (backdropLayer != -1) {
+                c.restoreToCount(backdropLayer);
             }
             renderNodeFill.endRecording();
 

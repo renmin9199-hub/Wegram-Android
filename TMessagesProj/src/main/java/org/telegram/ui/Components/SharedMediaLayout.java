@@ -3563,6 +3563,9 @@ public class SharedMediaLayout extends FrameLayout implements Theme.Colorable, N
             filterTabsViewBackground.setRadius(dp(18));
             filterTabsViewBackground.setPadding(dp(6.666f));
             FilterTabsView.configureCrystalContainer(filterTabsViewBackground, scrollSlidingTextTabStrip, account, resourcesProvider);
+            if (profileActivity instanceof ProfileActivity) {
+                filterTabsViewBackground.setNeutralCrystalBackdrop(resourcesProvider);
+            }
             scrollSlidingTextTabStrip.setPadding(0, dp(7), 0, dp(7));
             scrollSlidingTextTabStrip.setClipToPadding(false);
             scrollSlidingTextTabStrip.setBackground(null);

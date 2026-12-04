@@ -142,8 +142,8 @@ public class ProfileMusicView extends View implements Theme.Colorable {
     }
 
     private void checkTextColor() {
-        final boolean useBlackText = parentExpanded < 0.8f
-                && (Theme.isWegramCrystalGlass(resourcesProvider) || isButtonColorLight());
+        final boolean useBlackText = Theme.isWegramCrystalGlass(resourcesProvider)
+                || parentExpanded < 0.8f && isButtonColorLight();
         textColor = useBlackText ? Color.BLACK : Color.WHITE;
         icon.setColorFilter(useBlackText ? filterColorBlack : filterColorWhite);
         iconPaint.setColor(textColor);
@@ -353,19 +353,21 @@ public class ProfileMusicView extends View implements Theme.Colorable {
         canvas.scale(scale, scale, rect.centerX(), getHeight() / 2f);
 
         final float radius = rect.height() / 2f;
-        if (Theme.isWegramCrystalGlass(resourcesProvider)) {
-            if (crystalButtonMaterial == null) {
-                crystalButtonMaterial = new WegramCrystalGlass.ButtonMaterial();
-            }
-            ProfileButtonsGlass.drawActionMaterial(canvas, crystalButtonMaterial, rect, radius, alpha,
-                    bounce.isPressedProgress(), parentExpanded >= .8f ? 1f : 0f, glass);
-        } else if (glass != null) {
+        if (glass != null) {
             if (glassRadius != radius) {
                 glassRadius = radius;
                 glass.setRadius(radius);
             }
             glass.setBounds((int) rect.left, (int) rect.top, (int) Math.ceil(rect.right), (int) Math.ceil(rect.bottom));
             glass.setAlpha((int) (0xFF * alpha));
+        }
+        if (Theme.isWegramCrystalGlass(resourcesProvider)) {
+            if (crystalButtonMaterial == null) {
+                crystalButtonMaterial = new WegramCrystalGlass.ButtonMaterial();
+            }
+            ProfileButtonsGlass.drawCrystalFace(canvas, crystalButtonMaterial, rect, radius, alpha,
+                    bounce.isPressedProgress(), glass);
+        } else if (glass != null) {
             glass.draw(canvas);
         } else {
             final float bgAlpha = hasColorById ? 0.1f : 1f;

@@ -298,7 +298,6 @@ public class ProfileActionsView extends View {
         }
 
         final boolean crystalMaterial = Theme.isWegramCrystalGlass(resourcesProvider);
-        final float photoBlend = MathUtils.clamp((parentExpanded - .75f) / .25f, 0f, 1f);
         if (crystalMaterial && crystalButtonMaterial == null) {
             crystalButtonMaterial = new WegramCrystalGlass.ButtonMaterial();
         }
@@ -316,8 +315,8 @@ public class ProfileActionsView extends View {
             if (crystalMaterial) {
                 final BlurredBackgroundDrawable backdrop = glassFactory == null ? null
                         : prepareGlass(AndroidUtilities.rectTmp, r, backgroundAlpha);
-                ProfileButtonsGlass.drawActionMaterial(canvas, crystalButtonMaterial, AndroidUtilities.rectTmp, r,
-                        backgroundAlpha, action.bounce.isPressedProgress(), photoBlend, backdrop);
+                ProfileButtonsGlass.drawCrystalFace(canvas, crystalButtonMaterial, AndroidUtilities.rectTmp, r,
+                        backgroundAlpha, action.bounce.isPressedProgress(), backdrop);
                 continue;
             }
             if (glassFactory != null) {
@@ -345,7 +344,7 @@ public class ProfileActionsView extends View {
         float alphaFraction2 = Utilities.clamp01((fraction - 0.4f) / 0.6f);
         if (alphaFraction2 > 0f) {
             for (int i = 0; i < c; i++) {
-                drawAction(canvas, actions.get(i), fraction, alphaFraction2, crystalMaterial && parentExpanded <= .75f);
+                drawAction(canvas, actions.get(i), fraction, alphaFraction2, crystalMaterial);
             }
         }
     }
@@ -387,9 +386,9 @@ public class ProfileActionsView extends View {
             return;
         }
 
-        final boolean isButtonColorLight = crystalMaterial || isButtonColorLight();
-        // over the photo the buttons are the dimmed photo on every Android (see ProfileButtonsGlass): white icons there
-        final float useFilledWhiteIcon = !isButtonColorLight ? 1 : MathUtils.clamp((parentExpanded - 0.75f) / 0.25f, 0, 1);
+        // Native profile colors still use white over the photo. The crystal face stays light throughout.
+        final float useFilledWhiteIcon = crystalMaterial ? 0f : !isButtonColorLight() ? 1f
+                : MathUtils.clamp((parentExpanded - 0.75f) / 0.25f, 0f, 1f);
 
         final int textColor = ColorUtils.blendARGB(Color.BLACK, Color.WHITE, useFilledWhiteIcon);
         if (lastColorFilter == null || lastColorFilterColor != textColor) {

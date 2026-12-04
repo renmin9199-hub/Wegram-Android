@@ -278,6 +278,9 @@ public class ContactsActivity extends BaseFragment implements FactorAnimator.Tar
     public View createView(Context context) {
         searching = false;
         searchWas = false;
+        if (hasMainTabs) {
+            simpleActionBar.setUseLightCrystalButtonFace(true);
+        }
 
         if (destroyAfterSelect) {
             if (returnAsResult) {

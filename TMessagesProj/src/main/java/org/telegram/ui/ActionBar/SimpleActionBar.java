@@ -88,6 +88,7 @@ public class SimpleActionBar extends FrameLayout implements FactorAnimator.Targe
     private BlurredBackgroundDrawable glassMenu;
     private BlurredBackgroundDrawable glassDone;
     private WegramCrystalGlass.ButtonMaterial buttonMaterial;
+    private boolean useLightCrystalButtonFace;
     private final Rect buttonSampleBounds = new Rect();
     private final RectF buttonFaceBounds = new RectF();
     private float glassMenuRadius = -1;
@@ -197,6 +198,14 @@ public class SimpleActionBar extends FrameLayout implements FactorAnimator.Targe
         invalidate();
         if (openMenuOverlay != null) {
             openMenuOverlay.invalidate();
+        }
+    }
+
+    /** Strengthens the light glass face on screens whose controls always have dark foregrounds. */
+    public void setUseLightCrystalButtonFace(boolean value) {
+        if (useLightCrystalButtonFace != value) {
+            useLightCrystalButtonFace = value;
+            invalidate();
         }
     }
 
@@ -388,7 +397,9 @@ public class SimpleActionBar extends FrameLayout implements FactorAnimator.Targe
         final float radius = buttonFaceBounds.height() * .5f;
         final float press = view == null ? 0f : WegramCrystalGlass.ButtonMaterial.pressFor(view);
         if (view != null && !view.isEnabled()) alpha *= .6f;
-        if (ColorUtils.calculateLuminance(getItemsColor(getActionModeFactor() > .5f)) > .55f) {
+        if (useLightCrystalButtonFace) {
+            buttonMaterial.drawHighContrast(canvas, buttonFaceBounds, radius, alpha, press, false);
+        } else if (ColorUtils.calculateLuminance(getItemsColor(getActionModeFactor() > .5f)) > .55f) {
             buttonMaterial.drawHighContrast(canvas, buttonFaceBounds, radius, alpha, press, true, backdrop);
         } else {
             buttonMaterial.drawWithBackdrop(canvas, buttonFaceBounds, radius, alpha, press, backdrop);

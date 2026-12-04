@@ -402,6 +402,7 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
         iBlur3FactoryGlass.setLiquidGlassEffectAllowed(true);
 
         tabsViewBackground = iBlur3FactoryGlass.create(tabsView, BlurredBackgroundProviderImpl.mainTabs(resourceProvider, this::hasMainTabsBackdrop));
+        tabsViewBackground.setNeutralCrystalBackdrop(resourceProvider);
         tabsViewBackground.setCrystalRim(resourceProvider, .62f);
         tabsViewBackground.setLocalLiquidGlassRequest(this::shouldDrawCrystalDockLiquidGlass);
         tabsViewBackground.setLocalTranslucentFallback(

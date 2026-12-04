@@ -1198,8 +1198,10 @@ public class FilterTabsView extends FrameLayout {
     public void setBlurredBackground(BlurredBackgroundDrawable drawable, @Nullable BlurredBackgroundDrawableViewFactory crystalFactory) {
         if (crystalFactory != null) {
             configureCrystalContainer(drawable, this, currentAccount, resourcesProvider);
+            drawable.setNeutralCrystalBackdrop(resourcesProvider);
             crystalSelectorMaterial = new WegramCrystalGlass.ButtonMaterial();
             crystalSelectorBackdrop = crystalFactory.create(this);
+            crystalSelectorBackdrop.setNeutralCrystalBackdrop(resourcesProvider);
             crystalSelectorBackdrop.setRadius(dpf2(14)).setThickness(dp(3));
             crystalSelectorBackdrop.setOutset(dp(6), dp(6));
             crystalSelectorBackdrop.setIntensity(.56f);

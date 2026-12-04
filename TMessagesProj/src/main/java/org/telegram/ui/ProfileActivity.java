@@ -3517,7 +3517,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
             bottomButtonContainer = new FrameLayout[2];
             bottomButton = new ButtonWithCounterView[2];
             for (int a = 0; a < 2; ++a) {
-                Button2 button2 = new Button2(context);
+                Button2 button2 = new Button2(context, a == 0);
                 button2.setButtonGlass(getBaseSimpleGlass().factory, resourcesProvider);
 
                 bottomButtonContainer[a] = new FrameLayout(context);
@@ -6077,6 +6077,10 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
 
         @Override
         public int getBackgroundColor() {
+            if (Theme.isWegramCrystalGlass(resourcesProvider)) {
+                // The menu grows from the same light pill, including over the expanded photo.
+                return headerMenuGlassColors.getBackgroundColor();
+            }
             // the profile's color of the buttons is their source's, see buttonsGlass
             return Theme.multAlpha(headerMenuGlassColors.getBackgroundColor(), getHeaderSimpleFactor());
         }
@@ -6124,7 +6128,9 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
         if (buttonsGlass != null) {
             buttonsGlass.setSimpleProgress(getHeaderSimpleFactor());
         }
-        final int iconsColor = ColorUtils.blendARGB(profileIconsColor, getThemedColor(Theme.key_windowBackgroundWhiteBlackText), getHeaderSimpleFactor());
+        final int neutralIcon = getThemedColor(Theme.key_windowBackgroundWhiteBlackText);
+        final int iconsColor = Theme.isWegramCrystalGlass(resourcesProvider) ? neutralIcon
+                : ColorUtils.blendARGB(profileIconsColor, neutralIcon, getHeaderSimpleFactor());
         if (headerIconsColor != iconsColor) {
             headerIconsColor = iconsColor;
             simpleActionBar.setItemsColor(iconsColor, false);
@@ -8025,6 +8031,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
             }
         };
         simpleActionBar.setTitlesAlpha(0f);
+        simpleActionBar.setUseLightCrystalButtonFace(true);
         if (!fragmentOpened && !hasMainTabs && playProfileAnimation != 0 && allowProfileAnimation && !disableProfileAnimation) {
             // opening from a chat the header comes in with the transition, over the chat's own until then
             simpleActionBar.setAlpha(0f);
@@ -17138,13 +17145,19 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
     public static class Button2 extends FrameLayout implements Theme.Colorable {
         private static final int GLASS_INSET_DP = 8;
         private static final int GLASS_RADIUS_DP = 22;
+        private final boolean standaloneCrystalFace;
         private BlurredBackgroundDrawable glass;
         private Theme.ResourcesProvider glassResourcesProvider;
         private WegramCrystalGlass.ButtonMaterial material;
         private final RectF glassBounds = new RectF();
 
         public Button2(@NonNull Context context) {
+            this(context, false);
+        }
+
+        private Button2(Context context, boolean standaloneCrystalFace) {
             super(context);
+            this.standaloneCrystalFace = standaloneCrystalFace;
             setPadding(dp(8 + 3), dp(8 + 3), dp(8 + 3), dp(8 + 3));
         }
 
@@ -17185,7 +17198,13 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
             final int inset = dp(GLASS_INSET_DP);
             glassBounds.set(inset, inset, getWidth() - inset, getHeight() - inset);
             final float press = isPressed() ? 1f : isFocused() ? .38f : 0f;
-            material.drawWithBackdrop(canvas, glassBounds, dp(GLASS_RADIUS_DP), isEnabled() ? 1f : .6f, press, glass);
+            final float alpha = isEnabled() ? 1f : .6f;
+            if (standaloneCrystalFace) {
+                // The post button can straddle media and the page. Neither should color its face.
+                ProfileButtonsGlass.drawCrystalFace(canvas, material, glassBounds, dp(GLASS_RADIUS_DP), alpha, press, null);
+            } else {
+                material.drawWithBackdrop(canvas, glassBounds, dp(GLASS_RADIUS_DP), alpha, press, glass);
+            }
         }
     }
 
