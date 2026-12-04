@@ -27,6 +27,7 @@ import org.telegram.utils.glass.positions.GlassPositionsArray;
 import org.telegram.utils.glass.positions.GlassPositionsMerger;
 
 import java.util.ArrayList;
+import java.util.function.BooleanSupplier;
 
 import me.vkryl.core.BitwiseUtils;
 import me.vkryl.core.reference.ReferenceList;
@@ -42,6 +43,8 @@ public class GlassEngine {
 
 
     private GlassInvalidationListener glassInvalidationListener;
+    private @Nullable BooleanSupplier captureAvailability;
+    private boolean lastCaptureAvailable = true;
 
     public interface GlassInvalidationListener {
         void onGlassInvalidated(int flags);
@@ -49,6 +52,16 @@ public class GlassEngine {
 
     public void setGlassInvalidationListener(GlassInvalidationListener glassInvalidationListener) {
         this.glassInvalidationListener = glassInvalidationListener;
+    }
+
+    /** Mark the capture regions dirty when the screen's local capture policy changes. */
+    public void setCaptureAvailability(@Nullable BooleanSupplier captureAvailability) {
+        this.captureAvailability = captureAvailability;
+        invalidateCapturePositions();
+    }
+
+    public void invalidateCapturePositions() {
+        externalCapturePositionInvalidated = true;
     }
 
 
@@ -272,6 +285,11 @@ public class GlassEngine {
     private int onDrawUpdateFlags;
 
     private void onDraw() {
+        final boolean captureAvailable = captureAvailability == null || captureAvailability.getAsBoolean();
+        if (lastCaptureAvailable != captureAvailable) {
+            lastCaptureAvailable = captureAvailable;
+            externalCapturePositionInvalidated = true;
+        }
         int flags = 0;
         if (lastGlassSettingsGenerationId != glassSettingsGenerationId) {
             lastGlassSettingsGenerationId = glassSettingsGenerationId;
@@ -427,6 +445,10 @@ public class GlassEngine {
         for (int a = 0, N = viewPositionStates.size(); a < N; a++) {
             final ViewPositionState state = viewPositionStates.get(a);
             if (!ViewPositionWatcher.computeRectInParent(state.view, rootView, tmpPositionRect)) {
+                if (state.visible) {
+                    state.visible = false;
+                    hasInvalidatedPositionsOrVisibility = true;
+                }
                 continue;
             }
 

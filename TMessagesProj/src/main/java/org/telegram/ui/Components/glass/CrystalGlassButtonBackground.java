@@ -1,16 +1,24 @@
 package org.telegram.ui.Components.glass;
 
+import android.content.res.ColorStateList;
+import android.graphics.BlendMode;
+import android.graphics.BlendModeColorFilter;
 import android.graphics.Canvas;
 import android.graphics.ColorFilter;
 import android.graphics.Outline;
+import android.graphics.Paint;
 import android.graphics.PixelFormat;
+import android.graphics.PorterDuff;
+import android.graphics.PorterDuffColorFilter;
 import android.graphics.Rect;
 import android.graphics.RectF;
 import android.graphics.drawable.Drawable;
+import android.os.Build;
 import android.util.StateSet;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import androidx.annotation.RequiresApi;
 
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.ui.ActionBar.Theme;
@@ -31,6 +39,14 @@ public final class CrystalGlassButtonBackground extends Drawable implements Draw
     private int alpha = 255;
     private float press;
     private boolean enabled = true;
+    private Paint filterPaint;
+    private ColorFilter colorFilter;
+    private ColorStateList tintList;
+    private PorterDuff.Mode tintMode = PorterDuff.Mode.SRC_IN;
+    private boolean usesTintBlendMode;
+    private Object tintBlendMode;
+    private ColorFilter tintFilter;
+    private int tintColor;
 
     public CrystalGlassButtonBackground() {
         this(Float.POSITIVE_INFINITY);
@@ -74,18 +90,49 @@ public final class CrystalGlassButtonBackground extends Drawable implements Draw
 
     @Override
     public void draw(@NonNull Canvas canvas) {
-        if (nativeBackground != null && !Theme.isWegramCrystalGlass(resourcesProvider)) {
+        if (!isVisible() || alpha == 0) return;
+        if (usesNativeBackground()) {
             nativeBackground.draw(canvas);
             return;
         }
+        if (bounds.isEmpty()) return;
         if (material == null) material = new WegramCrystalGlass.ButtonMaterial();
-        final float radius = Math.min(bounds.height() * .5f, AndroidUtilities.dpf2(radiusDp));
-        final float visibility = alpha / 255f * (enabled ? 1f : .6f);
+        final ColorFilter filter = colorFilter != null ? colorFilter : tintFilter;
+        if (filter == null) {
+            drawFace(canvas);
+            return;
+        }
+        if (filterPaint == null) filterPaint = new Paint();
+        filterPaint.setColorFilter(filter);
+        // Keep filtering inside the background drawable; button icons and text are drawn by the view.
+        final int layer = canvas.saveLayer(bounds, filterPaint);
+        try {
+            drawFace(canvas);
+        } finally {
+            canvas.restoreToCount(layer);
+        }
+    }
+
+    private void drawFace(Canvas canvas) {
+        final float radius = getDrawRadius();
+        final float visibility = getVisibilityAlpha();
         if (lightForeground) {
             material.drawHighContrast(canvas, bounds, radius, visibility, press, true, nativeBackground);
         } else {
             material.drawWithBackdrop(canvas, bounds, radius, visibility, press, nativeBackground);
         }
+    }
+
+    private boolean usesNativeBackground() {
+        return nativeBackground != null && !Theme.isWegramCrystalGlass(resourcesProvider);
+    }
+
+    private float getDrawRadius() {
+        return Math.min(Math.min(bounds.width(), bounds.height()) * .5f, AndroidUtilities.dpf2(radiusDp));
+    }
+
+    private float getVisibilityAlpha() {
+        return alpha / 255f * (enabled ? 1f : .6f);
     }
 
     @Override
@@ -104,8 +151,9 @@ public final class CrystalGlassButtonBackground extends Drawable implements Draw
                 press = .38f;
             }
         }
-        boolean changed = nativeBackground != null && nativeBackground.setState(state);
-        if (this.enabled == enabled && this.press == press) return changed;
+        final boolean changed = nativeBackground != null && nativeBackground.setState(state);
+        final boolean tintChanged = updateTintFilter(false);
+        if (this.enabled == enabled && this.press == press && !tintChanged) return changed;
         this.enabled = enabled;
         this.press = press;
         invalidateSelf();
@@ -129,6 +177,60 @@ public final class CrystalGlassButtonBackground extends Drawable implements Draw
     @Override
     public void setColorFilter(@Nullable ColorFilter colorFilter) {
         if (nativeBackground != null) nativeBackground.setColorFilter(colorFilter);
+        if (this.colorFilter == colorFilter) return;
+        this.colorFilter = colorFilter;
+        invalidateSelf();
+    }
+
+    @Override
+    public ColorFilter getColorFilter() {
+        return usesNativeBackground() ? nativeBackground.getColorFilter() : colorFilter;
+    }
+
+    @Override
+    public void setTintList(@Nullable ColorStateList tint) {
+        tintList = tint;
+        if (nativeBackground != null) nativeBackground.setTintList(tint);
+        if (updateTintFilter(false)) invalidateSelf();
+    }
+
+    @Override
+    public void setTintMode(PorterDuff.Mode mode) {
+        if (nativeBackground != null) nativeBackground.setTintMode(mode);
+        if (!usesTintBlendMode && tintMode == mode) return;
+        tintMode = mode;
+        usesTintBlendMode = false;
+        tintBlendMode = null;
+        if (updateTintFilter(true)) invalidateSelf();
+    }
+
+    @RequiresApi(Build.VERSION_CODES.Q)
+    @Override
+    public void setTintBlendMode(@Nullable BlendMode mode) {
+        if (nativeBackground != null) nativeBackground.setTintBlendMode(mode);
+        if (usesTintBlendMode && tintBlendMode == mode) return;
+        tintBlendMode = mode;
+        usesTintBlendMode = true;
+        if (updateTintFilter(true)) invalidateSelf();
+    }
+
+    private boolean updateTintFilter(boolean modeChanged) {
+        if (tintList == null || (usesTintBlendMode ? tintBlendMode == null : tintMode == null)) {
+            if (tintFilter == null) return false;
+            tintFilter = null;
+            return true;
+        }
+        final int color = tintList.getColorForState(getState(), tintList.getDefaultColor());
+        if (!modeChanged && tintFilter != null && tintColor == color) return false;
+        tintColor = color;
+        tintFilter = usesTintBlendMode && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
+                ? createBlendModeTint(color, tintBlendMode) : new PorterDuffColorFilter(color, tintMode);
+        return true;
+    }
+
+    @RequiresApi(Build.VERSION_CODES.Q)
+    private static ColorFilter createBlendModeTint(int color, Object mode) {
+        return new BlendModeColorFilter(color, (BlendMode) mode);
     }
 
     @Override
@@ -147,13 +249,58 @@ public final class CrystalGlassButtonBackground extends Drawable implements Draw
     }
 
     @Override
+    public int getIntrinsicWidth() {
+        return nativeBackground == null ? -1 : nativeBackground.getIntrinsicWidth();
+    }
+
+    @Override
+    public int getIntrinsicHeight() {
+        return nativeBackground == null ? -1 : nativeBackground.getIntrinsicHeight();
+    }
+
+    @Override
     public void setHotspot(float x, float y) {
         if (nativeBackground != null) nativeBackground.setHotspot(x, y);
     }
 
     @Override
+    public void setHotspotBounds(int left, int top, int right, int bottom) {
+        if (nativeBackground != null) nativeBackground.setHotspotBounds(left, top, right, bottom);
+    }
+
+    @Override
+    public void getHotspotBounds(@NonNull Rect outRect) {
+        if (nativeBackground == null) {
+            super.getHotspotBounds(outRect);
+        } else {
+            nativeBackground.getHotspotBounds(outRect);
+        }
+    }
+
+    @Override
+    protected boolean onLevelChange(int level) {
+        return nativeBackground != null && nativeBackground.setLevel(level);
+    }
+
+    @Override
     public void getOutline(@NonNull Outline outline) {
-        if (nativeBackground != null) nativeBackground.getOutline(outline);
+        if (!isVisible() || alpha == 0) {
+            outline.setEmpty();
+        } else if (usesNativeBackground()) {
+            nativeBackground.getOutline(outline);
+        } else {
+            final int inset = AndroidUtilities.dp(WegramCrystalGlass.ButtonMaterial.SOFT_INSET_DP);
+            final int left = Math.round(bounds.left) + inset;
+            final int top = Math.round(bounds.top) + inset;
+            final int right = Math.round(bounds.right) - inset;
+            final int bottom = Math.round(bounds.bottom) - inset;
+            if (left >= right || top >= bottom) {
+                outline.setEmpty();
+            } else {
+                outline.setRoundRect(left, top, right, bottom, Math.max(0f, getDrawRadius() - inset));
+                outline.setAlpha(getVisibilityAlpha());
+            }
+        }
     }
 
     @Override

@@ -1,6 +1,9 @@
 package org.telegram.ui.Components.glass;
 
+import android.content.BroadcastReceiver;
 import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.graphics.Canvas;
 import android.graphics.LinearGradient;
@@ -23,7 +26,13 @@ import org.telegram.messenger.NotificationCenter;
 import org.telegram.messenger.SharedConfig;
 import org.telegram.messenger.WegramDeveloperTools;
 import org.telegram.ui.ActionBar.Theme;
+import org.telegram.ui.Components.ForegroundDetector;
 import org.telegram.ui.Components.blur3.drawable.BlurredBackgroundDrawable;
+
+import java.util.Collections;
+import java.util.Iterator;
+import java.util.Set;
+import java.util.WeakHashMap;
 
 /** Material shared by Crystal Glass chrome. Nothing here modifies a foreground View or its render node. */
 public final class WegramCrystalGlass {
@@ -92,9 +101,16 @@ public final class WegramCrystalGlass {
     private static int fillTopColor;
     private static int fillBottomColor;
     private static LinearGradient fill;
+    // UI-thread only. Weak owners are used only to redraw a visible surface when device policy changes.
+    private static final Set<View> backdropOwners = Collections.newSetFromMap(new WeakHashMap<>());
     private static PowerManager powerManager;
-    private static long checkedPowerAt = -1000L;
+    private static boolean policyInitialized;
+    private static boolean powerEventsAvailable;
+    private static boolean thermalEventsAvailable;
+    private static boolean powerStateDirty = true;
+    private static long lastPowerCheck;
     private static boolean powerSaving;
+    private static boolean severeThermalStatus;
 
     private WegramCrystalGlass() {}
 
@@ -440,19 +456,115 @@ public final class WegramCrystalGlass {
         if (context == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.S || !SharedConfig.chatBlurEnabled()) {
             return false;
         }
-        long now = SystemClock.elapsedRealtime();
-        if (now - checkedPowerAt >= 1000L) {
-            if (powerManager == null) {
-                powerManager = context.getSystemService(PowerManager.class);
-            }
-            powerSaving = powerManager != null && powerManager.isPowerSaveMode();
-            checkedPowerAt = now;
+        final ForegroundDetector foreground = ForegroundDetector.getInstance();
+        if (foreground != null && foreground.isBackground()) {
+            return false;
         }
-        return !powerSaving;
+        if (!policyInitialized) initializeBackdropPolicy(context, foreground);
+        if (powerStateDirty || ((!powerEventsAvailable || !thermalEventsAvailable)
+                && SystemClock.elapsedRealtime() - lastPowerCheck >= 1000L)) {
+            readPowerPolicy();
+        }
+        return !powerSaving && !severeThermalStatus;
+    }
+
+    public static boolean isBackdropBlurEnabled(View owner) {
+        if (owner == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.S || !owner.isHardwareAccelerated()
+                || !owner.isAttachedToWindow() || owner.getWindowVisibility() != View.VISIBLE
+                || owner.getVisibility() != View.VISIBLE) {
+            return false;
+        }
+        backdropOwners.add(owner);
+        return isBackdropBlurEnabled(owner.getContext());
+    }
+
+    @android.annotation.TargetApi(Build.VERSION_CODES.S)
+    private static void initializeBackdropPolicy(Context context, ForegroundDetector foreground) {
+        final Context app = context.getApplicationContext();
+        if (app == null) return;
+        policyInitialized = true;
+        powerManager = app.getSystemService(PowerManager.class);
+        if (powerManager != null) {
+            final BroadcastReceiver receiver = new BroadcastReceiver() {
+                @Override
+                public void onReceive(Context context, Intent intent) {
+                    if (PowerManager.ACTION_POWER_SAVE_MODE_CHANGED.equals(intent.getAction())) readPowerPolicy();
+                }
+            };
+            final IntentFilter filter = new IntentFilter(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED);
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    app.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED);
+                } else {
+                    app.registerReceiver(receiver, filter);
+                }
+                powerEventsAvailable = true;
+            } catch (RuntimeException ignored) {
+                // Some Android builds restrict process receivers. Retain a bounded fallback check.
+            }
+            try {
+                powerManager.addThermalStatusListener(app.getMainExecutor(), status -> {
+                    final boolean limited = status >= PowerManager.THERMAL_STATUS_SEVERE;
+                    if (limited != severeThermalStatus) {
+                        severeThermalStatus = limited;
+                        onBackdropPolicyChanged();
+                    }
+                });
+                thermalEventsAvailable = true;
+            } catch (RuntimeException ignored) {
+                // A device can omit thermal callbacks without omitting the current status.
+            }
+        }
+        if (foreground != null) {
+            foreground.addListener(new ForegroundDetector.Listener() {
+                @Override
+                public void onBecameForeground() {
+                    if (!readPowerPolicy()) onBackdropPolicyChanged();
+                }
+
+                @Override
+                public void onBecameBackground() {
+                    backdropOwners.clear();
+                }
+            });
+        }
+    }
+
+    @android.annotation.TargetApi(Build.VERSION_CODES.S)
+    private static boolean readPowerPolicy() {
+        powerStateDirty = false;
+        lastPowerCheck = SystemClock.elapsedRealtime();
+        if (powerManager == null) return false;
+        final boolean saving = powerManager.isPowerSaveMode();
+        boolean limited = severeThermalStatus;
+        try {
+            limited = powerManager.getCurrentThermalStatus() >= PowerManager.THERMAL_STATUS_SEVERE;
+        } catch (RuntimeException ignored) {
+            // Preserve an already reported thermal state if synchronous querying is unavailable.
+        }
+        if (powerSaving != saving || severeThermalStatus != limited) {
+            powerSaving = saving;
+            severeThermalStatus = limited;
+            onBackdropPolicyChanged();
+            return true;
+        }
+        return false;
+    }
+
+    private static void onBackdropPolicyChanged() {
+        final Iterator<View> iterator = backdropOwners.iterator();
+        while (iterator.hasNext()) {
+            final View owner = iterator.next();
+            if (!owner.isAttachedToWindow()) {
+                iterator.remove();
+            } else if (owner.getWindowVisibility() == View.VISIBLE) {
+                owner.invalidate();
+            }
+        }
     }
 
     public static void invalidatePowerSaveCache() {
-        checkedPowerAt = -1000L;
+        powerStateDirty = true;
     }
 
     /** The settings lists are static-toned surfaces; use a cached, opaque material instead of sampling each row. */

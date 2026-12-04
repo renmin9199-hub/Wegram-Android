@@ -1,5 +1,7 @@
 package org.telegram.ui.Components.glass;
 
+import android.content.ComponentCallbacks2;
+import android.content.res.Configuration;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.BitmapShader;
@@ -49,6 +51,8 @@ public final class CrystalGlassSurface {
     private static final LinearGradient edge = new LinearGradient(0, 0, .24f, 1,
             new int[]{0xc0ffffff, 0x54ffffff, 0x2277828b}, new float[]{0, .47f, 1}, Shader.TileMode.CLAMP);
     private static Bitmap backing;
+    private static boolean memoryCallbackRegistered;
+    private static boolean hardwareResourcesUsed;
     private static WegramCrystalGlass.ButtonMaterial buttonMaterial;
 
     private CrystalGlassSurface() {}
@@ -95,6 +99,16 @@ public final class CrystalGlassSurface {
 
     private static Bitmap backing() {
         if (backing == null && ApplicationLoader.applicationContext != null) {
+            if (!memoryCallbackRegistered) {
+                ApplicationLoader.applicationContext.registerComponentCallbacks(new ComponentCallbacks2() {
+                    @Override public void onConfigurationChanged(@NonNull Configuration config) {}
+                    @Override public void onLowMemory() { releaseBacking(); }
+                    @Override public void onTrimMemory(int level) {
+                        if (level >= TRIM_MEMORY_UI_HIDDEN) releaseBacking();
+                    }
+                });
+                memoryCallbackRegistered = true;
+            }
             backing = BitmapFactory.decodeResource(ApplicationLoader.applicationContext.getResources(),
                     R.drawable.wegram_crystal_glass_wallpaper);
         }
@@ -105,6 +119,15 @@ public final class CrystalGlassSurface {
             new Canvas(backing).drawRect(0, 0, 4, 8, paint);
         }
         return backing;
+    }
+
+    private static void releaseBacking() {
+        // A pending display list can still draw the previous texture. Drop our references without recycling its pixels.
+        backing = null;
+        if (Build.VERSION.SDK_INT >= 33 && hardwareResourcesUsed) {
+            Hardware.release();
+            hardwareResourcesUsed = false;
+        }
     }
 
     public static int cardFillColor() {
@@ -258,14 +281,14 @@ public final class CrystalGlassSurface {
     }
 
     private static boolean canSample(Canvas canvas, View coordinateView, RectF bounds) {
-        return coordinateView != null && !bounds.isEmpty() && canvas.isHardwareAccelerated() && Build.VERSION.SDK_INT >= 33
-                && WegramCrystalGlass.isBackdropBlurEnabled(coordinateView.getContext());
+        return !bounds.isEmpty() && canvas.isHardwareAccelerated() && Build.VERSION.SDK_INT >= 33
+                && WegramCrystalGlass.isBackdropBlurEnabled(coordinateView);
     }
 
     @RequiresApi(33)
     private static final class Hardware {
-        private static final Bitmap image = backing();
-        private static final BitmapShader texture = new BitmapShader(image, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP);
+        private static Bitmap image;
+        private static BitmapShader texture;
         private static final Matrix placement = new Matrix();
         private static final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
         private static final Paint bubblePaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
@@ -325,6 +348,7 @@ public final class CrystalGlassSurface {
 
         static boolean draw(Canvas canvas, RectF bounds, int width, int height, int x, int y, float alpha) {
             if (unavailable) return false;
+            hardwareResourcesUsed = true;
             try {
                 prepareBackdrop(bounds, width, height, x, y);
                 paint.setShader(shader);
@@ -340,6 +364,7 @@ public final class CrystalGlassSurface {
         static boolean drawBubble(Canvas canvas, Path path, RectF body, float[] radii, boolean outgoing,
                                   boolean tail, int width, int height, int x, int y, float alpha) {
             if (bubbleUnavailable) return false;
+            hardwareResourcesUsed = true;
             try {
                 if (bubbleShader == null) {
                     bubbleShader = new RuntimeShader(BUBBLE_LENS);
@@ -401,6 +426,11 @@ public final class CrystalGlassSurface {
         }
 
         private static void prepareTexture(int width, int height, int x, int y) {
+            if (texture == null) {
+                image = backing();
+                texture = new BitmapShader(image, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP);
+                lastWidth = 0;
+            }
             if (width != lastWidth || height != lastHeight || x != lastX || y != lastY) {
                 float scale = coverScale(width, height, image);
                 placement.setScale(scale, scale);
@@ -413,6 +443,19 @@ public final class CrystalGlassSurface {
                 lastY = y;
                 backdropVersion++;
             }
+        }
+
+        static void release() {
+            paint.setShader(null);
+            bubblePaint.setShader(null);
+            shader = null;
+            bubbleShader = null;
+            texture = null;
+            image = null;
+            shaderBackdropVersion = -1;
+            bubbleBackdropVersion = -1;
+            lastBlur = -1f;
+            lastRefraction = -1f;
         }
 
         private static void reportFirstSample() {

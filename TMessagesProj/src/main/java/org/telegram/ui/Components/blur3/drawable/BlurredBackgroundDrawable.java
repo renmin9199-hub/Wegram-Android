@@ -1255,7 +1255,12 @@ public class BlurredBackgroundDrawable extends GlassDrawable implements Theme.Co
                 return;
             }
 
-            final int backgroundColor = Theme.multAlpha(BlurredBackgroundDrawable.this.backgroundColor, alpha / 255f);
+            final ColorFilter filter = getBackdropColorFilter();
+            final boolean crystalSurface = filter != null
+                    || crystalRelief > 0f && Theme.isWegramCrystalGlass(crystalRimProvider);
+            // The layer below already fades the entire surface. Keep the Crystal tint at its authored opacity inside it.
+            final int backgroundColor = crystalSurface ? BlurredBackgroundDrawable.this.backgroundColor
+                    : Theme.multAlpha(BlurredBackgroundDrawable.this.backgroundColor, alpha / 255f);
             if (Color.alpha(shadowColor) > 0 && alpha == 255 && shadowAlpha > 0) {
                 shadowPaint.setShadowLayer(shadowLayerRadius, shadowLayerDx, shadowLayerDy, Theme.multAlpha(shadowColor, shadowAlpha));
                 boundProps.drawShadows(canvas, shadowPaint, inAppKeyboardOptimization);
@@ -1272,7 +1277,6 @@ public class BlurredBackgroundDrawable extends GlassDrawable implements Theme.Co
                 canvas.saveLayerAlpha(b.left, b.top, b.right, b.bottom, alpha);
             }
 
-            final ColorFilter filter = getBackdropColorFilter();
             final int save = filter != null ? saveFilteredBackdropLayer(canvas, filter, b.left, b.top, b.right, b.bottom, 255) : canvas.save();
             canvas.clipPath(boundProps.path);
             canvas.translate(b.left, b.top);

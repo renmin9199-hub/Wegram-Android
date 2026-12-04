@@ -1283,9 +1283,9 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
     private boolean lastCrystalTabsBackdropAvailable;
 
     private boolean hasMainTabsBackdrop() {
-        return iBlur3SourceTabFrosted != null && contentView != null && contentView.isHardwareAccelerated()
-                && GlassEngine.getCurrentGlassSettings().isBlurEnabled
-                && WegramCrystalGlass.isBackdropBlurEnabled(contentView.getContext())
+        return iBlur3SourceTabFrosted != null && contentView != null && tabsView != null
+                && tabsView.isShown() && tabsView.getAlpha() > 0f
+                && WegramCrystalGlass.isBackdropBlurEnabled(contentView)
                 && BlurredBackgroundProviderImpl.checkBlurEnabled(currentAccount, resourceProvider);
     }
 
@@ -1329,16 +1329,24 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
         final int updateLayoutHeight = updateLayoutWrapper != null && updateLayoutWrapper.isUpdateLayoutVisible() ? dp(UpdateLayoutWrapper.HEIGHT) : 0;
         final int bottom = contentView.getHeight() - navigationBarHeight - updateLayoutHeight - dp(DialogsActivity.MAIN_TABS_MARGIN);
         final int top = bottom - dp(DialogsActivity.MAIN_TABS_HEIGHT);
-        final boolean crystalCaptureAllowed = !Theme.isWegramCrystalGlass(resourceProvider)
-                || hasMainTabsBackdrop();
+        final boolean crystal = Theme.isWegramCrystalGlass(resourceProvider);
+        final boolean crystalCaptureAllowed = !crystal || hasMainTabsBackdrop();
 
         for (int a = 0, N = fragmentsArr.size(); a < N; a++) {
             final BaseFragment fragment = fragmentsArr.valueAt(a).fragment;
             final View view = fragment.fragmentView;
-            if (view == null || view.getWidth() <= 0 || !(fragment instanceof TabFragmentDelegate)) {
+            if (!(fragment instanceof TabFragmentDelegate)) {
                 continue;
             }
-            if (!crystalCaptureAllowed || top >= view.getHeight()) {
+            if (view == null || view.getWidth() <= 0) {
+                if (crystal) fragment.setParentGlass(null, null);
+                continue;
+            }
+            // During a horizontal transition both visible pages keep their own dock sample.
+            if (!crystalCaptureAllowed || top >= view.getHeight() || crystal && (!view.isAttachedToWindow()
+                    || !view.isShown() || view.getAlpha() <= 0f
+                    || !ViewPositionWatcher.computeRectInParent(view, contentView, fragmentPosition)
+                    || fragmentPosition.right <= 0 || fragmentPosition.left >= contentView.getWidth())) {
                 fragment.setParentGlass(null, null);
             } else {
                 tabsCapturePosition.set(0, top - dp(1), view.getWidth(), bottom + dp(1));

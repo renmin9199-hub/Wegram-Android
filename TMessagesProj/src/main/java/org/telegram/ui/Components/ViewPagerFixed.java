@@ -2029,6 +2029,7 @@ public class ViewPagerFixed extends FrameLayout {
             crystalCategoryContainer.setPadding(dp(4));
             crystalCategoryContainer.setCallback(this);
             FilterTabsView.configureCrystalContainer(crystalCategoryContainer, this, account, resourcesProvider);
+            crystalCategoryContainer.setNeutralCrystalBackdrop(resourcesProvider);
             invalidate();
         }
 

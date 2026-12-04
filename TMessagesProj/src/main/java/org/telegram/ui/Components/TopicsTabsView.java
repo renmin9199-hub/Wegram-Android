@@ -561,6 +561,7 @@ public class TopicsTabsView extends FrameLayout implements NotificationCenter.No
         this.sideMenuBackgroundDrawable.setRadius(dp(16));
         this.sideMenuBackgroundDrawable.setPadding(dp(7));
         FilterTabsView.configureCrystalContainer(this.sideMenuBackgroundDrawable, this, currentAccount, resourcesProvider);
+        this.sideMenuBackgroundDrawable.setNeutralCrystalBackdrop(resourcesProvider);
     }
 
     public void setTopMenuBackgroundDrawable(BlurredBackgroundDrawable topMenuBackgroundDrawable) {
@@ -568,6 +569,7 @@ public class TopicsTabsView extends FrameLayout implements NotificationCenter.No
         this.topMenuBackgroundDrawable.setRadius(dp(18));
         this.topMenuBackgroundDrawable.setPadding(dp(7));
         FilterTabsView.configureCrystalContainer(this.topMenuBackgroundDrawable, this, currentAccount, resourcesProvider);
+        this.topMenuBackgroundDrawable.setNeutralCrystalBackdrop(resourcesProvider);
     }
 
 

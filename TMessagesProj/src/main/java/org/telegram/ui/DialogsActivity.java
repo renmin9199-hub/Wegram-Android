@@ -5861,6 +5861,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
         checkUi_searchFieldStyle();
 
         glassEngine.setGlassInvalidationListener(this::invalidateBlurCaptures);
+        glassEngine.setCaptureAvailability(this::canCaptureGlassBackdrop);
         glassEngine.setPositionsMerger(new GlassPositionsMerger(Float.POSITIVE_INFINITY, dp(48)));
 
         ViewCompat.setOnApplyWindowInsetsListener(fragmentView, this::onApplyWindowInsets);
@@ -14537,10 +14538,12 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
     }
 
     private boolean hasCrystalChromeBackdrop(View view) {
-        return view != null && view.isAttachedToWindow() && view.isHardwareAccelerated()
-                && iBlur3SourceGlassFrosted != null && GlassEngine.getCurrentGlassSettings().isBlurEnabled
-                && WegramCrystalGlass.isBackdropBlurEnabled(view.getContext())
+        return iBlur3SourceGlassFrosted != null && WegramCrystalGlass.isBackdropBlurEnabled(view)
                 && BlurredBackgroundProviderImpl.checkBlurEnabled(currentAccount, resourceProvider);
+    }
+
+    private boolean canCaptureGlassBackdrop() {
+        return !hasCrystalGlassListMaterial() || hasCrystalChromeBackdrop(fragmentView);
     }
 
     private void refreshCrystalChrome() {
@@ -14687,10 +14690,8 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
         final Runnable callback = position != null && hasMainTabs && hasCrystalGlassListMaterial() ? onCaptured : null;
         if (crystalMainTabsGlassCallback != callback) {
             crystalMainTabsGlassCallback = callback;
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && scrollableViewNoiseSuppressor != null
-                    && !scrollableViewNoiseSuppressor.isLiquidGlassEnabled) {
-                glassEngine.invalidate();
-            }
+            crystalMainTabsGlassReady = false;
+            glassEngine.invalidateCapturePositions();
             scheduleCrystalMainTabsGlassPublish();
         }
     }
@@ -14711,7 +14712,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
     }
 
     private void invalidateBlurCaptures(int flags) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S || scrollableViewNoiseSuppressor == null) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S || scrollableViewNoiseSuppressor == null || !canCaptureGlassBackdrop()) {
             return;
         }
 
@@ -14734,7 +14735,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
             iBlur3PositionActionBar.set(0, -additionalList, fragmentView.getMeasuredWidth(), lerp(actionBarHeight, actionBarHeightSearch, animatorSearchVisible.getFloatValue()) + additionalList );
 
             boolean hasBottomBlur = false;
-            if (hasMainTabs) {
+            if (hasMainTabs && (!hasCrystalGlassListMaterial() || crystalMainTabsGlassCallback != null)) {
                 iBlur3PositionMainTabs.set(0, mainTabTop, fragmentView.getMeasuredWidth(), mainTabBottom);
                 iBlur3PositionMainTabs.inset(0, LiteMode.isEnabled(LiteMode.FLAG_LIQUID_GLASS) ? 0 : -dp(48));
 
@@ -14759,7 +14760,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
         }
         final boolean structureChanged = scrollableViewNoiseSuppressor.invalidateResultRenderNodes(iBlur3Capture,
                 fragmentView.getMeasuredWidth(), fragmentView.getMeasuredHeight());
-        if (hasMainTabs && (structureChanged || dockBlurChanged)) {
+        if (hasMainTabs && (structureChanged || dockBlurChanged || crystalMainTabsGlassCallback != null && !crystalMainTabsGlassReady)) {
             // The native page renderer changes its existing nodes in place during ordinary scrolling.
             // The parent must re-record when the bottom part, its geometry or its material changes.
             crystalMainTabsGlassReady = scrollableViewNoiseSuppressor.getRenderNodesCount() > 1;

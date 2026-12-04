@@ -3709,6 +3709,7 @@ public class ChatActivity extends BaseFragment implements
         final GlassEngine glassEngine = getGlassEngine();
         if (parentChatActivity == null) {
             glassEngine.setGlassInvalidationListener(this::invalidateBlurCaptures);
+            glassEngine.setCaptureAvailability(this::canCaptureGlassBackdrop);
             glassEngine.setPositionsMerger(new GlassPositionsMerger(Float.POSITIVE_INFINITY, dp(48)));
             if (scrollableViewNoiseSuppressor != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 glassEngine.addNoiseSuppressor(scrollableViewNoiseSuppressor);
@@ -48423,8 +48424,13 @@ public class ChatActivity extends BaseFragment implements
         return topicsTabs != null ? topicsTabs.getTabsVisibleSpaceWithPadding(position, dp(7)) : 0;
     }
 
+    private boolean canCaptureGlassBackdrop() {
+        return !Theme.isWegramCrystalGlass(themeDelegate) || WegramCrystalGlass.isBackdropBlurEnabled(fragmentView)
+                && BlurredBackgroundProviderImpl.checkBlurEnabled(currentAccount, themeDelegate);
+    }
+
     private void invalidateBlurCaptures(int flags) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S || scrollableViewNoiseSuppressor == null) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S || scrollableViewNoiseSuppressor == null || !canCaptureGlassBackdrop()) {
             return;
         }
 
