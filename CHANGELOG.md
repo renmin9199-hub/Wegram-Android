@@ -1,5 +1,20 @@
 # Changelog
 
+<!-- wegram-release:73859 -->
+## 13.2.2 (73859)
+
+### English
+
+- Refined Liquid Glass background sampling and reduced redundant capture work while preserving the established theme style.
+- Continued fixes for scrolling, profile transitions, and selector rendering introduced after the previous public Beta.
+- ARM64 public Beta candidate with the existing Wegram package and signing identity.
+
+### 中文
+
+- 优化液态玻璃的背景采样，减少重复采样，保留现有主题风格。
+- 延续上一公开测试版之后对滚动、资料页过渡及选中控件绘制的修正。
+- ARM64 公开测试候选包沿用现有 Wegram 包名和签名。
+
 <!-- wegram-release:73849 -->
 ## 13.2.2 (73849)
 
