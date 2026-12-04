@@ -1302,6 +1302,11 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
                 && BlurredBackgroundProviderImpl.checkBlurEnabled(currentAccount, resourceProvider);
     }
 
+    private boolean shouldDrawCrystalDockLiquidGlass() {
+        return Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+                && Theme.isWegramCrystalGlass(resourceProvider) && hasMainTabsBackdrop();
+    }
+
     /** The one the tabs draw now; null with the blur off, they are on the color then. */
     @Nullable
     private GlassSourceRenderNode getActiveTabSource(boolean crystal) {
