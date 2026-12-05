@@ -13,6 +13,7 @@ import java.util.Collections;
 import java.util.List;
 
 public class LauncherIconController {
+    private static final String RETIRED_CRYSTAL_ALIAS = "org.telegram.messenger.CrystalIcon";
     private static final List<LauncherIcon> SELECTABLE_ICONS = Collections.unmodifiableList(Arrays.asList(
             LauncherIcon.DEFAULT, LauncherIcon.WATER, LauncherIcon.LUXURY, LauncherIcon.AQUA,
             LauncherIcon.SPRING_GREEN, LauncherIcon.WARM_ORANGE, LauncherIcon.TURBO));
@@ -22,14 +23,20 @@ public class LauncherIconController {
     }
 
     public static void tryFixLauncherIconIfNeeded() {
-        if (getEnabledAlias() == null) {
-            setIcon(LauncherIcon.DEFAULT);
-        }
+        tryFixLauncherIconIfNeeded(ApplicationLoader.applicationContext);
     }
 
-    private static LauncherIcon getEnabledAlias() {
-        Context context = ApplicationLoader.applicationContext;
+    public static void tryFixLauncherIconIfNeeded(Context context) {
         PackageManager packageManager = context.getPackageManager();
+        if (getEnabledAlias(context, packageManager) == null) {
+            // A previous build may have left every supported alias disabled.
+            packageManager.setComponentEnabledSetting(LauncherIcon.DEFAULT.getComponentName(context),
+                    PackageManager.COMPONENT_ENABLED_STATE_ENABLED, PackageManager.DONT_KILL_APP);
+        }
+        disableRetiredCrystalAlias(context, packageManager);
+    }
+
+    private static LauncherIcon getEnabledAlias(Context context, PackageManager packageManager) {
         LauncherIcon defaultAlias = null;
         for (LauncherIcon icon : LauncherIcon.values()) {
             int state = packageManager.getComponentEnabledSetting(icon.getComponentName(context));
@@ -44,7 +51,8 @@ public class LauncherIconController {
     }
 
     public static boolean isEnabled(LauncherIcon icon) {
-        LauncherIcon alias = getEnabledAlias();
+        Context context = ApplicationLoader.applicationContext;
+        LauncherIcon alias = getEnabledAlias(context, context.getPackageManager());
         return alias != null && alias.selectableIcon() == icon;
     }
 
@@ -59,6 +67,16 @@ public class LauncherIconController {
                 packageManager.setComponentEnabledSetting(alias.getComponentName(context),
                         PackageManager.COMPONENT_ENABLED_STATE_DISABLED, PackageManager.DONT_KILL_APP);
             }
+        }
+        disableRetiredCrystalAlias(context, packageManager);
+    }
+
+    private static void disableRetiredCrystalAlias(Context context, PackageManager packageManager) {
+        ComponentName retiredAlias = new ComponentName(context.getPackageName(), RETIRED_CRYSTAL_ALIAS);
+        if (packageManager.getComponentEnabledSetting(retiredAlias) == PackageManager.COMPONENT_ENABLED_STATE_ENABLED) {
+            // A supported launcher is available before retiring the old one.
+            packageManager.setComponentEnabledSetting(retiredAlias,
+                    PackageManager.COMPONENT_ENABLED_STATE_DISABLED, PackageManager.DONT_KILL_APP);
         }
     }
 

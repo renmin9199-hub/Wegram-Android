@@ -1,5 +1,18 @@
 # Changelog
 
+<!-- wegram-release:74119 -->
+## 13.4.4 (74119)
+
+### English
+
+- Retain the retired Crystal launcher alias for upgrade recovery and enable a supported launcher before retiring it.
+- Clean up scrim bitmaps, refresh dock and blur sources on theme changes, and detach stale spoiler thumbnail callbacks.
+
+### 中文
+
+- 恢复仅用于升级的旧水晶图标别名，安装后先保证有可用桌面入口，再停用旧别名。
+- 修复聊天弹层位图清理、主题切换时的底栏和模糊采样以及旧缩略图的遮罩回调。
+
 <!-- wegram-release:74109 -->
 ## 13.4.4 (74109)
 

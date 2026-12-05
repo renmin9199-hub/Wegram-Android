@@ -248,6 +248,23 @@
             <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts" />
         </activity-alias>
 
+        <!-- Historical launcher component for upgrades from releases that offered Crystal. -->
+        <activity-alias
+            android:enabled="false"
+            android:name="org.telegram.messenger.CrystalIcon"
+            android:targetActivity="org.telegram.ui.LaunchActivity"
+            android:icon="@drawable/wegram_launcher"
+            android:roundIcon="@drawable/wegram_launcher_round"
+            android:exported="true">
+
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+                <category android:name="android.intent.category.MULTIWINDOW_LAUNCHER" />
+            </intent-filter>
+            <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts" />
+        </activity-alias>
+
         <activity-alias
             android:enabled="false"
             android:name="org.telegram.messenger.SpringGreenIcon"
@@ -674,6 +691,7 @@
         <receiver android:name=".AppStartReceiver" android:enabled="true" android:exported="false">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
             </intent-filter>
         </receiver>
 

@@ -1073,6 +1073,9 @@ public class ChatActivity extends BaseFragment implements
     private BitmapShader scrimBlurBitmapShader;
     private Paint scrimBlurBitmapPaint;
     private Matrix scrimBlurMatrix;
+    private int scrimBackgroundCaptureGeneration;
+    private int scrimOptionsCaptureGeneration;
+    private Theme.ThemeInfo scrimBitmapTheme;
 
     private Paint scrimPaint;
     private Paint actionBarBackgroundPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -3547,6 +3550,7 @@ public class ChatActivity extends BaseFragment implements
         TranscribeButton.stopLocal(dialog_id); // [DICTATION] on-device transcriptions of this chat's voice messages
         getMessagesController().setSkipPeerDialogOnLoad(classGuid, false);
         super.onFragmentDestroy();
+        clearScrimBlurBitmaps();
         clearLocalQuickReplies();
         if (messageMetricsView != null) {
             messageMetricsView.finish();
@@ -4527,7 +4531,7 @@ public class ChatActivity extends BaseFragment implements
 
                 @Override
                 public void onHideSubMenu() {
-
+                    scrimOptionsCaptureGeneration++;
                 }
             });
             otherIcon.addView(headerItem.getIconView());
@@ -11620,28 +11624,19 @@ public class ChatActivity extends BaseFragment implements
             scrimProgressDirection = true;
             animators.add(scrimPaintAlphaAnimator = ValueAnimator.ofFloat(0, value));
 
-            if (blur && !Theme.isWegramCrystalGlass(themeDelegate)) {
-                ScrimOptions.makeGlobalBlurBitmaps((bitmapBg, bitmapOptions) -> {
-                    if (Theme.isWegramCrystalGlass(themeDelegate)) {
-                        return;
-                    }
-                    scrimBlurBitmap = bitmapBg;
-                    scrimBlurBitmapPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-                    scrimBlurBitmapPaint.setShader(scrimBlurBitmapShader = new BitmapShader(scrimBlurBitmap, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP));
-                    scrimBlurMatrix = new Matrix();
-                    scrimBlur3SourceBitmap.setBitmap(bitmapOptions);
-                    Blur3Utils.checkBitmapSourceMatrixScale(scrimBlur3SourceBitmap, fragmentView);
-                    scrimBlur3Factory.invalidateAllLinkedViews();
-                });
+            if (blur) {
+                requestScrimBlurBitmaps(true);
             }
         } else {
-            scrimViewProgress = scrimPaintAlpha / max;
+            scrimBackgroundCaptureGeneration++;
+            scrimOptionsCaptureGeneration++;
+            scrimViewProgress = max > 0f ? scrimPaintAlpha / max : 0f;
             scrimProgressDirection = false;
             animators.add(scrimPaintAlphaAnimator = ValueAnimator.ofFloat(scrimPaintAlpha, 0));
         }
         scrimPaintAlphaAnimator.addUpdateListener(a -> {
             scrimPaintAlpha = (float) a.getAnimatedValue();
-            scrimViewProgress = scrimPaintAlpha / max;
+            scrimViewProgress = max > 0f ? scrimPaintAlpha / max : 0f;
             if (fragmentView != null) {
                 fragmentView.invalidate();
             }
@@ -11659,12 +11654,7 @@ public class ChatActivity extends BaseFragment implements
             @Override
             public void onAnimationEnd(Animator animation) {
                 if (!enable) {
-                    if (scrimBlurBitmap != null) {
-                        scrimBlurBitmapShader = null;
-                        scrimBlurBitmapPaint = null;
-                        scrimBlurBitmap.recycle();
-                        scrimBlurBitmap = null;
-                    }
+                    clearScrimBackgroundBlur();
                     if (cell != null) {
                         cell.invalidate();
                     }
@@ -12691,17 +12681,74 @@ public class ChatActivity extends BaseFragment implements
     }
 
     private void updateScrimSourceBitmap() {
-        if (Theme.isWegramCrystalGlass(themeDelegate)) {
+        requestScrimBlurBitmaps(false);
+    }
+
+    private void requestScrimBlurBitmaps(boolean includeBackground) {
+        final View captureView = fragmentView;
+        if (isFinished || removingFromParent || captureView == null || !captureView.isAttachedToWindow()
+                || Theme.isWegramCrystalGlass(themeDelegate)) {
             return;
         }
-        ScrimOptions.makeGlobalBlurBitmaps((bitmapBg, bitmapOptions) -> {
-            if (Theme.isWegramCrystalGlass(themeDelegate)) {
+        final BlurredBackgroundDrawableViewFactory captureFactory = scrimBlur3Factory;
+        final boolean ownsOptionsSource = captureFactory.getSource() == scrimBlur3SourceBitmap;
+        if (!includeBackground && !ownsOptionsSource) {
+            return;
+        }
+        final Theme.ThemeInfo captureTheme = Theme.getActiveTheme();
+        final int themeGeneration = Theme.getThemeGenerationId();
+        final int optionsGeneration = ++scrimOptionsCaptureGeneration;
+        final int backgroundGeneration = includeBackground ? ++scrimBackgroundCaptureGeneration : 0;
+        ScrimOptions.makeGlobalBlurBitmaps(includeBackground, (bitmapBg, bitmapOptions) -> {
+            if (bitmapOptions == null) {
                 return;
             }
-            scrimBlur3SourceBitmap.setBitmap(bitmapOptions);
-            Blur3Utils.checkBitmapSourceMatrixScale(scrimBlur3SourceBitmap, fragmentView);
-            scrimBlur3Factory.invalidateAllLinkedViews();
+            final boolean current = !isFinished && !removingFromParent && captureView == fragmentView && captureView.isAttachedToWindow()
+                    && captureFactory == scrimBlur3Factory && captureTheme == Theme.getActiveTheme() && themeGeneration == Theme.getThemeGenerationId()
+                    && !Theme.isWegramCrystalGlass(themeDelegate);
+            if (current && ownsOptionsSource && optionsGeneration == scrimOptionsCaptureGeneration) {
+                scrimBitmapTheme = captureTheme;
+                scrimBlur3SourceBitmap.setBitmap(bitmapOptions);
+                Blur3Utils.checkBitmapSourceMatrixScale(scrimBlur3SourceBitmap, captureView);
+                captureFactory.invalidateAllLinkedViews();
+            } else {
+                // This new bitmap was never handed to a shader or a display list.
+                bitmapOptions.recycle();
+            }
+            if (bitmapBg != null) {
+                if (current && backgroundGeneration == scrimBackgroundCaptureGeneration) {
+                    scrimBitmapTheme = captureTheme;
+                    scrimBlurBitmap = bitmapBg;
+                    scrimBlurBitmapPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+                    scrimBlurBitmapPaint.setShader(scrimBlurBitmapShader = new BitmapShader(bitmapBg, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP));
+                    scrimBlurMatrix = new Matrix();
+                    captureView.invalidate();
+                } else {
+                    bitmapBg.recycle();
+                }
+            }
         });
+    }
+
+    private void clearScrimBackgroundBlur() {
+        // A frame already recorded by HWUI can still reference the shader and its bitmap.
+        scrimBlurBitmapShader = null;
+        scrimBlurBitmapPaint = null;
+        scrimBlurBitmap = null;
+        scrimBlurMatrix = null;
+    }
+
+    private void clearScrimBlurBitmaps() {
+        scrimOptionsCaptureGeneration++;
+        scrimBackgroundCaptureGeneration++;
+        scrimBitmapTheme = null;
+        clearScrimBackgroundBlur();
+        if (scrimBlur3SourceBitmap.getBitmap() != null) {
+            scrimBlur3SourceBitmap.setBitmap(null);
+            if (scrimBlur3Factory.getSource() == scrimBlur3SourceBitmap) {
+                scrimBlur3Factory.invalidateAllLinkedViews();
+            }
+        }
     }
 
     @Override
@@ -14715,6 +14762,7 @@ public class ChatActivity extends BaseFragment implements
     @Override
     public void onRemoveFromParent() {
         removingFromParent = true;
+        clearScrimBlurBitmaps();
         MessageObject messageObject = MediaController.getInstance().getPlayingMessageObject();
         if (messageObject != null && messageObject.isVideo()) {
             MediaController.getInstance().cleanupPlayer(true, true);
@@ -45486,6 +45534,7 @@ public class ChatActivity extends BaseFragment implements
                 return;
             }
 
+            clearScrimBlurBitmaps();
             this.isDark = newIsDark;
 
             Theme.ThemeInfo currentTheme = newIsDark ? Theme.getCurrentNightTheme() : Theme.getCurrentTheme();
@@ -49323,6 +49372,9 @@ public class ChatActivity extends BaseFragment implements
     public void onThemeColorsChanged() {
         try {
             super.onThemeColorsChanged();
+            if (scrimBitmapTheme != null && (scrimBitmapTheme != Theme.getActiveTheme() || Theme.isWegramCrystalGlass(themeDelegate))) {
+                clearScrimBlurBitmaps();
+            }
             invalidateGlassSources();
             if (actionBarBackgroundPaint != null) {
                 actionBarBackgroundPaint.setColor(getThemedColor(Theme.key_actionBarDefault));

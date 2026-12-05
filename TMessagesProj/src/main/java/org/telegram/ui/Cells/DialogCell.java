@@ -144,6 +144,7 @@ import org.telegram.ui.community.CommunityArrowDrawable;
 import org.telegram.ui.community.CommunitySheet;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -1383,6 +1384,7 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
         drawScam = 0;
         drawPinBackground = false;
         thumbsCount = 0;
+        Arrays.fill(drawSpoiler, false);
         hasVideoThumb = false;
         nameLayoutEllipsizeByGradient = false;
         int offsetName = 0;
@@ -3075,6 +3077,10 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
             }
         }
         updateThumbsPosition();
+        if (thumbSpoiler != null && !hasVisibleThumbSpoiler()) {
+            thumbSpoiler.setCallback(null);
+            thumbSpoiler = null;
+        }
     }
 
     public void setTitleOverride(String s) {
@@ -3105,6 +3111,7 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
     }
 
     private void updateThumbsPosition() {
+        Arrays.fill(thumbImageSeen, false);
         if (thumbsCount > 0) {
             StaticLayout layout = isForumCell() ? buttonLayout : messageLayout;
             int left = isForumCell() ? buttonLeft : messageLeft;
@@ -3131,16 +3138,21 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
                             thumbImage[i].setImageX(left + offset + dp((thumbSize + 2) * i));
                             thumbImageSeen[i] = true;
                         }
-                    } else {
-                        for (int i = 0; i < 3; ++i) {
-                            thumbImageSeen[i] = false;
-                        }
                     }
                 }
             } catch (Exception e) {
                 FileLog.e(e);
             }
         }
+    }
+
+    private boolean hasVisibleThumbSpoiler() {
+        for (int i = 0; i < thumbsCount; ++i) {
+            if (thumbImageSeen[i] && drawSpoiler[i]) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private CharSequence applyThumbs(CharSequence string) {
@@ -5642,7 +5654,8 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
     public void invalidateDrawable(Drawable who) {
         if (who == thumbSpoiler) {
             // Repositioning the shared drawable during this draw must not schedule another frame.
-            if (!settingThumbSpoilerBounds && attachedToWindow && isShown() && LiteMode.isEnabled(LiteMode.FLAG_CHAT_SPOILER)) {
+            if (!settingThumbSpoilerBounds && attachedToWindow && isShown() && updateHelper.typingProgres != 1f
+                    && hasVisibleThumbSpoiler() && LiteMode.isEnabled(LiteMode.FLAG_CHAT_SPOILER)) {
                 GlassPerformanceTrace.count(GlassPerformanceTrace.ROW_SPOILER_INVALIDATE);
                 invalidate();
             }

@@ -15159,13 +15159,14 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
     }
 
     private @Nullable Runnable crystalMainTabsGlassCallback;
+    private boolean crystalCaptureUsesDockOnly;
     private boolean crystalMainTabsGlassReady;
     private boolean crystalMainTabsGlassPublishPending;
     private final Runnable publishCrystalMainTabsGlass = () -> {
         crystalMainTabsGlassPublishPending = false;
         final Runnable callback = crystalMainTabsGlassCallback;
-        if (callback != null && fragmentView != null && fragmentView.isAttachedToWindow()
-                && hasCrystalGlassListMaterial()) {
+        if (callback != null && crystalMainTabsGlassReady && fragmentView != null && fragmentView.isAttachedToWindow()
+                && hasCrystalGlassListMaterial() && canCaptureGlassBackdrop()) {
             GlassPerformanceTrace.count(GlassPerformanceTrace.DOCK_PUBLISH_CALLBACK);
             final boolean trace = GlassPerformanceTrace.begin("WG.Glass.Dialogs.dockPublish");
             try {
@@ -15219,11 +15220,16 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
 
     private void updateBlurCapture(int flags) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S || scrollableViewNoiseSuppressor == null || !canCaptureGlassBackdrop()) {
+            crystalMainTabsGlassReady = false;
             return;
         }
 
         final boolean crystal = hasCrystalGlassListMaterial();
-        if (BitwiseUtils.hasFlag(flags, GlassEngine.FLAG_INVALIDATED_POSITIONS)) {
+        final boolean captureLayoutChanged = crystalCaptureUsesDockOnly != crystal;
+        if (captureLayoutChanged) {
+            crystalMainTabsGlassReady = false;
+        }
+        if (captureLayoutChanged || BitwiseUtils.hasFlag(flags, GlassEngine.FLAG_INVALIDATED_POSITIONS)) {
             final int additionalList = dp(48);
             final int mainTabBottom = fragmentView.getMeasuredHeight() - navigationBarHeight - dp(DialogsActivity.MAIN_TABS_MARGIN);
             final int mainTabTop = mainTabBottom - dp(DialogsActivity.MAIN_TABS_HEIGHT);
@@ -15242,7 +15248,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
             iBlur3PositionActionBar.set(0, -additionalList, fragmentView.getMeasuredWidth(), lerp(actionBarHeight, actionBarHeightSearch, animatorSearchVisible.getFloatValue()) + additionalList );
 
             boolean hasBottomBlur = false;
-            if (hasMainTabs && (!hasCrystalGlassListMaterial() || crystalMainTabsGlassCallback != null)) {
+            if (hasMainTabs && (!crystal || crystalMainTabsGlassCallback != null)) {
                 iBlur3PositionMainTabs.set(0, mainTabTop, fragmentView.getMeasuredWidth(), mainTabBottom);
                 iBlur3PositionMainTabs.inset(0, LiteMode.isEnabled(LiteMode.FLAG_LIQUID_GLASS) ? 0 : -dp(48));
 
@@ -15261,15 +15267,18 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
             } else {
                 scrollableViewNoiseSuppressor.setupRenderNodes(iBlur3Positions, hasBottomBlur ? 2 : 1);
             }
+            crystalCaptureUsesDockOnly = crystal;
         }
         final boolean reducedDockBlur = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && hasMainTabs
                 && crystalMainTabsGlassCallback != null && crystal
                 && !GlassEngine.getCurrentGlassSettings().isLiquidGlassEnabled;
+        final int captureCount = scrollableViewNoiseSuppressor.getRenderNodesCount();
         final int dockPart = crystal ? 0 : 1;
-        if (!crystal) {
+        final boolean hasDockCapture = hasMainTabs && dockPart < captureCount;
+        if (!crystal && captureCount > 0) {
             scrollableViewNoiseSuppressor.setPartReducedBlur(0, false);
         }
-        final boolean dockBlurChanged = hasMainTabs && scrollableViewNoiseSuppressor.setPartReducedBlur(dockPart, reducedDockBlur);
+        final boolean dockBlurChanged = hasDockCapture && scrollableViewNoiseSuppressor.setPartReducedBlur(dockPart, reducedDockBlur);
         if (dockBlurChanged) {
             android.util.Log.i("WegramGlassProof", "event=dock-backdrop radiusDp=" + (reducedDockBlur ? 10 : 40) + " part=" + dockPart);
         }
@@ -15281,10 +15290,10 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
         } finally {
             recordingCrystalBackdrop = false;
         }
-        if (hasMainTabs && (structureChanged || dockBlurChanged || crystalMainTabsGlassCallback != null && !crystalMainTabsGlassReady)) {
+        if (crystal && hasDockCapture && (captureLayoutChanged || structureChanged || dockBlurChanged || !crystalMainTabsGlassReady)) {
             // The native page renderer changes its existing nodes in place during ordinary scrolling.
             // The parent must re-record when the bottom part, its geometry or its material changes.
-            crystalMainTabsGlassReady = scrollableViewNoiseSuppressor.getRenderNodesCount() > (crystal ? 0 : 1);
+            crystalMainTabsGlassReady = true;
             scheduleCrystalMainTabsGlassPublish();
         }
     }

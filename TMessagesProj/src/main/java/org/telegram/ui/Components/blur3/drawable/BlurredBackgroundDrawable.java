@@ -248,11 +248,9 @@ public class BlurredBackgroundDrawable extends GlassDrawable implements Theme.Co
     }
 
     public GlassSource getUnwrappedSource() {
-        if (usesStaticCrystalMaterial()) {
-            return GlassSourceEmpty.INSTANCE;
-        }
-        // A wrapper's fast path must let draw() resolve the first frame after leaving Crystal.
-        return staticCrystalMaterialActive ? GlassSourceEmpty.INSTANCE : unwrap(source);
+        checkThemeColors();
+        checkGlassSettings();
+        return resolveSource() ? unwrap(source) : GlassSourceEmpty.INSTANCE;
     }
 
     private static GlassSource unwrap(GlassSource source) {
@@ -1028,11 +1026,8 @@ public class BlurredBackgroundDrawable extends GlassDrawable implements Theme.Co
     // typed as Impl: the render node one is only loaded on Android 10+
     private Impl renderNodeImpl;
 
-    /**
-     * The implementation for the source as it is now: a wrapped source may change, a tint may become opaque (the glass
-     * without blur), the liquid glass may be switched on or off.
-     */
-    private Impl resolveImpl() {
+    /** Refreshes the source before a draw or a wrapper's fast-path lookup. Returns false for a direct tint. */
+    private boolean resolveSource() {
         if (localTranslucentFallbackRequest != null) {
             final boolean fallback = localTranslucentFallbackRequest.getAsBoolean();
             if (fallback != localTranslucentFallbackActive) {
@@ -1053,13 +1048,16 @@ public class BlurredBackgroundDrawable extends GlassDrawable implements Theme.Co
                     renderNodeImpl.discard();
                     renderNodeImpl = null;
                 }
-                bitmapImpl = null;
+                if (bitmapImpl != null) {
+                    bitmapImpl.discard();
+                    bitmapImpl = null;
+                }
                 resolvedFor = null;
                 impl = colorImpl;
             }
         }
         if (staticCrystal || localTranslucentFallbackActive) {
-            return colorImpl;
+            return false;
         }
         if (localLiquidGlassRequest != null) {
             final boolean requested = localLiquidGlassRequest.getAsBoolean();
@@ -1074,6 +1072,17 @@ public class BlurredBackgroundDrawable extends GlassDrawable implements Theme.Co
                 source = picked;
                 invalidateDisplayList();
             }
+        }
+        return true;
+    }
+
+    /**
+     * The implementation for the source as it is now: a wrapped source may change, a tint may become opaque (the glass
+     * without blur), the liquid glass may be switched on or off.
+     */
+    private Impl resolveImpl() {
+        if (!resolveSource()) {
+            return colorImpl;
         }
         final GlassSource unwrapped = unwrap(source);
         final boolean opaque = Color.alpha(backgroundColor) == 255;
@@ -1260,6 +1269,14 @@ public class BlurredBackgroundDrawable extends GlassDrawable implements Theme.Co
 
         {
             bitmapPaint.setFilterBitmap(true);
+        }
+
+        @Override
+        void discard() {
+            // The source owns the bitmap. Release only this drawable's shader references.
+            bitmapPaint.setShader(null);
+            bitmapShader = null;
+            bitmapInShader.clear();
         }
 
         @Override
