@@ -7,16 +7,21 @@ def wegramOfficialRelease = providers.gradleProperty('wegramOfficialRelease').or
 def wegramDiagnostics = providers.gradleProperty('wegramGlassDiagnostics').orNull == 'true'
 def hasDevelopmentConfig = providers.environmentVariable('WEGRAM_DEV_PROPERTIES_FILE').isPresent()
 def injectedTestOnly = providers.gradleProperty('android.injected.testOnly').orNull == 'true'
+def requestedAbis = providers.gradleProperty('android.injected.build.abi').orNull
 def checkReleaseIsolation = {
     if (wegramDev || wegramDiagnostics || hasDevelopmentConfig || injectedTestOnly) {
         throw new GradleException('Official Wegram release builds cannot use developer, diagnostics, or test-only configuration.')
+    }
+    if (requestedAbis != null && !requestedAbis.trim().isEmpty()) {
+        throw new GradleException('Official Wegram release builds must use all configured ABIs.')
     }
 }
 if (wegramOfficialRelease) {
     checkReleaseIsolation()
 }
 gradle.taskGraph.whenReady { graph ->
-    if (graph.hasTask(':TMessagesProj_App:bundleBundleAfatRelease') || graph.hasTask(':TMessagesProj_App:packageBundleAfatReleaseBundle')) {
+    if (graph.allTasks.any { task -> task.project.path == ':TMessagesProj_App' &&
+            task.name ==~ /(?:bundle(?:Afat|BundleAfat)Release|(?:package|sign)(?:Afat|BundleAfat)ReleaseBundle)/ }) {
         checkReleaseIsolation()
     }
 }
@@ -247,7 +252,6 @@ androidComponents.onVariants(androidComponents.selector().withBuildType('release
 
 // AGP's injected ABI limits CMake but can leave other ABIs from dependency AARs
 // in the APK. Keep packaging consistent with a requested device-only build.
-def requestedAbis = providers.gradleProperty('android.injected.build.abi').orNull
 if (requestedAbis != null && !requestedAbis.trim().isEmpty()) {
     def selectedAbis = requestedAbis.split(',').collect { it.trim() }
     android.productFlavors.all { flavor ->
