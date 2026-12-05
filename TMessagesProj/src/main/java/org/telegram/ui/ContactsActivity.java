@@ -449,11 +449,14 @@ public class ContactsActivity extends BaseFragment implements FactorAnimator.Tar
             @Override
             protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
                 measureChildWithMargins(simpleActionBar, widthMeasureSpec, 0, heightMeasureSpec, 0);
-                ((MarginLayoutParams) emptyView.getLayoutParams()).topMargin = simpleActionBar.getMeasuredHeight();
                 if (contactFolderTabs != null) {
                     ((MarginLayoutParams) contactFolderTabs.getLayoutParams()).topMargin = simpleActionBar.getMeasuredHeight();
-                    ((MarginLayoutParams) contactFolderEmptyView.getLayoutParams()).topMargin = simpleActionBar.getMeasuredHeight() + dp(FOLDER_TAB_HEIGHT);
                     checkUi_listViewPadding();
+                }
+                // where the list content starts: under the header, or under the embedding screen's one (block user picker)
+                ((MarginLayoutParams) emptyView.getLayoutParams()).topMargin = ((MarginLayoutParams) listView.getLayoutParams()).topMargin + listView.getPaddingTop();
+                if (contactFolderEmptyView != null) {
+                    ((MarginLayoutParams) contactFolderEmptyView.getLayoutParams()).topMargin = ((MarginLayoutParams) emptyView.getLayoutParams()).topMargin;
                 }
                 super.onMeasure(widthMeasureSpec, heightMeasureSpec);
             }

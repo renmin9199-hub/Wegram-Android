@@ -1,3 +1,5 @@
+import com.android.build.api.variant.ResValue
+
 apply plugin: 'com.android.application'
 apply plugin: 'org.telegram.build-app-plugin'
 
@@ -54,21 +56,19 @@ dependencies {
 }
 
 android {
-    compileSdkVersion 36
+    compileSdk 36
     buildToolsVersion '36.0.0'
 
     defaultConfig.applicationId = APP_PACKAGE
 
 
-    lintOptions {
-        disable 'MissingTranslation'
-        disable 'ExtraTranslation'
-        disable 'BlockedPrivateApi'
+    lint {
+        disable += ['MissingTranslation', 'ExtraTranslation', 'BlockedPrivateApi']
     }
 
     compileOptions {
-        sourceCompatibility JavaVersion.VERSION_1_8
-        targetCompatibility JavaVersion.VERSION_1_8
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
 
         coreLibraryDesugaringEnabled true
     }
@@ -87,7 +87,7 @@ android {
         }
     }
 
-    packagingOptions {
+    packaging {
         jniLibs {
             useLegacyPackaging = true
         }
@@ -168,7 +168,7 @@ android {
         sourceSets.maybeCreate('afatWegramDev').manifest.srcFile 'src/wegramDev/AndroidManifest.xml'
     }
 
-    flavorDimensions "minApi"
+    flavorDimensions = ["minApi"]
 
     productFlavors {
         bundleAfat {
@@ -194,32 +194,11 @@ android {
         }
     }
 
-    // Keep the published afat version series for APK and Bundle alike.
-    defaultConfig.versionCode = Integer.parseInt(APP_VERSION_CODE) * 10 + 9
-
-    applicationVariants.all { variant ->
-        // AccountManager and ContactsProvider identities must include .beta/.web
-        // so this client can coexist with Telegram and other build variants.
-        variant.resValue 'string', 'WegramAccountType', variant.applicationId
-        variant.resValue 'string', 'WegramContactProfileMime', "vnd.android.cursor.item/vnd.${variant.applicationId}.android.profile"
-        variant.resValue 'string', 'WegramContactCallMime', "vnd.android.cursor.item/vnd.${variant.applicationId}.android.call"
-        variant.resValue 'string', 'WegramContactVideoMime', "vnd.android.cursor.item/vnd.${variant.applicationId}.android.call.video"
-        variant.outputs.all { output ->
-            outputFileName = "app.apk"
-        }
-    }
-
-    variantFilter { variant ->
-        def names = variant.flavors*.name
-        if (variant.buildType.name != "release" && !names.contains("afat")) {
-            setIgnore(true)
-        }
-    }
-
     defaultConfig {
         manifestPlaceholders = [wegramMapsKey: rootProject.wegramMapsKey]
-        minSdkVersion 23
-        targetSdkVersion 36
+        minSdk 23
+        targetSdk 36
+        versionCode = Integer.parseInt(APP_VERSION_CODE)
         versionName APP_VERSION_NAME
         ndkVersion "27.2.12479018"
 
@@ -238,11 +217,28 @@ android {
 
     buildFeatures {
         buildConfig = true
+        resValues = true
     }
     namespace 'org.telegram.messenger.regular'
 
-    lintOptions {
-        checkReleaseBuilds false
+    lint {
+        checkReleaseBuilds = false
+    }
+}
+
+androidComponents.onVariants(androidComponents.selector().all()) { variant ->
+    // AccountManager and ContactsProvider identities include the actual variant suffix.
+    def appId = variant.applicationId
+    def values = [
+        WegramAccountType: { id -> id },
+        WegramContactProfileMime: { id -> "vnd.android.cursor.item/vnd.${id}.android.profile" },
+        WegramContactCallMime: { id -> "vnd.android.cursor.item/vnd.${id}.android.call" },
+        WegramContactVideoMime: { id -> "vnd.android.cursor.item/vnd.${id}.android.call.video" },
+    ]
+    values.each { key, value ->
+        variant.resValues.put(variant.makeResValueKey('string', key), appId.map { id ->
+            new ResValue(value(id).toString(), null)
+        })
     }
 }
 
@@ -263,4 +259,11 @@ if (requestedAbis != null && !requestedAbis.trim().isEmpty()) {
 
 if (rootProject.wegramFirebase) {
     apply plugin: 'com.google.gms.google-services'
+}
+
+// Version code digit by flavor and the variant filter are in TelegramBuildAppPlugin.
+telegramApp {
+    apkName = "app.apk"
+    // APK and AAB share the published afat version sequence.
+    versionCodeSuffix = 9
 }

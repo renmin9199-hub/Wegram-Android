@@ -20,13 +20,16 @@ def android_version(properties, app_gradle):
 
     unified = re.search(r'(?m)^\s*defaultConfig\.versionCode\s*=\s*Integer\.parseInt\(APP_VERSION_CODE\)\s*\*\s*10\s*\+\s*(\d+)\s*$',
                         app_gradle)
+    plugin_base = re.search(r'(?m)^\s*versionCode\s*=\s*Integer\.parseInt\(APP_VERSION_CODE\)\s*$', app_gradle)
+    plugin_suffix = re.search(r'(?ms)^telegramApp\s*\{[^}]*?^\s*versionCodeSuffix\s*=\s*(\d)\s*$', app_gradle)
+    plugin_afat = plugin_suffix if plugin_base and "apply plugin: 'org.telegram.build-app-plugin'" in app_gradle else None
     previous_afat = re.search(r'(?ms)^\s*afat \{.*?abiVersionCode\s*=\s*(\d+)', app_gradle)
-    if unified is None:
+    if unified is None and plugin_afat is None:
         require(previous_afat and 'defaultConfig.versionCode * 10 + variant.productFlavors.get(0).abiVersionCode' in app_gradle,
                 "Unrecognized Gradle version derivation; update the release generator before continuing.")
     require(setting('APP_PACKAGE') + '.beta' == PACKAGE, "Gradle package differs from the established Wegram identity.")
     version = setting('APP_VERSION_NAME')
-    build = int(setting('APP_VERSION_CODE')) * 10 + int((unified or previous_afat)[1])
+    build = int(setting('APP_VERSION_CODE')) * 10 + int((unified or plugin_afat or previous_afat)[1])
     require(re.fullmatch(r'\d+\.\d+\.\d+', version) and 0 < build <= 2100000000, "Invalid Gradle version.")
     return version, build
 

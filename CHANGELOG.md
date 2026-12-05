@@ -1,5 +1,20 @@
 # Changelog
 
+<!-- wegram-release:74079 -->
+## 13.4.4 (74079)
+
+### English
+
+- Updated the Telegram Android source baseline to 13.4.4 (7407), including the upstream networking, database, media, protocol and native dependency changes.
+- Kept the upstream network engine rollout and fallback. Integrated Wegram account support, local quick replies, forwarding groups, WE Settings, branding and release protections into the new baseline.
+- Internal candidate for same-signature upgrade testing.
+
+### 中文
+
+- 同步 Telegram Android 13.4.4（7407）官方源码中的网络、数据库、媒体、协议和原生依赖更新。
+- 沿用官方网络引擎启用及回退机制，并接入 Wegram 十账号、本地快捷回复、转发分组、WE 设置、品牌及发行安全配置。
+- 本地候选版，用于验证同签名覆盖升级。
+
 <!-- wegram-release:73869 -->
 ## 13.2.2 (73869)
 
