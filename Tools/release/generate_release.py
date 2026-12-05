@@ -56,15 +56,15 @@ def evidence_manifest(repo, git_tool, evidence_path, facts, channel):
     wrapper = git(repo, git_tool, 'show', f'{commit}:gradle/wrapper/gradle-wrapper.properties').decode()
     app = git(repo, git_tool, 'show', f'{commit}:TMessagesProj_App/build.gradle').decode()
     checks = ((wrapper, r'gradle-([\d.]+)-(?:bin|all)\.zip', 'gradle'),
-              (app, r"buildToolsVersion\s+[\"']([\d.]+)[\"']", 'androidBuildTools'),
-              (app, r'compileSdkVersion\s+(\d+)', 'compileSdk'),
-              (app, r"ndkVersion\s+[\"']([\d.]+)[\"']", 'ndk'),
-              (app, r"(?s)cmake\s*\{.*?version\s+[\"']([\d.]+)[\"']", 'cmake'))
+              (app, r"\bbuildToolsVersion\b\s*(?:[=(]\s*)?[\"']([\d.]+)[\"']", 'androidBuildTools'),
+              (app, r'\bcompileSdk(?:Version)?\b\s*(?:[=(]\s*)?(\d+)', 'compileSdk'),
+              (app, r"\bndkVersion\b\s*(?:[=(]\s*)?[\"']([\d.]+)[\"']", 'ndk'),
+              (app, r"(?s)\bcmake\s*\{.*?\bversion\b\s*(?:[=(]\s*)?[\"']([\d.]+)[\"']", 'cmake'))
     for code, pattern, key in checks:
         declared = re.search(pattern, code)
         require(declared and declared[1] == str(tools[key]), f"Observed toolchain differs from locked configuration: {key}.")
-    for name, pattern in (('minSdk', r'minSdkVersion\s+(\d+)'), ('targetSdk', r'targetSdkVersion\s+(\d+)')):
-        declared = re.search(pattern, app)
+    for name in ('minSdk', 'targetSdk'):
+        declared = re.search(rf'\b{name}(?:Version)?\b\s*(?:[=(]\s*)?(\d+)', app)
         require(declared and int(declared[1]) == facts[name], f"APK {name} differs from the locked Gradle configuration.")
     log_name = evidence['buildLog']['file']
     require(log_name == Path(log_name).name and '/' not in log_name and '\\' not in log_name and ':' not in log_name,
