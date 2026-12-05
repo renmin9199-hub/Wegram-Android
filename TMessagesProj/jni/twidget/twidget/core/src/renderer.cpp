@@ -473,6 +473,10 @@ bool coalesced(const std::string& type) {
 }
 
 constexpr int MAX_CANVASES = 64;
+/// The image URLs a widget's container keeps, each with what the backend decoded for it, and their bytes together:
+/// neither is let go while the widget lives, so a URL past either bound is an image that failed to load.
+constexpr size_t MAX_IMAGES = 1024;
+constexpr size_t MAX_IMAGE_URL_BYTES = 4 << 20;
 /// Layers: at most this many per widget, this many device pixels in all, and no track shorter
 /// than this (a frame or two is cheaper to paint than to hand over).
 constexpr size_t MAX_LAYERS = 256;
@@ -1424,7 +1428,18 @@ public:
         std::string url = src;
         if (images_.count(url)) return;
         Image img;
-        if (url.rfind("tw-canvas:", 0) == 0) {
+        const bool canvas = url.rfind("tw-canvas:", 0) == 0;
+        if (!canvas) {
+            // Not kept: the lookups of a URL that is not here answer as for an image that failed.
+            if (image_urls_ >= MAX_IMAGES || url.size() > MAX_IMAGE_URL_BYTES - image_url_bytes_) {
+                if (!images_refused_) r_.pending_violations_.push_back("image limit: more than " + std::to_string(MAX_IMAGES) + " images or " + std::to_string(MAX_IMAGE_URL_BYTES) + " bytes of their URLs");
+                images_refused_ = true;
+                return;
+            }
+            image_urls_++;
+            image_url_bytes_ += url.size();
+        }
+        if (canvas) {
             // The renderer's own source for a <canvas>: tw-canvas:<node id>/<w>x<h>, drawn from the backend's bitmap.
             int id = 0, w = 0, h = 0;
             if (std::sscanf(url.c_str() + 10, "%d/%dx%d", &id, &w, &h) == 3) {
@@ -2428,6 +2443,8 @@ private:
     litehtml::uint_ptr next_font_ = 0;
     std::unordered_map<std::string, Image> images_;
     int next_image_ = 0;
+    size_t image_urls_ = 0, image_url_bytes_ = 0;
+    bool images_refused_ = false;
     DisplayList list_;
     std::vector<Command> clips_;
     std::vector<std::vector<Command>> suspended_;
@@ -2472,7 +2489,7 @@ Renderer::Renderer(double width, double dpr, bool dark, Backend& backend)
     head_node_->parent = html_node_.get();
     body_node_->parent = html_node_.get();
     html_node_->children = {head_node_.get(), body_node_.get()};
-    safe_area_vars_ = css::content_safe_area_variables(Json());
+    apply_place();
     apply_theme(Json::object().set("colorScheme", dark ? "dark" : "light"));
     rebuild();
 }
@@ -2485,8 +2502,11 @@ bool Renderer::apply_theme(const Json& theme) {
     return true;
 }
 
-bool Renderer::apply_safe_area(const Json& inset) {
-    auto vars = css::content_safe_area_variables(inset);
+bool Renderer::apply_place() {
+    auto vars = css::safe_area_variables(device_inset_, page_);
+    auto content = css::content_safe_area_variables(content_inset_, page_);
+    vars.insert(vars.end(), content.begin(), content.end());
+    if (page_viewport_ > 0) vars.emplace_back(css::VIEWPORT_HEIGHT_VARIABLE, Json::number(page_viewport_) + "px");
     if (vars == safe_area_vars_) return false;
     safe_area_vars_ = std::move(vars);
     apply_root_variables();
@@ -2597,9 +2617,24 @@ std::vector<Json> Renderer::receive(const Json& msg) {
             rebuild();
             report_size(out);
         }
-    } else if (type == "safeArea") {
-        // The client's time over the widget (docs/sdk-v1.md §2.17): the UA layer pads the body by its band.
-        if (apply_safe_area(msg["inset"])) {
+    } else if (type == "safeArea" || type == "deviceSafeArea") {
+        // The client's chrome over the widget (the time's band in a bubble, the header and the Start button on a page)
+        // and the device's edges (docs/sdk-v1.md §2.17): the UA layer pads the body by their sum on all four sides.
+        (type == "safeArea" ? content_inset_ : device_inset_) = msg["inset"];
+        if (apply_place()) {
+            rebuild();
+            report_size(out);
+        }
+    } else if (type == "surface") {
+        // Where the widget is (docs/sdk-v1.md §2.19): on a profile page any inset ≥ 0, no corners, --tg-viewport-height,
+        // and a height of at least the viewport and at most the page ceiling.
+        page_ = msg["surface"].asString() == "profile";
+        page_viewport_ = css::page_viewport_height(page_, msg["viewportHeight"]);
+        double min_height = page_ ? std::max(MIN_HEIGHT, page_viewport_) : MIN_HEIGHT;
+        bool heights = min_height != min_height_ || (page_ && max_height_ != css::PAGE_MAX_HEIGHT);
+        min_height_ = min_height;
+        if (page_) max_height_ = css::PAGE_MAX_HEIGHT;
+        if (apply_place() || heights) {
             rebuild();
             report_size(out);
         }
@@ -3232,7 +3267,7 @@ void Renderer::build_document(bool patch) {
         stats_.parse_ms += b - a;  // litehtml lays out inside createFromString+render; not separable
         stats_.passes++;
         if (pass == 0 && container_->patched()) stats_.patched++;
-        int h = int(std::ceil(std::clamp(container_->height(), MIN_HEIGHT, max_height_)));
+        int h = int(std::ceil(std::clamp(container_->height(), min_height_, std::max(min_height_, max_height_))));
         if (h == vp_height_) break;
         bool again = container_->depends_on_viewport_height(html_);
         vp_height_ = h;
@@ -3248,7 +3283,7 @@ void Renderer::build_document(bool patch) {
         container_->drop();
         html_ = serialize();
         container_->build(html_, vp_height_);
-        vp_height_ = int(std::ceil(std::clamp(container_->height(), MIN_HEIGHT, max_height_)));
+        vp_height_ = int(std::ceil(std::clamp(container_->height(), min_height_, std::max(min_height_, max_height_))));
         container_->viewport_resized(vp_height_);
         changed = true;
     }
@@ -3333,7 +3368,7 @@ bool Renderer::patch_document() {
         changes.push_back(std::move(change));
     }
     if (!container_->patch(changes)) return false;
-    int h = int(std::ceil(std::clamp(container_->height(), MIN_HEIGHT, max_height_)));
+    int h = int(std::ceil(std::clamp(container_->height(), min_height_, std::max(min_height_, max_height_))));
     // A new height moves the viewport: when the layout depends on it, the full path settles that, with
     // the patch already in. Style sheets only change through that path, so html_'s are current.
     if (h != vp_height_) {
@@ -3454,7 +3489,7 @@ void Renderer::apply_overrides(StyleOverrides sampled) {
     }
     double t0 = now_ms();
     if (ok && container_->restyle(patches) && !layout_stopped_) {
-        int h = int(std::ceil(std::clamp(container_->height(), MIN_HEIGHT, max_height_)));
+        int h = int(std::ceil(std::clamp(container_->height(), min_height_, std::max(min_height_, max_height_))));
         if (h == vp_height_) {
             doc_height_ = std::ceil(container_->height());
             stats_.parse_ms = now_ms() - t0;
@@ -3837,16 +3872,19 @@ void Renderer::update_composition(double now) {
             }
             // The widest margin around it that nothing paints over.
             Rect at = bounds_under(p.box, m);
+            Rect room = at;
             for (float margin : {std::max(48.0f, std::max(p.box.w, p.box.h) / 2), 16.0f, 2.0f}) {
-                p.reach = Rect{at.x - margin, at.y - margin, at.w + 2 * margin, at.h + 2 * margin};
-                if (p.has_clip) p.reach = intersection(p.reach, p.clip);
+                room = Rect{at.x - margin, at.y - margin, at.w + 2 * margin, at.h + 2 * margin};
+                p.reach = p.has_clip ? intersection(room, p.clip) : room;
                 if (!container_->covered(el, p.reach, trace, others)) break;
             }
+            // A clip that all the room is inside, away from its corners, cuts nothing: the layer goes without.
+            // The room as it is before the clip cuts it: what is left of it is inside the clip always.
             if (p.has_clip) {
                 const Radii& q = p.clip_radii;
                 float corner = std::max({q.tlx, q.tly, q.trx, q.try_, q.brx, q.bry, q.blx, q.bly});
                 Rect inner{p.clip.x + corner, p.clip.y + corner, p.clip.w - 2 * corner, p.clip.h - 2 * corner};
-                if (contains(inner, p.reach)) p.has_clip = false;
+                if (contains(inner, room)) p.has_clip = false;
             }
             elements[id] = el;
             next.emplace(id, std::move(p));
