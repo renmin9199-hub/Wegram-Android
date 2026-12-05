@@ -952,6 +952,10 @@ public class FilterTabsView extends FrameLayout {
         }
     };
 
+    public FilterTabsView(Context context, Theme.ResourcesProvider resourcesProvider) {
+        this(context, resourcesProvider, UserConfig.selectedAccount);
+    }
+
     public FilterTabsView(Context context, Theme.ResourcesProvider resourcesProvider, int currentAccount) {
         super(context);
         this.resourcesProvider = resourcesProvider;
@@ -1333,6 +1337,10 @@ public class FilterTabsView extends FrameLayout {
     private WegramCrystalGlass.ButtonMaterial crystalSelectorMaterial;
     private final RectF crystalSelectorBounds = new RectF();
     private View localAction;
+
+    public void setBlurredBackground(BlurredBackgroundDrawable drawable) {
+        setBlurredBackground(drawable, null);
+    }
 
     public void setBlurredBackground(BlurredBackgroundDrawable drawable, @Nullable BlurredBackgroundDrawableViewFactory crystalFactory) {
         if (crystalFactory != null) {

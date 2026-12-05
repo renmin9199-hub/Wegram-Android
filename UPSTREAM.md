@@ -8,6 +8,8 @@ The target is a verified public source snapshot. The expected `release-13.4.4_74
 
 The Wegram 13.4.4 (74079) source record is for a local candidate. The build receipt identifies the integration commit and tree and records the actual artifact version, signing certificate and SHA-256 after verification. The existing application ID is `app.wegram.android.beta`. [Upstream sync workflow](docs/WEGRAM_DEV_WORKFLOW.md#同步-telegram-官方源码) · [Source manifest](WEGRAM_SOURCE_MANIFEST.json)
 
+The official News screen, For You and Added feeds, media prefetch, and protocol use the pinned upstream implementation. The News bottom tab follows the selected account's server `news_feed` policy and Premium status. The upstream chat translation path is retained. News-card automatic language translation and the live Premium and non-Premium account matrix are tracked separately in the candidate verification report. [NewsActivity at the pinned commit](https://github.com/TelegramMessenger/Telegram-Android/blob/7606ec2c479e52973bb7f6bee76ce30dfa925370/TMessagesProj/src/main/java/org/telegram/ui/NewsActivity.java)
+
 ## Published source history
 
 Wegram Git history starts with the vendored 13.2.2 (73209) source snapshot `25c3166ceeac37a7c817ac0835b98f906e63a9da`.

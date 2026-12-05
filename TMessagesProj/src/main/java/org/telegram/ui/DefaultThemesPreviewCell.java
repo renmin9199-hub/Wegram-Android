@@ -51,8 +51,6 @@ public class DefaultThemesPreviewCell extends LinearLayout implements Theme.Colo
     TextCell dayNightCell;
     TextCell browseThemesCell;
     private ThemesHorizontalListCell wegramThemes;
-    private ValueAnimator navBarAnimator;
-    private int navBarColor;
 
     private int selectedPosition = -1;
     BaseFragment parentFragment;
