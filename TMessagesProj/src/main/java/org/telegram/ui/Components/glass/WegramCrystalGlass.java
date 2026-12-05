@@ -27,7 +27,6 @@ import org.telegram.messenger.SharedConfig;
 import org.telegram.messenger.WegramDeveloperTools;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.Components.ForegroundDetector;
-import org.telegram.ui.Components.blur3.drawable.BlurredBackgroundDrawable;
 
 import java.util.Collections;
 import java.util.Iterator;
@@ -302,7 +301,6 @@ public final class WegramCrystalGlass {
 
         private final Paint fillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final RectF insetBounds = new RectF();
-        private final Path buttonPath = new Path();
         private SoftRim softRim;
         private final Matrix matrix = new Matrix();
         private final LinearGradient fill = new LinearGradient(0, 0, 0, 1,
@@ -319,11 +317,11 @@ public final class WegramCrystalGlass {
         }
 
         public void drawWithBackdrop(Canvas canvas, RectF bounds, float radius, float selection, float press, Drawable backdrop) {
-            drawSoftButton(canvas, bounds, radius, null, selection, press, false, false, backdrop, null);
+            drawSoftPill(canvas, bounds, radius, selection, press);
         }
 
         public void drawSoftPill(Canvas canvas, RectF bounds, float radius, float selection, float press) {
-            drawSoftButton(canvas, bounds, radius, null, selection, press, false, false, null, null);
+            drawSoftButton(canvas, bounds, radius, null, selection, press, false, false);
         }
 
         public void drawSoftFloatingButton(Canvas canvas, RectF bounds, float radius, float press) {
@@ -331,7 +329,7 @@ public final class WegramCrystalGlass {
         }
 
         public void drawFloatingButton(Canvas canvas, RectF bounds, float radius, float selection, float press, Drawable backdrop) {
-            drawSoftButton(canvas, bounds, radius, null, selection, press, true, false, backdrop, null);
+            drawSoftButton(canvas, bounds, radius, null, selection, press, true, false);
         }
 
         public void drawHighContrast(Canvas canvas, RectF bounds, float radius, float selection, float press, boolean lightForeground) {
@@ -340,20 +338,16 @@ public final class WegramCrystalGlass {
 
         public void drawHighContrast(Canvas canvas, RectF bounds, float radius, float selection, float press,
                                      boolean lightForeground, Drawable backdrop) {
-            drawSoftButton(canvas, bounds, radius, null, selection, press, true, lightForeground, backdrop, null);
-        }
-
-        void drawWithWaterlight(Canvas canvas, View owner, RectF bounds, float radius, float selection, float press) {
-            drawSoftButton(canvas, bounds, radius, null, selection, press, false, false, null, owner);
+            drawSoftButton(canvas, bounds, radius, null, selection, press, true, lightForeground);
         }
 
         /** Uses the native joined corners of inline keyboards, including top and bottom rows. */
         public void draw(Canvas canvas, RectF bounds, float[] cornerRadii, float selection, float press) {
-            drawSoftButton(canvas, bounds, 0f, cornerRadii, selection, press, false, false, null, null);
+            drawSoftButton(canvas, bounds, 0f, cornerRadii, selection, press, false, false);
         }
 
         private void drawSoftButton(Canvas canvas, RectF bounds, float radius, float[] cornerRadii, float selection, float press,
-                                    boolean strongerFill, boolean darkFace, Drawable backdrop, View waterlightOwner) {
+                                    boolean strongerFill, boolean darkFace) {
             if (bounds.isEmpty() || selection <= 0f) return;
             final float inset = AndroidUtilities.dp(SOFT_INSET_DP);
             insetBounds.set(bounds);
@@ -365,17 +359,6 @@ public final class WegramCrystalGlass {
                 softRim = new SoftRim();
             }
             softRim.drawShadow(canvas, insetBounds, faceRadius, cornerRadii, inset * (1f - .55f * press), selection);
-
-            if (backdrop instanceof BlurredBackgroundDrawable && canvas.isHardwareAccelerated()) {
-                ((BlurredBackgroundDrawable) backdrop).drawBackdrop(canvas, insetBounds, faceRadius, selection);
-            } else if (waterlightOwner != null) {
-                final int saved = canvas.save();
-                buttonPath.rewind();
-                buttonPath.addRoundRect(insetBounds, faceRadius, faceRadius, Path.Direction.CW);
-                canvas.clipPath(buttonPath);
-                CrystalGlassSurface.drawSample(canvas, waterlightOwner, insetBounds, selection);
-                canvas.restoreToCount(saved);
-            }
 
             matrix.setScale(insetBounds.width(), insetBounds.height());
             matrix.postTranslate(insetBounds.left, insetBounds.top);

@@ -306,6 +306,14 @@ public class SpoilerEffect extends Drawable {
 
     @Override
     public void draw(@NonNull Canvas canvas) {
+        draw(canvas, false);
+    }
+
+    public void drawDialogThumbnail(@NonNull Canvas canvas) {
+        draw(canvas, true);
+    }
+
+    private void draw(Canvas canvas, boolean dialogThumbnail) {
         final Rect bounds = getBounds();
         if (bounds.isEmpty()) {
             return;
@@ -315,8 +323,14 @@ public class SpoilerEffect extends Drawable {
         shaderPaint.setColorFilter(colorFilter);
 
         canvas.drawRect(bounds, shaderPaint);
-        if (LiteMode.isEnabled(LiteMode.FLAG_CHAT_SPOILER)) {
-            Choreographer60FpsContent.getInstance().postInvalidateDrawable(this);
+        if (LiteMode.isEnabled(LiteMode.FLAG_CHAT_SPOILER) && (!dialogThumbnail || getCallback() != null)) {
+            final Choreographer60FpsContent choreographer = Choreographer60FpsContent.getInstance();
+            if (dialogThumbnail) {
+                // The shared spoiler bitmap is regenerated at most 30 times per second.
+                choreographer.postInvalidateDrawable30fps(this);
+            } else {
+                choreographer.postInvalidateDrawable(this);
+            }
             SpoilerEffectBitmapFactory.getInstance().checkUpdate();
         }
     }

@@ -1,5 +1,22 @@
 # Changelog
 
+<!-- wegram-release:74109 -->
+## 13.4.4 (74109)
+
+### English
+
+- Synced Telegram Android 13.4.4 (7407) and integrated the upstream News Feed alongside WE Settings, local Quick Replies, forwarding groups, and multi-account support.
+- Limited live backdrop sampling in Liquid Glass to its bottom navigation dock and fixed redundant redraw requests from multiple spoiler thumbnails in one chat row.
+- Aligned the News tab style with chat folders, tightened WE Settings spacing, updated the app search Open button, and cleaned up the separators in the chat overflow menu.
+- Updated the Water, Luxury, Violet, and Starry Sky launcher artwork and retired the Crystal launcher icon.
+
+### 中文
+
+- 将 Telegram Android 源码更新至 13.4.4（7407），接入官方新闻流。沿用 WE 设置、本地快捷回复、转发目标组和多账号功能。
+- 液态玻璃主题将实时背景采样集中在底部导航栏，并修复聊天行中多张遮罩缩略图重复请求绘制的问题。
+- 统一新闻分栏的材质和选中样式，整理 WE 设置间距，调整应用搜索的「打开」按钮颜色，并消除聊天页右上角菜单的横带。
+- 更新水色、奢华、幽紫与星空桌面图标，移除水晶桌面图标。
+
 <!-- wegram-release:74079 -->
 ## 13.4.4 (74079)
 

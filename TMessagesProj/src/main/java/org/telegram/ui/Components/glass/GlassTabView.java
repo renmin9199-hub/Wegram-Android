@@ -71,6 +71,8 @@ public class GlassTabView extends FrameLayout implements MainTabsLayout.Tab, Fac
     private int colorSelected;
     private int colorSelectedText;
     private int colorDefault;
+    private int colorDefaultText;
+    private boolean mainTab;
     private boolean usePremiumCounter;
 
     private TabAnimation tabAnimation;
@@ -288,9 +290,16 @@ public class GlassTabView extends FrameLayout implements MainTabsLayout.Tab, Fac
 
     private boolean needUpdateBackupViewColor;
 
+    private int getUnselectedTextColor() {
+        return mainTab && Theme.isWegramCrystalGlass(resourcesProvider)
+                ? Theme.getColor(Theme.key_windowBackgroundWhiteBlackText, resourcesProvider) : colorDefault;
+    }
+
     private void applyColors() {
-        final int color = ColorUtils.blendARGB(colorDefault, colorSelected, isSelectedAnimator.getFloatValue());
-        final int colorText = ColorUtils.blendARGB(colorDefault, colorSelectedText, isSelectedAnimator.getFloatValue());
+        final float selection = isSelectedAnimator.getFloatValue();
+        final int color = ColorUtils.blendARGB(colorDefault, colorSelected, selection);
+        colorDefaultText = getUnselectedTextColor();
+        final int colorText = ColorUtils.blendARGB(colorDefaultText, colorSelectedText, selection);
 
         final PorterDuffColorFilter filter = new PorterDuffColorFilter(color, PorterDuff.Mode.SRC_IN);
         if (backupImageView != null && needUpdateBackupViewColor) {
@@ -306,7 +315,8 @@ public class GlassTabView extends FrameLayout implements MainTabsLayout.Tab, Fac
         // every theme frame: applyColors allocates a color filter, so only when a color changed
         if (colorDefault != Theme.getColor(Theme.key_glass_tabUnselected, resourcesProvider) ||
             colorSelected != Theme.getColor(Theme.key_glass_tabSelected, resourcesProvider) ||
-            colorSelectedText != Theme.getColor(Theme.key_glass_tabSelectedText, resourcesProvider)) {
+            colorSelectedText != Theme.getColor(Theme.key_glass_tabSelectedText, resourcesProvider) ||
+            colorDefaultText != getUnselectedTextColor()) {
             updateColorsLottie();
         }
     }
@@ -316,6 +326,7 @@ public class GlassTabView extends FrameLayout implements MainTabsLayout.Tab, Fac
         colors.add(Theme.key_glass_tabUnselected);
         colors.add(Theme.key_glass_tabSelected);
         colors.add(Theme.key_glass_tabSelectedText);
+        if (mainTab) colors.add(Theme.key_windowBackgroundWhiteBlackText);
     }
 
     public void updateColorsLottie() {
@@ -507,6 +518,7 @@ public class GlassTabView extends FrameLayout implements MainTabsLayout.Tab, Fac
 
     public static GlassTabView createMainTab(Context context, Theme.ResourcesProvider resourcesProvider, TabAnimation tabAnimation, @StringRes int stringRes) {
         GlassTabView tab = new GlassTabView(context);
+        tab.mainTab = true;
         tab.resourcesProvider = resourcesProvider;
         tab.tabAnimation = tabAnimation;
         tab.textView.setText(LocaleController.getString(stringRes));
@@ -521,6 +533,8 @@ public class GlassTabView extends FrameLayout implements MainTabsLayout.Tab, Fac
 
     public static GlassTabView createAvatar(Context context, Theme.ResourcesProvider resourcesProvider, int currentAccount, @StringRes int stringRes) {
         GlassTabView tab = new GlassTabView(context);
+        tab.mainTab = true;
+        tab.resourcesProvider = resourcesProvider;
         tab.textView.setText(LocaleController.getString(stringRes));
         tab.imageView.setVisibility(GONE);
 

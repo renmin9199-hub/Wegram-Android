@@ -7,15 +7,12 @@ import androidx.annotation.Nullable;
 
 import org.telegram.ui.Components.blur3.drawable.BlurredBackgroundDrawable;
 import org.telegram.ui.Components.blur3.drawable.color.BlurredBackgroundColorProvider;
-import org.telegram.messenger.ApplicationLoader;
 import org.telegram.ui.ActionBar.Theme;
-import org.telegram.ui.Components.glass.WegramCrystalGlass;
 import org.telegram.utils.glass.source.GlassSource;
 import org.telegram.ui.Components.chat.ViewPositionWatcher;
 import org.telegram.utils.glass.GlassEngine;
 
 import java.lang.ref.WeakReference;
-import java.util.function.BooleanSupplier;
 
 import me.vkryl.core.reference.ReferenceList;
 
@@ -100,16 +97,15 @@ public class BlurredBackgroundDrawableViewFactory {
 
 
     private boolean isLiquidGlassEffectAllowed;
-    private BooleanSupplier crystalGlassMaterialRequest;
+    private @Nullable Theme.ResourcesProvider crystalMaterialProvider;
 
     public void setLiquidGlassEffectAllowed(boolean liquidGlassEffectAllowed) {
         isLiquidGlassEffectAllowed = liquidGlassEffectAllowed;
     }
 
-    /** Keeps the stock flag for all themes and opts this captured chrome into Crystal only. */
-    public void setCrystalGlassMaterial(Theme.ResourcesProvider provider) {
-        crystalGlassMaterialRequest = () -> GlassEngine.getCurrentGlassSettings().isLiquidGlassEnabled
-                || Theme.isWegramCrystalGlass(provider) && WegramCrystalGlass.isBackdropBlurEnabled(ApplicationLoader.applicationContext);
+    /** Resolves the Crystal material against the theme of the owning surface. */
+    public void setCrystalGlassMaterial(@Nullable Theme.ResourcesProvider provider) {
+        crystalMaterialProvider = provider;
     }
 
     public BlurredBackgroundDrawable create() {
@@ -169,10 +165,12 @@ public class BlurredBackgroundDrawableViewFactory {
 
     public BlurredBackgroundDrawable create(View view, BlurredBackgroundColorProvider provider, boolean multiwindow) {
         final BlurredBackgroundDrawable drawable = createDrawable();
+        if (crystalMaterialProvider != null) {
+            drawable.setCrystalMaterialProvider(crystalMaterialProvider);
+        }
         if (isLiquidGlassEffectAllowed) {
             // drawn while the glass settings have it on
             drawable.setLiquidGlassEffectAllowed();
-            if (crystalGlassMaterialRequest != null) drawable.setLocalLiquidGlassRequest(crystalGlassMaterialRequest);
         }
 
         drawable.setColorProvider(provider);
@@ -191,7 +189,7 @@ public class BlurredBackgroundDrawableViewFactory {
             viewPositionWatcher.subscribe(view, parent, (v, pos) -> {
                 drawable.setSourceOffset(pos.left, pos.top);
                 final View viewR = viewInstance.get();
-                if (viewR != null) {
+                if (viewR != null && drawable.requiresBackdropCapture()) {
                     viewR.invalidate();
                 }
             }, multiwindow);

@@ -73,8 +73,8 @@ import org.telegram.ui.Components.blur3.BlurredBackgroundDrawableViewFactory;
 import org.telegram.ui.Components.blur3.drawable.BlurredBackgroundDrawable;
 import org.telegram.ui.Components.blur3.drawable.color.BlurredBackgroundProvider;
 import org.telegram.ui.Components.blur3.drawable.color.impl.BlurredBackgroundProviderImpl;
-import org.telegram.ui.Components.glass.WegramCrystalGlass;
 import org.telegram.utils.glass.source.GlassSourceBitmap;
+import org.telegram.utils.glass.source.GlassSourceColor;
 import org.telegram.ui.Components.blur3.utils.Blur3Utils;
 import org.telegram.ui.ContactsActivity;
 import org.telegram.ui.DialogsActivity;
@@ -229,7 +229,7 @@ public class ItemOptions {
 
     public ItemOptions setAccountSwitcherStyle() {
         accountSwitcher = true;
-        return setBlur(!Theme.isWegramCrystalGlass(resourcesProvider) || WegramCrystalGlass.isBackdropBlurEnabled(context));
+        return setBlur(!Theme.isWegramCrystalGlass(resourcesProvider), true);
     }
 
     public Context getContext() {
@@ -1357,6 +1357,9 @@ public class ItemOptions {
     }
 
     public ItemOptions setBlurBackground(BlurringShader.BlurManager blurManager, float ox, float oy) {
+        if (Theme.isWegramCrystalGlass(resourcesProvider)) {
+            return this;
+        }
         Drawable baseDrawable = context.getResources().getDrawable(R.drawable.popup_fixed_alert4).mutate();
         if (layout instanceof ActionBarPopupWindow.ActionBarPopupWindowLayout) {
             layout.setBackground(
@@ -1495,7 +1498,8 @@ public class ItemOptions {
             return this;
         }
 
-        if ((blur || blurForMenu) && scrimBlur3SourceBitmap == null) {
+        final boolean staticCrystalMenu = Theme.isWegramCrystalGlass(resourcesProvider);
+        if (!staticCrystalMenu && (blur || blurForMenu) && scrimBlur3SourceBitmap == null) {
             scrimBlur3SourceBitmap = new GlassSourceBitmap();
         }
 
@@ -1758,11 +1762,12 @@ public class ItemOptions {
             }
         }
 
-        if (blurForMenu && scrimBlur3SourceBitmap != null) {
+        if (blurForMenu && (staticCrystalMenu || scrimBlur3SourceBitmap != null)) {
             setGapBackgroundColor(Theme.multAlpha(Theme.getColor(Theme.key_actionBarDefaultSubmenuItem, resourcesProvider), 0.06f));
             bindGapBackgroundColor(ThemeBind.multAlpha(Theme.key_actionBarDefaultSubmenuItem, 0.06f));
-            BlurredBackgroundDrawable bg = new BlurredBackgroundDrawableViewFactory(scrimBlur3SourceBitmap)
-                .create(layout, true)
+            BlurredBackgroundDrawableViewFactory menuFactory = new BlurredBackgroundDrawableViewFactory(
+                staticCrystalMenu ? new GlassSourceColor() : scrimBlur3SourceBitmap);
+            BlurredBackgroundDrawable bg = menuFactory.create(layout, true)
                 .setColorProvider(accountSwitcher ? BlurredBackgroundProviderImpl.accountSwitcher(resourcesProvider)
                         : BlurredBackgroundProviderImpl.scrimMenuBackground(resourcesProvider))
                 .setPadding(dp(8))
@@ -1778,15 +1783,16 @@ public class ItemOptions {
                 for (int i = 0; i < layout.getChildCount(); i++) {
                     final View island = layout.getChildAt(i);
                     if (!(island instanceof ActionBarPopupWindow.ActionBarPopupWindowLayout)) continue;
-                    final BlurredBackgroundDrawable ib = new BlurredBackgroundDrawableViewFactory(scrimBlur3SourceBitmap)
-                        .create(island, true)
+                    final BlurredBackgroundDrawable ib = menuFactory.create(island, true)
                         .setColorProvider(BlurredBackgroundProviderImpl.scrimMenuBackground(resourcesProvider))
                         .setPadding(dp(8))
                         .setHasPadding(true)
                         .setRadius(menuGlassRadius > 0 ? menuGlassRadius : dp(12));
                     if (menuGlassShadowAlpha >= 0) ib.setShadowAlpha(menuGlassShadowAlpha);
-                    ib.setSourceOffset(ox + island.getLeft(), oy + island.getTop());
-                    island.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, obm) -> ib.setSourceOffset(ox + l, oy + t));
+                    if (!staticCrystalMenu) {
+                        ib.setSourceOffset(ox + island.getLeft(), oy + island.getTop());
+                        island.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, obm) -> ib.setSourceOffset(ox + l, oy + t));
+                    }
                     island.setBackground(ib);
                 }
             } else {
@@ -2364,7 +2370,7 @@ public class ItemOptions {
                 cachedBitmap = null;
             }
 
-            if (blur || blurForMenu) {
+            if ((blur || blurForMenu) && !Theme.isWegramCrystalGlass(resourcesProvider)) {
                 blurPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
                 scrimView.setAlpha(0.0f);
                 ScrimOptions.makeGlobalBlurBitmaps(pointContainer, (bitmapBg, bitmapOptions) -> {

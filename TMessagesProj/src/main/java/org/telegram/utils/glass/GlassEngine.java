@@ -465,7 +465,7 @@ public class GlassEngine {
             Trace.beginSection("G.UpdateDisplayLists");
             for (int a = 0, N = viewPositionStates.size(); a < N; a++) {
                 final ViewPositionState state = viewPositionStates.get(a);
-                if (state.visible && (state.invalidated || invalidateAll || invalidateScroll)) {
+                if (state.visible && (state.invalidated || (invalidateAll || invalidateScroll) && state.requiresBackdropCapture)) {
                     state.invalidated = false;
                     if (state.drawable.shouldHaveDisplayList()) {
                         state.drawable.buildDisplayList();
@@ -515,10 +515,19 @@ public class GlassEngine {
 
         for (int a = 0, N = viewPositionStates.size(); a < N; a++) {
             final ViewPositionState state = viewPositionStates.get(a);
+            final boolean requiresBackdropCapture = state.drawable.requiresBackdropCapture();
+            if (state.requiresBackdropCapture != requiresBackdropCapture) {
+                state.requiresBackdropCapture = requiresBackdropCapture;
+                hasInvalidatedPositionsOrVisibility = true;
+            }
+            if (!requiresBackdropCapture && !state.drawable.shouldHaveDisplayList()) {
+                state.visible = false;
+                continue;
+            }
             if (!ViewPositionWatcher.computeRectInParent(state.view, rootView, tmpPositionRect)) {
                 if (state.visible) {
                     state.visible = false;
-                    hasInvalidatedPositionsOrVisibility = true;
+                    hasInvalidatedPositionsOrVisibility |= requiresBackdropCapture;
                 }
                 continue;
             }
@@ -591,7 +600,7 @@ public class GlassEngine {
             if (visibilityInvalidated) {
                 captureInvalidated = true;
             }
-            if ((isViewVisible || visibilityInvalidated) && captureInvalidated) {
+            if (requiresBackdropCapture && (isViewVisible || visibilityInvalidated) && captureInvalidated) {
                 hasInvalidatedPositionsOrVisibility = true;
             } else if (isViewVisible && invalidated) {
                 hasInvalidatedDrawables = true;
@@ -602,7 +611,7 @@ public class GlassEngine {
             allVisibleDrawablesWithDisplayListPositions.clear();
             for (int a = 0, N = viewPositionStates.size(); a < N; a++) {
                 final ViewPositionState state = viewPositionStates.get(a);
-                if (state.visible && state.drawable.shouldHaveDisplayList()) {
+                if (state.visible && state.requiresBackdropCapture && state.drawable.shouldHaveDisplayList()) {
                     allVisibleDrawablesWithDisplayListPositions.add(state.captureBoundsRelativeRootWithOutset);
                 }
             }
@@ -649,6 +658,7 @@ public class GlassEngine {
         private final RectF captureBoundsRelativeRootWithOutset = new RectF();
         private boolean invalidated;
         private boolean visible;
+        private boolean requiresBackdropCapture = true;
 
         private ViewPositionState(@NonNull View view, @NonNull GlassDrawable drawable) {
             this.view = view;

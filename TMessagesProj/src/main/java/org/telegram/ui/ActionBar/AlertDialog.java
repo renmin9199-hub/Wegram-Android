@@ -288,6 +288,10 @@ public class AlertDialog extends Dialog implements Drawable.Callback, Notificati
         return false; // Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && LaunchActivity.systemBlurEnabled;
     }
 
+    private boolean drawsBlurredBackground() {
+        return blurredBackground && !Theme.isWegramCrystalGlass(resourcesProvider);
+    }
+
     public void redPositive() {
         TextView button = (TextView) getButton(DialogInterface.BUTTON_POSITIVE);
         if (button != null) {
@@ -370,16 +374,12 @@ public class AlertDialog extends Dialog implements Drawable.Callback, Notificati
         backgroundColor = getThemedColor(backgroundColorKey = Theme.key_dialogBackground);
         final boolean isDark = AndroidUtilities.computePerceivedBrightness(backgroundColor) < 0.721f;
         blurredNativeBackground = supportsNativeBlur() && progressViewStyle == ALERT_TYPE_MESSAGE;
-        final boolean crystalGlass = progressStyle == ALERT_TYPE_MESSAGE && Theme.isWegramCrystalGlass(resourcesProvider);
         blurredBackground = (blurredNativeBackground || !supportsNativeBlur() && SharedConfig.getDevicePerformanceClass() >= SharedConfig.PERFORMANCE_CLASS_HIGH && LiteMode.isEnabled(LiteMode.FLAG_CHAT_BLUR)) && isDark;
-        if (crystalGlass) {
-            blurredBackground = WegramCrystalGlass.isBackdropBlurEnabled(context);
-        }
 
         backgroundPaddings = new Rect();
-        if (progressStyle != ALERT_TYPE_SPINNER || blurredBackground) {
+        if (progressStyle != ALERT_TYPE_SPINNER || drawsBlurredBackground()) {
             shadowDrawable = context.getResources().getDrawable(R.drawable.popup_fixed_alert4).mutate();
-            blurOpacity = crystalGlass ? 0.82f : progressStyle == ALERT_TYPE_SPINNER ? 0.55f : (isDark ? 0.80f : 0.985f);
+            blurOpacity = progressStyle == ALERT_TYPE_SPINNER ? 0.55f : (isDark ? 0.80f : 0.985f);
             shadowDrawable.setColorFilter(new PorterDuffColorFilter(backgroundColor, PorterDuff.Mode.MULTIPLY));
             shadowDrawable.getPadding(backgroundPaddings);
         }
@@ -643,7 +643,7 @@ public class AlertDialog extends Dialog implements Drawable.Callback, Notificati
 
         @Override
         public void draw(Canvas canvas) {
-            if (blurredBackground && !blurredNativeBackground) {
+            if (drawsBlurredBackground() && !blurredNativeBackground) {
                 float r;
                 if (progressViewStyle == ALERT_TYPE_SPINNER && progressViewContainer != null) {
                     r = dp(18);
@@ -684,7 +684,7 @@ public class AlertDialog extends Dialog implements Drawable.Callback, Notificati
 
         @Override
         protected void dispatchDraw(Canvas canvas) {
-            if (drawBackground && !blurredBackground) {
+            if (drawBackground && !drawsBlurredBackground()) {
                 shadowDrawable.setBounds(0, 0, getMeasuredWidth(), getMeasuredHeight());
                 if (topView != null && notDrawBackgroundOnTopView) {
                     int clipTop = topView.getBottom();
@@ -697,7 +697,7 @@ public class AlertDialog extends Dialog implements Drawable.Callback, Notificati
                 }
             }
             if (progressViewStyle == ALERT_TYPE_MESSAGE && !notDrawBackgroundOnTopView
-                    && (drawBackground || blurredBackground || (shadowDrawable != null && getBackground() == shadowDrawable))
+                    && (drawBackground || (shadowDrawable != null && getBackground() == shadowDrawable))
                     && Theme.isWegramCrystalGlass(resourcesProvider)) {
                 AndroidUtilities.rectTmp.set(getPaddingLeft(), getPaddingTop(),
                         getMeasuredWidth() - getPaddingRight(), getMeasuredHeight() - getPaddingBottom());
@@ -818,10 +818,10 @@ public class AlertDialog extends Dialog implements Drawable.Callback, Notificati
     protected View inflateContent(boolean setContent) {
         containerView = new AlertDialogView(getContext());
         containerView.setOrientation(LinearLayout.VERTICAL);
-        if ((blurredBackground || progressViewStyle == ALERT_TYPE_SPINNER) && progressViewStyle != ALERT_TYPE_LOADING) {
+        if ((drawsBlurredBackground() || progressViewStyle == ALERT_TYPE_SPINNER) && progressViewStyle != ALERT_TYPE_LOADING) {
             containerView.setBackground(null);
             containerView.setPadding(0, 0, 0, 0);
-            if (blurredBackground && !blurredNativeBackground) {
+            if (drawsBlurredBackground() && !blurredNativeBackground) {
                 containerView.setWillNotDraw(false);
             }
             drawBackground = false;
@@ -1030,7 +1030,7 @@ public class AlertDialog extends Dialog implements Drawable.Callback, Notificati
 
             progressViewContainer = new FrameLayout(getContext());
             backgroundColor = getThemedColor(backgroundColorKey = Theme.key_dialog_inlineProgressBackground);
-            if (!(blurredBackground && !blurredNativeBackground)) {
+            if (!(drawsBlurredBackground() && !blurredNativeBackground)) {
                 progressViewContainer.setBackgroundDrawable(Theme.createRoundRectDrawable(dp(18), backgroundColor));
             }
             containerView.addView(progressViewContainer, LayoutHelper.createLinear(86, 86, Gravity.CENTER));
@@ -1466,11 +1466,11 @@ public class AlertDialog extends Dialog implements Drawable.Callback, Notificati
             params.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT;
         }
 
-        if (blurredBackground) {
+        if (drawsBlurredBackground()) {
             if (supportsNativeBlur()) {
                 if (progressViewStyle == ALERT_TYPE_MESSAGE) {
                     blurredNativeBackground = true;
-                    window.setBackgroundBlurRadius(Theme.isWegramCrystalGlass(resourcesProvider) ? dp(13) : 50);
+                    window.setBackgroundBlurRadius(50);
                     float rad = dp(12);
                     ShapeDrawable shapeDrawable = new ShapeDrawable(new RoundRectShape(new float[]{rad, rad, rad, rad, rad, rad, rad, rad}, null, null));
                     shapeDrawable.getPaint().setColor(ColorUtils.setAlphaComponent(backgroundColor, (int) (blurAlpha * 255)));

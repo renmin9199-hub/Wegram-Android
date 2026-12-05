@@ -250,22 +250,6 @@
 
         <activity-alias
             android:enabled="false"
-            android:name="org.telegram.messenger.CrystalIcon"
-            android:targetActivity="org.telegram.ui.LaunchActivity"
-            android:icon="@mipmap/wegram_icon_crystal"
-            android:roundIcon="@mipmap/wegram_icon_crystal_round"
-            android:exported="true">
-
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LAUNCHER" />
-                <category android:name="android.intent.category.MULTIWINDOW_LAUNCHER" />
-            </intent-filter>
-            <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts" />
-        </activity-alias>
-
-        <activity-alias
-            android:enabled="false"
             android:name="org.telegram.messenger.SpringGreenIcon"
             android:targetActivity="org.telegram.ui.LaunchActivity"
             android:icon="@mipmap/wegram_icon_spring_green"

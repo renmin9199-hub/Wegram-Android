@@ -264,6 +264,7 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
 
     private Path thumbPath;
     private SpoilerEffect thumbSpoiler;
+    private boolean settingThumbSpoilerBounds;
     private boolean drawForwardIcon, drawGiftIcon;
     private boolean visibleOnScreen = true;
     private boolean updateLayout;
@@ -991,6 +992,9 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
         drawRevealBackground = false;
         currentRevealProgress = 0.0f;
         attachedToWindow = false;
+        if (thumbSpoiler != null) {
+            thumbSpoiler.setCallback(null);
+        }
         reorderIconProgress = getIsPinned() && drawReorder ? 1.0f : 0.0f;
         avatarImage.onDetachedFromWindow();
         for (int i = 0; i < thumbImage.length; ++i) {
@@ -1023,6 +1027,9 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
     @Override
     protected void onAttachedToWindow() {
         super.onAttachedToWindow();
+        if (thumbSpoiler != null) {
+            thumbSpoiler.setCallback(this);
+        }
         avatarImage.onAttachedToWindow();
         for (int i = 0; i < thumbImage.length; ++i) {
             thumbImage[i].onAttachedToWindow();
@@ -4812,12 +4819,19 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
                         int sColor = Color.WHITE;
                         if (thumbSpoiler == null) {
                             thumbSpoiler = new SpoilerEffect();
+                            if (attachedToWindow) {
+                                thumbSpoiler.setCallback(this);
+                            }
                         }
                         thumbSpoiler.setColor(ColorUtils.setAlphaComponent(sColor, (int) (Color.alpha(sColor) * 0.325f)));
-                        thumbSpoiler.setBounds((int) thumbImage[i].getImageX(), (int) thumbImage[i].getImageY(), (int) thumbImage[i].getImageX2(), (int) thumbImage[i].getImageY2());
-                        thumbSpoiler.draw(canvas);
-                        GlassPerformanceTrace.count(GlassPerformanceTrace.ROW_SPOILER_INVALIDATE);
-                        invalidate();
+                        settingThumbSpoilerBounds = true;
+                        try {
+                            thumbSpoiler.setBounds((int) thumbImage[i].getImageX(), (int) thumbImage[i].getImageY(),
+                                    (int) thumbImage[i].getImageX2(), (int) thumbImage[i].getImageY2());
+                        } finally {
+                            settingThumbSpoilerBounds = false;
+                        }
+                        thumbSpoiler.drawDialogThumbnail(canvas);
 
                         canvas.restore();
                     }
@@ -5626,7 +5640,13 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
 
     @Override
     public void invalidateDrawable(Drawable who) {
-        if (who == translationDrawable || who == Theme.dialogs_archiveAvatarDrawable) {
+        if (who == thumbSpoiler) {
+            // Repositioning the shared drawable during this draw must not schedule another frame.
+            if (!settingThumbSpoilerBounds && attachedToWindow && isShown() && LiteMode.isEnabled(LiteMode.FLAG_CHAT_SPOILER)) {
+                GlassPerformanceTrace.count(GlassPerformanceTrace.ROW_SPOILER_INVALIDATE);
+                invalidate();
+            }
+        } else if (who == translationDrawable || who == Theme.dialogs_archiveAvatarDrawable) {
             invalidate(who.getBounds());
         } else {
             super.invalidateDrawable(who);

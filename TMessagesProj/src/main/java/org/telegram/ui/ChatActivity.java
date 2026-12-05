@@ -3785,14 +3785,14 @@ public class ChatActivity extends BaseFragment implements
 
             glassBackgroundDrawableFactory.setGlassEngine(glassEngine);
             glassBackgroundDrawableFactoryFrosted.setGlassEngine(glassEngine);
-            if (glassBackgroundSourceFrostedRenderNode != null) {
-                glassBackgroundDrawableFactory.setCrystalGlassMaterial(themeDelegate);
-                if (glassBackgroundDrawableFactoryFrosted != glassBackgroundDrawableFactory) {
-                    glassBackgroundDrawableFactoryFrosted.setCrystalGlassMaterial(themeDelegate);
-                }
+            glassBackgroundDrawableFactory.setCrystalGlassMaterial(themeDelegate);
+            if (glassBackgroundDrawableFactoryFrosted != glassBackgroundDrawableFactory) {
+                glassBackgroundDrawableFactoryFrosted.setCrystalGlassMaterial(themeDelegate);
             }
             navbarContentDrawableFactory.setGlassEngine(glassEngine);
             scrimBlur3Factory.setGlassEngine(glassEngine);
+            navbarContentDrawableFactory.setCrystalGlassMaterial(themeDelegate);
+            scrimBlur3Factory.setCrystalGlassMaterial(themeDelegate);
         } else {
             glassBackgroundDrawableFactory = parentChatActivity.glassBackgroundDrawableFactory;
             glassBackgroundDrawableFactoryFrosted = parentChatActivity.glassBackgroundDrawableFactoryFrosted;
@@ -7093,9 +7093,6 @@ public class ChatActivity extends BaseFragment implements
 
             @Override
             public void onScrollStateChanged(RecyclerView recyclerView, int newState) {
-                if (WegramCrystalGlass.getBubblePreviewMode() == WegramCrystalGlass.BUBBLE_PREVIEW_REFRACTED) {
-                    invalidateVisibleCrystalBubbles();
-                }
                 if (newState == RecyclerView.SCROLL_STATE_IDLE) {
                     if (pollHintCell != null) {
                         showPollHintForCell(pollHintCell, -1, pollHintX, pollHintY);
@@ -11623,8 +11620,11 @@ public class ChatActivity extends BaseFragment implements
             scrimProgressDirection = true;
             animators.add(scrimPaintAlphaAnimator = ValueAnimator.ofFloat(0, value));
 
-            if (blur) {
+            if (blur && !Theme.isWegramCrystalGlass(themeDelegate)) {
                 ScrimOptions.makeGlobalBlurBitmaps((bitmapBg, bitmapOptions) -> {
+                    if (Theme.isWegramCrystalGlass(themeDelegate)) {
+                        return;
+                    }
                     scrimBlurBitmap = bitmapBg;
                     scrimBlurBitmapPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
                     scrimBlurBitmapPaint.setShader(scrimBlurBitmapShader = new BitmapShader(scrimBlurBitmap, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP));
@@ -12691,7 +12691,13 @@ public class ChatActivity extends BaseFragment implements
     }
 
     private void updateScrimSourceBitmap() {
+        if (Theme.isWegramCrystalGlass(themeDelegate)) {
+            return;
+        }
         ScrimOptions.makeGlobalBlurBitmaps((bitmapBg, bitmapOptions) -> {
+            if (Theme.isWegramCrystalGlass(themeDelegate)) {
+                return;
+            }
             scrimBlur3SourceBitmap.setBitmap(bitmapOptions);
             Blur3Utils.checkBitmapSourceMatrixScale(scrimBlur3SourceBitmap, fragmentView);
             scrimBlur3Factory.invalidateAllLinkedViews();
@@ -49230,8 +49236,7 @@ public class ChatActivity extends BaseFragment implements
     }
 
     private boolean canCaptureGlassBackdrop() {
-        return !Theme.isWegramCrystalGlass(themeDelegate) || WegramCrystalGlass.isBackdropBlurEnabled(fragmentView)
-                && BlurredBackgroundProviderImpl.checkBlurEnabled(currentAccount, themeDelegate);
+        return !Theme.isWegramCrystalGlass(themeDelegate);
     }
 
     private void invalidateBlurCaptures(int flags) {

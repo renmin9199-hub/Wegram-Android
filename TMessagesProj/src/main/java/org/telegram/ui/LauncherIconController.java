@@ -15,7 +15,7 @@ import java.util.List;
 public class LauncherIconController {
     private static final List<LauncherIcon> SELECTABLE_ICONS = Collections.unmodifiableList(Arrays.asList(
             LauncherIcon.DEFAULT, LauncherIcon.WATER, LauncherIcon.LUXURY, LauncherIcon.AQUA,
-            LauncherIcon.SPRING_GREEN, LauncherIcon.WARM_ORANGE, LauncherIcon.TURBO, LauncherIcon.CRYSTAL));
+            LauncherIcon.SPRING_GREEN, LauncherIcon.WARM_ORANGE, LauncherIcon.TURBO));
 
     public static List<LauncherIcon> getSelectableIcons() {
         return SELECTABLE_ICONS;
@@ -75,8 +75,6 @@ public class LauncherIconController {
                 R.drawable.wegram_icon_space_preview, R.string.WgLauncherIconStarrySky, true),
         NOX("NoxIcon", R.color.wegram_launcher_classic_background, R.drawable.wegram_launcher_classic_foreground,
                 R.drawable.wegram_icon_space_preview, R.string.WgLauncherIconStarrySky, true),
-        CRYSTAL("CrystalIcon", R.color.wegram_launcher_classic_background, R.drawable.wegram_launcher_classic_foreground,
-                R.drawable.wegram_icon_crystal_preview, R.string.WgLauncherIconCrystal, false),
         WATER("WaterIcon", R.color.wegram_launcher_classic_background, R.drawable.wegram_launcher_classic_foreground,
                 R.drawable.wegram_icon_water_preview, R.string.WgLauncherIconWater, false),
         LUXURY("LuxuryIcon", R.color.wegram_launcher_classic_background, R.drawable.wegram_launcher_classic_foreground,

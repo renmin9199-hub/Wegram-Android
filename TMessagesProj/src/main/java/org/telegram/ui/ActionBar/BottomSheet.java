@@ -19,12 +19,9 @@ import android.app.Dialog;
 import android.content.Context;
 import android.content.DialogInterface;
 import android.content.res.Configuration;
-import android.graphics.Bitmap;
-import android.graphics.BitmapShader;
 import android.graphics.Canvas;
 import android.graphics.ColorFilter;
 import android.graphics.Insets;
-import android.graphics.Matrix;
 import android.graphics.Paint;
 import android.graphics.PixelFormat;
 import android.graphics.PorterDuff;
@@ -33,7 +30,6 @@ import android.graphics.PorterDuffXfermode;
 import android.graphics.Rect;
 import android.graphics.RectF;
 import android.graphics.Region;
-import android.graphics.Shader;
 import android.graphics.drawable.Drawable;
 import android.os.Build;
 import android.os.Bundle;
@@ -234,8 +230,6 @@ public class BottomSheet extends Dialog implements BaseFragment.AttachedSheet {
     protected boolean allowNestedScroll = true;
 
     protected Drawable shadowDrawable;
-    private CrystalSheetBacking crystalSheetBacking;
-    private boolean defaultSheetContainer;
 
     /**
      * NinePatchDrawable does not report the color filter it was given (getColorFilter() returns null), which made the
@@ -1565,12 +1559,15 @@ public class BottomSheet extends Dialog implements BaseFragment.AttachedSheet {
         }
 
         if (containerView == null) {
-            defaultSheetContainer = true;
             containerView = new FrameLayout(getContext()) {
+                private final RectF crystalBounds = new RectF();
+
                 @Override
                 protected void dispatchDraw(Canvas canvas) {
-                    if (crystalSheetBacking != null && usesCrystalSheetBackground()) {
-                        crystalSheetBacking.draw(canvas, this, backgroundPaddingLeft, backgroundPaddingTop, resourcesProvider);
+                    if (usesCrystalSheetBackground()) {
+                        crystalBounds.set(backgroundPaddingLeft, backgroundPaddingTop,
+                                getWidth() - backgroundPaddingLeft, getHeight() + dp(16));
+                        WegramCrystalGlass.drawRim(canvas, crystalBounds, dp(15), resourcesProvider);
                     }
                     super.dispatchDraw(canvas);
                 }
@@ -1789,9 +1786,6 @@ public class BottomSheet extends Dialog implements BaseFragment.AttachedSheet {
     @Override
     public void show() {
         if (!AndroidUtilities.isSafeToShow(getContext())) return;
-        if (!isShowing() && (containerView == null || defaultSheetContainer) && usesCrystalSheetBackground()) {
-            crystalSheetBacking = captureCrystalSheetBacking();
-        }
         if (attachedFragment != null) {
             onCreateInternal();
         } else {
@@ -2400,64 +2394,11 @@ public class BottomSheet extends Dialog implements BaseFragment.AttachedSheet {
                 FileLog.e(e, false);
             }
         }
-        crystalSheetBacking = null;
     }
 
     private boolean usesCrystalSheetBackground() {
         return Theme.isWegramCrystalGlass(resourcesProvider) && backgroundColorKey == Theme.key_dialogBackground
                 && shadowDrawable != null && shadowDrawable.getColorFilter() == themedBackgroundFilter;
-    }
-
-    @Nullable
-    private CrystalSheetBacking captureCrystalSheetBacking() {
-        if (!WegramCrystalGlass.isBackdropBlurEnabled(getContext())) return null;
-        final android.app.Activity host = attachedFragment != null ? attachedFragment.getParentActivity() : AndroidUtilities.findActivity(getContext());
-        final Window window = host != null ? host.getWindow() : null;
-        if (window == null || (window.getAttributes().flags & WindowManager.LayoutParams.FLAG_SECURE) != 0) return null;
-        final View decor = window.getDecorView();
-        if (!decor.isAttachedToWindow() || !decor.isShown() || decor.getWidth() < 8 || decor.getHeight() < 8) return null;
-        // Sample only the visible host before this panel is attached, never a protected window or this panel itself.
-        try {
-            Bitmap bitmap = AndroidUtilities.makeBlurBitmap(decor, 8f, 5);
-            if (bitmap != null) {
-                int[] origin = new int[2];
-                decor.getLocationOnScreen(origin);
-                return new CrystalSheetBacking(bitmap, origin[0], origin[1]);
-            }
-        } catch (RuntimeException e) {
-            return null;
-        }
-        return null;
-    }
-
-    private static final class CrystalSheetBacking {
-        private final BitmapShader shader;
-        private final Matrix placement = new Matrix();
-        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
-        private final RectF bounds = new RectF();
-        private final int[] location = new int[2];
-        private final int sourceX, sourceY;
-
-        CrystalSheetBacking(Bitmap bitmap, int sourceX, int sourceY) {
-            shader = new BitmapShader(bitmap, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP);
-            this.sourceX = sourceX;
-            this.sourceY = sourceY;
-        }
-
-        void draw(Canvas canvas, View sheet, int padding, int top, Theme.ResourcesProvider provider) {
-            sheet.getLocationOnScreen(location);
-            placement.setScale(8f, 8f);
-            placement.postTranslate(sourceX - location[0], sourceY - location[1]);
-            shader.setLocalMatrix(placement);
-            bounds.set(padding, top, sheet.getWidth() - padding, sheet.getHeight() + dp(16));
-            paint.setColor(0xffffffff);
-            paint.setShader(shader);
-            canvas.drawRoundRect(bounds, dp(15), dp(15), paint);
-            paint.setShader(null);
-            paint.setColor(0xd3f8f8f8);
-            canvas.drawRoundRect(bounds, dp(15), dp(15), paint);
-            WegramCrystalGlass.drawRim(canvas, bounds, dp(15), provider);
-        }
     }
 
     protected boolean onCustomCloseAnimation() {

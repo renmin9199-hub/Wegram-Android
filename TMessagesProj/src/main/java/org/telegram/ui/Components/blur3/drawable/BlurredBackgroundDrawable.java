@@ -49,6 +49,7 @@ import org.telegram.utils.glass.fade.GlassFadeBlurredDrawable;
 import org.telegram.utils.glass.source.GlassSource;
 import org.telegram.utils.glass.source.GlassSourceBitmap;
 import org.telegram.utils.glass.source.GlassSourceColor;
+import org.telegram.utils.glass.source.GlassSourceEmpty;
 import org.telegram.utils.glass.source.GlassSourceRenderNode;
 import org.telegram.utils.glass.source.GlassSourceWrapped;
 
@@ -247,7 +248,11 @@ public class BlurredBackgroundDrawable extends GlassDrawable implements Theme.Co
     }
 
     public GlassSource getUnwrappedSource() {
-        return unwrap(source);
+        if (usesStaticCrystalMaterial()) {
+            return GlassSourceEmpty.INSTANCE;
+        }
+        // A wrapper's fast path must let draw() resolve the first frame after leaving Crystal.
+        return staticCrystalMaterialActive ? GlassSourceEmpty.INSTANCE : unwrap(source);
     }
 
     private static GlassSource unwrap(GlassSource source) {
@@ -763,6 +768,9 @@ public class BlurredBackgroundDrawable extends GlassDrawable implements Theme.Co
     /* Liquid glass and the glass settings */
 
     private boolean liquidGlassEffectAllowed;
+    private boolean realtimeAllowedInCrystalGlass;
+    private boolean staticCrystalMaterialActive;
+    private @Nullable Theme.ResourcesProvider crystalMaterialProvider;
     private @Nullable BooleanSupplier localLiquidGlassRequest;
     private boolean localLiquidGlassRequested;
     private @Nullable BooleanSupplier localTranslucentFallbackRequest;
@@ -776,6 +784,34 @@ public class BlurredBackgroundDrawable extends GlassDrawable implements Theme.Co
             liquidGlassEffectAllowed = true;
             implInvalidated = true;
         }
+    }
+
+    public void setCrystalMaterialProvider(@Nullable Theme.ResourcesProvider provider) {
+        crystalMaterialProvider = provider;
+        invalidateSelf();
+    }
+
+    /** The main navigation dock can keep its captured background in Crystal. */
+    public void allowRealtimeInCrystalGlass() {
+        realtimeAllowedInCrystalGlass = true;
+        implInvalidated = true;
+        invalidateSelf();
+    }
+
+    public boolean usesStaticCrystalMaterial() {
+        if (realtimeAllowedInCrystalGlass) {
+            return false;
+        }
+        Theme.ResourcesProvider provider = crystalMaterialProvider;
+        if (provider == null) {
+            provider = crystalRimProvider != null ? crystalRimProvider : backdropTheme;
+        }
+        return Theme.isWegramCrystalGlass(provider);
+    }
+
+    @Override
+    public boolean requiresBackdropCapture() {
+        return !usesStaticCrystalMaterial();
     }
 
     /** Allows one surface to choose the effect without changing the application setting. */
@@ -904,6 +940,7 @@ public class BlurredBackgroundDrawable extends GlassDrawable implements Theme.Co
     /** Draw the tracked, frosted source beneath an independently painted button face. */
     public void drawBackdrop(@NonNull Canvas canvas, @NonNull RectF face, float cornerRadius, float alpha) {
         if (alpha <= 0f || face.isEmpty() || !canvas.isHardwareAccelerated()
+                || usesStaticCrystalMaterial()
                 || !WegramCrystalGlass.isBackdropBlurEnabled(ApplicationLoader.applicationContext)) {
             return;
         }
@@ -955,13 +992,16 @@ public class BlurredBackgroundDrawable extends GlassDrawable implements Theme.Co
         GlassSource drawn = source;
         if (impl == renderNodeImpl && !canvas.isHardwareAccelerated()) {
             // a capture into a bitmap: the source's own fallback, drawn as such a source is drawn
-            drawn = softwareSource(getUnwrappedSource());
+            drawn = softwareSource(unwrap(source));
             impl = directImpl(drawn);
         }
         final boolean translucent = localTranslucentFallbackActive || !canvas.isHardwareAccelerated()
                 && crystalRelief > 0 && localTranslucentFallbackColor != null && Theme.isWegramCrystalGlass(crystalRimProvider);
         if (translucent) {
             colorImpl.drawFill(canvas, localTranslucentFallbackColor.getAsInt());
+        } else if (staticCrystalMaterialActive && (backgroundColor != 0 || !(glassSource instanceof GlassSourceColor))) {
+            // The unsampled tint goes over the actual page; compositing it with the source color would make it opaque.
+            colorImpl.drawFill(canvas, backgroundColor);
         } else {
             impl.draw(canvas, drawn);
         }
@@ -1001,9 +1041,25 @@ public class BlurredBackgroundDrawable extends GlassDrawable implements Theme.Co
                 invalidateDisplayList();
                 updateColors();
             }
-            if (fallback) {
-                return colorImpl;
+        }
+        final boolean staticCrystal = usesStaticCrystalMaterial();
+        if (staticCrystal != staticCrystalMaterialActive) {
+            staticCrystalMaterialActive = staticCrystal;
+            implInvalidated = true;
+            if (staticCrystal) {
+                source = staticSource;
+                if (renderNodeImpl != null) {
+                    renderNodeImpl.setLiquidGlassEnabled(false);
+                    renderNodeImpl.discard();
+                    renderNodeImpl = null;
+                }
+                bitmapImpl = null;
+                resolvedFor = null;
+                impl = colorImpl;
             }
+        }
+        if (staticCrystal || localTranslucentFallbackActive) {
+            return colorImpl;
         }
         if (localLiquidGlassRequest != null) {
             final boolean requested = localLiquidGlassRequest.getAsBoolean();
@@ -1019,7 +1075,7 @@ public class BlurredBackgroundDrawable extends GlassDrawable implements Theme.Co
                 invalidateDisplayList();
             }
         }
-        final GlassSource unwrapped = getUnwrappedSource();
+        final GlassSource unwrapped = unwrap(source);
         final boolean opaque = Color.alpha(backgroundColor) == 255;
         if (impl == null || implInvalidated || resolvedFor != unwrapped || resolvedOpaque != opaque) {
             implInvalidated = false;

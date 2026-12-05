@@ -317,7 +317,7 @@ public class BaseFragmentSimpleGlass {
 
     private boolean isCaptureAllowed() {
         if (Theme.isWegramCrystalGlass(resourcesProvider)) {
-            return WegramCrystalGlass.isBackdropBlurEnabled(contentView);
+            return onCaptured != null && WegramCrystalGlass.isBackdropBlurEnabled(contentView);
         }
         return captureIgnoresBlurSetting || GlassEngine.getCurrentGlassSettings().isBlurEnabled;
     }

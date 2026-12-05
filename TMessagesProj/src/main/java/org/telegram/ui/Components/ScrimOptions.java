@@ -57,12 +57,15 @@ import org.telegram.ui.Cells.ChatMessageCell;
 import org.telegram.ui.Components.blur3.BlurredBackgroundDrawableViewFactory;
 import org.telegram.ui.Components.blur3.drawable.color.impl.BlurredBackgroundProviderImpl;
 import org.telegram.utils.glass.source.GlassSourceBitmap;
+import org.telegram.utils.glass.source.GlassSourceColor;
 import org.telegram.ui.Components.blur3.utils.Blur3Utils;
 import org.telegram.ui.Components.chat.ViewPositionWatcher;
 
 import java.util.ArrayList;
 
 public class ScrimOptions extends Dialog {
+    private static final int CRYSTAL_SCRIM_COLOR = 0x12000000;
+
     public final Context context;
     public final Theme.ResourcesProvider resourcesProvider;
     public final int currentAccount = UserConfig.selectedAccount;
@@ -100,7 +103,9 @@ public class ScrimOptions extends Dialog {
         windowView = new FrameLayout(context) {
             @Override
             protected void dispatchDraw(Canvas canvas) {
-                if (openProgress > 0 && blurBitmapPaint != null) {
+                if (openProgress > 0 && Theme.isWegramCrystalGlass(resourcesProvider)) {
+                    canvas.drawColor(Theme.multAlpha(CRYSTAL_SCRIM_COLOR, openProgress));
+                } else if (openProgress > 0 && blurBitmapPaint != null) {
                     blurMatrix.reset();
                     final float s = (float) getWidth() / blurBitmap.getWidth();
                     blurMatrix.postScale(s, s);
@@ -157,7 +162,8 @@ public class ScrimOptions extends Dialog {
         windowView.addView(containerView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT, Gravity.FILL));
 
         iBlur3SourceBitmap = new GlassSourceBitmap();
-        iBlur3Factory = new BlurredBackgroundDrawableViewFactory(iBlur3SourceBitmap);
+        iBlur3Factory = new BlurredBackgroundDrawableViewFactory(
+            Theme.isWegramCrystalGlass(resourcesProvider) ? new GlassSourceColor() : iBlur3SourceBitmap);
         iBlur3Factory.setSourceRootView(new ViewPositionWatcher(windowView), windowView);
 
         ViewCompat.setOnApplyWindowInsetsListener(windowView, new OnApplyWindowInsetsListener() {
@@ -327,6 +333,7 @@ public class ScrimOptions extends Dialog {
     }
 
     private void prepareBlur(View withoutView) {
+        if (Theme.isWegramCrystalGlass(resourcesProvider)) return;
         if (withoutView != null) {
             withoutView.setVisibility(View.INVISIBLE);
         }

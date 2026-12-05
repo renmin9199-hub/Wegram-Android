@@ -7,10 +7,7 @@ import android.graphics.Path;
 import android.graphics.RectF;
 import android.view.View;
 
-import androidx.recyclerview.widget.RecyclerView;
-
 import org.telegram.messenger.AndroidUtilities;
-import org.telegram.messenger.SharedConfig;
 import org.telegram.ui.ActionBar.MessageDrawable;
 import org.telegram.ui.ActionBar.Theme;
 
@@ -38,9 +35,6 @@ public final class CrystalGlassBubble {
         final boolean flat = mode == WegramCrystalGlass.BUBBLE_PREVIEW_FLAT;
         final int save = canvas.save();
         canvas.clipPath(path);
-        if (flat && !fallbackWallpaper && sampleBackdrop) {
-            CrystalGlassSurface.drawSample(canvas, coordinateView, bounds, alpha);
-        }
         paint.setStyle(Paint.Style.FILL);
         paint.setColor(Theme.multAlpha(fillColor(outgoing, text, fallbackWallpaper), alpha));
         canvas.drawPath(path, paint);
@@ -51,16 +45,10 @@ public final class CrystalGlassBubble {
             paint.setStrokeWidth(AndroidUtilities.dpf2(1f));
             paint.setColor(Theme.multAlpha(0xb8ffffff, alpha));
             canvas.drawPath(path, paint);
-        } else {
-            drawable.getGlassLensGeometry(lensBody, corners);
-            if (!fallbackWallpaper && sampleBackdrop && mode == WegramCrystalGlass.BUBBLE_PREVIEW_REFRACTED
-                    && allowsRefraction(coordinateView)) {
-                CrystalGlassSurface.drawBubbleRefraction(canvas, coordinateView, path, lensBody, corners,
-                        outgoing, drawable.hasGlassLensTail(), alpha * (outgoing ? .61f : .52f));
-            }
         }
         canvas.restoreToCount(save);
         if (!flat) {
+            drawable.getGlassLensGeometry(lensBody, corners);
             final float radius = Math.max(Math.max(corners[0], corners[1]), Math.max(corners[2], corners[3]));
             rim.draw(canvas, path, bounds, radius, alpha, outgoing ? .92f : .83f);
         }
@@ -82,11 +70,5 @@ public final class CrystalGlassBubble {
             opacity = (fill >>> 24) + Math.round((WegramCrystalGlass.BUBBLE_TRANSPARENCY_DEFAULT - transparency) * 2.55f);
         }
         return Color.argb(opacity, Color.red(fill), Color.green(fill), Color.blue(fill));
-    }
-
-    private static boolean allowsRefraction(View coordinateView) {
-        if (coordinateView == null || SharedConfig.getDevicePerformanceClass() == SharedConfig.PERFORMANCE_CLASS_LOW) return false;
-        return !(coordinateView.getParent() instanceof RecyclerView)
-                || ((RecyclerView) coordinateView.getParent()).getScrollState() != RecyclerView.SCROLL_STATE_SETTLING;
     }
 }

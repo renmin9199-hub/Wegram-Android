@@ -70,7 +70,7 @@ public final class CrystalGlassButtonBackground extends Drawable implements Draw
         return new CrystalGlassButtonBackground(radiusDp, provider, nativeBackground, false);
     }
 
-    /** Keeps white foreground legible over photos and video while retaining the tracked sample. */
+    /** Keeps white foreground legible over photos and video with the same static finish. */
     public static Drawable adaptMedia(Theme.ResourcesProvider provider, float radiusDp, @NonNull Drawable nativeBackground) {
         return new CrystalGlassButtonBackground(radiusDp, provider, nativeBackground, true);
     }
@@ -117,9 +117,9 @@ public final class CrystalGlassButtonBackground extends Drawable implements Draw
         final float radius = getDrawRadius();
         final float visibility = getVisibilityAlpha();
         if (lightForeground) {
-            material.drawHighContrast(canvas, bounds, radius, visibility, press, true, nativeBackground);
+            material.drawHighContrast(canvas, bounds, radius, visibility, press, true);
         } else {
-            material.drawWithBackdrop(canvas, bounds, radius, visibility, press, nativeBackground);
+            material.draw(canvas, bounds, radius, visibility, press);
         }
     }
 
@@ -322,12 +322,12 @@ public final class CrystalGlassButtonBackground extends Drawable implements Draw
 
     @Override
     public void invalidateDrawable(@NonNull Drawable drawable) {
-        invalidateSelf();
+        if (usesNativeBackground()) invalidateSelf();
     }
 
     @Override
     public void scheduleDrawable(@NonNull Drawable drawable, @NonNull Runnable task, long when) {
-        scheduleSelf(task, when);
+        if (usesNativeBackground()) scheduleSelf(task, when);
     }
 
     @Override

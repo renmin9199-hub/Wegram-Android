@@ -86,7 +86,13 @@ final class WegramSettingsRows {
     }
 
     static UItem header(CharSequence text) {
-        return makeRow(HeaderFactory.class, 0, text);
+        return header(text, false);
+    }
+
+    static UItem header(CharSequence text, boolean compact) {
+        UItem item = makeRow(HeaderFactory.class, 0, text);
+        item.intValue = compact ? 19 : 25;
+        return item;
     }
 
     static UItem hint(CharSequence text) {
@@ -189,7 +195,9 @@ final class WegramSettingsRows {
         @Override
         public void bindView(View view, UItem item, boolean divider, UniversalAdapter adapter, UniversalRecyclerView listView) {
             HeaderCell cell = (HeaderCell) view;
-            cell.getTextView().setGravity((LocaleController.isRTL ? Gravity.RIGHT : Gravity.LEFT) | Gravity.CENTER_VERTICAL);
+            TextView title = cell.getTextView();
+            title.setMinHeight(dp(item.intValue));
+            title.setGravity((LocaleController.isRTL ? Gravity.RIGHT : Gravity.LEFT) | Gravity.CENTER_VERTICAL);
             cell.setText(item.text);
         }
 
