@@ -1,5 +1,18 @@
 # Changelog
 
+<!-- wegram-release:73869 -->
+## 13.2.2 (73869)
+
+### English
+
+- Aligned Android release APK and App Bundle identity, signing checks, and native-library packaging.
+- Applied existing no-backup rules to the official distribution variants and excluded development entry points.
+
+### 中文
+
+- 统一 Android 正式 APK 和 App Bundle 的应用身份、签名检查和原生库打包方式。
+- 正式发行变体统一采用现有的备份排除规则，并隔离开发入口。
+
 <!-- wegram-release:73859 -->
 ## 13.2.2 (73859)
 

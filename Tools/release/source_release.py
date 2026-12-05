@@ -18,12 +18,15 @@ def android_version(properties, app_gradle):
         require(len(fields) == 1, f"Expected one Gradle property {name}.")
         return fields[0].strip()
 
-    suffix = re.search(r'(?ms)^\s*afat \{.*?abiVersionCode\s*=\s*(\d+)', app_gradle)
-    require(suffix and 'defaultConfig.versionCode * 10 + variant.productFlavors.get(0).abiVersionCode' in app_gradle,
-            "Unrecognized Gradle afat version derivation; update the release generator before continuing.")
+    unified = re.search(r'(?m)^\s*defaultConfig\.versionCode\s*=\s*Integer\.parseInt\(APP_VERSION_CODE\)\s*\*\s*10\s*\+\s*(\d+)\s*$',
+                        app_gradle)
+    previous_afat = re.search(r'(?ms)^\s*afat \{.*?abiVersionCode\s*=\s*(\d+)', app_gradle)
+    if unified is None:
+        require(previous_afat and 'defaultConfig.versionCode * 10 + variant.productFlavors.get(0).abiVersionCode' in app_gradle,
+                "Unrecognized Gradle version derivation; update the release generator before continuing.")
     require(setting('APP_PACKAGE') + '.beta' == PACKAGE, "Gradle package differs from the established Wegram identity.")
     version = setting('APP_VERSION_NAME')
-    build = int(setting('APP_VERSION_CODE')) * 10 + int(suffix[1])
+    build = int(setting('APP_VERSION_CODE')) * 10 + int((unified or previous_afat)[1])
     require(re.fullmatch(r'\d+\.\d+\.\d+', version) and 0 < build <= 2100000000, "Invalid Gradle version.")
     return version, build
 

@@ -8,6 +8,7 @@ import android.view.View;
 import androidx.core.graphics.ColorUtils;
 
 import org.telegram.messenger.AndroidUtilities;
+import org.telegram.messenger.BuildConfig;
 import org.telegram.messenger.ChatObject;
 import org.telegram.messenger.ManagedFolderPrefs;
 import org.telegram.messenger.NotificationCenter;
@@ -220,7 +221,7 @@ public final class WegramSettingsActivity extends UniversalFragment implements N
                 text(R.string.WgSupportPrivacyPolicy), null));
         items.add(WegramAboutActivity.infoLink(ABOUT, IconBackgroundColors.CYAN, R.drawable.msg_info,
                 text(R.string.WgAboutWegram), null));
-        if (WegramDeveloperTools.isEnabled(getContext())) {
+        if (BuildConfig.WEGRAM_DEVELOPER_FEATURES && WegramDeveloperTools.isEnabled(getContext())) {
             items.add(WegramSettingsRows.action(TEST_UPDATES, text(R.string.WgTestUpdatesTitle), text(R.string.WgTestUpdatesSummary)));
         }
     }
@@ -301,7 +302,7 @@ public final class WegramSettingsActivity extends UniversalFragment implements N
                 presentFragment(new WegramAboutActivity(currentAccount));
                 return;
             case TEST_UPDATES:
-                if (WegramDeveloperTools.isEnabled(getContext())) {
+                if (BuildConfig.WEGRAM_DEVELOPER_FEATURES && WegramDeveloperTools.isEnabled(getContext())) {
                     presentFragment(new WegramTestingUpdatesActivity(currentAccount));
                 }
                 return;

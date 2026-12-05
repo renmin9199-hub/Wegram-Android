@@ -5,14 +5,13 @@ import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
 
 public final class WegramDeveloperTools {
-    private static final String FLAG = "app.wegram.android.DEVELOPER_TOOLS";
     private static volatile Boolean enabled;
 
     private WegramDeveloperTools() {
     }
 
     public static boolean isEnabled(Context context) {
-        if (context == null) {
+        if (!BuildConfig.WEGRAM_DEVELOPER_FEATURES || context == null) {
             return false;
         }
         String packageName = context.getPackageName();
@@ -25,7 +24,7 @@ public final class WegramDeveloperTools {
         }
         try {
             ApplicationInfo app = context.getPackageManager().getApplicationInfo(packageName, PackageManager.GET_META_DATA);
-            boolean activated = app.metaData != null && Boolean.TRUE.equals(app.metaData.get(FLAG));
+            boolean activated = app.metaData != null && Boolean.TRUE.equals(app.metaData.get("app.wegram.android.DEVELOPER_TOOLS"));
             enabled = activated;
             return activated;
         } catch (PackageManager.NameNotFoundException e) {

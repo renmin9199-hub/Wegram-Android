@@ -27,10 +27,17 @@ ext.wegramMapsKey = read('WEGRAM_MAPS_KEY', '')
 
 // A missing API is permitted only for an explicitly requested install/UI smoke build.
 gradle.taskGraph.whenReady { graph ->
-    if (providers.gradleProperty('wegramPublicBeta').orNull == 'true' &&
-            (graph.hasTask(':TMessagesProj_App:packageAfatRelease') || graph.hasTask(':TMessagesProj_App:packageAfatWegramDev')) &&
-            (wegramApiId == 0 || !wegramStoreFile.isFile() || !wegramStorePassword || !wegramKeyPassword)) {
-        throw new GradleException('Configure the Wegram client API and existing distribution signing key for Public Beta.')
+    def distribution = graph.allTasks.any { task ->
+        task.project.path == ':TMessagesProj_App' &&
+                task.name ==~ /(?:package|sign|bundle|assemble)(?:Afat|BundleAfat)(?:Release|Standalone)(?:Bundle)?/
+    }
+    def developmentApk = graph.hasTask(':TMessagesProj_App:packageAfatWegramDev')
+    if (distribution && providers.gradleProperty('wegramDev').orNull == 'true') {
+        throw new GradleException('Run the dedicated development variant separately from distribution builds.')
+    }
+    if ((distribution || developmentApk) &&
+            (wegramApiId == 0 || !wegramStoreFile.isFile() || !wegramStorePassword || !wegramKeyAlias || !wegramKeyPassword)) {
+        throw new GradleException('Configure the Wegram client API and existing distribution signing key.')
     }
     if (graph.allTasks.any { it.path == ':TMessagesProj_App:packageAfatDebug' } &&
             wegramApiId == 0 && !read('WEGRAM_ALLOW_UNCONFIGURED_API', 'false').toBoolean()) {

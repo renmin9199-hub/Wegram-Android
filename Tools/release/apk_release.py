@@ -13,9 +13,9 @@ PRIVATE_ENTRY = re.compile(r"(?:wegram\.local\.properties|google-services\.json|
 PAGE = 16384
 
 
-def native_library(data, name):
-    require(len(data) >= 64 and data[:6] == b"\x7fELF\x02\x01" and struct.unpack_from("<HH", data, 16) == (3, 183),
-            f"Not an ARM64 ELF64 shared library: {name}")
+def native_library(data, name, *, machine=183):
+    require(len(data) >= 64 and data[:6] == b"\x7fELF\x02\x01" and struct.unpack_from("<HH", data, 16) == (3, machine),
+            f"Not an ELF64 shared library for machine {machine}: {name}")
     phoff = struct.unpack_from("<Q", data, 32)[0]
     entry_size, count = struct.unpack_from("<HH", data, 54)
     require(entry_size >= 56 and phoff + entry_size * count <= len(data), f"Invalid ELF headers: {name}")

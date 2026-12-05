@@ -3,9 +3,28 @@ apply plugin: 'org.telegram.build-app-plugin'
 
 def wegramPublicBeta = providers.gradleProperty('wegramPublicBeta').orNull == 'true'
 def wegramDev = providers.gradleProperty('wegramDev').orNull == 'true'
+def wegramOfficialRelease = providers.gradleProperty('wegramOfficialRelease').orNull == 'true'
+def wegramDiagnostics = providers.gradleProperty('wegramGlassDiagnostics').orNull == 'true'
+def hasDevelopmentConfig = providers.environmentVariable('WEGRAM_DEV_PROPERTIES_FILE').isPresent()
+def injectedTestOnly = providers.gradleProperty('android.injected.testOnly').orNull == 'true'
+def checkReleaseIsolation = {
+    if (wegramDev || wegramDiagnostics || hasDevelopmentConfig || injectedTestOnly) {
+        throw new GradleException('Official Wegram release builds cannot use developer, diagnostics, or test-only configuration.')
+    }
+}
+if (wegramOfficialRelease) {
+    checkReleaseIsolation()
+}
+gradle.taskGraph.whenReady { graph ->
+    if (graph.hasTask(':TMessagesProj_App:bundleBundleAfatRelease') || graph.hasTask(':TMessagesProj_App:packageBundleAfatReleaseBundle')) {
+        checkReleaseIsolation()
+    }
+}
 if (wegramDev && !wegramPublicBeta) {
     throw new GradleException('Wegram development installs require the Public Beta application identity.')
 }
+def googleVoiceClient = file('../TMessagesProj/libs/libgsaverification-client.aar')
+def includeDebugGoogleVoice = !wegramPublicBeta && googleVoiceClient.isFile()
 
 repositories {
     mavenCentral()
@@ -24,8 +43,8 @@ configurations.all {
 dependencies {
     implementation project(':TMessagesProj')
     coreLibraryDesugaring 'com.android.tools:desugar_jdk_libs:2.1.5'
-    if (!wegramPublicBeta) {
-        implementation files('../TMessagesProj/libs/libgsaverification-client.aar')
+    if (includeDebugGoogleVoice) {
+        debugImplementation files(googleVoiceClient)
     }
 }
 
@@ -55,13 +74,6 @@ android {
     }
 
     signingConfigs {
-        debug {
-            storeFile rootProject.wegramStoreFile
-            storePassword rootProject.wegramStorePassword
-            keyAlias rootProject.wegramKeyAlias
-            keyPassword rootProject.wegramKeyPassword
-        }
-
         release {
             storeFile rootProject.wegramStoreFile
             storePassword rootProject.wegramStorePassword
@@ -105,10 +117,8 @@ android {
             debuggable false
             jniDebuggable false
             signingConfig signingConfigs.release
-            if (wegramPublicBeta) {
-                // Preserve the installed beta application's Android identity for upgrades.
-                applicationIdSuffix ".beta"
-            }
+            // Both distribution formats must upgrade the installed public Beta.
+            applicationIdSuffix ".beta"
             minifyEnabled true
             shrinkResources true
             multiDexEnabled true
@@ -140,23 +150,16 @@ android {
         manifest.srcFile '../TMessagesProj/config/release/AndroidManifest.xml'
     }
 
-    if (wegramPublicBeta) {
-        // The optional Assistant adapters require the omitted Google verification library.
-        sourceSets.main.java.exclude(
-            'org/telegram/messenger/GoogleVoiceClientActivity.java',
-            'org/telegram/messenger/GoogleVoiceClientService.java'
-        )
-        sourceSets.maybeCreate('afatRelease').with {
-            manifest.srcFile 'src/publicBeta/AndroidManifest.xml'
-            res.srcDir 'src/publicBeta/res'
+    if (includeDebugGoogleVoice) {
+        // The optional Assistant adapters and backing AAR belong exclusively to the debug variant.
+        sourceSets.maybeCreate('afatDebug').with {
+            manifest.srcFile 'src/googleVoiceDebug/AndroidManifest.xml'
+            java.srcDir 'src/googleVoiceDebug/java'
         }
-        if (wegramDev) {
-            sourceSets.wegramDev.manifest.srcFile '../TMessagesProj/config/release/AndroidManifest_SDK23.xml'
-            sourceSets.maybeCreate('afatWegramDev').with {
-                manifest.srcFile 'src/wegramDev/AndroidManifest.xml'
-                res.srcDir 'src/publicBeta/res'
-            }
-        }
+    }
+    if (wegramDev) {
+        sourceSets.wegramDev.manifest.srcFile '../TMessagesProj/config/release/AndroidManifest_SDK23.xml'
+        sourceSets.maybeCreate('afatWegramDev').manifest.srcFile 'src/wegramDev/AndroidManifest.xml'
     }
 
     flavorDimensions "minApi"
@@ -165,9 +168,6 @@ android {
         bundleAfat {
             ndk {
                 abiFilters "armeabi-v7a", "arm64-v8a", "x86", "x86_64"
-            }
-            ext {
-                abiVersionCode = 1
             }
             buildConfigField "boolean", "BUNDLE", "true"
         }
@@ -184,14 +184,12 @@ android {
             sourceSets.standalone {
                 manifest.srcFile '../TMessagesProj/config/release/AndroidManifest_standalone.xml'
             }
-            ext {
-                abiVersionCode = 9
-            }
             buildConfigField "boolean", "BUNDLE", "false"
         }
     }
 
-    defaultConfig.versionCode = Integer.parseInt(APP_VERSION_CODE)
+    // Keep the published afat version series for APK and Bundle alike.
+    defaultConfig.versionCode = Integer.parseInt(APP_VERSION_CODE) * 10 + 9
 
     applicationVariants.all { variant ->
         // AccountManager and ContactsProvider identities must include .beta/.web
@@ -202,7 +200,6 @@ android {
         variant.resValue 'string', 'WegramContactVideoMime', "vnd.android.cursor.item/vnd.${variant.applicationId}.android.call.video"
         variant.outputs.all { output ->
             outputFileName = "app.apk"
-            output.versionCodeOverride = defaultConfig.versionCode * 10 + variant.productFlavors.get(0).abiVersionCode
         }
     }
 
@@ -241,6 +238,11 @@ android {
     lintOptions {
         checkReleaseBuilds false
     }
+}
+
+androidComponents.onVariants(androidComponents.selector().withBuildType('release')) { variant ->
+    variant.packaging.jniLibs.useLegacyPackaging.set(false)
+    variant.packaging.jniLibs.useLegacyPackagingFromBundle.set(false)
 }
 
 // AGP's injected ABI limits CMake but can leave other ABIs from dependency AARs
