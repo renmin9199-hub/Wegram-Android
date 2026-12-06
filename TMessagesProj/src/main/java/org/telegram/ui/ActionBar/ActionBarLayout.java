@@ -73,8 +73,6 @@ import org.telegram.messenger.SharedConfig;
 import org.telegram.messenger.Utilities;
 import org.telegram.messenger.utils.ViewOutlineProviderImpl;
 import org.telegram.ui.ChatActivity;
-import org.telegram.ui.Components.SizeNotifierFrameLayout;
-import org.telegram.ui.Components.glass.CrystalGlassSurface;
 import org.telegram.ui.Components.AnimatedFloat;
 import org.telegram.ui.Components.BackButtonMenu;
 import org.telegram.ui.EmptyBaseFragment;
@@ -452,27 +450,11 @@ public class ActionBarLayout extends FrameLayout implements INavigationLayout, F
         @Override
         protected void onDraw(@NonNull Canvas canvas) {
             if (fragmentPanTranslationOffset != 0) {
-                final int stripTop = getMeasuredHeight() - fragmentPanTranslationOffset - 3;
-                final BaseFragment fragment = this == containerView ? getLastFragment() : null;
-                final SizeNotifierFrameLayout chat = fragment instanceof ChatActivity ? ((ChatActivity) fragment).getContentView() : null;
-                final Drawable wallpaper = chat != null && chat.getParent() == this ? chat.getBackgroundImage() : null;
-                if (CrystalGlassSurface.isWaterBackground(wallpaper)) {
-                    final int save = canvas.save();
-                    canvas.clipRect(0, stripTop, getMeasuredWidth(), getMeasuredHeight());
-                    if (chat.backgroundView != null && !wallpaper.getBounds().isEmpty()) {
-                        canvas.translate(chat.getX() + chat.backgroundView.getX(), chat.getY() + chat.backgroundView.getY());
-                        wallpaper.draw(canvas);
-                    } else {
-                        CrystalGlassSurface.drawWaterlight(canvas, getMeasuredWidth(), getMeasuredHeight());
-                    }
-                    canvas.restoreToCount(save);
-                } else {
-                    final int color = Theme.getColor(Theme.key_windowBackgroundWhite);
-                    if (backgroundColor != color) {
-                        backgroundPaint.setColor(backgroundColor = color);
-                    }
-                    canvas.drawRect(0, stripTop, getMeasuredWidth(), getMeasuredHeight(), backgroundPaint);
+                int color = Theme.getColor(Theme.key_windowBackgroundWhite);
+                if (backgroundColor != color) {
+                    backgroundPaint.setColor(backgroundColor = Theme.getColor(Theme.key_windowBackgroundWhite));
                 }
+                canvas.drawRect(0, getMeasuredHeight() - fragmentPanTranslationOffset - 3, getMeasuredWidth(), getMeasuredHeight(), backgroundPaint);
             }
             super.onDraw(canvas);
         }
@@ -1186,10 +1168,6 @@ public class ActionBarLayout extends FrameLayout implements INavigationLayout, F
 
     @Override
     protected void dispatchDraw(@NonNull Canvas canvas) {
-        if (!isSheet && !isLayersLayout && Theme.isWegramCrystalGlass()
-                && (isTransitionAnimationInProgress() || isSwipeInProgress() || predictiveBackInProgress)) {
-            CrystalGlassSurface.drawWaterlight(canvas, getWidth(), getHeight());
-        }
         if (bottomSheetTabs != null && getBottomTabsHeight(true) > 0) {
             canvas.drawRect(0, getHeight() - (systemAndDisplayInsets.bottom + bottomSheetTabs.getMeasuredHeight()),
                     getWidth(), getHeight(), bottomSheetTabs.getBackgroundPaint());

@@ -12,17 +12,12 @@ import android.view.View;
 
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.Utilities;
-import org.telegram.ui.ActionBar.Theme;
-import org.telegram.ui.Components.glass.WegramCrystalGlass;
 
 public class FilledTabsView extends View {
 
     private final Paint backgroundPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint selectedPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Path selectedPath = new Path();
-    private final Theme.ResourcesProvider resourcesProvider;
-    private final Paint crystalContainerPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private WegramCrystalGlass.ButtonMaterial crystalSelection;
 
     private int textColor = 0xFFFFFFFF;
     private int selectedTextColor = 0xFFFFFFFF;
@@ -30,10 +25,8 @@ public class FilledTabsView extends View {
     private Text[] tabs;
     private RectF[] bounds;
 
-    public FilledTabsView(Context context, Theme.ResourcesProvider resourcesProvider) {
+    public FilledTabsView(Context context) {
         super(context);
-        this.resourcesProvider = resourcesProvider;
-        crystalContainerPaint.setColor(WegramCrystalGlass.CHAT_FOLDER_FALLBACK_TINT);
     }
 
     public void setTabs(CharSequence ...texts) {
@@ -109,10 +102,9 @@ public class FilledTabsView extends View {
         final float contentLeft = (W - w) / 2f;
         final float textLeft = contentLeft + dp(4 + 12);
         float x = contentLeft;
-        final boolean crystal = Theme.isWegramCrystalGlass(resourcesProvider);
 
         AndroidUtilities.rectTmp.set(x, top, x + w, bottom);
-        canvas.drawRoundRect(AndroidUtilities.rectTmp, dp(18), dp(18), crystal ? crystalContainerPaint : backgroundPaint);
+        canvas.drawRoundRect(AndroidUtilities.rectTmp, dp(18), dp(18), backgroundPaint);
 
         x += dp(4 + 12);
         for (int i = 0; i < tabs.length; ++i) {
@@ -132,20 +124,13 @@ public class FilledTabsView extends View {
         AndroidUtilities.rectTmp.set(left, top, right, bottom);
         selectedPath.rewind();
         selectedPath.addRoundRect(AndroidUtilities.rectTmp, dp(15), dp(15), Path.Direction.CW);
-        if (crystal) {
-            if (crystalSelection == null) {
-                crystalSelection = new WegramCrystalGlass.ButtonMaterial();
-            }
-            crystalSelection.drawSoftPill(canvas, AndroidUtilities.rectTmp, dp(15), 1f, lastPressedIndex >= 0 ? 1f : 0f);
-        } else {
-            canvas.drawRoundRect(AndroidUtilities.rectTmp, dp(15), dp(15), selectedPaint);
-        }
+        canvas.drawRoundRect(AndroidUtilities.rectTmp, dp(15), dp(15), selectedPaint);
 
-        drawTabsText(canvas, textLeft, H, crystal ? Theme.getColor(Theme.key_windowBackgroundWhiteGrayText2, resourcesProvider) : textColor);
+        drawTabsText(canvas, textLeft, H, textColor);
 
         canvas.save();
         canvas.clipPath(selectedPath);
-        drawTabsText(canvas, textLeft, H, crystal ? Theme.getColor(Theme.key_windowBackgroundWhiteBlackText, resourcesProvider) : selectedTextColor);
+        drawTabsText(canvas, textLeft, H, selectedTextColor);
         canvas.restore();
     }
 
@@ -171,14 +156,12 @@ public class FilledTabsView extends View {
 
         if (index >= 0 && index != lastPressedIndex) {
             lastPressedIndex = index;
-            if (Theme.isWegramCrystalGlass(resourcesProvider)) invalidate();
             if (onTabClick != null) {
                 onTabClick.run(index);
             }
         }
         if (event.getAction() == MotionEvent.ACTION_UP || event.getAction() == MotionEvent.ACTION_CANCEL) {
             lastPressedIndex = -1;
-            if (Theme.isWegramCrystalGlass(resourcesProvider)) invalidate();
         }
         if (event.getAction() == MotionEvent.ACTION_DOWN && index >= 0) {
             return true;

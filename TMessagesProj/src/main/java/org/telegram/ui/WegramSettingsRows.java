@@ -24,7 +24,6 @@ import org.telegram.ui.Components.RecyclerListView;
 import org.telegram.ui.Components.UItem;
 import org.telegram.ui.Components.UniversalAdapter;
 import org.telegram.ui.Components.UniversalRecyclerView;
-import org.telegram.ui.Components.glass.CrystalGlassSurface;
 
 import static org.telegram.messenger.AndroidUtilities.dp;
 
@@ -48,25 +47,6 @@ final class WegramSettingsRows {
 
     private WegramSettingsRows() {}
 
-    static void useCrystalPageBackground(View root, RecyclerListView list, Theme.ResourcesProvider provider) {
-        root.setBackground(CrystalGlassSurface.pageBackground(provider, Theme.key_windowBackgroundGray));
-        list.setCrystalGlassSurfaceSections();
-        if (list instanceof UniversalRecyclerView && Theme.isWegramCrystalGlass(provider)) {
-            final UniversalRecyclerView rows = (UniversalRecyclerView) list;
-            rows.adapter.setApplyBackground(false);
-            if (!rows.hasSections()) {
-                // These lists already separate their logical groups with their own shadow rows.
-                rows.setSections(0, dp(16), false);
-            }
-        }
-    }
-
-    /** Native section decorations keep their own background on the other themes. */
-    static void useCrystalNativeSettingsSurface(View root, RecyclerListView list, Theme.ResourcesProvider provider) {
-        root.setBackground(CrystalGlassSurface.pageBackground(provider, -1));
-        list.setCrystalGlassSurfaceSections();
-    }
-
     static UItem toggle(int id, CharSequence text, boolean checked) {
         return makeRow(ToggleFactory.class, id, text).setChecked(checked);
     }
@@ -86,13 +66,7 @@ final class WegramSettingsRows {
     }
 
     static UItem header(CharSequence text) {
-        return header(text, false);
-    }
-
-    static UItem header(CharSequence text, boolean compact) {
-        UItem item = makeRow(HeaderFactory.class, 0, text);
-        item.intValue = compact ? 19 : 25;
-        return item;
+        return makeRow(HeaderFactory.class, 0, text);
     }
 
     static UItem hint(CharSequence text) {
@@ -196,7 +170,7 @@ final class WegramSettingsRows {
         public void bindView(View view, UItem item, boolean divider, UniversalAdapter adapter, UniversalRecyclerView listView) {
             HeaderCell cell = (HeaderCell) view;
             TextView title = cell.getTextView();
-            title.setMinHeight(dp(item.intValue));
+            title.setMinHeight(dp(25));
             title.setGravity((LocaleController.isRTL ? Gravity.RIGHT : Gravity.LEFT) | Gravity.CENTER_VERTICAL);
             cell.setText(item.text);
         }

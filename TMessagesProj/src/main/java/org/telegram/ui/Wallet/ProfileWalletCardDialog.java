@@ -25,7 +25,6 @@ import android.view.animation.LinearInterpolator;
 import android.widget.FrameLayout;
 import android.widget.TextView;
 
-import androidx.annotation.NonNull;
 import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowInsetsCompat;
@@ -237,20 +236,12 @@ public class ProfileWalletCardDialog extends Dialog {
         send.setUseWrapContent(true);
         send.setPadding(dp(16), 0, dp(16), 0);
         send.setRoundRadius(19);
-        send.useParentCrystalBackground();
         final String buttonText = getString(isSelf ? R.string.WalletOpenMyMoney : showSendMoney ? R.string.WalletSendMoney : R.string.HowDoesItWork);
         if (!showSendMoney) {
             send.setText(buttonText, false);
         } else {
             SpannableStringBuilder label = new SpannableStringBuilder("G  ").append(buttonText);
-            ColoredImageSpan icon = new ColoredImageSpan(R.drawable.mini_gram_24) {
-                @Override
-                public void draw(@NonNull Canvas canvas, CharSequence text, int start, int end, float x,
-                                 int top, int y, int bottom, @NonNull Paint paint) {
-                    setOverrideColor(Theme.isWegramCrystalGlass(fragment.getResourceProvider()) ? 0 : Color.WHITE);
-                    super.draw(canvas, text, start, end, x, top, y, bottom, paint);
-                }
-            };
+            ColoredImageSpan icon = new ColoredImageSpan(R.drawable.mini_gram_24);
             icon.setSize(dp(20));
             label.setSpan(icon, 0, 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
             send.setText(label, false);

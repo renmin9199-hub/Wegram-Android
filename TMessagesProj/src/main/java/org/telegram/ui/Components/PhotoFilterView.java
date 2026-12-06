@@ -12,7 +12,6 @@ import android.annotation.SuppressLint;
 import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
-import android.graphics.Color;
 import android.graphics.LinearGradient;
 import android.graphics.Matrix;
 import android.graphics.Paint;
@@ -22,7 +21,6 @@ import android.graphics.PorterDuffColorFilter;
 import android.graphics.Rect;
 import android.graphics.Shader;
 import android.graphics.SurfaceTexture;
-import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
 import android.os.Build;
 import android.text.Layout;
@@ -58,7 +56,6 @@ import org.telegram.ui.ActionBar.ThemeBind;
 import org.telegram.ui.BubbleActivity;
 import org.telegram.ui.Cells.PhotoEditRadioCell;
 import org.telegram.ui.Cells.PhotoEditToolCell;
-import org.telegram.ui.Components.glass.CrystalGlassButtonBackground;
 import org.telegram.ui.Stories.recorder.StoryRecorder;
 
 import java.nio.ByteBuffer;
@@ -511,8 +508,7 @@ public class PhotoFilterView extends FrameLayout implements FilterShaders.Filter
         cancelTextView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14);
         cancelTextView.setTextColor(0xffffffff);
         cancelTextView.setGravity(Gravity.CENTER);
-        cancelTextView.setBackground(CrystalGlassButtonBackground.adaptMedia(resourcesProvider, 18,
-            Theme.createSelectorDrawable(Theme.ACTION_BAR_PICKER_SELECTOR_COLOR, 0)));
+        cancelTextView.setBackgroundDrawable(Theme.createSelectorDrawable(Theme.ACTION_BAR_PICKER_SELECTOR_COLOR, 0));
         cancelTextView.setPadding(AndroidUtilities.dp(20), 0, AndroidUtilities.dp(20), 0);
         cancelTextView.setText(LocaleController.getString(R.string.Cancel).toUpperCase());
         cancelTextView.setTypeface(AndroidUtilities.bold());
@@ -522,16 +518,13 @@ public class PhotoFilterView extends FrameLayout implements FilterShaders.Filter
         doneTextView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14);
         ThemeBind.textColor(doneTextView, Theme.key_chat_editMediaButton, resourcesProvider);
         doneTextView.setGravity(Gravity.CENTER);
-        doneTextView.setBackground(CrystalGlassButtonBackground.adaptMedia(resourcesProvider, 18,
-            Theme.createSelectorDrawable(Theme.ACTION_BAR_PICKER_SELECTOR_COLOR, 0)));
+        doneTextView.setBackgroundDrawable(Theme.createSelectorDrawable(Theme.ACTION_BAR_PICKER_SELECTOR_COLOR, 0));
         doneTextView.setPadding(AndroidUtilities.dp(20), 0, AndroidUtilities.dp(20), 0);
         doneTextView.setText(LocaleController.getString(R.string.Done).toUpperCase());
         doneTextView.setTypeface(AndroidUtilities.bold());
         frameLayout.addView(doneTextView, LayoutHelper.createFrame(LayoutHelper.WRAP_CONTENT, LayoutHelper.MATCH_PARENT, Gravity.TOP | Gravity.RIGHT));
 
         LinearLayout linearLayout = new LinearLayout(context);
-        linearLayout.setBackground(CrystalGlassButtonBackground.adaptMedia(resourcesProvider, 20,
-            new ColorDrawable(Color.TRANSPARENT)));
         frameLayout.addView(linearLayout, LayoutHelper.createFrame(LayoutHelper.WRAP_CONTENT, LayoutHelper.MATCH_PARENT, Gravity.CENTER_HORIZONTAL));
 
         tuneItem = new ImageView(context);

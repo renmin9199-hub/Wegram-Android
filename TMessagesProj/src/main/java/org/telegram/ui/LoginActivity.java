@@ -755,7 +755,6 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
         }
 
         floatingButton = new FragmentFloatingButton(context, resourceProvider);
-        floatingButton.setUseCalmCrystalMaterial(currentViewNum == VIEW_PHONE_INPUT);
         floatingButton.setButtonVisible(doneButtonVisible[DONE_TYPE_FLOATING], false);
         floatingAutoAnimator = VerticalPositionAutoAnimator.attach(floatingButton);
         sizeNotifierFrameLayout.addView(floatingButton, FragmentFloatingButton.createDefaultLayoutParamsBig());
@@ -1535,7 +1534,6 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
     }
 
     public void setPage(@ViewNumber int page, boolean animated, Bundle params, boolean back) {
-        floatingButton.setUseCalmCrystalMaterial(page == VIEW_PHONE_INPUT);
         boolean needFloatingButton = page == VIEW_PHONE_INPUT || page == VIEW_REGISTER || page == VIEW_PASSWORD ||
                 page == VIEW_NEW_PASSWORD_STAGE_1 || page == VIEW_NEW_PASSWORD_STAGE_2 || page == VIEW_ADD_EMAIL || page == VIEW_CODE_PHRASE || page == VIEW_CODE_WORD;
         if (page == currentViewNum) {

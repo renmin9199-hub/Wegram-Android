@@ -16,7 +16,6 @@ import android.text.TextPaint;
 import android.text.TextUtils;
 import android.util.TypedValue;
 import android.view.Gravity;
-import android.view.View;
 import android.widget.FrameLayout;
 import android.widget.TextView;
 
@@ -71,8 +70,6 @@ public class GlassTabView extends FrameLayout implements MainTabsLayout.Tab, Fac
     private int colorSelected;
     private int colorSelectedText;
     private int colorDefault;
-    private int colorDefaultText;
-    private boolean mainTab;
     private boolean usePremiumCounter;
 
     private TabAnimation tabAnimation;
@@ -136,7 +133,6 @@ public class GlassTabView extends FrameLayout implements MainTabsLayout.Tab, Fac
     private boolean hasGestureSelectedOverride;
     private float gestureSelectedOverride;
     private boolean skipDrawSelector;
-    private WegramCrystalGlass.ButtonMaterial localSelectionMaterial;
 
     public void setGestureSelectedOverride(float gestureSelectedOverride, boolean allow) {
         this.gestureSelectedOverride = gestureSelectedOverride;
@@ -164,18 +160,7 @@ public class GlassTabView extends FrameLayout implements MainTabsLayout.Tab, Fac
             final float s = lerp(0.6f, 1, selectedFactor) * MathUtils.clamp(attachScale, 0, 1);
             canvas.save();
             canvas.scale(s, s, tmpRectF.centerX(), tmpRectF.centerY());
-            if (getParent() instanceof MainTabsLayout) {
-                if (!((MainTabsLayout) getParent()).drawCrystalSelectedTab(canvas, tmpRectF, r, alpha, isPressed() ? 1f : 0f)) {
-                    canvas.drawRoundRect(tmpRectF, r, r, paintCounterBackground);
-                }
-            } else if (Theme.isWegramCrystalGlass(resourcesProvider)) {
-                if (localSelectionMaterial == null) localSelectionMaterial = new WegramCrystalGlass.ButtonMaterial();
-                float press = WegramCrystalGlass.ButtonMaterial.pressFor(this);
-                if (getParent() instanceof View) press = Math.max(press, WegramCrystalGlass.ButtonMaterial.pressFor((View) getParent()));
-                localSelectionMaterial.draw(canvas, tmpRectF, r, alpha, press);
-            } else {
-                canvas.drawRoundRect(tmpRectF, r, r, paintCounterBackground);
-            }
+            canvas.drawRoundRect(tmpRectF, r, r, paintCounterBackground);
             canvas.restore();
         }
 
@@ -220,24 +205,8 @@ public class GlassTabView extends FrameLayout implements MainTabsLayout.Tab, Fac
                 premiumStarDrawable.setBounds(x, y, x + dp(14), y + dp(14));
                 premiumStarDrawable.draw(canvas);
             } else {
-                final boolean crystal = Theme.isWegramCrystalGlass(resourcesProvider);
-                final boolean crystalMainTab = crystal && getParent() instanceof MainTabsLayout;
-                final boolean isError = isHasCounterErrorAnimator.getValue();
-                final float errorProgress = isHasCounterErrorAnimator.getFloatValue();
-                if (crystalMainTab && !isError && errorProgress == 0f) {
-                    CrystalGlassBadge.draw(canvas, tmpRectF, rInner, false, 1f);
-                } else {
-                    final int background = crystal ? Theme.getColor(Theme.key_chats_unreadCounter, resourcesProvider)
-                            : Theme.getColor(Theme.key_telegram_color);
-                    paintCounterBackground.setColor(ColorUtils.blendARGB(background, Theme.getColor(Theme.key_fill_RedNormal), errorProgress));
-                    canvas.drawRoundRect(tmpRectF, rInner, rInner, paintCounterBackground);
-                }
-                if (crystal && !isError) {
-                    counter.setTextColor(crystalMainTab ? CrystalGlassBadge.textColor(false)
-                            : Theme.getColor(Theme.key_chats_unreadCounterText, resourcesProvider));
-                } else {
-                    counter.setTextColor(Color.WHITE);
-                }
+                paintCounterBackground.setColor(ColorUtils.blendARGB(Theme.getColor(Theme.key_telegram_color), Theme.getColor(Theme.key_fill_RedNormal), isHasCounterErrorAnimator.getFloatValue()));
+                canvas.drawRoundRect(tmpRectF, rInner, rInner, paintCounterBackground);
                 counter.setBounds(tmpRectF);
                 counter.draw(canvas);
             }
@@ -268,14 +237,6 @@ public class GlassTabView extends FrameLayout implements MainTabsLayout.Tab, Fac
         textView.setTypeface(selected ? AndroidUtilities.getTypeface(AndroidUtilities.TYPEFACE_ROBOTO_EXTRA_BOLD) : AndroidUtilities.bold());
     }
 
-    @Override
-    protected void drawableStateChanged() {
-        super.drawableStateChanged();
-        if (Theme.isWegramCrystalGlass(resourcesProvider)) {
-            invalidate();
-        }
-    }
-
     public boolean isTabSelected() {
         return isSelectedAnimator.getValue();
     }
@@ -290,16 +251,9 @@ public class GlassTabView extends FrameLayout implements MainTabsLayout.Tab, Fac
 
     private boolean needUpdateBackupViewColor;
 
-    private int getUnselectedTextColor() {
-        return mainTab && Theme.isWegramCrystalGlass(resourcesProvider)
-                ? Theme.getColor(Theme.key_windowBackgroundWhiteBlackText, resourcesProvider) : colorDefault;
-    }
-
     private void applyColors() {
-        final float selection = isSelectedAnimator.getFloatValue();
-        final int color = ColorUtils.blendARGB(colorDefault, colorSelected, selection);
-        colorDefaultText = getUnselectedTextColor();
-        final int colorText = ColorUtils.blendARGB(colorDefaultText, colorSelectedText, selection);
+        final int color = ColorUtils.blendARGB(colorDefault, colorSelected, isSelectedAnimator.getFloatValue());
+        final int colorText = ColorUtils.blendARGB(colorDefault, colorSelectedText, isSelectedAnimator.getFloatValue());
 
         final PorterDuffColorFilter filter = new PorterDuffColorFilter(color, PorterDuff.Mode.SRC_IN);
         if (backupImageView != null && needUpdateBackupViewColor) {
@@ -315,8 +269,7 @@ public class GlassTabView extends FrameLayout implements MainTabsLayout.Tab, Fac
         // every theme frame: applyColors allocates a color filter, so only when a color changed
         if (colorDefault != Theme.getColor(Theme.key_glass_tabUnselected, resourcesProvider) ||
             colorSelected != Theme.getColor(Theme.key_glass_tabSelected, resourcesProvider) ||
-            colorSelectedText != Theme.getColor(Theme.key_glass_tabSelectedText, resourcesProvider) ||
-            colorDefaultText != getUnselectedTextColor()) {
+            colorSelectedText != Theme.getColor(Theme.key_glass_tabSelectedText, resourcesProvider)) {
             updateColorsLottie();
         }
     }
@@ -326,7 +279,6 @@ public class GlassTabView extends FrameLayout implements MainTabsLayout.Tab, Fac
         colors.add(Theme.key_glass_tabUnselected);
         colors.add(Theme.key_glass_tabSelected);
         colors.add(Theme.key_glass_tabSelectedText);
-        if (mainTab) colors.add(Theme.key_windowBackgroundWhiteBlackText);
     }
 
     public void updateColorsLottie() {
@@ -518,7 +470,6 @@ public class GlassTabView extends FrameLayout implements MainTabsLayout.Tab, Fac
 
     public static GlassTabView createMainTab(Context context, Theme.ResourcesProvider resourcesProvider, TabAnimation tabAnimation, @StringRes int stringRes) {
         GlassTabView tab = new GlassTabView(context);
-        tab.mainTab = true;
         tab.resourcesProvider = resourcesProvider;
         tab.tabAnimation = tabAnimation;
         tab.textView.setText(LocaleController.getString(stringRes));
@@ -533,7 +484,6 @@ public class GlassTabView extends FrameLayout implements MainTabsLayout.Tab, Fac
 
     public static GlassTabView createAvatar(Context context, Theme.ResourcesProvider resourcesProvider, int currentAccount, @StringRes int stringRes) {
         GlassTabView tab = new GlassTabView(context);
-        tab.mainTab = true;
         tab.resourcesProvider = resourcesProvider;
         tab.textView.setText(LocaleController.getString(stringRes));
         tab.imageView.setVisibility(GONE);

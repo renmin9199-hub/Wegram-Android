@@ -14,7 +14,6 @@ import static org.telegram.messenger.LocaleController.getString;
 import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
-import android.graphics.drawable.Drawable;
 import android.text.SpannableStringBuilder;
 import android.text.Spanned;
 import android.util.TypedValue;
@@ -29,10 +28,9 @@ import org.telegram.messenger.R;
 import org.telegram.messenger.UserConfig;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.ActionBar.ThemeBind;
-import org.telegram.ui.Components.glass.CrystalGlassButtonBackground;
 import org.telegram.ui.Stories.recorder.ButtonWithCounterView;
 
-public class ContactsEmptyView extends LinearLayout implements Theme.Colorable {
+public class ContactsEmptyView extends LinearLayout {
 
     private final TextView titleTextView;
     private final TextView subtitleTextView;
@@ -40,8 +38,6 @@ public class ContactsEmptyView extends LinearLayout implements Theme.Colorable {
     private final BackupImageView stickerView;
     private final LoadingStickerDrawable drawable;
     private final ButtonWithCounterView button;
-    private final Drawable defaultButtonBackground;
-    private CrystalGlassButtonBackground calmButtonBackground;
 
     private final int currentAccount = UserConfig.selectedAccount;
 
@@ -76,17 +72,14 @@ public class ContactsEmptyView extends LinearLayout implements Theme.Colorable {
         addView(subtitleTextView, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, Gravity.CENTER_HORIZONTAL | Gravity.TOP, 0, 0, 0, 19));
 
         button = new ButtonWithCounterView(context, null);
-        button.useExplicitBackground();
         button.setUseWrapContent(true);
         button.setRound();
-        defaultButtonBackground = button.getBackground();
         button.setPadding(dp(28), 0, dp(28), 0);
         SpannableStringBuilder ssb = new SpannableStringBuilder("c");
         ssb.setSpan(new ColoredImageSpan(R.drawable.filled_new_contact_24), 0, 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         ssb.append("  ").append(getString(R.string.NewContact));
         button.setText(ssb, false);
         addView(button, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, 44, Gravity.CENTER_HORIZONTAL | Gravity.TOP));
-        updateColors();
     }
 
     protected void onInviteClick() {
@@ -103,23 +96,7 @@ public class ContactsEmptyView extends LinearLayout implements Theme.Colorable {
     public void setColors() {
         ThemeBind.textColor(titleTextView, Theme.key_windowBackgroundWhiteBlackText);
         ThemeBind.textColor(subtitleTextView, Theme.key_emptyListPlaceholder);
-        updateColors();
         button.updateColors();
-    }
-
-    @Override
-    public void updateColors() {
-        Drawable background = defaultButtonBackground;
-        if (Theme.isWegramCrystalGlass()) {
-            if (calmButtonBackground == null) {
-                calmButtonBackground = new CrystalGlassButtonBackground();
-            }
-            background = calmButtonBackground;
-        }
-        if (button.getBackground() != background) {
-            button.setBackground(background);
-            ThemeBind.update(button);
-        }
     }
 
     private void setSticker() {
@@ -129,7 +106,6 @@ public class ContactsEmptyView extends LinearLayout implements Theme.Colorable {
     @Override
     protected void onAttachedToWindow() {
         super.onAttachedToWindow();
-        updateColors();
         setSticker();
     }
 }

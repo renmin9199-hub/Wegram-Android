@@ -80,7 +80,7 @@ final class WegramQuickRepliesActivity extends UniversalFragment implements Noti
     @Override
     public View createView(Context context) {
         View view = super.createView(context);
-        WegramSettingsRows.useCrystalPageBackground(view, listView, getResourceProvider());
+        ThemeBind.backgroundColor(view, Theme.key_windowBackgroundGray, getResourceProvider());
         listView.listenReorder((section, rows) -> {
             if (writePending || !hasOwner()) {
                 return;

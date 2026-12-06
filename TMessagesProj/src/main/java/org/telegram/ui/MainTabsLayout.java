@@ -7,7 +7,6 @@ import android.annotation.SuppressLint;
 import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Paint;
-import android.graphics.RectF;
 import android.graphics.Path;
 import android.view.MotionEvent;
 import android.view.View;
@@ -30,7 +29,6 @@ import org.telegram.ui.Components.CubicBezierInterpolator;
 import org.telegram.ui.Components.ItemOptions;
 import org.telegram.ui.Components.blur3.drawable.BlurredBackgroundDrawable;
 import org.telegram.ui.Components.glass.GlassTabView;
-import org.telegram.ui.Components.glass.WegramCrystalGlass;
 
 import java.util.HashSet;
 import java.util.Set;
@@ -50,8 +48,6 @@ public class MainTabsLayout extends AnimatedLinearLayout implements ItemOptions.
 
 
     private final Theme.ResourcesProvider resourcesProvider;
-    private final RectF selectorBounds = new RectF();
-    private WegramCrystalGlass.ButtonMaterial crystalButtonMaterial;
 
     public MainTabsLayout(Context context, Theme.ResourcesProvider resourcesProvider) {
         super(context);
@@ -328,27 +324,14 @@ public class MainTabsLayout extends AnimatedLinearLayout implements ItemOptions.
             final float x = animatedLongSelectedViewCenterX + animatedLongSelectedViewOffsetX;
             final float sWidth = getInterpolatedWidthByX(x, this);
             final float sHeight = getHeight() - getPaddingTop() - getPaddingBottom();
-            selectorBounds.set(
+
+            canvas.drawRoundRect(
                     x - sWidth / 2f, (getHeight() - sHeight) / 2f,
-                    x + sWidth / 2f, (getHeight() + sHeight) / 2f);
-            final float radius = sHeight / 2f;
-            if (!drawCrystalSelectedTab(canvas, selectorBounds, radius, 1f, animatorIsScaled.getFloatValue())) {
-                canvas.drawRoundRect(selectorBounds, radius, radius, selectorPaint);
-            }
+                    x + sWidth / 2f, (getHeight() + sHeight) / 2f,
+                    sHeight / 2f, sHeight / 2f, selectorPaint);
         }
 
         super.dispatchDraw(canvas);
-    }
-
-    public boolean drawCrystalSelectedTab(Canvas canvas, RectF bounds, float radius, float selection, float press) {
-        if (!Theme.isWegramCrystalGlass(resourcesProvider)) {
-            return false;
-        }
-        if (crystalButtonMaterial == null) {
-            crystalButtonMaterial = new WegramCrystalGlass.ButtonMaterial();
-        }
-        crystalButtonMaterial.drawSoftPill(canvas, bounds, radius, selection, press);
-        return true;
     }
 
 

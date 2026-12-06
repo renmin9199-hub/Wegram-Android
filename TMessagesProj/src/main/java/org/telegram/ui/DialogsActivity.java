@@ -70,7 +70,6 @@ import android.view.VelocityTracker;
 import android.view.View;
 import android.view.ViewConfiguration;
 import android.view.ViewGroup;
-import android.view.ViewParent;
 import android.view.ViewTreeObserver;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.view.animation.Interpolator;
@@ -85,7 +84,6 @@ import android.widget.Toast;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
-import androidx.annotation.RequiresApi;
 import androidx.core.content.ContextCompat;
 import androidx.core.graphics.ColorUtils;
 import androidx.core.graphics.Insets;
@@ -104,7 +102,6 @@ import org.telegram.messenger.AnimationNotificationsLocker;
 import org.telegram.messenger.ApplicationLoader;
 import org.telegram.messenger.BirthdayController;
 import org.telegram.messenger.BotWebViewVibrationEffect;
-import org.telegram.messenger.BuildConfig;
 import org.telegram.messenger.BuildVars;
 import org.telegram.messenger.ChatObject;
 import org.telegram.messenger.ContactsController;
@@ -211,11 +208,8 @@ import org.telegram.ui.Components.blur3.BlurredBackgroundDrawableViewFactory;
 import org.telegram.ui.Components.blur3.BlurredBackgroundWithFadeDrawable;
 import org.telegram.ui.Components.blur3.DownscaleScrollableNoiseSuppressor;
 import org.telegram.ui.Components.blur3.capture.IBlur3Capture;
-import org.telegram.ui.Components.blur3.capture.IBlur3Hash;
 import org.telegram.ui.Components.blur3.drawable.BlurredBackgroundDrawable;
 import org.telegram.ui.Components.blur3.drawable.color.impl.BlurredBackgroundProviderImpl;
-import org.telegram.ui.Components.glass.CrystalGlassSurface;
-import org.telegram.ui.Components.glass.WegramCrystalGlass;
 import org.telegram.utils.glass.source.GlassSourceColor;
 import org.telegram.utils.glass.source.GlassSourceRenderNode;
 import org.telegram.ui.Components.blur3.utils.Blur3Utils;
@@ -285,7 +279,6 @@ import org.telegram.ui.community.CommunityPendingRequestsActivity;
 import org.telegram.ui.community.CommunityUtils;
 import org.telegram.ui.community.cells.CommunityRequestsCell;
 import org.telegram.utils.glass.GlassEngine;
-import org.telegram.utils.glass.GlassPerformanceTrace;
 
 import java.io.File;
 import java.util.ArrayList;
@@ -451,19 +444,6 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
             updating = false;
             listView.invalidate();
         };
-
-        @RequiresApi(Build.VERSION_CODES.O)
-        @Override
-        public void onDescendantInvalidated(@NonNull View child, @NonNull View target) {
-            super.onDescendantInvalidated(child, target);
-            if ((child == listView || child == animationSupportListView)
-                    && getVisibility() == VISIBLE && getAlpha() > 0f && !recordingCrystalBackdrop) {
-                if (BuildConfig.WEGRAM_GLASS_DIAGNOSTICS && target instanceof DialogCell && ((DialogCell) target).isMoving()) {
-                    GlassPerformanceTrace.count(GlassPerformanceTrace.ROW_ANIMATION_DIRTY);
-                }
-                markCrystalBackdropContentDirty();
-            }
-        }
 
         @Override
         public void setTranslationY(float translationY) {
@@ -934,15 +914,6 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
             glassEngine.invalidate();
         }
 
-        @RequiresApi(Build.VERSION_CODES.O)
-        @Override
-        public void onDescendantInvalidated(@NonNull View child, @NonNull View target) {
-            super.onDescendantInvalidated(child, target);
-            if (child == searchViewPager || child == target && child instanceof ViewPage) {
-                markCrystalBackdropContentDirty();
-            }
-        }
-
         public boolean checkTabsAnimationInProgress() {
             if (tabsAnimationInProgress) {
                 boolean cancel = false;
@@ -998,7 +969,6 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
         }
 
         private Rect blurBounds = new Rect();
-        private final RectF crystalHeaderBounds = new RectF();
 
         @Override
         protected boolean drawChild(Canvas canvas, View child, long drawingTime) {
@@ -1046,65 +1016,27 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
 
         @Override
         public void drawBlurRect(Canvas canvas, float y, Rect rectTmp, Paint blurScrimPaint, boolean top) {
-            if (top && drawsCrystalChatHeaderBackdrop()) {
-                drawCrystalChatHeaderBackdrop(canvas, rectTmp, blurScrimPaint);
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || !SharedConfig.chatBlurEnabled() || iBlur3SourceGlassFrosted == null || !BlurredBackgroundProviderImpl.checkBlurEnabled(currentAccount, resourceProvider)) {
+                canvas.drawRect(rectTmp, blurScrimPaint);
                 return;
             }
-            final boolean crystalGlass = top && hasCrystalGlassListMaterial();
-            final int oldColor = blurScrimPaint.getColor();
-            if (crystalGlass) {
-                blurScrimPaint.setColor(getThemedColor(Theme.key_glass_targetMainTopPanel));
-            }
-            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || !SharedConfig.chatBlurEnabled()
-                    || iBlur3SourceGlassFrosted == null
-                    || !BlurredBackgroundProviderImpl.checkBlurEnabled(currentAccount, resourceProvider)
-                    || hasCrystalGlassListMaterial()) {
-                if (crystalGlass) blurScrimPaint.setAlpha(110);
-                canvas.drawRect(rectTmp, blurScrimPaint);
-            } else {
-                final boolean isThemeLight = resourceProvider != null ? !resourceProvider.isDark() : !Theme.isCurrentThemeDark();
-                final int blurAlpha = isThemeLight ? 216 : ChatActivity.ACTION_BAR_BLUR_ALPHA;
-                canvas.save();
-                canvas.translate(0, -y);
-                iBlur3SourceGlassFrosted.draw(canvas, rectTmp.left, rectTmp.top + y, rectTmp.right, rectTmp.bottom + y);
-                canvas.restore();
 
-                blurScrimPaint.setAlpha(blurAlpha);
-                canvas.drawRect(rectTmp, blurScrimPaint);
-            }
-            blurScrimPaint.setColor(oldColor);
-            if (crystalGlass) {
-                crystalHeaderBounds.set(rectTmp);
-                WegramCrystalGlass.drawRim(canvas, crystalHeaderBounds, 0, resourceProvider);
-            }
-        }
+            final boolean isThemeLight = resourceProvider != null ? !resourceProvider.isDark() : !Theme.isCurrentThemeDark();
+            int blurAlpha = isThemeLight ? 216 : ChatActivity.ACTION_BAR_BLUR_ALPHA;
+            canvas.save();
+            canvas.translate(0, -y);
+            iBlur3SourceGlassFrosted.draw(canvas, rectTmp.left, rectTmp.top + y, rectTmp.right, rectTmp.bottom + y);
+            canvas.restore();
 
-        private void drawCrystalChatHeaderBackdrop(Canvas canvas, Rect bounds, Paint paint) {
-            final int previousColor = paint.getColor();
-            paint.setColor(0x56f9f8f5);
-            canvas.drawRect(bounds, paint);
-            paint.setColor(previousColor);
+            final int oldScrimAlpha = blurScrimPaint.getAlpha();
+            blurScrimPaint.setAlpha(blurAlpha);
+            canvas.drawRect(rectTmp, blurScrimPaint);
+            blurScrimPaint.setAlpha(oldScrimAlpha);
         }
 
         @Override
         protected void dispatchDraw(Canvas canvas) {
-            final boolean trace = GlassPerformanceTrace.begin("WG.Glass.Dialogs.dispatchDraw");
-            try {
-                GlassPerformanceTrace.count(GlassPerformanceTrace.HOST_DRAW);
-                drawContent(canvas);
-            } finally {
-                GlassPerformanceTrace.end(trace);
-            }
-        }
-
-        private void drawContent(Canvas canvas) {
-            final boolean crystal = hasCrystalGlassListMaterial();
-            if (!crystal || GlassPerformanceTrace.useLegacyHostCapture()) {
-                glassEngine.invalidate();
-            }
-            if (crystal) {
-                drawCrystalGlassListSurface(canvas, this);
-            }
+            glassEngine.invalidate();
             if (invalidateScrollY && (rightSlidingDialogContainer == null || !rightSlidingDialogContainer.hasFragment()) && progressToActionMode == 0) {
                 invalidateScrollY = false;
                 int firstItemPosition = hasHiddenArchive() && viewPages[0].dialogsType == DIALOGS_TYPE_DEFAULT ? 1 : 0;
@@ -1476,9 +1408,6 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
             notifyHeightChanged();
             updateFloatingButtonOffset();
             updateContextViewPosition();
-            if (changed) {
-                markCrystalBackdropContentDirty();
-            }
         }
 
         @Override
@@ -1769,14 +1698,6 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
             super.onAttachedToWindow();
             if (statusDrawable != null) {
                 statusDrawable.attach();
-            }
-        }
-
-        @Override
-        public void onWindowFocusChanged(boolean hasWindowFocus) {
-            super.onWindowFocusChanged(hasWindowFocus);
-            if (hasWindowFocus) {
-                refreshCrystalChrome();
             }
         }
 
@@ -2073,11 +1994,13 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
                 selectedCell.rightFragmentOffset = 0;
                 if (selectorPositionProgress != 1f) {
                     selectorPositionProgress += 16 / 200f;
+                            rectF.set(view.getX(), view.getY(), view.getX() + view.getMeasuredWidth(), view.getY() + view.getMeasuredHeight());
                     selectorPositionProgress = Utilities.clamp(selectorPositionProgress, 1f, 0f);
                     invalidate();
                 }
                 float selectorPositionProgress = CubicBezierInterpolator.DEFAULT.getInterpolation(this.selectorPositionProgress);
                 boolean animateInOut = false;
+                        canvas.drawRect(0, 0, view.getMeasuredWidth(), view.getMeasuredHeight(), paint);
                 if (selectorPositionProgress != 1f && animateFromSelectorPosition != Integer.MIN_VALUE) {
                     if (Math.abs(animateFromSelectorPosition - lastDrawSelectorY) < getMeasuredHeight() * 0.4f) {
                         lastDrawSelectorY = AndroidUtilities.lerp(animateFromSelectorPosition, lastDrawSelectorY, selectorPositionProgress);
@@ -2150,30 +2073,15 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
             }
 
             if (drawMovingViewsOverlayed()) {
-                final View page = fragmentView;
-                final boolean drawCrystalBackdrop = hasCrystalGlassListMaterial()
-                        && page instanceof ViewGroup && CrystalGlassSurface.isWaterBackground(page.getBackground())
-                        && ViewPositionWatcher.computeCoordinatesInParent(this, (ViewGroup) page, movingRowsOrigin);
                 paint.setColor(getThemedColor(Theme.key_windowBackgroundWhite));
                 for (int i = 0; i < getChildCount(); i++) {
                     View view = getChildAt(i);
 
                     if ((view instanceof DialogCell && ((DialogCell) view).isMoving()) || (view instanceof DialogsAdapter.LastEmptyView && ((DialogsAdapter.LastEmptyView) view).moving)) {
-                        rectF.set(view.getX(), view.getY(), view.getX() + view.getMeasuredWidth(), view.getY() + view.getMeasuredHeight());
                         if (view.getAlpha() != 1f) {
                             canvas.saveLayerAlpha(rectF, (int) (255 * view.getAlpha()), Canvas.ALL_SAVE_FLAG);
                         } else {
                             canvas.save();
-                        }
-                        if (drawCrystalBackdrop) {
-                            // Cover the old row without moving the page's waterlight with the cell.
-                            int saved = canvas.save();
-                            canvas.clipRect(rectF);
-                            canvas.translate(-movingRowsOrigin.x, -movingRowsOrigin.y);
-                            drawCrystalGlassListBackdrop(canvas, page);
-                            canvas.restoreToCount(saved);
-                        } else {
-                            canvas.drawRect(rectF, paint);
                         }
                         canvas.translate(view.getX(), view.getY());
                         view.draw(canvas);
@@ -2338,9 +2246,6 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
             lastTop = t;
             scrollAdditionalOffset = 0;
             parentPage.pageAdditionalOffset = 0;
-            if (parentPage.getVisibility() == VISIBLE && parentPage.getAlpha() > 0f) {
-                markCrystalBackdropContentDirty();
-            }
         }
 
         @Override
@@ -3208,11 +3113,6 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
     public void onFragmentDestroy() {
         ChelpEntry.cancel(this);
         AndroidUtilities.cancelRunOnUIThread(unreadFirstRefresh);
-        crystalMainTabsGlassCallback = null;
-        if (fragmentView != null) {
-            fragmentView.removeCallbacks(publishCrystalMainTabsGlass);
-        }
-        crystalMainTabsGlassPublishPending = false;
         AndroidUtilities.cancelRunOnUIThread(resortAfterTopicsLoaded);
         endListViews();
         super.onFragmentDestroy();
@@ -3247,12 +3147,6 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
     @Override
     public ActionBar createActionBar(Context context) {
         ActionBar actionBar = new ActionBar(context, resourceProvider) {
-
-            @Override
-            protected boolean shouldDrawBlurBackdrop() {
-                // ContentView already covers the title and status area with the main chat header's material.
-                return !drawsCrystalChatHeaderBackdrop();
-            }
 
             @Override
             public void setTranslationY(float translationY) {
@@ -3449,29 +3343,6 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
         }
 
         fragmentSearchField = new FragmentSearchField(context, resourceProvider) {
-            private final RectF crystalBounds = new RectF();
-
-            @Override
-            public void updateColors() {
-                super.updateColors();
-                if (hasCrystalGlassListMaterial()) {
-                    editText.setHintTextColor(DialogsActivity.this.getThemedColor(Theme.key_windowBackgroundWhiteHintText));
-                }
-            }
-
-            @Override
-            protected void dispatchDraw(@NonNull Canvas canvas) {
-                final boolean crystalGlass = hasCrystalGlassListMaterial();
-                if (crystalGlass) {
-                    crystalBounds.set(getPaddingLeft(), getPaddingTop(), getWidth() - getPaddingRight(), getHeight() - getPaddingBottom());
-                    setBlurredBackgroundVisibility(1f);
-                }
-                super.dispatchDraw(canvas);
-                if (crystalGlass) {
-                    WegramCrystalGlass.drawRim(canvas, crystalBounds, dp(20), resourceProvider);
-                }
-            }
-
             @Override
             public boolean dispatchTouchEvent(MotionEvent ev) {
                 if (ev.getAction() == MotionEvent.ACTION_DOWN && getAlpha() < 0.25f) {
@@ -3698,11 +3569,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
             } else {
                 actionBar.setTitle(getString(R.string.SelectChat));
             }
-            if (isStandaloneChatSelector()) {
-                actionBar.setBackground(CrystalGlassSurface.revealPageBackground(resourceProvider, Theme.key_windowBackgroundWhite));
-            } else {
-                ThemeBind.backgroundColor(actionBar, Theme.key_windowBackgroundWhite, getResourceProvider());
-            }
+            ThemeBind.backgroundColor(actionBar, Theme.key_windowBackgroundWhite, getResourceProvider());
         } else {
             if (searchString != null || folderId != 0 || communityId != 0) {
                 actionBar.setBackButtonDrawable(backDrawable = new BackDrawable(false));
@@ -3914,7 +3781,6 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
                         return false;
                     }
 
-                    final boolean crystalGlass = hasCrystalChatListChrome();
                     if (tabView.getId() == MANAGED_TAB_ID) {
                         filterOptions = ItemOptions.makeOptions(DialogsActivity.this, tabView)
                                 .addIf(filterTabsView.getTabsCount() > 1, R.drawable.tabs_reorder, LocaleController.getString(R.string.FilterReorder), () -> {
@@ -3925,9 +3791,6 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
                                 .setDimAlpha(0x60)
                                 .setGravity(Gravity.LEFT)
                                 .translate(dp(-12), dp(-4));
-                        if (crystalGlass) {
-                            filterOptions.setBackgroundColor(Theme.multAlpha(getThemedColor(Theme.key_wegramGlassTint), .90f));
-                        }
                         filterOptions.show();
                         return true;
                     }
@@ -4012,8 +3875,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
                                 private RectF bound = new RectF();
 
                                 {
-                                    paint.setColor(getThemedColor(crystalGlass
-                                            ? Theme.key_wegramGlassTint : Theme.key_actionBarDefaultSubmenuBackground));
+                                    paint.setColor(getThemedColor(Theme.key_actionBarDefaultSubmenuBackground));
                                 }
 
                                 @Override
@@ -4026,7 +3888,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
 
                                 @Override
                                 public void setAlpha(int alpha) {
-                                    paint.setAlpha(crystalGlass ? Math.round(alpha * .84f) : alpha);
+                                    paint.setAlpha(alpha);
                                 }
 
                                 @Override
@@ -4075,11 +3937,8 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
                             })
                             .setDimAlpha(0x60)
                             .setGravity(Gravity.LEFT)
-                            .translate(dp(-12), dp(-4));
-                    if (crystalGlass) {
-                        filterOptions.setBackgroundColor(Theme.multAlpha(getThemedColor(Theme.key_wegramGlassTint), .90f));
-                    }
-                    filterOptions.show();
+                            .translate(dp(-12), dp(-4))
+                            .show();
 
                     return true;
                 }
@@ -4270,25 +4129,13 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
             }
         });
 
-        crystalBackdropContentDirty = false;
         ContentView contentView = new ContentView(context);
-        if (supportsCrystalGlassListMaterial()) {
-            iBlur3FactoryLiquidGlass.setCrystalGlassMaterial(resourceProvider);
-            iBlur3FactoryFrostedLiquidGlass.setCrystalGlassMaterial(resourceProvider);
-            contentView.setBackground(CrystalGlassSurface.pageBackground(resourceProvider, Theme.key_windowBackgroundWhite));
-        }
         fragmentView = contentView;
 
         final PointF tmpPoint = new PointF();
-        final IBlur3Capture drawCapture = (canvas, position) -> {
-            if (hasCrystalGlassListMaterial()) {
-                // Native capture draws the recycler children directly, so compose the same page backing first.
-                final int saved = canvas.save();
-                canvas.clipRect(position);
-                drawCrystalGlassListBackdrop(canvas, contentView);
-                canvas.restoreToCount(saved);
-            }
-            final int searchViewAlpha = getCrystalBackdropSearchAlpha();
+        iBlur3Capture = (canvas, position) -> {
+            final int searchViewAlpha = searchViewPager != null ? (int) (searchViewPager.getAlpha() * 255) : 0;
+
             for (ViewPage viewPage : viewPages) {
                 if (viewPage != null && viewPage.getVisibility() == View.VISIBLE && viewPage.getAlpha() > 0f) {
                     float rp = getRightSlidingProgress();
@@ -4309,22 +4156,6 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
             }
             if (searchViewPager != null && searchViewPager.getVisibility() == View.VISIBLE && searchViewPager.getAlpha() > 0f) {
                 Blur3Utils.captureRelativeParent(searchViewPager, canvas, position, searchViewPager, contentView, searchViewAlpha);
-            }
-        };
-        iBlur3Capture = new IBlur3Capture() {
-            @Override
-            public void capture(Canvas canvas, RectF position) {
-                drawCapture.capture(canvas, position);
-            }
-
-            @Override
-            public void captureCalculateHash(IBlur3Hash hash, RectF position) {
-                calculateCrystalNativeCaptureHash(hash, position, contentView);
-            }
-
-            @Override
-            public void onCaptureHashReused() {
-                GlassPerformanceTrace.count(GlassPerformanceTrace.NATIVE_HASH_HIT);
             }
         };
 
@@ -4350,7 +4181,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
             viewPage.listView.setClipToPadding(false);
             viewPage.listView.setPivotY(0);
             if (initialDialogsType == DIALOGS_TYPE_BOT_REQUEST_PEER) {
-                viewPage.listView.setBackground(CrystalGlassSurface.revealPageBackground(resourceProvider, Theme.key_windowBackgroundGray));
+                ThemeBind.backgroundColor(viewPage.listView, Theme.key_windowBackgroundGray, getResourceProvider());
             }
             viewPage.dialogsItemAnimator = new DialogsItemAnimator(viewPage.listView) {
                 @Override
@@ -4783,9 +4614,6 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
 
                 @Override
                 public void onScrolled(RecyclerView recyclerView, int dx, int dy) {
-                    if (dx != 0 || dy != 0) {
-                        GlassPerformanceTrace.count(GlassPerformanceTrace.SCROLL_DIRTY);
-                    }
                     if (contentView != null) {
                         contentView.updateBlurContent();
                     }
@@ -4992,7 +4820,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
         }
 
         topBubblesFadeView = new DialogsActivityTopBubblesFadeView(context);
-        topBubblesFadeView.setColor(getTopBubblesFadeColor());
+        topBubblesFadeView.setColor(Theme.getColor(Theme.key_windowBackgroundWhite));
         contentView.addView(topBubblesFadeView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 100, Gravity.TOP));
 
         searchViewPagerIndex = contentView.getChildCount();
@@ -5022,9 +4850,6 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
         contentView.addView(floatingButtonStories, FragmentFloatingButton.createSubButtonLayoutParams());
 
         floatingButton3 = new FragmentFloatingButton(context, resourceProvider);
-        final boolean mainComposeButton = !onlySelect && initialDialogsType == DIALOGS_TYPE_DEFAULT
-                && folderId == 0 && communityId == 0 && isMainDialogList();
-        floatingButton3.setUseCalmCrystalMaterial(mainComposeButton);
         if (initialDialogsType == DIALOGS_TYPE_WIDGET) {
             floatingButton3.setImageResource(R.drawable.floating_check);
             floatingButton3.setContentDescription(getString(R.string.Done));
@@ -5433,14 +5258,11 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
         }
 
         if (filterTabsView != null) {
-            final boolean supportsCrystal = supportsCrystalGlassListMaterial();
-            BlurredBackgroundDrawable filterTabsViewBackground = iBlur3FactoryLiquidGlass.create(filterTabsView,
-                    supportsCrystal ? BlurredBackgroundProviderImpl.folderTabs(resourceProvider, currentAccount)
-                            : BlurredBackgroundProviderImpl.topPanelTabs(resourceProvider));
+            BlurredBackgroundDrawable filterTabsViewBackground = iBlur3FactoryLiquidGlass.create(filterTabsView, BlurredBackgroundProviderImpl.topPanelTabs(resourceProvider));
             filterTabsViewBackground.setRadius(dp(18));
             filterTabsViewBackground.setPadding(dp(6.666f));
             filterTabsView.setPadding(0, dp(7), 0, dp(7));
-            filterTabsView.setBlurredBackground(filterTabsViewBackground, supportsCrystal ? iBlur3FactoryLiquidGlass : null);
+            filterTabsView.setBlurredBackground(filterTabsViewBackground);
             filterTabsView.setOnUnreadOnlyBannerListeners(() -> {
                 getMessagesController().setFilterUnreadOnly(getUnreadOnlyBannerFilter(), false);
             }, () -> {
@@ -5458,16 +5280,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
         }
 
         if (fragmentSearchField != null) {
-            BlurredBackgroundDrawable searchFieldBackground = iBlur3FactoryLiquidGlass.create(
-                    fragmentSearchField, BlurredBackgroundProviderImpl.topPanel(resourceProvider));
-            if (supportsCrystalGlassListMaterial()) {
-                searchFieldBackground.setCrystalRim(resourceProvider, .82f);
-                searchFieldBackground.setLocalTranslucentFallback(
-                        this::hasCrystalGlassListMaterial,
-                        () -> WegramCrystalGlass.CHAT_FOLDER_FALLBACK_TINT);
-            }
-            fragmentSearchField.setupBlurredBackground(searchFieldBackground);
-            checkUi_searchFieldStyle();
+            fragmentSearchField.setupBlurredBackground(iBlur3FactoryLiquidGlass.create(fragmentSearchField, BlurredBackgroundProviderImpl.topPanel(resourceProvider)));
         }
 
         dialogStoriesCell = new DialogStoriesCell(context, this, currentAccount, isArchive() ? DialogStoriesCell.TYPE_ARCHIVE : DialogStoriesCell.TYPE_DIALOGS) {
@@ -5955,7 +5768,6 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
         checkUi_searchFieldStyle();
 
         glassEngine.setGlassInvalidationListener(this::invalidateBlurCaptures);
-        glassEngine.setCaptureAvailability(this::canCaptureGlassBackdrop);
 
         ViewCompat.setOnApplyWindowInsetsListener(fragmentView, this::onApplyWindowInsets);
         if (onlySelect && initialDialogsType == DIALOGS_TYPE_FORWARD && !selectedDialogs.isEmpty()) refreshGroupSelection();
@@ -6951,9 +6763,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
             topBubblesFadeView.setTranslationY(fadeViewT - searchOffset);
             final float s = lerp(dp(7), dp(50), Math.min(topPanelsVisibility, filtersTabVisibility));
             topBubblesFadeView.setPosition(s, Math.min(dp(40), topPanelsHeight + filtersTabHeight - s));
-            // The glass folder capsule already draws its own backing over the page's waterlight.
-            topBubblesFadeView.setAlpha(hasCrystalChatListChrome()
-                    ? topPanelsVisibility : Math.max(filtersTabVisibility, topPanelsVisibility));
+            topBubblesFadeView.setAlpha(Math.max(filtersTabVisibility, topPanelsVisibility));
         }
     }
 
@@ -7579,7 +7389,6 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
     @Override
     public void onResume() {
         super.onResume();
-        refreshCrystalChrome();
         if (viewPages != null) {
             for (ViewPage page : viewPages) page.listView.clearUnreadFirstTouch();
         }
@@ -8141,11 +7950,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
             setDialogsListFrozen(true);
             viewPages[0].listView.setVerticalScrollBarEnabled(false);
             if (searchViewPager != null) {
-                if (supportsCrystalGlassListMaterial()) {
-                    searchViewPager.setBackground(CrystalGlassSurface.revealPageBackground(resourceProvider, Theme.key_windowBackgroundWhite));
-                } else {
-                    ThemeBind.backgroundColor(searchViewPager, Theme.key_windowBackgroundWhite, getResourceProvider());
-                }
+                ThemeBind.backgroundColor(searchViewPager, Theme.key_windowBackgroundWhite, getResourceProvider());
             }
             searchAnimator = new AnimatorSet();
             ArrayList<Animator> animators = new ArrayList<>();
@@ -11280,11 +11085,9 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
         if (id == NotificationCenter.wegramUnreadFirstChanged) {
             requestUnreadFirstRefresh();
         } else if (id == NotificationCenter.updateMentionsCount) {
-            GlassPerformanceTrace.count(GlassPerformanceTrace.UNREAD_DIRTY);
             unreadStateChanged();
             if (supportsUnreadFirst(initialDialogsType) && UnreadFirstSettings.isEnabled()) updateVisibleRows(0);
         } else if (id == NotificationCenter.dialogsNeedReload) {
-            GlassPerformanceTrace.count(GlassPerformanceTrace.LIST_RELOAD);
             if (viewPages == null || dialogsListFrozen) {
                 unreadStateChanged();
                 return;
@@ -11335,7 +11138,6 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
                 }
             }
         } else if (id == NotificationCenter.dialogsUnreadCounterChanged) {
-            GlassPerformanceTrace.count(GlassPerformanceTrace.UNREAD_DIRTY);
             unreadStateChanged();
             if (filterTabsView != null && filterTabsView.getVisibility() == View.VISIBLE) {
                 filterTabsView.notifyTabCounterChanged(filterTabsView.getDefaultTabId());
@@ -11463,7 +11265,6 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
                 searchViewPager.dialogsSearchAdapter.notifyDataSetChanged();
             }
         } else if (id == NotificationCenter.didUpdateConnectionState) {
-            GlassPerformanceTrace.count(GlassPerformanceTrace.NETWORK_DIRTY);
             int state = AccountInstance.getInstance(account).getConnectionsManager().getConnectionState();
             if (currentConnectionState != state) {
                 currentConnectionState = state;
@@ -11662,9 +11463,6 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
             updateDialogsHint();
         } else if (id == NotificationCenter.appConfigUpdated) {
             updateDialogsHint();
-            if (account == currentAccount) {
-                refreshCrystalChrome();
-            }
         } else if (id == NotificationCenter.activeAuctionsUpdated) {
             updateDialogsHint();
         }
@@ -13712,9 +13510,6 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
             @Override
             protected void dispatchDraw(@NonNull Canvas canvas) {
                 super.dispatchDraw(canvas);
-                final boolean crystalGlass = hasCrystalGlassListMaterial();
-                final int protectionColor = getThemedColor(crystalGlass
-                        ? Theme.key_glass_targetMainTopPanel : Theme.key_windowBackgroundWhite);
                 if (searchTabsView != null || communityId != 0) {
                     final int h = dp(36 + 7 + 7 + 4);
                     final int t = actionBar.getMeasuredHeight()
@@ -13723,14 +13518,14 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
                         - (communityId != 0 ? h : 0)
                         + (topPanelLayout != null ? (int) topPanelLayout.getAnimatedHeightWithPadding(dp(7)) : 0);
 
-                    gradientDrawable.setColor(Theme.multAlpha(protectionColor, crystalGlass ? 0.34f : 0.7f));
+                    gradientDrawable.setColor(Theme.multAlpha(getThemedColor(Theme.key_windowBackgroundWhite), 0.7f));
                     gradientDrawable.setInsets(0, t, 0, 0);
                     gradientDrawable.setBounds(0, 0, getMeasuredWidth(), t + h);
                     gradientDrawable.draw(canvas);
                 }
 
                 if (navigationBarHeight > dp(32)) {
-                    gradientDrawable2.setColor(Theme.multAlpha(protectionColor, crystalGlass ? 0.72f : 0.9f));
+                    gradientDrawable2.setColor(Theme.multAlpha(getThemedColor(Theme.key_windowBackgroundWhite), 0.9f));
                     gradientDrawable2.setBounds(0, getMeasuredHeight() - navigationBarHeight, getMeasuredWidth(), getMeasuredHeight());
                     gradientDrawable2.draw(canvas);
                 }
@@ -14349,6 +14144,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
         if (forward) {
             return isLastTab && !isFirstTab;
         } else {
+        scrollableViewNoiseSuppressor.invalidateResultRenderNodes(iBlur3Capture, fragmentView.getMeasuredWidth(), fragmentView.getMeasuredHeight());
             return isFirstTab;
         }
     }
@@ -14373,21 +14169,6 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
                         scrollToFolder(folderIds[index]);
                     }
                 }).create());
-    }
-
-    private void addChatOverflowSeparator(ItemOptions menu) {
-        if (!hasCrystalChatListChrome()) {
-            menu.addGap();
-            return;
-        }
-        // Keep the popup plate continuous through the spacing between chat menu groups.
-        FrameLayout spacer = new FrameLayout(menu.getContext());
-        spacer.setTag(R.id.fit_width_tag, 1);
-        spacer.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
-        View divider = new View(menu.getContext());
-        ThemeBind.backgroundColor(divider, ThemeBind.multAlpha(Theme.key_actionBarDefaultSubmenuItem, 0.12f), resourceProvider);
-        spacer.addView(divider, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 1, Gravity.CENTER_VERTICAL, 12, 0, 12, 0));
-        menu.addView(spacer, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 8));
     }
 
     private void showItemOptions() {
@@ -14487,14 +14268,14 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
                 presentFragment(new ThemeActivity(ThemeActivity.THEME_TYPE_NIGHT));
             });
         });
-        addChatOverflowSeparator(io);
+        io.addGap();
         io.add(R.drawable.msg_contacts, getString(R.string.Contacts), () -> {
             presentFragment(new ContactsActivity(null));
         });
         io.add(R.drawable.msg_calls, getString(R.string.Calls), () -> {
             presentFragment(new CallLogActivity());
         });
-        addChatOverflowSeparator(io);
+        io.addGap();
         io.add(R.drawable.outline_groups_24, getString(R.string.NewGroup), () -> {
             Bundle args = new Bundle();
             presentFragment(new GroupCreateActivity(args));
@@ -14563,7 +14344,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
                     || getMessagesController().blockedCountry && !SharedConfig.proxyList.isEmpty();
 
             if (proxyVisible) {
-                addChatOverflowSeparator(io);
+                io.addGap();
                 io.add(proxyMenuSubItem);
             }
         }
@@ -14844,74 +14625,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
     }
 
     private void checkUi_searchFieldStyle() {
-        if (fragmentSearchField != null) {
-            if (hasCrystalGlassListMaterial()) {
-                fragmentSearchField.invalidate();
-            } else {
-                fragmentSearchField.setBlurredBackgroundVisibility(animatorSearchVisible.getFloatValue());
-            }
-        }
-    }
-
-    private boolean isStandaloneChatSelector() {
-        // The embedded block picker and system widget configure their own page backing.
-        return onlySelect && initialDialogsType != DIALOGS_TYPE_BLOCK && initialDialogsType != DIALOGS_TYPE_WIDGET;
-    }
-
-    private boolean supportsCrystalGlassListMaterial() {
-        return isStandaloneChatSelector() || (!onlySelect && initialDialogsType == DIALOGS_TYPE_DEFAULT);
-    }
-
-    private boolean hasCrystalGlassListMaterial() {
-        return supportsCrystalGlassListMaterial() && Theme.isWegramCrystalGlass(resourceProvider);
-    }
-
-    private boolean hasCrystalChatListChrome() {
-        return !onlySelect && folderId == 0 && communityId == 0 && isMainDialogList() && hasCrystalGlassListMaterial();
-    }
-
-    private boolean drawsCrystalChatHeaderBackdrop() {
-        return hasCrystalChatListChrome() && !inPreviewMode && !whiteActionBar && searchAnimationProgress == 0f
-                && progressToActionMode == 0f && getRightSlidingProgress() == 0f;
-    }
-
-    private int getTopBubblesFadeColor() {
-        return hasCrystalChatListChrome()
-                ? Theme.multAlpha(getThemedColor(Theme.key_glass_targetMainTopPanel), .34f)
-                : Theme.getColor(Theme.key_windowBackgroundWhite);
-    }
-
-    private boolean canCaptureGlassBackdrop() {
-        return !hasCrystalGlassListMaterial() || crystalMainTabsGlassCallback != null
-                && iBlur3SourceGlassFrosted != null && WegramCrystalGlass.isBackdropBlurEnabled(fragmentView)
-                && BlurredBackgroundProviderImpl.checkBlurEnabled(currentAccount, resourceProvider);
-    }
-
-    private void refreshCrystalChrome() {
-        if (!hasCrystalGlassListMaterial() || fragmentView == null) {
-            return;
-        }
-        WegramCrystalGlass.invalidatePowerSaveCache();
-        glassEngine.invalidate();
-        if (filterTabsView != null) {
-            filterTabsView.updateColors();
-        }
-        if (fragmentSearchField != null) {
-            fragmentSearchField.updateColors();
-        }
-        fragmentView.invalidate();
-    }
-
-    private final RectF crystalListSurfaceBounds = new RectF();
-
-    private void drawCrystalGlassListBackdrop(Canvas canvas, View page) {
-        CrystalGlassSurface.drawWaterlight(canvas, page.getWidth(), page.getHeight());
-        drawCrystalGlassListSurface(canvas, page);
-    }
-
-    private void drawCrystalGlassListSurface(Canvas canvas, View page) {
-        crystalListSurfaceBounds.set(0, 0, page.getWidth(), page.getHeight());
-        CrystalGlassSurface.drawListSurface(canvas, page, crystalListSurfaceBounds, 0, resourceProvider);
+        fragmentSearchField.setBlurredBackgroundVisibility(animatorSearchVisible.getFloatValue());
     }
 
     private void checkUi_searchFieldHint() {
@@ -15012,192 +14726,6 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
 
 
     private IBlur3Capture iBlur3Capture;
-    private boolean crystalBackdropContentDirty;
-    private boolean recordingCrystalBackdrop;
-
-    private final RectF crystalNativeListBounds = new RectF();
-    private final RectF crystalNativeCaptureBand = new RectF();
-    private final Rect crystalNativeClip = new Rect();
-    private final float[] crystalNativeMatrix = new float[9];
-
-    /** Hash the native display-list inputs, whose live child RenderNodes own their pixels. */
-    private void calculateCrystalNativeCaptureHash(IBlur3Hash hash, RectF band, ContentView host) {
-        if (!hasCrystalChatListChrome() || GlassPerformanceTrace.useLegacyHostCapture() || viewPages == null) {
-            hash.unsupported();
-            return;
-        }
-        final int searchAlpha = getCrystalBackdropSearchAlpha();
-        if (searchViewPager != null && searchViewPager.getVisibility() == View.VISIBLE && searchAlpha > 0) {
-            GlassPerformanceTrace.count(GlassPerformanceTrace.NATIVE_HASH_UNSUPPORTED_SEARCH);
-            hash.unsupported();
-            return;
-        }
-        hash.add(host);
-        hash.add(currentAccount);
-        hash.add(host.getWidth());
-        hash.add(host.getHeight());
-        hash.addF(band.left);
-        hash.addF(band.top);
-        hash.addF(band.right);
-        hash.addF(band.bottom);
-        if (!CrystalGlassSurface.addListBackdropCaptureHash(hash, host)) {
-            GlassPerformanceTrace.count(GlassPerformanceTrace.NATIVE_HASH_UNSUPPORTED_LIST);
-            hash.unsupported();
-            return;
-        }
-        hash.add(searchAlpha);
-
-        for (ViewPage page : viewPages) {
-            if (page == null || page.getVisibility() != View.VISIBLE || page.getAlpha() <= 0f) {
-                continue;
-            }
-            final DialogsRecyclerView list = page.listView;
-            if (page.animationSupportListView != null && getRightSlidingProgress() > 0f) {
-                // This branch invokes dispatchDraw directly instead of linking native child nodes.
-                GlassPerformanceTrace.count(GlassPerformanceTrace.NATIVE_HASH_UNSUPPORTED_LIST);
-                hash.unsupported();
-                return;
-            }
-            if (searchAlpha >= 255) {
-                continue;
-            }
-            if (list == null || !ViewPositionWatcher.computeRectInParent(list, host, crystalNativeListBounds)) {
-                GlassPerformanceTrace.count(GlassPerformanceTrace.NATIVE_HASH_UNSUPPORTED_LIST);
-                hash.unsupported();
-                return;
-            }
-            hash.add(page);
-            hash.addF(crystalNativeListBounds.left);
-            hash.addF(crystalNativeListBounds.top);
-            crystalNativeCaptureBand.set(band);
-            crystalNativeCaptureBand.offset(-crystalNativeListBounds.left, -crystalNativeListBounds.top);
-            if (!addCrystalNativeListHash(hash, list, crystalNativeCaptureBand)) {
-                hash.unsupported();
-                return;
-            }
-        }
-    }
-
-    private boolean addCrystalNativeListHash(IBlur3Hash hash, DialogsRecyclerView list, RectF localBand) {
-        if (!isCrystalNativeCaptureView(list) || list.isComputingLayout() || list.isLayoutRequested()
-                || list.drawMovingViewsOverlayed()) {
-            GlassPerformanceTrace.count(GlassPerformanceTrace.NATIVE_HASH_UNSUPPORTED_LIST);
-            return false;
-        }
-        addCrystalNativeViewHash(hash, list);
-        hash.add(list.getScrollX());
-        hash.add(list.getScrollY());
-        hash.add(list.getClipChildren());
-        hash.add(list.getClipToPadding());
-        hash.add(list.getPaddingLeft());
-        hash.add(list.getPaddingTop());
-        hash.add(list.getPaddingRight());
-        hash.add(list.getPaddingBottom());
-
-        final boolean selfNode = list.hasActiveEdgeEffects() && list.getOverScrollMode() != View.OVER_SCROLL_NEVER;
-        hash.add(selfNode);
-        if (selfNode) {
-            // RecyclerListView.capture links the list node itself for the active edge effect.
-            GlassPerformanceTrace.count(GlassPerformanceTrace.NATIVE_HASH_EDGE);
-            return true;
-        }
-
-        list.captureCalculateHash(hash, localBand);
-        for (int i = 0, size = list.getChildCount(); i < size; i++) {
-            final View child = list.getChildAt(i);
-            final float x = child.getX(), y = child.getY();
-            if (!localBand.intersects(x, y, x + child.getWidth(), y + child.getHeight())) {
-                continue;
-            }
-            if (!isCrystalNativeCaptureView(child)) {
-                GlassPerformanceTrace.count(GlassPerformanceTrace.NATIVE_HASH_UNSUPPORTED_CHILD);
-                return false;
-            }
-            addCrystalNativeViewHash(hash, child);
-        }
-        return true;
-    }
-
-    private static boolean isCrystalNativeCaptureView(View view) {
-        return view.isAttachedToWindow() && view.isHardwareAccelerated() && view.getAnimation() == null
-                && view.getLayerType() != View.LAYER_TYPE_SOFTWARE && view.getVisibility() == View.VISIBLE;
-    }
-
-    private void addCrystalNativeViewHash(IBlur3Hash hash, View view) {
-        hash.add(view);
-        hash.add(view.getLeft());
-        hash.add(view.getTop());
-        hash.add(view.getWidth());
-        hash.add(view.getHeight());
-        hash.addF(view.getAlpha());
-        hash.addF(view.getZ());
-        hash.add(view.getLayerType());
-        hash.add(view.getClipToOutline());
-        view.getMatrix().getValues(crystalNativeMatrix);
-        hash.add(crystalNativeMatrix);
-        final boolean hasClip = view.getClipBounds(crystalNativeClip);
-        hash.add(hasClip);
-        if (hasClip) {
-            hash.add(crystalNativeClip.left);
-            hash.add(crystalNativeClip.top);
-            hash.add(crystalNativeClip.right);
-            hash.add(crystalNativeClip.bottom);
-        }
-    }
-
-    private int getCrystalBackdropSearchAlpha() {
-        return searchViewPager != null ? (int) (searchViewPager.getAlpha() * 255) : 0;
-    }
-
-    private void markCrystalBackdropContentDirty() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !crystalBackdropContentDirty && !recordingCrystalBackdrop
-                && hasCrystalGlassListMaterial() && !GlassPerformanceTrace.useLegacyHostCapture()) {
-            crystalBackdropContentDirty = true;
-            GlassPerformanceTrace.count(GlassPerformanceTrace.CONTENT_DIRTY);
-            glassEngine.invalidate();
-        }
-    }
-
-    private @Nullable Runnable crystalMainTabsGlassCallback;
-    private boolean crystalCaptureUsesDockOnly;
-    private boolean crystalMainTabsGlassReady;
-    private boolean crystalMainTabsGlassPublishPending;
-    private final Runnable publishCrystalMainTabsGlass = () -> {
-        crystalMainTabsGlassPublishPending = false;
-        final Runnable callback = crystalMainTabsGlassCallback;
-        if (callback != null && crystalMainTabsGlassReady && fragmentView != null && fragmentView.isAttachedToWindow()
-                && hasCrystalGlassListMaterial() && canCaptureGlassBackdrop()) {
-            GlassPerformanceTrace.count(GlassPerformanceTrace.DOCK_PUBLISH_CALLBACK);
-            final boolean trace = GlassPerformanceTrace.begin("WG.Glass.Dialogs.dockPublish");
-            try {
-                callback.run();
-            } finally {
-                GlassPerformanceTrace.end(trace);
-            }
-        }
-    };
-
-    @Override
-    public void setParentGlass(@Nullable RectF position, @Nullable Runnable onCaptured) {
-        super.setParentGlass(position, onCaptured);
-        final Runnable callback = position != null && hasMainTabs && hasCrystalGlassListMaterial() ? onCaptured : null;
-        if (crystalMainTabsGlassCallback != callback) {
-            crystalMainTabsGlassCallback = callback;
-            crystalMainTabsGlassReady = false;
-            glassEngine.invalidateCapturePositions();
-            scheduleCrystalMainTabsGlassPublish();
-        }
-    }
-
-    private void scheduleCrystalMainTabsGlassPublish() {
-        GlassPerformanceTrace.count(GlassPerformanceTrace.DOCK_PUBLISH_REQUEST);
-        if (!crystalMainTabsGlassPublishPending && crystalMainTabsGlassReady && crystalMainTabsGlassCallback != null
-                && fragmentView != null && fragmentView.isAttachedToWindow()) {
-            crystalMainTabsGlassPublishPending = true;
-            GlassPerformanceTrace.count(GlassPerformanceTrace.DOCK_PUBLISH_POST);
-            fragmentView.postOnAnimation(publishCrystalMainTabsGlass);
-        }
-    }
 
     private final ArrayList<RectF> iBlur3Positions = new ArrayList<>();
     private final RectF iBlur3PositionActionBar = new RectF();
@@ -15205,31 +14733,13 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
         iBlur3Positions.add(iBlur3PositionActionBar);
         iBlur3Positions.add(iBlur3PositionMainTabs);
     }
-    private final List<RectF> crystalDockCapturePositions = Collections.singletonList(iBlur3PositionMainTabs);
 
     private void invalidateBlurCaptures(int flags) {
-        crystalBackdropContentDirty = false;
-        GlassPerformanceTrace.count(GlassPerformanceTrace.CAPTURE_CALLBACK);
-        final boolean trace = GlassPerformanceTrace.begin("WG.Glass.Dialogs.capture");
-        try {
-            updateBlurCapture(flags);
-        } finally {
-            GlassPerformanceTrace.end(trace);
-        }
-    }
-
-    private void updateBlurCapture(int flags) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S || scrollableViewNoiseSuppressor == null || !canCaptureGlassBackdrop()) {
-            crystalMainTabsGlassReady = false;
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S || scrollableViewNoiseSuppressor == null) {
             return;
         }
 
-        final boolean crystal = hasCrystalGlassListMaterial();
-        final boolean captureLayoutChanged = crystalCaptureUsesDockOnly != crystal;
-        if (captureLayoutChanged) {
-            crystalMainTabsGlassReady = false;
-        }
-        if (captureLayoutChanged || BitwiseUtils.hasFlag(flags, GlassEngine.FLAG_INVALIDATED_POSITIONS)) {
+        if (BitwiseUtils.hasFlag(flags, GlassEngine.FLAG_INVALIDATED_POSITIONS)) {
             final int additionalList = dp(48);
             final int mainTabBottom = fragmentView.getMeasuredHeight() - navigationBarHeight - dp(DialogsActivity.MAIN_TABS_MARGIN);
             final int mainTabTop = mainTabBottom - dp(DialogsActivity.MAIN_TABS_HEIGHT);
@@ -15248,7 +14758,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
             iBlur3PositionActionBar.set(0, -additionalList, fragmentView.getMeasuredWidth(), lerp(actionBarHeight, actionBarHeightSearch, animatorSearchVisible.getFloatValue()) + additionalList );
 
             boolean hasBottomBlur = false;
-            if (hasMainTabs && (!crystal || crystalMainTabsGlassCallback != null)) {
+            if (hasMainTabs) {
                 iBlur3PositionMainTabs.set(0, mainTabTop, fragmentView.getMeasuredWidth(), mainTabBottom);
                 iBlur3PositionMainTabs.inset(0, LiteMode.isEnabled(LiteMode.FLAG_LIQUID_GLASS) ? 0 : -dp(48));
 
@@ -15262,39 +14772,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
                 hasBottomBlur = true;
             }
 
-            if (crystal) {
-                scrollableViewNoiseSuppressor.setupRenderNodes(crystalDockCapturePositions, 1);
-            } else {
-                scrollableViewNoiseSuppressor.setupRenderNodes(iBlur3Positions, hasBottomBlur ? 2 : 1);
-            }
-            crystalCaptureUsesDockOnly = crystal;
-        }
-        final boolean reducedDockBlur = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && hasMainTabs
-                && crystalMainTabsGlassCallback != null && crystal
-                && !GlassEngine.getCurrentGlassSettings().isLiquidGlassEnabled;
-        final int captureCount = scrollableViewNoiseSuppressor.getRenderNodesCount();
-        final int dockPart = crystal ? 0 : 1;
-        final boolean hasDockCapture = hasMainTabs && dockPart < captureCount;
-        if (!crystal && captureCount > 0) {
-            scrollableViewNoiseSuppressor.setPartReducedBlur(0, false);
-        }
-        final boolean dockBlurChanged = hasDockCapture && scrollableViewNoiseSuppressor.setPartReducedBlur(dockPart, reducedDockBlur);
-        if (dockBlurChanged) {
-            android.util.Log.i("WegramGlassProof", "event=dock-backdrop radiusDp=" + (reducedDockBlur ? 10 : 40) + " part=" + dockPart);
-        }
-        final boolean structureChanged;
-        recordingCrystalBackdrop = true;
-        try {
-            structureChanged = scrollableViewNoiseSuppressor.invalidateResultRenderNodes(iBlur3Capture,
-                    fragmentView.getMeasuredWidth(), fragmentView.getMeasuredHeight());
-        } finally {
-            recordingCrystalBackdrop = false;
-        }
-        if (crystal && hasDockCapture && (captureLayoutChanged || structureChanged || dockBlurChanged || !crystalMainTabsGlassReady)) {
-            // The native page renderer changes its existing nodes in place during ordinary scrolling.
-            // The parent must re-record when the bottom part, its geometry or its material changes.
-            crystalMainTabsGlassReady = true;
-            scheduleCrystalMainTabsGlassPublish();
+            scrollableViewNoiseSuppressor.setupRenderNodes(iBlur3Positions, hasBottomBlur ? 2 : 1);
         }
     }
 
@@ -15688,7 +15166,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
                         topPanelLayout.updateColors();
                     }
                     if (topBubblesFadeView != null) {
-                        topBubblesFadeView.setColor(getTopBubblesFadeColor());
+                        topBubblesFadeView.setColor(Theme.getColor(Theme.key_windowBackgroundWhite));
                     }
                     if (fragmentContextView != null) {
                         fragmentContextView.updateColors();

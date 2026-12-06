@@ -146,7 +146,6 @@ import org.telegram.ui.Components.blur3.drawable.BlurredBackgroundDrawable;
 import org.telegram.ui.Components.blur3.drawable.color.BlurredBackgroundProvider;
 import org.telegram.ui.Components.blur3.drawable.color.BlurredBackgroundProviderBuilder;
 import org.telegram.ui.Components.blur3.drawable.color.impl.BlurredBackgroundProviderImpl;
-import org.telegram.ui.Components.glass.WegramCrystalGlass;
 import org.telegram.utils.glass.source.GlassSourceEmpty;
 import org.telegram.utils.glass.source.GlassSource;
 import org.telegram.utils.glass.GlassCaptureSourceCanvas;
@@ -1574,12 +1573,6 @@ public class ChatAttachAlert extends AttachSheetDialog implements NotificationCe
         protected GlassTabView glassTabView;
         public AttachButtonBase(@NonNull Context context) {
             super(context);
-        }
-
-        @Override
-        protected void drawableStateChanged() {
-            super.drawableStateChanged();
-            if (glassTabView != null) glassTabView.invalidate();
         }
     }
 
@@ -4124,8 +4117,6 @@ public class ChatAttachAlert extends AttachSheetDialog implements NotificationCe
         glassEngine.setRoot(containerView);
         glassEngine.setGlassInvalidationListener(this::invalidateBlurCaptures);
         if (glassCaptureSourceCanvas != null) {
-            glassEngine.setCaptureAvailability(() -> !Theme.isWegramCrystalGlass(resourcesProvider)
-                    || WegramCrystalGlass.isBackdropBlurEnabled(containerView));
             // what moves under the glass is captured again in the frame it moved, by whatever moved it
             glassEngine.setCaptureSignatureWriter(this::writeCaptureSignature);
         }

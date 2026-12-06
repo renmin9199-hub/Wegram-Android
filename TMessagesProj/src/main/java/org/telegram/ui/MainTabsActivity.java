@@ -78,15 +78,11 @@ import org.telegram.ui.Components.blur3.capture.IBlur3Hash;
 import org.telegram.ui.Components.blur3.drawable.BlurredBackgroundDrawable;
 import org.telegram.ui.Components.blur3.drawable.color.impl.BlurredBackgroundProviderImpl;
 import org.telegram.utils.glass.GlassEngine;
-import org.telegram.utils.glass.GlassPerformanceTrace;
 import org.telegram.utils.glass.GlassSettings;
 import org.telegram.utils.glass.source.GlassSourceColor;
 import org.telegram.utils.glass.source.GlassSourceRenderNode;
 import org.telegram.ui.Components.chat.ViewPositionWatcher;
 import org.telegram.ui.Components.glass.GlassTabView;
-import org.telegram.ui.Components.glass.CrystalGlassBadge;
-import org.telegram.ui.Components.glass.CrystalGlassSurface;
-import org.telegram.ui.Components.glass.WegramCrystalGlass;
 import org.telegram.ui.Stories.recorder.HintView2;
 import org.telegram.ui.Wallet.WalletActivity;
 
@@ -194,7 +190,6 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
             public void renderNodeCalculateHash(IBlur3Hash hash) {
                 hash.add(getThemedColor(Theme.key_windowBackgroundWhite));
                 hash.add(SharedConfig.chatBlurEnabled());
-                hash.add(Theme.isWegramCrystalGlass(resourceProvider));
 
                 for (int a = 0, N = fragmentsArr.size(); a < N; a++) {
                     final FragmentState state = fragmentsArr.valueAt(a);
@@ -223,44 +218,34 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
 
             @Override
             public void renderNodeUpdateDisplayList(Canvas canvas) {
-                GlassPerformanceTrace.count(GlassPerformanceTrace.DOCK_RENDER);
-                final boolean traced = GlassPerformanceTrace.begin("WG.Glass.Dock.record");
-                try {
-                    final int width = fragmentView.getMeasuredWidth();
-                    final int height = fragmentView.getMeasuredHeight();
+                final int width = fragmentView.getMeasuredWidth();
+                final int height = fragmentView.getMeasuredHeight();
 
-                    if (Theme.isWegramCrystalGlass(resourceProvider)) {
-                        CrystalGlassSurface.drawWaterlight(canvas, width, height);
-                    } else {
-                        canvas.drawColor(getThemedColor(Theme.key_windowBackgroundWhite));
+                canvas.drawColor(getThemedColor(Theme.key_windowBackgroundWhite));
+
+                for (int a = 0, N = fragmentsArr.size(); a < N; a++) {
+                    final FragmentState state = fragmentsArr.valueAt(a);
+                    final BaseFragment fragment = state.fragment;
+                    if (fragment.fragmentView == null) {
+                        continue;
+                    }
+                    if (!ViewPositionWatcher.computeRectInParent(fragment.fragmentView, contentView, fragmentPosition)) {
+                        continue;
+                    }
+                    if (fragmentPosition.right <= 0 || fragmentPosition.left >= fragmentView.getMeasuredWidth()) {
+                        continue;
                     }
 
-                    for (int a = 0, N = fragmentsArr.size(); a < N; a++) {
-                        final FragmentState state = fragmentsArr.valueAt(a);
-                        final BaseFragment fragment = state.fragment;
-                        if (fragment.fragmentView == null) {
-                            continue;
-                        }
-                        if (!ViewPositionWatcher.computeRectInParent(fragment.fragmentView, contentView, fragmentPosition)) {
-                            continue;
-                        }
-                        if (fragmentPosition.right <= 0 || fragmentPosition.left >= fragmentView.getMeasuredWidth()) {
-                            continue;
-                        }
-
-                        if (fragment instanceof TabFragmentDelegate) {
-                            TabFragmentDelegate delegate = (TabFragmentDelegate) fragment;
-                            final GlassSourceRenderNode pageSource = frosted ? delegate.getFrostedGlassSource() : delegate.getGlassSource();
-                            if (pageSource != null) {
-                                canvas.save();
-                                canvas.translate(fragmentPosition.left, fragmentPosition.top);
-                                pageSource.draw(canvas, 0, 0, width, height);
-                                canvas.restore();
-                            }
+                    if (fragment instanceof TabFragmentDelegate) {
+                        TabFragmentDelegate delegate = (TabFragmentDelegate) fragment;
+                        final GlassSourceRenderNode pageSource = frosted ? delegate.getFrostedGlassSource() : delegate.getGlassSource();
+                        if (pageSource != null) {
+                            canvas.save();
+                            canvas.translate(fragmentPosition.left, fragmentPosition.top);
+                            pageSource.draw(canvas, 0, 0, width, height);
+                            canvas.restore();
                         }
                     }
-                } finally {
-                    GlassPerformanceTrace.end(traced);
                 }
             }
         });
@@ -271,15 +256,6 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
     protected FrameLayout createContentView(Context context) {
         return new FrameLayout(context) {
             @Override
-            public void onWindowFocusChanged(boolean hasWindowFocus) {
-                super.onWindowFocusChanged(hasWindowFocus);
-                if (hasWindowFocus && Theme.isWegramCrystalGlass(resourceProvider)) {
-                    WegramCrystalGlass.invalidatePowerSaveCache();
-                    blur3_updateColors();
-                }
-            }
-
-            @Override
             protected void onLayout(boolean changed, int left, int top, int right, int bottom) {
                 super.onLayout(changed, left, top, right, bottom);
                 checkUi_tabsPosition();
@@ -289,23 +265,17 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
 
             @Override
             protected void dispatchDraw(@NonNull Canvas canvas) {
-                GlassPerformanceTrace.count(GlassPerformanceTrace.PARENT_DRAW);
-                final boolean traced = GlassPerformanceTrace.begin("WG.Glass.Dock.dispatchDraw");
-                try {
-                    final int color = getEstBackgroundColor();
-                    if (insetLeft != 0) {
-                        canvas.drawRect(0, 0, insetLeft, getHeight(), Theme.fillingPaint(color));
-                    }
-                    if (insetRight != 0) {
-                        canvas.drawRect(getWidth() - insetRight, 0, getWidth(), getHeight(), Theme.fillingPaint(color));
-                    }
-
-                    super.dispatchDraw(canvas);
-                    blur3_invalidateBlur();
-                    blur3_updateFadeColors(color);
-                } finally {
-                    GlassPerformanceTrace.end(traced);
+                final int color = getEstBackgroundColor();
+                if (insetLeft != 0) {
+                    canvas.drawRect(0, 0, insetLeft, getHeight(), Theme.fillingPaint(color));
                 }
+                if (insetRight != 0) {
+                    canvas.drawRect(getWidth() - insetRight, 0, getWidth(), getHeight(), Theme.fillingPaint(color));
+                }
+
+                super.dispatchDraw(canvas);
+                blur3_invalidateBlur();
+                blur3_updateFadeColors();
             }
         };
     }
@@ -357,9 +327,6 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
     @Override
     public void onResume() {
         super.onResume();
-        if (Theme.isWegramCrystalGlass(resourceProvider)) {
-            WegramCrystalGlass.invalidatePowerSaveCache();
-        }
         blur3_updateColors();
         checkContactsTabBadge();
         checkUnreadCount(true);
@@ -464,14 +431,7 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
         iBlur3FactoryGlass.setSourceRootView(viewPositionWatcher, contentView);
         iBlur3FactoryGlass.setLiquidGlassEffectAllowed(true);
 
-        tabsViewBackground = iBlur3FactoryGlass.create(tabsView, BlurredBackgroundProviderImpl.mainTabs(resourceProvider, this::hasMainTabsBackdrop));
-        tabsViewBackground.allowRealtimeInCrystalGlass();
-        tabsViewBackground.setNeutralCrystalBackdrop(resourceProvider);
-        tabsViewBackground.setCrystalRim(resourceProvider, .62f);
-        tabsViewBackground.setLocalLiquidGlassRequest(this::shouldDrawCrystalDockLiquidGlass);
-        tabsViewBackground.setLocalTranslucentFallback(
-                () -> Theme.isWegramCrystalGlass(resourceProvider) && !hasMainTabsBackdrop(),
-                () -> WegramCrystalGlass.navigationBackgroundColor(false));
+        tabsViewBackground = iBlur3FactoryGlass.create(tabsView, BlurredBackgroundProviderImpl.mainTabs(resourceProvider));
         tabsViewBackground.setRadius(dp(DialogsActivity.MAIN_TABS_HEIGHT / 2f));
         tabsViewBackground.setPadding(dp(DialogsActivity.MAIN_TABS_MARGIN - 0.334f));
         tabsView.setBackground(tabsViewBackground);
@@ -582,7 +542,7 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
                 final int counterStart = titleWithCounter.length();
                 titleWithCounter.append(String.valueOf(unreadCount));
                 titleWithCounter.setSpan(
-                        new FolderCounterSpan(unreadCount, folder.isDefault(), hasUnmutedUnreadDialogs(folder)),
+                        new FolderCounterSpan(unreadCount, hasUnmutedUnreadDialogs(folder)),
                         counterStart,
                         titleWithCounter.length(),
                         Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
@@ -607,14 +567,10 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
             });
             o.addView(folderItem, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
         }
+//        o.setBlur(true);
         o.translate(-dp(8), -dp(4));
         o.setMaxHeight(dp(400));
-        final boolean crystalGlass = Theme.isWegramCrystalGlass(resourceProvider);
-        final int anchorColor = getThemedColor(crystalGlass ? Theme.key_wegramGlassTint : Theme.key_windowBackgroundWhite);
-        if (crystalGlass) {
-            o.setBackgroundColor(Theme.multAlpha(anchorColor, .90f));
-        }
-        final ShapeDrawable bg = Theme.createRoundRectDrawable(dp(28), anchorColor);
+        final ShapeDrawable bg = Theme.createRoundRectDrawable(dp(28), getThemedColor(Theme.key_windowBackgroundWhite));
         bg.getPaint().setShadowLayer(dp(6), 0, dp(1), Theme.multAlpha(0xFF000000, 0.15f));
         o.setScrimViewBackground(bg);
         o.setGravity(Gravity.LEFT);
@@ -654,15 +610,13 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
 
         private static final float HEIGHT_DP = 17.333f;
         private final String count;
-        private final boolean defaultFolder;
         private final boolean hasUnmutedUnreadDialogs;
         private final TextPaint textPaint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
         private final Paint backgroundPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final float counterWidth;
 
-        FolderCounterSpan(int count, boolean defaultFolder, boolean hasUnmutedUnreadDialogs) {
+        FolderCounterSpan(int count, boolean hasUnmutedUnreadDialogs) {
             this.count = String.valueOf(count);
-            this.defaultFolder = defaultFolder;
             this.hasUnmutedUnreadDialogs = hasUnmutedUnreadDialogs;
             textPaint.setTextSize(AndroidUtilities.dpf2(11));
             textPaint.setTypeface(AndroidUtilities.bold());
@@ -679,17 +633,14 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
             final float left = x + dp(5);
             final float centerY = (top + bottom) / 2f + dp(1);
             final float halfHeight = dp(HEIGHT_DP) / 2f;
+            backgroundPaint.setColor(getThemedColor(
+                hasUnmutedUnreadDialogs ?
+                    Theme.key_featuredStickers_addButton :
+                    Theme.key_chats_tabUnreadUnactiveBackground
+            ));
+            textPaint.setColor(getThemedColor(Theme.key_actionBarDefault));
             AndroidUtilities.rectTmp.set(left, centerY - halfHeight, left + counterWidth, centerY + halfHeight);
-            if (Theme.isWegramCrystalGlass(resourceProvider)) {
-                final boolean silent = !defaultFolder || !hasUnmutedUnreadDialogs;
-                CrystalGlassBadge.draw(canvas, AndroidUtilities.rectTmp, halfHeight, silent, 1f);
-                textPaint.setColor(CrystalGlassBadge.textColor(silent));
-            } else {
-                backgroundPaint.setColor(getThemedColor(hasUnmutedUnreadDialogs
-                        ? Theme.key_featuredStickers_addButton : Theme.key_chats_tabUnreadUnactiveBackground));
-                textPaint.setColor(getThemedColor(Theme.key_actionBarDefault));
-                canvas.drawRoundRect(AndroidUtilities.rectTmp, halfHeight, halfHeight, backgroundPaint);
-            }
+            canvas.drawRoundRect(AndroidUtilities.rectTmp, halfHeight, halfHeight, backgroundPaint);
             final Paint.FontMetrics fontMetrics = textPaint.getFontMetrics();
             final float baseline = centerY - (fontMetrics.ascent + fontMetrics.descent) / 2f;
             canvas.drawText(count, left + (counterWidth - textPaint.measureText(count)) / 2f, baseline, textPaint);
@@ -774,7 +725,7 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
             }
         }
 
-        o.setAccountSwitcherStyle();
+        o.setBlur(true);
         o.translate(0, -dp(4));
         final ShapeDrawable bg = Theme.createRoundRectDrawable(dp(28), getThemedColor(Theme.key_windowBackgroundWhite));
         bg.getPaint().setShadowLayer(dp(6), 0, dp(1), Theme.multAlpha(0xFF000000, 0.15f));
@@ -1117,18 +1068,6 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
             }
         } else if (id == NotificationCenter.needSetDayNightTheme) {
             clearAllHiddenFragments();
-        } else if (id == NotificationCenter.wegramCrystalTransparencyChanged) {
-            if (tabsView != null && tabsViewBackground != null && Theme.isWegramCrystalGlass(resourceProvider)) {
-                if ((boolean) args[0]) {
-                    tabsViewBackground.updateColors();
-                }
-                tabsView.invalidate();
-                if ((boolean) args[1]) {
-                    for (int i = 0; i < tabsView.getChildCount(); i++) {
-                        tabsView.getChildAt(i).invalidate();
-                    }
-                }
-            }
         } else if (id == NotificationCenter.mainUserInfoChanged) {
             if (tabs != null && tabs[INDEX_PROFILE] != null) {
                 tabs[INDEX_PROFILE].updateUserAvatar(currentAccount);
@@ -1241,8 +1180,7 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
             .add(NotificationCenter.callTabsVisibleToggled)
             .addGlobal(NotificationCenter.appUpdateAvailable)
             .addGlobal(NotificationCenter.appUpdateLoading)
-            .addGlobal(NotificationCenter.needSetDayNightTheme)
-            .addGlobal(NotificationCenter.wegramCrystalTransparencyChanged);
+            .addGlobal(NotificationCenter.needSetDayNightTheme);
 
         // newsTabShown and callsTabShown are set in the constructor (Chats may already be placed); a change since then
         // goes through checkOptionalTabs(), which moves the pages with them
@@ -1406,28 +1344,15 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
     private final @NonNull GlassSourceColor iBlur3SourceColor;
     private final @Nullable GlassSourceRenderNode iBlur3SourceTabGlass;
     private final @Nullable GlassSourceRenderNode iBlur3SourceTabFrosted;
-    private boolean lastCrystalTabsBackdropAvailable;
-
-    private boolean hasMainTabsBackdrop() {
-        return iBlur3SourceTabFrosted != null && contentView != null && tabsView != null
-                && tabsView.isShown() && tabsView.getAlpha() > 0f
-                && WegramCrystalGlass.isBackdropBlurEnabled(contentView)
-                && BlurredBackgroundProviderImpl.checkBlurEnabled(currentAccount, resourceProvider);
-    }
-
-    private boolean shouldDrawCrystalDockLiquidGlass() {
-        return Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
-                && Theme.isWegramCrystalGlass(resourceProvider) && hasMainTabsBackdrop();
-    }
 
     /** The one the tabs draw now; null with the blur off, they are on the color then. */
     @Nullable
-    private GlassSourceRenderNode getActiveTabSource(boolean crystal) {
+    private GlassSourceRenderNode getActiveTabSource() {
         final GlassSettings settings = GlassEngine.getCurrentGlassSettings();
         if (!settings.isBlurEnabled) {
             return null;
         }
-        return crystal && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU ? iBlur3SourceTabGlass : iBlur3SourceTabFrosted;
+        return settings.isLiquidGlassEnabled && Build.VERSION.SDK_INT >= 33 ? iBlur3SourceTabGlass : iBlur3SourceTabFrosted;
     }
 
     private final RectF fragmentPosition = new RectF();
@@ -1436,20 +1361,9 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
 
     private void blur3_onFragmentGlassCaptured() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && iBlur3SourceTabGlass != null) {
-            GlassPerformanceTrace.count(GlassPerformanceTrace.PARENT_DOCK_CALLBACK);
-            final boolean traced = GlassPerformanceTrace.begin("WG.Glass.Dock.parent");
-            try {
-                iBlur3SourceTabGlass.invalidateRenderer();
-                iBlur3SourceTabFrosted.invalidateRenderer();
-                if (Theme.isWegramCrystalGlass(resourceProvider)) {
-                    // A page has published its capture. Refresh the consumer without sending another capture request back to the pages.
-                    blur3_updateDockSource(true, true);
-                } else {
-                    blur3_invalidateBlur();
-                }
-            } finally {
-                GlassPerformanceTrace.end(traced);
-            }
+            iBlur3SourceTabGlass.invalidateRenderer();
+            iBlur3SourceTabFrosted.invalidateRenderer();
+            blur3_invalidateBlur();
         }
     }
 
@@ -1462,24 +1376,14 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
         final int updateLayoutHeight = updateLayoutWrapper != null && updateLayoutWrapper.isUpdateLayoutVisible() ? dp(UpdateLayoutWrapper.HEIGHT) : 0;
         final int bottom = contentView.getHeight() - navigationBarHeight - updateLayoutHeight - dp(DialogsActivity.MAIN_TABS_MARGIN);
         final int top = bottom - dp(DialogsActivity.MAIN_TABS_HEIGHT);
-        final boolean crystal = Theme.isWegramCrystalGlass(resourceProvider);
-        final boolean crystalCaptureAllowed = !crystal || hasMainTabsBackdrop();
 
         for (int a = 0, N = fragmentsArr.size(); a < N; a++) {
             final BaseFragment fragment = fragmentsArr.valueAt(a).fragment;
             final View view = fragment.fragmentView;
-            if (!(fragment instanceof TabFragmentDelegate)) {
+            if (view == null || view.getWidth() <= 0 || !(fragment instanceof TabFragmentDelegate)) {
                 continue;
             }
-            if (view == null || view.getWidth() <= 0) {
-                if (crystal) fragment.setParentGlass(null, null);
-                continue;
-            }
-            // During a horizontal transition both visible pages keep their own dock sample.
-            if (!crystalCaptureAllowed || top >= view.getHeight() || crystal && (!view.isAttachedToWindow()
-                    || !view.isShown() || view.getAlpha() <= 0f
-                    || !ViewPositionWatcher.computeRectInParent(view, contentView, fragmentPosition)
-                    || fragmentPosition.right <= 0 || fragmentPosition.left >= contentView.getWidth())) {
+            if (top >= view.getHeight()) {
                 fragment.setParentGlass(null, null);
             } else {
                 tabsCapturePosition.set(0, top - dp(1), view.getWidth(), bottom + dp(1));
@@ -1493,69 +1397,31 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
             return;
         }
 
-        blur3_updateFragmentsGlass();
-        blur3_updateDockSource(Theme.isWegramCrystalGlass(resourceProvider), false);
-    }
+        final int width = fragmentView.getMeasuredWidth();
+        final int height = fragmentView.getMeasuredHeight();
 
-    private void blur3_updateDockSource(boolean crystal, boolean sourcePublished) {
-        if (fragmentView == null) {
-            return;
-        }
-        boolean updateDockView = sourcePublished;
-        if (crystal) {
-            final boolean backdropAvailable = hasMainTabsBackdrop();
-            if (lastCrystalTabsBackdropAvailable != backdropAvailable) {
-                lastCrystalTabsBackdropAvailable = backdropAvailable;
-                if (tabsViewBackground != null) {
-                    tabsViewBackground.updateColors();
-                    updateDockView = true;
-                }
-            }
-            if (!backdropAvailable) {
-                if (updateDockView) {
-                    blur3_invalidateDockView();
-                }
-                return;
-            }
-        }
-        final GlassSourceRenderNode source = getActiveTabSource(crystal);
+        blur3_updateFragmentsGlass();
+        final GlassSourceRenderNode source = getActiveTabSource();
         if (source != null) {
-            source.setSize(fragmentView.getMeasuredWidth(), fragmentView.getMeasuredHeight());
+            source.setSize(width, height);
             source.updateDisplayListIfNeeded();
         }
-        if (updateDockView) {
-            blur3_invalidateDockView();
-        }
     }
 
-    private void blur3_invalidateDockView() {
-        if (tabsView != null && tabsViewBackground != null) {
-            tabsViewBackground.invalidateDisplayList();
-            GlassPerformanceTrace.count(GlassPerformanceTrace.PARENT_DOCK_INVALIDATE);
-            tabsView.invalidate();
-        }
-    }
-
-    private void blur3_updateFadeColors(int color) {
-        if (Theme.isWegramCrystalGlass(resourceProvider) && iBlur3SourceColor.getColor() == color
-                && !GlassPerformanceTrace.useLegacyDockFade()) {
-            return;
-        }
-        iBlur3SourceColor.setColor(color);
+    private void blur3_updateFadeColors() {
+        iBlur3SourceColor.setColor(getEstBackgroundColor());
         if (fadeView != null) {
-            GlassPerformanceTrace.count(GlassPerformanceTrace.FADE_INVALIDATE);
             fadeView.invalidate();
         }
     }
 
     private void blur3_updateColors() {
-        blur3_updateFadeColors(getEstBackgroundColor());
+        blur3_updateFadeColors();
         if (tabsViewBackground != null) {
             tabsViewBackground.updateColors();
         }
         blur3_invalidateBlur();
         if (fadeView != null) {
-            GlassPerformanceTrace.count(GlassPerformanceTrace.FADE_INVALIDATE);
             fadeView.invalidate();
         }
         if (tabsView != null) {

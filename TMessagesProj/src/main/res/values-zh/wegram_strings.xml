@@ -18,7 +18,7 @@
     <string name="WegramIntroPage4Description">群组设置直达 @huwei</string>
     <string name="WegramIntroPage5Title">频道助手</string>
     <string name="WegramIntroPage5Description">频道设置直达 @chelp</string>
-    <string name="WegramIntroPage6Title">7 款定制主题</string>
-    <string name="WegramIntroPage6Description">液态玻璃 · 柔和护眼\n晨曦暖橙等主题</string>
+    <string name="WegramIntroPage6Title">6 款定制主题</string>
+    <string name="WegramIntroPage6Description">雾面冰川 · 柔和护眼\n晨曦暖橙等主题</string>
     <string name="WegramApiMissing">此安装测试版尚未配置客户端 API。开发者需补入 wegram 自己的 API ID 和 API Hash 后，才能测试 Telegram 登录。</string>
 </resources>

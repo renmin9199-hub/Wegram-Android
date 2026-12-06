@@ -104,7 +104,6 @@ import org.telegram.ui.Components.Reactions.ReactionsUtils;
 import org.telegram.ui.Components.SectionsScrollView;
 import org.telegram.ui.Components.SizeNotifierFrameLayout;
 import org.telegram.ui.Components.UndoView;
-import org.telegram.ui.Components.glass.CrystalGlassSurface;
 import org.telegram.ui.Stars.BotStarsActivity;
 import org.telegram.ui.Stars.BotStarsController;
 import org.telegram.ui.Stars.StarsIntroActivity;
@@ -141,9 +140,6 @@ public class ChatEditActivity extends BaseFragment implements ImageUpdater.Image
     private EditTextEmoji nameTextView;
     private LinearLayout linearLayout;
     private SectionsScrollView scrollView;
-    private final Theme.ResourcesProvider sectionBackgroundColors = key ->
-        key == Theme.key_windowBackgroundWhite && Theme.isWegramCrystalGlass(getResourceProvider())
-            ? Color.TRANSPARENT : Theme.getColor(key);
 
     private LinearLayout settingsContainer;
     private EditTextBoldCursor descriptionTextView;
@@ -693,14 +689,12 @@ public class ChatEditActivity extends BaseFragment implements ImageUpdater.Image
         };
         sizeNotifierFrameLayout.setOnTouchListener((v, event) -> true);
         fragmentView = sizeNotifierFrameLayout;
-        fragmentView.setBackground(CrystalGlassSurface.pageBackground(resourceProvider, Theme.key_windowBackgroundGray));
 
         LinearLayout linearLayout1 = linearLayout = new SectionsScrollView.SectionsLinearLayout(context);
 
         scrollView = new SectionsScrollView(context, linearLayout, resourceProvider, false);
         scrollView.setFillViewport(true);
         scrollView.setDrawBackground(true);
-        scrollView.setCrystalGlassSurfaceSections();
         sizeNotifierFrameLayout.addView(scrollView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
 
         scrollView.addView(linearLayout1, new ScrollView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
@@ -711,7 +705,7 @@ public class ChatEditActivity extends BaseFragment implements ImageUpdater.Image
 
         avatarContainer = new LinearLayout(context);
         avatarContainer.setOrientation(LinearLayout.VERTICAL);
-        ThemeBind.backgroundColor(avatarContainer, Theme.key_windowBackgroundWhite, sectionBackgroundColors);
+        ThemeBind.backgroundColor(avatarContainer, Theme.key_windowBackgroundWhite);
         linearLayout1.addView(avatarContainer, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
 
         FrameLayout frameLayout = new FrameLayout(context);
@@ -2720,13 +2714,11 @@ public class ChatEditActivity extends BaseFragment implements ImageUpdater.Image
         themeDescriptions.add(new ThemeDescription(nameTextView, ThemeDescription.FLAG_BACKGROUNDFILTER, null, null, null, null, Theme.key_windowBackgroundWhiteInputField));
         themeDescriptions.add(new ThemeDescription(nameTextView, ThemeDescription.FLAG_BACKGROUNDFILTER | ThemeDescription.FLAG_DRAWABLESELECTEDSTATE, null, null, null, null, Theme.key_windowBackgroundWhiteInputFieldActivated));
 
-        if (!Theme.isWegramCrystalGlass(resourceProvider)) {
-            themeDescriptions.add(new ThemeDescription(settingsContainer, ThemeDescription.FLAG_BACKGROUND, null, null, null, null, Theme.key_windowBackgroundWhite));
-            themeDescriptions.add(new ThemeDescription(typeEditContainer, ThemeDescription.FLAG_BACKGROUND, null, null, null, null, Theme.key_windowBackgroundWhite));
-            themeDescriptions.add(new ThemeDescription(deleteContainer, ThemeDescription.FLAG_BACKGROUND, null, null, null, null, Theme.key_windowBackgroundWhite));
-            themeDescriptions.add(new ThemeDescription(stickersContainer, ThemeDescription.FLAG_BACKGROUND, null, null, null, null, Theme.key_windowBackgroundWhite));
-            themeDescriptions.add(new ThemeDescription(infoContainer, ThemeDescription.FLAG_BACKGROUND, null, null, null, null, Theme.key_windowBackgroundWhite));
-        }
+        themeDescriptions.add(new ThemeDescription(settingsContainer, ThemeDescription.FLAG_BACKGROUND, null, null, null, null, Theme.key_windowBackgroundWhite));
+        themeDescriptions.add(new ThemeDescription(typeEditContainer, ThemeDescription.FLAG_BACKGROUND, null, null, null, null, Theme.key_windowBackgroundWhite));
+        themeDescriptions.add(new ThemeDescription(deleteContainer, ThemeDescription.FLAG_BACKGROUND, null, null, null, null, Theme.key_windowBackgroundWhite));
+        themeDescriptions.add(new ThemeDescription(stickersContainer, ThemeDescription.FLAG_BACKGROUND, null, null, null, null, Theme.key_windowBackgroundWhite));
+        themeDescriptions.add(new ThemeDescription(infoContainer, ThemeDescription.FLAG_BACKGROUND, null, null, null, null, Theme.key_windowBackgroundWhite));
 
 
 //        themeDescriptions.add(new ThemeDescription(signCell, ThemeDescription.FLAG_SELECTOR, null, null, null, null, Theme.key_listSelector));
@@ -2806,11 +2798,6 @@ public class ChatEditActivity extends BaseFragment implements ImageUpdater.Image
         if (avatarImage != null) {
             avatarImage.invalidate();
         }
-    }
-
-    private void setSectionRowBackground(View row) {
-        ThemeBind.selectorBackground(row, Theme.getSelectorDrawable(true, sectionBackgroundColors),
-                ThemeBind.of(Theme.key_windowBackgroundWhite), ThemeBind.of(Theme.key_listSelector), sectionBackgroundColors);
     }
 
     /** theme editor: colors this page shows (former ThemeDescription keys) */

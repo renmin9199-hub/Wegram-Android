@@ -22,7 +22,6 @@ import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.LinearGradient;
 import android.graphics.Paint;
-import android.graphics.Matrix;
 import android.graphics.Path;
 import android.graphics.PorterDuff;
 import android.graphics.PorterDuffColorFilter;
@@ -124,8 +123,6 @@ import org.telegram.ui.Components.blur3.DownscaleScrollableNoiseSuppressor;
 import org.telegram.ui.Components.blur3.capture.IBlur3Capture;
 import org.telegram.ui.Components.blur3.drawable.BlurredBackgroundDrawable;
 import org.telegram.ui.Components.blur3.drawable.color.impl.BlurredBackgroundProviderImpl;
-import org.telegram.ui.Components.glass.CrystalGlassSurface;
-import org.telegram.ui.Components.glass.WegramCrystalGlass;
 import org.telegram.utils.glass.source.GlassSourceColor;
 import org.telegram.utils.glass.source.GlassSourceRenderNode;
 import org.telegram.ui.Components.blur3.utils.Blur3Utils;
@@ -164,16 +161,6 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
     private FrameLayout writeButtonContainer;
     private FrameLayout pickerBottom;
     private float sheetBackgroundTop; // inner top of the sheet background, in containerView coordinates
-    private final boolean messageForwarding;
-    private final RectF crystalListBounds = new RectF();
-    private final RectF crystalCapturePosition = new RectF();
-    private final Matrix crystalCaptureInverseTransform = new Matrix();
-    private boolean crystalCaptureGridsObserved;
-    private float crystalCaptureMainAlpha = -1f;
-    private float crystalCaptureSearchAlpha = -1f;
-    private float crystalCaptureTopicsAlpha = -1f;
-    private float crystalCaptureHeaderBottom = Float.NaN;
-    private float crystalCaptureSurfaceTop = Float.NaN;
     private View bottomFadeView;
     private FrameLayout pickerBottomLayout;
     private LinearLayout linkContainer;
@@ -421,8 +408,7 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
         messageForwarding = fragment != null && messages != null && !messages.isEmpty() && text == null && text2 == null && !forCall;
 
         iBlur3SourceColor = glassEngine.createThemedColorSource(() -> getThemedColor(Theme.key_windowBackgroundWhite));
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && SharedConfig.chatBlurEnabled()
-                && (!Theme.isWegramCrystalGlass(resourcesProvider) || WegramCrystalGlass.isBackdropBlurEnabled(context))) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && SharedConfig.chatBlurEnabled()) {
             scrollableViewNoiseSuppressor = new DownscaleScrollableNoiseSuppressor();
             glassEngine.addNoiseSuppressor(scrollableViewNoiseSuppressor);
 
@@ -436,13 +422,11 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
 
             iBlur3FactoryLiquidGlass = new BlurredBackgroundDrawableViewFactory(iBlur3SourceGlass);
             iBlur3FactoryLiquidGlass.setLiquidGlassEffectAllowed(true);
-            if (!darkTheme) iBlur3FactoryLiquidGlass.setCrystalGlassMaterial(theme);
             iBlur3FactoryLiquidGlass.setOutset(LiteMode.isEnabled(LiteMode.FLAG_LIQUID_GLASS) ? dp(8) : dp(48));
             iBlur3FactoryLiquidGlass.setGlassEngine(glassEngine);
 
             iBlur3FactoryFrostedLiquidGlass = new BlurredBackgroundDrawableViewFactory(iBlur3SourceGlassFrosted);
             iBlur3FactoryFrostedLiquidGlass.setLiquidGlassEffectAllowed(true);
-            if (!darkTheme) iBlur3FactoryFrostedLiquidGlass.setCrystalGlassMaterial(theme);
             iBlur3FactoryFrostedLiquidGlass.setOutset(dp(48));
             iBlur3FactoryFrostedLiquidGlass.setGlassEngine(glassEngine);
 
@@ -992,14 +976,8 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
                     top = AndroidUtilities.lerp(top + systemInsets.top, -backgroundPaddingTop, pinAlpha = this.pinnedToTop.set(pinnedToTop));
                 }
 
-                if (usesCrystalListMaterial()) {
-                    crystalListBounds.set(backgroundPaddingLeft, top + backgroundPaddingTop,
-                            getMeasuredWidth() - backgroundPaddingLeft, height);
-                    drawCrystalListMaterial(canvas);
-                } else {
-                    shadowDrawable.setBounds(0, top, getMeasuredWidth(), height);
-                    shadowDrawable.draw(canvas);
-                }
+                shadowDrawable.setBounds(0, top, getMeasuredWidth(), height);
+                shadowDrawable.draw(canvas);
                 final float newSheetBackgroundTop = top + backgroundPaddingTop + currentPanTranslationY;
                 if (sheetBackgroundTop != newSheetBackgroundTop) {
                     sheetBackgroundTop = newSheetBackgroundTop;
@@ -1050,7 +1028,6 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
 
             @Override
             protected void dispatchDraw(Canvas canvas) {
-                if (scrollableViewNoiseSuppressor != null && usesCrystalListMaterial()) updateCrystalCaptureLayers();
                 canvas.save();
                 canvas.clipRect(0, getPaddingTop() + currentPanTranslationY, getMeasuredWidth(), getMeasuredHeight() + currentPanTranslationY + dp(50));
                 super.dispatchDraw(canvas);
@@ -1059,14 +1036,6 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
 
             @Override
             protected boolean drawChild(@NonNull Canvas canvas, View child, long drawingTime) {
-                if (usesCrystalListMaterial() && (child == gridView || child == searchGridView || child == topicsGridView)) {
-                    // A transparent header reveals the sheet, while scrolling rows stop at its lower edge.
-                    final int save = canvas.save();
-                    canvas.clipRect(0, crystalGridContentTop(), getWidth(), getHeight() + currentPanTranslationY + dp(50));
-                    final boolean drawn = super.drawChild(canvas, child, drawingTime);
-                    canvas.restoreToCount(save);
-                    return drawn;
-                }
                 if (child instanceof EmojiView) {
                     if (emojiViewChildBg != null) {
                         canvas.save();
@@ -1093,7 +1062,6 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
             private final Path path = new Path();
             @Override
             public void draw(@NonNull Canvas canvas) {
-                if (usesCrystalListMaterial()) return;
                 // the sheet's rounded top starts above the header: cut the header's corners along the same curve
                 final android.graphics.Rect b = getBounds();
                 final float r = dp(25);
@@ -1280,24 +1248,7 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
         gridView.setClipToPadding(false);
         gridView.setLayoutManager(layoutManager = new GridLayoutManager(getContext(), 4));
 
-        iBlur3Capture = (canvas, position) -> {
-            if (!usesCrystalListMaterial()) {
-                Blur3Utils.captureRelativeParent(gridView, canvas, position, gridView, containerView);
-                return;
-            }
-            final int save = canvas.save();
-            canvas.clipRect(position);
-            final int backdrop = canvas.save();
-            canvas.translate(0, currentPanTranslationY);
-            drawCrystalListMaterial(canvas);
-            canvas.restoreToCount(backdrop);
-            canvas.clipRect(0, crystalGridContentTop(), containerView.getWidth(), containerView.getHeight() + currentPanTranslationY + dp(50));
-            // Match the order the three grids are added to the native sheet.
-            captureCrystalGrid(canvas, position, topicsGridView);
-            captureCrystalGrid(canvas, position, gridView);
-            captureCrystalGrid(canvas, position, searchGridView);
-            canvas.restoreToCount(save);
-        };
+        iBlur3Capture = (canvas, position) -> Blur3Utils.captureRelativeParent(gridView, canvas, position, gridView, containerView);
 
         layoutManager.setSpanSizeLookup(new GridLayoutManager.SpanSizeLookup() {
             @Override
@@ -1448,7 +1399,6 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
             @Override
             public void draw(@NonNull Canvas canvas) {
                 super.draw(canvas);
-                if (usesCrystalListMaterial()) return;
                 fadeDrawable.setBounds(0, getMeasuredHeight() - systemInsets.bottom - dp(72), getMeasuredWidth(), getMeasuredHeight());
                 fadeDrawable.draw(canvas);
             }
@@ -1994,7 +1944,6 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
 
         glassEngine.setRoot(containerView);
         glassEngine.setGlassInvalidationListener(this::invalidateBlurCaptures);
-        observeCrystalCaptureGrids();
 
         AndroidUtilities.updateViewVisibilityAnimated(gridView, true, 1f, false);
         AndroidUtilities.updateViewVisibilityAnimated(searchGridView, false, 1f, false);
@@ -2053,69 +2002,6 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
             });
         }
         bulletin.show();
-    }
-
-    private boolean usesCrystalListMaterial() {
-        return !darkTheme && Theme.isWegramCrystalGlass(resourcesProvider);
-    }
-
-    private void drawCrystalListMaterial(Canvas canvas) {
-        CrystalGlassSurface.drawListPage(canvas, containerView, crystalListBounds, dp(25), resourcesProvider);
-    }
-
-    private float crystalGridContentTop() {
-        return frameLayout.getY() + frameLayout.getHeight();
-    }
-
-    private static float captureGridAlpha(View grid) {
-        return grid.getVisibility() == View.VISIBLE ? grid.getAlpha() : 0f;
-    }
-
-    private void observeCrystalCaptureGrids() {
-        if (!crystalCaptureGridsObserved && scrollableViewNoiseSuppressor != null && usesCrystalListMaterial()
-                && topicsGridView != null && searchGridView != null) {
-            crystalCaptureGridsObserved = true;
-            glassEngine.addScrolledView(topicsGridView);
-            glassEngine.addScrolledView(searchGridView);
-        }
-    }
-
-    private void updateCrystalCaptureLayers() {
-        final float mainAlpha = captureGridAlpha(gridView);
-        final float searchAlpha = captureGridAlpha(searchGridView);
-        final float topicsAlpha = captureGridAlpha(topicsGridView);
-        final float headerBottom = crystalGridContentTop();
-        final float surfaceTop = crystalListBounds.top + currentPanTranslationY;
-        if (mainAlpha != crystalCaptureMainAlpha || searchAlpha != crystalCaptureSearchAlpha || topicsAlpha != crystalCaptureTopicsAlpha
-                || headerBottom != crystalCaptureHeaderBottom || surfaceTop != crystalCaptureSurfaceTop) {
-            crystalCaptureMainAlpha = mainAlpha;
-            crystalCaptureSearchAlpha = searchAlpha;
-            crystalCaptureTopicsAlpha = topicsAlpha;
-            crystalCaptureHeaderBottom = headerBottom;
-            crystalCaptureSurfaceTop = surfaceTop;
-            glassEngine.invalidate();
-        }
-    }
-
-    private void captureCrystalGrid(Canvas canvas, RectF position, RecyclerListView grid) {
-        final int alpha = Math.round(captureGridAlpha(grid) * 255f);
-        if (alpha <= 0) return;
-
-        final Matrix transform = grid.getMatrix();
-        if (!transform.isIdentity() && !transform.invert(crystalCaptureInverseTransform)) return;
-        final int left = grid.getLeft() - containerView.getScrollX();
-        final int top = grid.getTop() - containerView.getScrollY();
-        crystalCapturePosition.set(position);
-        crystalCapturePosition.offset(-left, -top);
-        final int save = canvas.save();
-        canvas.translate(left, top);
-        if (!transform.isIdentity()) {
-            canvas.concat(transform);
-            crystalCaptureInverseTransform.mapRect(crystalCapturePosition);
-        }
-        if (alpha < 255) canvas.saveLayerAlpha(crystalCapturePosition, alpha);
-        grid.capture(canvas, crystalCapturePosition);
-        canvas.restoreToCount(save);
     }
 
     private boolean hasTargetGroupEntry() {
@@ -4573,7 +4459,6 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
     public void onThemeColorsChanged() {
         try {
             super.onThemeColorsChanged();
-            observeCrystalCaptureGrids();
             if (iBlur3SourceColor != null) {
                 iBlur3SourceColor.setColor(getThemedColor(Theme.key_windowBackgroundWhite));
             }

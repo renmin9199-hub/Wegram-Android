@@ -1241,7 +1241,6 @@ public class ProfileGiftsContainer extends FrameLayout implements NotificationCe
         addView(viewPager, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT, Gravity.FILL));
 
         tabsView = viewPager.createTabsView(true, 10);
-        tabsView.setCrystalCategoryContainer(buttonGlassFactory, currentAccount);
         tabsView.setColors(
             Theme.key_profile_tabSelectedLine,
             Theme.key_windowBackgroundWhiteBlackText,
@@ -1435,7 +1434,6 @@ public class ProfileGiftsContainer extends FrameLayout implements NotificationCe
         button.setUseWrapContent(true);
         button.setPadding(dp(16), 0, dp(16), 0);
         button.setRoundRadius(19);
-        button.useParentCrystalBackground();
         button.setText(sendGiftsToFriendsText, false);
         button.setStateListAnimator(null);
         button2.addView(button, LayoutHelper.createFrame(LayoutHelper.WRAP_CONTENT, LayoutHelper.MATCH_PARENT, Gravity.CENTER));
@@ -1958,15 +1956,11 @@ public class ProfileGiftsContainer extends FrameLayout implements NotificationCe
 //        setBackgroundColor(backgroundColor = Theme.getColor(Theme.key_windowBackgroundGray, resourcesProvider));
 //        tabsView.setBackgroundColor(backgroundColor);
         button.updateColors();
-        if (!Theme.isWegramCrystalGlass(resourcesProvider)) {
-            final int buttonColor = processColor(Theme.getColor(Theme.key_featuredStickers_addButton, resourcesProvider));
-            if (button.getBackground() instanceof android.graphics.drawable.ShapeDrawable) {
-                if (((android.graphics.drawable.ShapeDrawable) button.getBackground()).getPaint().getColor() != buttonColor) {
-                    Theme.setDrawableColor(button.getBackground(), buttonColor);
-                    button.invalidate();
-                }
-            } else {
-                button.setBackground(Theme.createRoundRectDrawable(dp(19), buttonColor));
+        final int buttonColor = processColor(Theme.getColor(Theme.key_featuredStickers_addButton, resourcesProvider));
+        if (button.getBackground() instanceof android.graphics.drawable.ShapeDrawable) {
+            if (((android.graphics.drawable.ShapeDrawable) button.getBackground()).getPaint().getColor() != buttonColor) {
+                Theme.setDrawableColor(button.getBackground(), buttonColor);
+                button.invalidate();
             }
         }
         View[] pages = viewPager.getViewPages();

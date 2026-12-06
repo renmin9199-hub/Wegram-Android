@@ -434,7 +434,6 @@ public class NotificationsCustomSettingsActivity extends BaseFragment implements
 //        listView.setTranslateSelector(true);
         listView.setEmptyView(emptyView);
         listView.setSectionsDrawBackground(true);
-        WegramSettingsRows.useCrystalNativeSettingsSurface(frameLayout, listView, getResourceProvider());
         listView.setLayoutManager(new LinearLayoutManager(context, LinearLayoutManager.VERTICAL, false));
         listView.setVerticalScrollBarEnabled(false);
         frameLayout.addView(listView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));

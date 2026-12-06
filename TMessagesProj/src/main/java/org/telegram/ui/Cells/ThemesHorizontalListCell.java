@@ -1,7 +1,5 @@
 package org.telegram.ui.Cells;
 
-import org.telegram.ui.Components.glass.WegramCrystalGlass;
-
 import android.animation.ArgbEvaluator;
 import android.animation.ObjectAnimator;
 import android.app.Activity;
@@ -579,9 +577,6 @@ public class ThemesHorizontalListCell extends RecyclerListView implements Notifi
                     }
                 } else {
                     canvas.drawRoundRect(rect, AndroidUtilities.dp(6), AndroidUtilities.dp(6), paint);
-                }
-                if (themeInfo.isWegramCrystalGlass()) {
-                    WegramCrystalGlass.drawRim(canvas, rect, AndroidUtilities.dp(6), 0xb3c9e2f7, 0x33ffffff);
                 }
 
                 button.setColor(0x66ffffff, 0xffffffff);

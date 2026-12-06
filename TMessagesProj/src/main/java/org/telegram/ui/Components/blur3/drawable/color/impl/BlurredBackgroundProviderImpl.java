@@ -7,7 +7,6 @@ import android.graphics.Color;
 import androidx.core.graphics.ColorUtils;
 import androidx.core.math.MathUtils;
 
-import org.telegram.messenger.ApplicationLoader;
 import org.telegram.messenger.LiteMode;
 import org.telegram.messenger.MessagesController;
 import org.telegram.messenger.MessagesStorage;
@@ -17,120 +16,27 @@ import org.telegram.messenger.Utilities;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.Components.blur3.drawable.color.BlurredBackgroundProvider;
 import org.telegram.ui.Components.blur3.drawable.color.BlurredBackgroundProviderBuilder;
-import org.telegram.ui.Components.glass.WegramCrystalGlass;
-
-import java.util.function.BooleanSupplier;
-import java.util.function.IntSupplier;
 
 public class BlurredBackgroundProviderImpl {
-    private static final int CRYSTAL_FOLDER_OPACITY = 82;
-
-    public static int crystalGlassSurface(Theme.ResourcesProvider resourcesProvider, int plainKey, int opacity) {
-        return crystalGlassSurface(resourcesProvider, plainKey, opacity, UserConfig.selectedAccount);
-    }
-
-    private static int crystalGlassSurface(Theme.ResourcesProvider resourcesProvider, int plainKey, int opacity, int currentAccount) {
-        if (!Theme.isWegramCrystalGlass(resourcesProvider)
-                || !WegramCrystalGlass.isBackdropBlurEnabled(ApplicationLoader.applicationContext)
-                || !checkBlurEnabled(currentAccount, resourcesProvider)) {
-            return ColorUtils.setAlphaComponent(Theme.getColor(plainKey, resourcesProvider), 255);
-        }
-        Theme.ThemeInfo active = Theme.getActiveTheme();
-        Theme.OverrideWallpaperInfo wallpaper = active != null ? active.overrideWallpaper : null;
-        final boolean photoWallpaper = wallpaper != null && !wallpaper.isDefault() && !wallpaper.isTheme() && !wallpaper.isColor();
-        final int readableOpacity = photoWallpaper ? Math.max(opacity, 242) : opacity;
-        return ColorUtils.setAlphaComponent(0xfff8f8f8, readableOpacity);
-    }
-
-    private static int crystalGlassEdge(Theme.ResourcesProvider provider, int key, int fallback) {
-        return Theme.isWegramCrystalGlass(provider) ? Theme.getColor(key, provider) : fallback;
-    }
-
-    public static BlurredBackgroundProvider accountSwitcher(Theme.ResourcesProvider resourcesProvider) {
-        if (!Theme.isWegramCrystalGlass(resourcesProvider)) {
-            return scrimMenuBackground(resourcesProvider);
-        }
-        return new BlurredBackgroundProviderBuilder(resourcesProvider)
-                .setBackgroundColor((r, dark) -> crystalGlassSurface(r, Theme.key_actionBarDefaultSubmenuBackground, 199))
-                .setStrokeColorTop((r, dark) -> crystalGlassEdge(r, Theme.key_wegramGlassRim, dark ? 0 : 0x44FFFFFF))
-                .setStrokeColorBottom((r, dark) -> crystalGlassEdge(r, Theme.key_wegramGlassEdge, dark ? 0 : 0x22FFFFFF))
-                .setShadowColor(0x26000000, 0)
-                .setShadowLayer(dpf2(4f), 0, 0)
-                .setStrokeWidth(dpf2(2 / 3f), dpf2(2 / 3f))
-                .build();
-    }
-
     public static BlurredBackgroundProvider mainTabs(Theme.ResourcesProvider resourcesProvider) {
-        return mainTabs(resourcesProvider, null);
-    }
-
-    /** The optional backdrop supplier is used only by the main navigation, not by the other tab bars. */
-    public static BlurredBackgroundProvider mainTabs(Theme.ResourcesProvider resourcesProvider, BooleanSupplier hasNativeBackdrop) {
-        return new BlurredBackgroundProviderBuilder(resourcesProvider) {
-            @Override
-            public int getOutlineColor() {
-                return isCrystalNavigation(resourcesProvider, hasNativeBackdrop) ? WegramCrystalGlass.NAV_SIDE_EDGE : super.getOutlineColor();
-            }
-
-            @Override
-            public float getOutlineWidth() {
-                return isCrystalNavigation(resourcesProvider, hasNativeBackdrop) ? dpf2(0.4f) : super.getOutlineWidth();
-            }
-        }
+        return new BlurredBackgroundProviderBuilder(resourcesProvider)
             .setBackgroundColor((r, isDark) -> {
-                if (isCrystalNavigation(r, hasNativeBackdrop)) {
-                    return WegramCrystalGlass.navigationBackgroundColor(hasNativeBackdrop.getAsBoolean());
-                }
                 final float alpha = LiteMode.isEnabled(LiteMode.FLAG_LIQUID_GLASS) ? 0.85f : 0.76f;
                 final int colorBg = Theme.getColor(Theme.key_windowBackgroundWhite, r);
                 final int colorTarget = Theme.getColor(Theme.key_glass_targetMainTabs, r);
                 return solveSrcColor(colorBg, colorTarget, alpha);
             })
-            .setStrokeColorTop((r, isDark) -> isCrystalNavigation(r, hasNativeBackdrop)
-                    ? WegramCrystalGlass.NAV_TOP_HIGHLIGHT : isDark ? 0x06FFFFFF : 0x11000000)
-            .setStrokeColorBottom((r, isDark) -> isCrystalNavigation(r, hasNativeBackdrop)
-                    ? WegramCrystalGlass.NAV_BOTTOM_EDGE : isDark ? 0x11FFFFFF : 0x20000000)
-            .setShadowColor((r, isDark) -> isCrystalNavigation(r, hasNativeBackdrop)
-                    ? WegramCrystalGlass.NAV_SHADOW : isDark ? 0x04FFFFFF : 0x20000000)
+            .setStrokeColorTop(0x11000000, 0x06FFFFFF)
+            .setStrokeColorBottom(0x20000000, 0x11FFFFFF)
+            .setShadowColor(0x20000000, 0x04FFFFFF)
             .setShadowLayer(dpf2(2.667f), 0, dpf2(0.85f))
             .setStrokeWidth(dpf2(0.4f), dpf2(0.4f))
             .build();
     }
 
-    private static boolean isCrystalNavigation(Theme.ResourcesProvider resourcesProvider, BooleanSupplier hasNativeBackdrop) {
-        return hasNativeBackdrop != null && Theme.isWegramCrystalGlass(resourcesProvider);
-    }
-
     public static BlurredBackgroundProvider topPanel(Theme.ResourcesProvider resourcesProvider) {
-        return topPanel(resourcesProvider, 179);
-    }
-
-    public static BlurredBackgroundProvider folderTabs(Theme.ResourcesProvider resourcesProvider) {
-        return topPanel(resourcesProvider, CRYSTAL_FOLDER_OPACITY);
-    }
-
-    public static BlurredBackgroundProvider folderTabs(Theme.ResourcesProvider resourcesProvider, int currentAccount) {
-        return topPanel(resourcesProvider, CRYSTAL_FOLDER_OPACITY, () -> currentAccount);
-    }
-
-    public static BlurredBackgroundProvider profileTabs(Theme.ResourcesProvider resourcesProvider, int currentAccount,
-                                                        boolean simpleActionBar) {
-        return simpleActionBar
-                ? simpleActionBar(resourcesProvider, CRYSTAL_FOLDER_OPACITY, () -> currentAccount)
-                : folderTabs(resourcesProvider, currentAccount);
-    }
-
-    private static BlurredBackgroundProvider topPanel(Theme.ResourcesProvider resourcesProvider, int crystalFillAlpha) {
-        return topPanel(resourcesProvider, crystalFillAlpha, () -> UserConfig.selectedAccount);
-    }
-
-    private static BlurredBackgroundProvider topPanel(Theme.ResourcesProvider resourcesProvider, int crystalFillAlpha,
-                                                       IntSupplier account) {
         return new BlurredBackgroundProviderBuilder(resourcesProvider)
             .setBackgroundColor((r, isDark) -> {
-                if (Theme.isWegramCrystalGlass(r)) {
-                    return crystalGlassSurface(r, Theme.key_windowBackgroundWhite, crystalFillAlpha, account.getAsInt());
-                }
                 final float alpha = LiteMode.isEnabled(LiteMode.FLAG_LIQUID_GLASS) ? 0.85f : 0.76f;
                 final int colorBg = Theme.getColor(Theme.key_windowBackgroundWhite, r);
                 final int colorTarget = Theme.getColor(Theme.key_glass_targetMainTopPanel, r);
@@ -174,9 +80,6 @@ public class BlurredBackgroundProviderImpl {
     public static BlurredBackgroundProvider emojiViewButton(Theme.ResourcesProvider resourcesProvider) {
         return new BlurredBackgroundProviderBuilder(resourcesProvider)
                 .setBackgroundColor((r, isDark) -> {
-                    if (Theme.isWegramCrystalGlass(r)) {
-                        return crystalGlassSurface(r, Theme.key_windowBackgroundWhite, 182);
-                    }
                     final float alpha = LiteMode.isEnabled(LiteMode.FLAG_LIQUID_GLASS) ? 0.85f : 0.76f;
                     final int colorBg = Theme.getColor(Theme.key_windowBackgroundWhite, r);
                     return Theme.multAlpha(colorBg, alpha);
@@ -239,9 +142,6 @@ public class BlurredBackgroundProviderImpl {
     public static BlurredBackgroundProvider attachMenuSearch(Theme.ResourcesProvider resourcesProvider) {
         return new BlurredBackgroundProviderBuilder(resourcesProvider)
                 .setBackgroundColor((r, isDark) -> {
-                    if (Theme.isWegramCrystalGlass(r)) {
-                        return crystalGlassSurface(r, Theme.key_windowBackgroundWhite, 173);
-                    }
                     final float alpha = LiteMode.isEnabled(LiteMode.FLAG_LIQUID_GLASS) ? 0.85f : 0.76f;
                     final int colorBg = Theme.getColor(Theme.key_windowBackgroundWhite, r);
                     return Theme.multAlpha(colorBg, alpha);
@@ -267,7 +167,6 @@ public class BlurredBackgroundProviderImpl {
     public static BlurredBackgroundProvider bottomPanelChatActivity(Theme.ResourcesProvider resourcesProvider) {
         return new BlurredBackgroundProviderBuilder(resourcesProvider)
                 .setBackgroundColor((r, isDark) -> {
-                    if (Theme.isWegramCrystalGlass(r)) return crystalGlassSurface(r, Theme.key_chat_messagePanelBackground, 188);
                     if (!checkBlurEnabled(resourcesProvider)) {
                         return ColorUtils.setAlphaComponent(Theme.getColor(Theme.key_chat_messagePanelBackground, r), 255);
                     }
@@ -332,16 +231,13 @@ public class BlurredBackgroundProviderImpl {
                         return ColorUtils.setAlphaComponent(Theme.getColor(isDark ?
                             Theme.key_actionBarDefault : Theme.key_chat_topPanelBackground, r), 255);
                     }
-                    if (Theme.isWegramCrystalGlass(r)) {
-                        return crystalGlassSurface(r, Theme.key_chat_topPanelBackground, 180);
-                    }
 
                     final float alpha = LiteMode.isEnabled(LiteMode.FLAG_LIQUID_GLASS) ? 0.85f : 0.76f;
                     final int colorBg = Theme.getColor(Theme.key_chat_topPanelBackground, r);
                     return Theme.multAlpha(colorBg, alpha);
                 })
-                .setStrokeColorTop((r, dark) -> crystalGlassEdge(r, Theme.key_wegramGlassRim, dark ? 0x20FFFFFF : 0xFFFFFFFF))
-                .setStrokeColorBottom((r, dark) -> crystalGlassEdge(r, Theme.key_wegramGlassEdge, dark ? 0x14FFFFFF : 0xFFFFFFFF))
+                .setStrokeColorTop(0xFFFFFFFF, 0x20FFFFFF)
+                .setStrokeColorBottom(0xFFFFFFFF, 0x14FFFFFF)
                 .setShadowColor(0x20000000, 0)
                 //.setShadowLayer(dpf2(10 / 3f), 0, dpf2(2 / 3f))
                 .setStrokeWidth(dpf2(0.55f), dpf2(0.55f))
@@ -355,16 +251,8 @@ public class BlurredBackgroundProviderImpl {
     }
 
     public static BlurredBackgroundProvider simpleActionBar(Theme.ResourcesProvider resourcesProvider) {
-        return simpleActionBar(resourcesProvider, 173, () -> UserConfig.selectedAccount);
-    }
-
-    private static BlurredBackgroundProvider simpleActionBar(Theme.ResourcesProvider resourcesProvider, int crystalOpacity,
-                                                            IntSupplier account) {
         return new BlurredBackgroundProviderBuilder(resourcesProvider)
             .setBackgroundColor((r, isDark) -> {
-                if (Theme.isWegramCrystalGlass(r)) {
-                    return crystalGlassSurface(r, Theme.key_windowBackgroundWhite, crystalOpacity, account.getAsInt());
-                }
                 final float alpha = LiteMode.isEnabled(LiteMode.FLAG_LIQUID_GLASS) ? 0.85f : 0.80f;
                 final int colorBg = Theme.getColor(Theme.key_windowBackgroundGray, r);
                 final int colorTarget = Theme.getColor(Theme.key_windowBackgroundWhite, r);
@@ -381,8 +269,7 @@ public class BlurredBackgroundProviderImpl {
     /** A frosted sheet over the content, e.g. the list over the map: the content shows through its blur. */
     public static BlurredBackgroundProvider frostedSheet(Theme.ResourcesProvider resourcesProvider) {
         return new BlurredBackgroundProviderBuilder(resourcesProvider)
-            .setBackgroundColor((r, isDark) -> Theme.isWegramCrystalGlass(r) ? crystalGlassSurface(r, Theme.key_dialogBackground, 194)
-                    : Theme.multAlpha(Theme.getColor(Theme.key_dialogBackground, r), isDark ? 0.82f : 0.78f))
+            .setBackgroundColor((r, isDark) -> Theme.multAlpha(Theme.getColor(Theme.key_dialogBackground, r), isDark ? 0.82f : 0.78f))
             .setStrokeColorTop(0xFFFFFFFF, 0x20FFFFFF)
             .setStrokeColorBottom(0, 0)
             .setShadowColor(0x16333333, 0)
@@ -459,25 +346,12 @@ public class BlurredBackgroundProviderImpl {
     }
 
     public static BlurredBackgroundProvider inputFieldDialogActivity(Theme.ResourcesProvider resourcesProvider) {
-        if (!Theme.isWegramCrystalGlass(resourcesProvider)) {
-            return topPanel(resourcesProvider);
-        }
-        return new BlurredBackgroundProviderBuilder(resourcesProvider)
-                .setBackgroundColor((r, dark) -> crystalGlassSurface(r, Theme.key_windowBackgroundWhite, 188))
-                .setStrokeColorTop((r, dark) -> crystalGlassEdge(r, Theme.key_wegramGlassRim, dark ? 0x06FFFFFF : 0x11000000))
-                .setStrokeColorBottom((r, dark) -> crystalGlassEdge(r, Theme.key_wegramGlassEdge, dark ? 0x11FFFFFF : 0x20000000))
-                .setShadowColor(0x20000000, 0)
-                .setShadowLayer(dpf2(2.667f), 0, dpf2(0.85f))
-                .setStrokeWidth(dpf2(0.4f), dpf2(0.4f))
-                .build();
+        return topPanel(resourcesProvider);
     }
 
     public static BlurredBackgroundProvider inputFieldShareAlert(Theme.ResourcesProvider resourcesProvider) {
         return new BlurredBackgroundProviderBuilder(resourcesProvider)
                 .setBackgroundColor((r, isDark) -> {
-                    if (Theme.isWegramCrystalGlass(r)) {
-                        return crystalGlassSurface(r, Theme.key_chat_messagePanelBackground, 193);
-                    }
                     final float alpha = LiteMode.isEnabled(LiteMode.FLAG_LIQUID_GLASS) ? 0.85f : 0.76f;
                     final int colorBg = Theme.getColor(Theme.key_windowBackgroundWhite, r);
                     final int colorTarget = Theme.getColor(Theme.key_chat_messagePanelBackground, r);

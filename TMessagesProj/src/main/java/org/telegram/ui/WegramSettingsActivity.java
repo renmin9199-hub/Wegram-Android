@@ -28,11 +28,9 @@ import org.telegram.ui.ActionBar.ThemeBind;
 import org.telegram.ui.Cells.TextCheckCell;
 import org.telegram.ui.Components.BulletinFactory;
 import org.telegram.ui.Components.IconBackgroundColors;
-import org.telegram.ui.Components.RecyclerListView;
 import org.telegram.ui.Components.UItem;
 import org.telegram.ui.Components.UniversalAdapter;
 import org.telegram.ui.Components.UniversalFragment;
-import org.telegram.ui.Components.glass.CrystalGlassSurface;
 
 import java.util.ArrayList;
 
@@ -109,23 +107,12 @@ public final class WegramSettingsActivity extends UniversalFragment implements N
     public View createView(Context context) {
         setHasOwnBackground(true);
         View view = super.createView(context);
-        view.setBackground(CrystalGlassSurface.pageBackground(getResourceProvider(), Theme.key_wegramGlassSettingsBackdrop));
+        ThemeBind.backgroundColor(view, Theme.key_windowBackgroundWhite, getResourceProvider());
         listView.setBackground(null);
         listView.adapter.setApplyBackground(false);
         listView.setSections(true);
-        listView.setCrystalGlassSurfaceSections();
         listView.setSectionOutlineColorKey(Theme.key_divider);
         return view;
-    }
-
-    @Override
-    protected boolean useSimpleActionBar() {
-        return Theme.isWegramCrystalGlass(getResourceProvider());
-    }
-
-    @Override
-    protected RecyclerListView getListViewForSimpleGlass() {
-        return Theme.isWegramCrystalGlass(getResourceProvider()) ? listView : null;
     }
 
     @Override
@@ -167,13 +154,7 @@ public final class WegramSettingsActivity extends UniversalFragment implements N
 
     @Override
     protected void fillItems(ArrayList<UItem> items, UniversalAdapter adapter) {
-        final boolean crystal = Theme.isWegramCrystalGlass(getResourceProvider());
-        final int sectionGap = crystal ? AndroidUtilities.dp(SECTION_GAP) : SECTION_GAP;
-        if (crystal) {
-            // Leave the first title below the floating back control, with scrolling beneath it thereafter.
-            items.add(UItem.asSpace(AndroidUtilities.dp(20)));
-        }
-        items.add(WegramSettingsRows.header(text(R.string.WgChatListSection), crystal));
+        items.add(WegramSettingsRows.header(text(R.string.WgChatListSection)));
         items.add(WegramSettingsRows.toggle(MANAGED, text(R.string.WgShowManaged), ManagedFolderPrefs.isVisible(currentAccount),
                 IconBackgroundColors.BLUE, R.drawable.wg_settings_managed));
         items.add(WegramSettingsRows.toggle(HIDE_ALL_TAB, text(R.string.WgHideAllTab), WegramChatPreferences.hideAllTab(currentAccount),
@@ -185,9 +166,9 @@ public final class WegramSettingsActivity extends UniversalFragment implements N
         items.add(WegramSettingsRows.toggle(UNREAD_FIRST, text(R.string.WgUnreadFirst), UnreadFirstSettings.isEnabled(),
                 IconBackgroundColors.BLUE_LIGHT, R.drawable.wg_settings_unread_first));
 
-        items.add(UItem.asSpace(sectionGap));
+        items.add(UItem.asSpace(SECTION_GAP));
 
-        items.add(WegramSettingsRows.header(text(R.string.WgMessageActionsSection), crystal));
+        items.add(WegramSettingsRows.header(text(R.string.WgMessageActionsSection)));
         items.add(WegramSettingsRows.action(MESSAGE_MENU, text(R.string.WgSettingsAdjustMessageMenu),
                 IconBackgroundColors.PURPLE, R.drawable.wg_settings_message_menu));
         items.add(WegramSettingsRows.action(INPUT_EDIT_MENU, text(R.string.WgSettingsAdjustInputEditMenu),
@@ -198,9 +179,9 @@ public final class WegramSettingsActivity extends UniversalFragment implements N
                 IconBackgroundColors.CYAN, R.drawable.wg_settings_forward_groups));
         items.add(WegramSettingsRows.toggle(TEXT_LINK_PREVIEW, text(R.string.WgTextLinkPreview), WegramChatPreferences.isLinkPreviewEnabled(),
                 IconBackgroundColors.BLUE, R.drawable.wg_settings_link_preview));
-        items.add(UItem.asSpace(20, sectionGap));
+        items.add(UItem.asSpace(20, SECTION_GAP));
 
-        items.add(WegramSettingsRows.header(text(R.string.WgDisplayRemindersSection), crystal));
+        items.add(WegramSettingsRows.header(text(R.string.WgDisplayRemindersSection)));
         items.add(WegramSettingsRows.toggle(SHOW_USER_ID, text(R.string.WgShowUserId), WegramDisplayPreferences.showUserId(),
                 IconBackgroundColors.BLUE_DEEP, R.drawable.wg_settings_user_id));
         items.add(WegramSettingsRows.toggle(HIDE_OWN_BIRTHDAY, text(R.string.WgHideOwnBirthday), WegramDisplayPreferences.hideOwnBirthdayPrompt(),
@@ -208,8 +189,8 @@ public final class WegramSettingsActivity extends UniversalFragment implements N
         items.add(WegramSettingsRows.toggle(HIDE_OTHER_BIRTHDAYS, text(R.string.WgHideOtherBirthdays), WegramDisplayPreferences.hideOthersBirthdayReminder(),
                 IconBackgroundColors.ORANGE_DEEP, R.drawable.wg_settings_hide_birthday_alerts));
 
-        items.add(UItem.asSpace(sectionGap));
-        items.add(WegramSettingsRows.header(text(R.string.WgAboutAndSupport), crystal));
+        items.add(UItem.asSpace(SECTION_GAP));
+        items.add(WegramSettingsRows.header(text(R.string.WgAboutAndSupport)));
         items.add(WegramAboutActivity.infoLink(WEBSITE, IconBackgroundColors.BLUE, R.drawable.msg_openin,
                 text(R.string.WgSupportWebsite), WegramLinks.SITE));
         items.add(WegramAboutActivity.infoLink(OFFICIAL_CHANNEL, IconBackgroundColors.BLUE_DEEP, R.drawable.msg_channel,

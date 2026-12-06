@@ -186,7 +186,7 @@ public final class WegramForwardGroupEditActivity extends BaseFragment implement
             }
         };
         listView.setSections();
-        WegramSettingsRows.useCrystalPageBackground(root, listView, getResourceProvider());
+        ThemeBind.backgroundColor(root, Theme.key_windowBackgroundGray, getResourceProvider());
         listView.setSectionsDrawBackground(true);
         listView.setVerticalScrollBarEnabled(false);
         listView.setLayoutManager(new LinearLayoutManager(context));

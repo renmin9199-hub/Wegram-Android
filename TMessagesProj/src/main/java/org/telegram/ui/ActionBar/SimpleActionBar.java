@@ -11,7 +11,6 @@ import android.graphics.PorterDuff;
 import android.graphics.PorterDuffColorFilter;
 import android.graphics.Path;
 import android.graphics.RectF;
-import android.graphics.Rect;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.InsetDrawable;
 import android.text.Editable;
@@ -50,8 +49,6 @@ import org.telegram.ui.Components.blur3.BlurredBackgroundDrawableViewFactory;
 import org.telegram.utils.glass.source.GlassSourceCrossfade;
 import org.telegram.ui.Components.blur3.drawable.BlurredBackgroundDrawable;
 import org.telegram.ui.Components.blur3.drawable.color.BlurredBackgroundColorProvider;
-import org.telegram.ui.Components.glass.WegramCrystalGlass;
-import androidx.core.graphics.ColorUtils;
 import org.telegram.utils.settings.SharedSettings;
 
 import java.util.ArrayList;
@@ -106,10 +103,6 @@ public class SimpleActionBar extends FrameLayout implements FactorAnimator.Targe
     private BlurredBackgroundDrawable glassBack;
     private BlurredBackgroundDrawable glassMenu;
     private BlurredBackgroundDrawable glassDone;
-    private WegramCrystalGlass.ButtonMaterial buttonMaterial;
-    private boolean useLightCrystalButtonFace;
-    private final Rect buttonSampleBounds = new Rect();
-    private final RectF buttonFaceBounds = new RectF();
     private BlurredBackgroundDrawable glassSearchClose;
     /** The title on glass of its own, see {@link #setTitleGlass}. */
     private BlurredBackgroundDrawable glassTitle;
@@ -245,14 +238,6 @@ public class SimpleActionBar extends FrameLayout implements FactorAnimator.Targe
         invalidate();
         if (openMenuOverlay != null) {
             openMenuOverlay.invalidate();
-        }
-    }
-
-    /** Strengthens the light glass face on screens whose controls always have dark foregrounds. */
-    public void setUseLightCrystalButtonFace(boolean value) {
-        if (useLightCrystalButtonFace != value) {
-            useLightCrystalButtonFace = value;
-            invalidate();
         }
     }
 
@@ -530,7 +515,7 @@ public class SimpleActionBar extends FrameLayout implements FactorAnimator.Targe
             final float hw = backButton.getWidth() / 2f * backButton.getScaleX(), hh = backButton.getHeight() / 2f * backButton.getScaleY();
             glassBack.setBounds((int) (cx - hw) - p, (int) (cy - hh) - p, (int) (cx + hw) + p, (int) (cy + hh) + p);
             glassBack.setAlpha((int) (255 * backButton.getAlpha()));
-            drawGlassButton(canvas, glassBack, backButton, backButton.getAlpha());
+            glassBack.draw(canvas);
         }
 
         if (glassDone != null && doneButton != null && doneButton.drawsGlass() && doneButton.getVisibility() == VISIBLE && doneButton.getAlpha() > 0) {
@@ -539,7 +524,7 @@ public class SimpleActionBar extends FrameLayout implements FactorAnimator.Targe
             final float hw = doneButton.getWidth() / 2f * doneButton.getScaleX(), hh = doneButton.getHeight() / 2f * doneButton.getScaleY();
             glassDone.setBounds((int) (cx - hw) - p, (int) (cy - hh) - p, (int) (cx + hw) + p, (int) (cy + hh) + p);
             glassDone.setAlpha((int) (255 * doneButton.getAlpha()));
-            drawGlassButton(canvas, glassDone, doneButton, doneButton.getAlpha());
+            glassDone.draw(canvas);
         }
 
         // the glass is under a title with a menu: the shown one while it can be tapped, and one fading out with it; when
@@ -594,26 +579,6 @@ public class SimpleActionBar extends FrameLayout implements FactorAnimator.Targe
         }
 
         super.dispatchDraw(canvas);
-    }
-
-    private void drawGlassButton(Canvas canvas, BlurredBackgroundDrawable backdrop, View view, float alpha) {
-        if (!Theme.isWegramCrystalGlass(resourcesProvider)) {
-            backdrop.draw(canvas);
-            return;
-        }
-        if (buttonMaterial == null) buttonMaterial = new WegramCrystalGlass.ButtonMaterial();
-        backdrop.getBoundsWithPaddingInset(buttonSampleBounds);
-        buttonFaceBounds.set(buttonSampleBounds);
-        final float radius = buttonFaceBounds.height() * .5f;
-        final float press = view == null ? 0f : WegramCrystalGlass.ButtonMaterial.pressFor(view);
-        if (view != null && !view.isEnabled()) alpha *= .6f;
-        if (useLightCrystalButtonFace) {
-            buttonMaterial.drawHighContrast(canvas, buttonFaceBounds, radius, alpha, press, false);
-        } else if (ColorUtils.calculateLuminance(getItemsColor(getActionModeFactor() > .5f)) > .55f) {
-            buttonMaterial.drawHighContrast(canvas, buttonFaceBounds, radius, alpha, press, true, backdrop);
-        } else {
-            buttonMaterial.drawWithBackdrop(canvas, buttonFaceBounds, radius, alpha, press, backdrop);
-        }
     }
 
     /**

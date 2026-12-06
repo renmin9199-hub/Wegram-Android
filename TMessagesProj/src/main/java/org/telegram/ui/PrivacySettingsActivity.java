@@ -16,7 +16,6 @@ import android.content.Context;
 import android.content.DialogInterface;
 import android.graphics.PorterDuff;
 import android.graphics.PorterDuffColorFilter;
-import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
 import android.os.Build;
 import android.text.SpannableString;
@@ -77,10 +76,8 @@ import org.telegram.ui.Components.RecyclerListView;
 import org.telegram.ui.Components.TextStyleSpan;
 import org.telegram.ui.Components.blur3.BlurredBackgroundWithFadeDrawable;
 import org.telegram.ui.Components.blur3.drawable.color.impl.BlurredBackgroundProviderImpl;
-import org.telegram.ui.Components.glass.CrystalGlassSurface;
 import org.telegram.ui.bots.BotBiometry;
 import org.telegram.ui.bots.BotBiometrySettings;
-import org.telegram.utils.glass.BaseFragmentSimpleGlass;
 
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -310,11 +307,9 @@ public class PrivacySettingsActivity extends BaseFragment implements Notificatio
 
         fragmentView = new FrameLayout(context);
         FrameLayout frameLayout = (FrameLayout) fragmentView;
-        frameLayout.setBackground(CrystalGlassSurface.pageBackground(getResourceProvider(), -1));
 
         listView = new RecyclerListView(context, getResourceProvider());
         listView.setSections();
-        listView.setFrostedCrystalGlassSurfaceSections();
         listView.setSectionsDrawBackground(true);
         listView.setLayoutManager(layoutManager = new LinearLayoutManager(context, LinearLayoutManager.VERTICAL, false) {
             @Override
@@ -687,46 +682,6 @@ public class PrivacySettingsActivity extends BaseFragment implements Notificatio
     @Override
     protected RecyclerListView getListViewForSimpleGlass() {
         return listView;
-    }
-
-    @Override
-    protected void onViewCreated(View view) {
-        super.onViewCreated(view);
-        updateGlassListPadding();
-    }
-
-    @Override
-    public void onInsets(int left, int top, int right, int bottom) {
-        super.onInsets(left, top, right, bottom);
-        updateGlassListPadding();
-    }
-
-    @Override
-    public void onThemeColorsChanged() {
-        super.onThemeColorsChanged();
-        updateGlassListPadding();
-        if (listView != null && Theme.isWegramCrystalGlass(getResourceProvider())) {
-            for (int i = 0; i < listView.getChildCount(); i++) {
-                clearGlassRowBacking(listView.getChildAt(i));
-            }
-        }
-    }
-
-    private void updateGlassListPadding() {
-        if (listView == null) {
-            return;
-        }
-        final int extraBottom = Theme.isWegramCrystalGlass(getResourceProvider()) ? dp(12) : 0;
-        BaseFragmentSimpleGlass.setListViewParams(listView, mSystemInsets.top, mSystemInsets.bottom,
-                ActionBar.getCurrentActionBarHeight(), extraBottom);
-    }
-
-    private void clearGlassRowBacking(View row) {
-        // The section owns the material. A legacy theme description can leave a solid fill on recycled rows.
-        if ((row instanceof TextSettingsCell || row instanceof HeaderCell || row instanceof TextCheckCell)
-                && row.getBackground() instanceof ColorDrawable) {
-            row.setBackground(null);
-        }
     }
 
     @Override
@@ -1135,9 +1090,6 @@ public class PrivacySettingsActivity extends BaseFragment implements Notificatio
 
         @Override
         public void onBindViewHolder(RecyclerView.ViewHolder holder, int position) {
-            if (Theme.isWegramCrystalGlass(getResourceProvider())) {
-                clearGlassRowBacking(holder.itemView);
-            }
             switch (holder.getItemViewType()) {
                 case 0:
                     boolean showLoading = false;
@@ -1490,9 +1442,7 @@ public class PrivacySettingsActivity extends BaseFragment implements Notificatio
     public ArrayList<ThemeDescription> getThemeDescriptions() {
         ArrayList<ThemeDescription> themeDescriptions = new ArrayList<>();
 
-        if (!Theme.isWegramCrystalGlass(getResourceProvider())) {
-            themeDescriptions.add(new ThemeDescription(listView, ThemeDescription.FLAG_CELLBACKGROUNDCOLOR, new Class[]{TextSettingsCell.class, HeaderCell.class, TextCheckCell.class}, null, null, null, Theme.key_windowBackgroundWhite));
-        }
+        themeDescriptions.add(new ThemeDescription(listView, ThemeDescription.FLAG_CELLBACKGROUNDCOLOR, new Class[]{TextSettingsCell.class, HeaderCell.class, TextCheckCell.class}, null, null, null, Theme.key_windowBackgroundWhite));
 
 //        themeDescriptions.add(new ThemeDescription(actionBar, ThemeDescription.FLAG_BACKGROUND, null, null, null, null, Theme.key_actionBarDefault));
 

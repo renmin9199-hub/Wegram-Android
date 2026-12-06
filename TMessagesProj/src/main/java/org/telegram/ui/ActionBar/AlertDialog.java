@@ -73,8 +73,6 @@ import org.telegram.ui.Components.AnimatedFloat;
 import org.telegram.ui.Components.AttachableDrawable;
 import org.telegram.ui.Components.EffectsTextView;
 import org.telegram.ui.Components.LayoutHelper;
-import org.telegram.ui.Components.glass.WegramCrystalGlass;
-import org.telegram.ui.Components.glass.CrystalGlassButtonBackground;
 import org.telegram.ui.Components.LineProgressView;
 import org.telegram.ui.Components.RLottieDrawable;
 import org.telegram.ui.Components.RLottieImageView;
@@ -288,20 +286,11 @@ public class AlertDialog extends Dialog implements Drawable.Callback, Notificati
         return false; // Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && LaunchActivity.systemBlurEnabled;
     }
 
-    private boolean drawsBlurredBackground() {
-        return blurredBackground && !Theme.isWegramCrystalGlass(resourcesProvider);
-    }
-
     public void redPositive() {
         TextView button = (TextView) getButton(DialogInterface.BUTTON_POSITIVE);
         if (button != null) {
             ThemeBind.textColor(button, Theme.key_text_RedBold, themedColors);
         }
-    }
-
-    private Drawable createDialogActionBackground(int color) {
-        // Semantic colors remain on the button label; list option rows keep their own selector.
-        return CrystalGlassButtonBackground.adapt(resourcesProvider, 20, Theme.getRoundRectSelectorDrawable(dp(20), color));
     }
 
     public static class AlertDialogCell extends FrameLayout {
@@ -377,7 +366,7 @@ public class AlertDialog extends Dialog implements Drawable.Callback, Notificati
         blurredBackground = (blurredNativeBackground || !supportsNativeBlur() && SharedConfig.getDevicePerformanceClass() >= SharedConfig.PERFORMANCE_CLASS_HIGH && LiteMode.isEnabled(LiteMode.FLAG_CHAT_BLUR)) && isDark;
 
         backgroundPaddings = new Rect();
-        if (progressStyle != ALERT_TYPE_SPINNER || drawsBlurredBackground()) {
+        if (progressStyle != ALERT_TYPE_SPINNER || blurredBackground) {
             shadowDrawable = context.getResources().getDrawable(R.drawable.popup_fixed_alert4).mutate();
             blurOpacity = progressStyle == ALERT_TYPE_SPINNER ? 0.55f : (isDark ? 0.80f : 0.985f);
             shadowDrawable.setColorFilter(new PorterDuffColorFilter(backgroundColor, PorterDuff.Mode.MULTIPLY));
@@ -643,7 +632,7 @@ public class AlertDialog extends Dialog implements Drawable.Callback, Notificati
 
         @Override
         public void draw(Canvas canvas) {
-            if (drawsBlurredBackground() && !blurredNativeBackground) {
+            if (blurredBackground && !blurredNativeBackground) {
                 float r;
                 if (progressViewStyle == ALERT_TYPE_SPINNER && progressViewContainer != null) {
                     r = dp(18);
@@ -684,7 +673,7 @@ public class AlertDialog extends Dialog implements Drawable.Callback, Notificati
 
         @Override
         protected void dispatchDraw(Canvas canvas) {
-            if (drawBackground && !drawsBlurredBackground()) {
+            if (drawBackground && !blurredBackground) {
                 shadowDrawable.setBounds(0, 0, getMeasuredWidth(), getMeasuredHeight());
                 if (topView != null && notDrawBackgroundOnTopView) {
                     int clipTop = topView.getBottom();
@@ -695,13 +684,6 @@ public class AlertDialog extends Dialog implements Drawable.Callback, Notificati
                 } else {
                     shadowDrawable.draw(canvas);
                 }
-            }
-            if (progressViewStyle == ALERT_TYPE_MESSAGE && !notDrawBackgroundOnTopView
-                    && (drawBackground || (shadowDrawable != null && getBackground() == shadowDrawable))
-                    && Theme.isWegramCrystalGlass(resourcesProvider)) {
-                AndroidUtilities.rectTmp.set(getPaddingLeft(), getPaddingTop(),
-                        getMeasuredWidth() - getPaddingRight(), getMeasuredHeight() - getPaddingBottom());
-                WegramCrystalGlass.drawRim(canvas, AndroidUtilities.rectTmp, dp(20), resourcesProvider);
             }
             super.dispatchDraw(canvas);
         }
@@ -818,10 +800,10 @@ public class AlertDialog extends Dialog implements Drawable.Callback, Notificati
     protected View inflateContent(boolean setContent) {
         containerView = new AlertDialogView(getContext());
         containerView.setOrientation(LinearLayout.VERTICAL);
-        if ((drawsBlurredBackground() || progressViewStyle == ALERT_TYPE_SPINNER) && progressViewStyle != ALERT_TYPE_LOADING) {
+        if ((blurredBackground || progressViewStyle == ALERT_TYPE_SPINNER) && progressViewStyle != ALERT_TYPE_LOADING) {
             containerView.setBackground(null);
             containerView.setPadding(0, 0, 0, 0);
-            if (drawsBlurredBackground() && !blurredNativeBackground) {
+            if (blurredBackground && !blurredNativeBackground) {
                 containerView.setWillNotDraw(false);
             }
             drawBackground = false;
@@ -1030,7 +1012,7 @@ public class AlertDialog extends Dialog implements Drawable.Callback, Notificati
 
             progressViewContainer = new FrameLayout(getContext());
             backgroundColor = getThemedColor(backgroundColorKey = Theme.key_dialog_inlineProgressBackground);
-            if (!(drawsBlurredBackground() && !blurredNativeBackground)) {
+            if (!(blurredBackground && !blurredNativeBackground)) {
                 progressViewContainer.setBackgroundDrawable(Theme.createRoundRectDrawable(dp(18), backgroundColor));
             }
             containerView.addView(progressViewContainer, LayoutHelper.createLinear(86, 86, Gravity.CENTER));
@@ -1271,7 +1253,7 @@ public class AlertDialog extends Dialog implements Drawable.Callback, Notificati
                     @Override
                     public void setTextColor(int color) {
                         super.setTextColor(color);
-                        setBackground(createDialogActionBackground(color));
+                        setBackground(Theme.getRoundRectSelectorDrawable(dp(20), color));
                     }
                 };
                 textView.setMinWidth(dp(64));
@@ -1281,7 +1263,7 @@ public class AlertDialog extends Dialog implements Drawable.Callback, Notificati
                 textView.setGravity(Gravity.CENTER);
                 textView.setTypeface(AndroidUtilities.bold());
                 textView.setText(positiveButtonText);
-                textView.setBackground(createDialogActionBackground(getThemedColor(dialogButtonColorKey)));
+                textView.setBackground(Theme.getRoundRectSelectorDrawable(dp(20), getThemedColor(dialogButtonColorKey)));
                 textView.setPadding(dp(12), 0, dp(12), 0);
                 if (verticalButtons) {
                     buttonsLayout.addView(textView, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 40, Gravity.FILL_HORIZONTAL));
@@ -1310,7 +1292,7 @@ public class AlertDialog extends Dialog implements Drawable.Callback, Notificati
                     @Override
                     public void setTextColor(int color) {
                         super.setTextColor(color);
-                        setBackground(createDialogActionBackground(color));
+                        setBackground(Theme.getRoundRectSelectorDrawable(dp(20), color));
                     }
                 };
                 textView.setMinWidth(dp(64));
@@ -1322,7 +1304,7 @@ public class AlertDialog extends Dialog implements Drawable.Callback, Notificati
                 textView.setEllipsize(TextUtils.TruncateAt.END);
                 textView.setSingleLine(true);
                 textView.setText(negativeButtonText.toString());
-                textView.setBackground(createDialogActionBackground(getThemedColor(dialogButtonColorKey)));
+                textView.setBackground(Theme.getRoundRectSelectorDrawable(dp(20), getThemedColor(dialogButtonColorKey)));
                 textView.setPadding(dp(12), 0, dp(12), 0);
                 if (verticalButtons) {
                     buttonsLayout.addView(textView, 0, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 40, Gravity.FILL_HORIZONTAL));
@@ -1351,7 +1333,7 @@ public class AlertDialog extends Dialog implements Drawable.Callback, Notificati
                     @Override
                     public void setTextColor(int color) {
                         super.setTextColor(color);
-                        setBackground(createDialogActionBackground(color));
+                        setBackground(Theme.getRoundRectSelectorDrawable(dp(20), color));
                     }
                 };
                 textView.setMinWidth(dp(64));
@@ -1363,7 +1345,7 @@ public class AlertDialog extends Dialog implements Drawable.Callback, Notificati
                 textView.setEllipsize(TextUtils.TruncateAt.END);
                 textView.setSingleLine(true);
                 textView.setText(neutralButtonText.toString());
-                textView.setBackground(createDialogActionBackground(getThemedColor(dialogButtonColorKey)));
+                textView.setBackground(Theme.getRoundRectSelectorDrawable(dp(20), getThemedColor(dialogButtonColorKey)));
                 textView.setPadding(dp(12), 0, dp(12), 0);
                 if (verticalButtons) {
                     buttonsLayout.addView(textView, 1, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 40, Gravity.FILL_HORIZONTAL));
@@ -1392,7 +1374,7 @@ public class AlertDialog extends Dialog implements Drawable.Callback, Notificati
                     @Override
                     public void setTextColor(int color) {
                         super.setTextColor(color);
-                        setBackground(createDialogActionBackground(color));
+                        setBackgroundDrawable(Theme.getRoundRectSelectorDrawable(dp(20), color));
                     }
                 };
                 textView.setMinWidth(dp(64));
@@ -1404,7 +1386,7 @@ public class AlertDialog extends Dialog implements Drawable.Callback, Notificati
                 textView.setEllipsize(TextUtils.TruncateAt.END);
                 textView.setSingleLine(true);
                 textView.setText(negative2ButtonText.toString());
-                textView.setBackground(createDialogActionBackground(getThemedColor(dialogButtonColorKey)));
+                textView.setBackground(Theme.getRoundRectSelectorDrawable(dp(20), getThemedColor(dialogButtonColorKey)));
                 textView.setPadding(dp(12), 0, dp(12), 0);
                 if (verticalButtons) {
                     buttonsLayout.addView(textView, 0, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 40, Gravity.FILL_HORIZONTAL));
@@ -1466,7 +1448,7 @@ public class AlertDialog extends Dialog implements Drawable.Callback, Notificati
             params.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT;
         }
 
-        if (drawsBlurredBackground()) {
+        if (blurredBackground) {
             if (supportsNativeBlur()) {
                 if (progressViewStyle == ALERT_TYPE_MESSAGE) {
                     blurredNativeBackground = true;

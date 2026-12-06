@@ -6,13 +6,12 @@ apply plugin: 'org.telegram.build-app-plugin'
 def wegramPublicBeta = providers.gradleProperty('wegramPublicBeta').orNull == 'true'
 def wegramDev = providers.gradleProperty('wegramDev').orNull == 'true'
 def wegramOfficialRelease = providers.gradleProperty('wegramOfficialRelease').orNull == 'true'
-def wegramDiagnostics = providers.gradleProperty('wegramGlassDiagnostics').orNull == 'true'
 def hasDevelopmentConfig = providers.environmentVariable('WEGRAM_DEV_PROPERTIES_FILE').isPresent()
 def injectedTestOnly = providers.gradleProperty('android.injected.testOnly').orNull == 'true'
 def requestedAbis = providers.gradleProperty('android.injected.build.abi').orNull
 def checkReleaseIsolation = {
-    if (wegramDev || wegramDiagnostics || hasDevelopmentConfig || injectedTestOnly) {
-        throw new GradleException('Official Wegram release builds cannot use developer, diagnostics, or test-only configuration.')
+    if (wegramDev || hasDevelopmentConfig || injectedTestOnly) {
+        throw new GradleException('Official Wegram release builds cannot use developer or test-only configuration.')
     }
     if (requestedAbis != null && !requestedAbis.trim().isEmpty()) {
         throw new GradleException('Official Wegram release builds must use all configured ABIs.')

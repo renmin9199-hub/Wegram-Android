@@ -172,7 +172,6 @@ public class GlassFadeBlurredDrawable extends GlassDrawable {
 
     @Override
     public void draw(@NonNull Canvas canvas) {
-        selectImpl(getGlassSettings());
         final Rect bounds = getBounds();
         if (bounds.isEmpty() || getAlpha() <= 0) {
             return;
@@ -195,11 +194,7 @@ public class GlassFadeBlurredDrawable extends GlassDrawable {
 
     @Override
     protected void onGlassSettingsChanged(GlassSettings glassSettings) {
-        selectImpl(glassSettings);
-    }
-
-    private void selectImpl(GlassSettings glassSettings) {
-        final Impl newImpl = glassSettings.isBlurEnabled && !Theme.isWegramCrystalGlass() ? blurredImpl : overlayOnlyImpl;
+        final Impl newImpl = glassSettings.isBlurEnabled ? blurredImpl : overlayOnlyImpl;
         if (impl != newImpl) {
             if (impl != null) {
                 impl.discard();
@@ -247,7 +242,6 @@ public class GlassFadeBlurredDrawable extends GlassDrawable {
 
     @Override
     public void buildDisplayList() {
-        selectImpl(getGlassSettings());
         final Rect bounds = getBounds();
         if (bounds.isEmpty()) {
             impl.discard();
@@ -312,13 +306,7 @@ public class GlassFadeBlurredDrawable extends GlassDrawable {
 
     @Override
     public boolean shouldHaveDisplayList() {
-        selectImpl(getGlassSettings());
         return impl.shouldHaveDisplayList();
-    }
-
-    @Override
-    public boolean requiresBackdropCapture() {
-        return !Theme.isWegramCrystalGlass();
     }
 
     @Override

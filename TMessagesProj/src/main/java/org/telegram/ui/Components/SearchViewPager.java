@@ -509,14 +509,6 @@ public class SearchViewPager extends ViewPagerFixed implements FilteredSearchVie
         botsSearchListView.setEmptyView(botsEmptyView);
         botsSearchListView.setAdapter(botsSearchAdapter = new DialogsBotsAdapter(botsSearchListView, context, currentAccount, folderId, false, null) {
             @Override
-            public void onBindViewHolder(@NonNull RecyclerView.ViewHolder holder, int position) {
-                if (holder.itemView instanceof ProfileSearchCell) {
-                    ((ProfileSearchCell) holder.itemView).setAppSearchOpenButtonStyle(true);
-                }
-                super.onBindViewHolder(holder, position);
-            }
-
-            @Override
             public void update(boolean animated) {
                 super.update(animated);
                 botsEmptyView.showProgress(loadingMessages || loadingBots || searchMessages == null || !searchMessages.isEmpty(), animated);

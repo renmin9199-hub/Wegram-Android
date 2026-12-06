@@ -164,7 +164,6 @@ android {
         buildConfigField 'boolean', 'WEGRAM_PUBLIC_BETA', (providers.gradleProperty('wegramPublicBeta').orNull == 'true' ||
                 providers.gradleProperty('wegramOfficialRelease').orNull == 'true').toString()
         buildConfigField 'boolean', 'WEGRAM_DEVELOPER_FEATURES', (providers.gradleProperty('wegramDev').orNull == 'true').toString()
-        buildConfigField 'boolean', 'WEGRAM_GLASS_DIAGNOSTICS', (providers.gradleProperty('wegramGlassDiagnostics').orNull == 'true').toString()
         minSdk 23
 
         vectorDrawables.generatedDensities = ['mdpi', 'hdpi', 'xhdpi', 'xxhdpi']

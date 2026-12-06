@@ -26,11 +26,11 @@ import org.telegram.ui.ActionBar.ActionBarMenuItem;
 import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.Theme;
+import org.telegram.ui.ActionBar.ThemeBind;
 import org.telegram.ui.Components.EditTextBoldCursor;
 import org.telegram.ui.Components.UItem;
 import org.telegram.ui.Components.UniversalAdapter;
 import org.telegram.ui.Components.UniversalFragment;
-import org.telegram.ui.Components.glass.CrystalGlassSurface;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -511,10 +511,9 @@ abstract class ContactFolderPage extends UniversalFragment implements Notificati
     public View createView(Context context) {
         setHasOwnBackground(true);
         View view = super.createView(context);
-        view.setBackground(CrystalGlassSurface.pageBackground(getResourceProvider(), Theme.key_windowBackgroundGray));
+        ThemeBind.backgroundColor(view, Theme.key_windowBackgroundGray, getResourceProvider());
         listView.setSections();
         listView.setSectionsDrawBackground(true);
-        listView.setCrystalGlassSurfaceSections();
         return view;
     }
 

@@ -2,8 +2,6 @@ package org.telegram.utils.glass;
 
 import static org.telegram.messenger.AndroidUtilities.dp;
 
-import android.graphics.Canvas;
-import android.graphics.RectF;
 import android.graphics.drawable.Drawable;
 import android.os.Build;
 import android.view.Gravity;
@@ -26,10 +24,7 @@ import org.telegram.ui.Components.ViewPagerFixed;
 import org.telegram.ui.Components.blur3.BlurredBackgroundDrawableViewFactory;
 import org.telegram.ui.Components.blur3.BlurredBackgroundWithFadeDrawable;
 import org.telegram.ui.Components.blur3.capture.IBlur3Capture;
-import org.telegram.ui.Components.blur3.capture.IBlur3Hash;
 import org.telegram.ui.Components.blur3.drawable.color.impl.BlurredBackgroundProviderImpl;
-import org.telegram.ui.Components.glass.CrystalGlassSurface;
-import org.telegram.ui.Components.glass.WegramCrystalGlass;
 import org.telegram.utils.glass.source.GlassSourceColor;
 import org.telegram.utils.glass.source.GlassSourceCrossfade;
 import org.telegram.utils.glass.source.GlassSourceRenderNode;
@@ -133,7 +128,10 @@ public class BaseFragmentSimpleGlass {
      * it (the profile's buttons over the photo). The glass of the settings still goes static: only that glass is captured.
      */
     public void setCaptureIgnoresBlurSetting(boolean ignores) {
-        captureIgnoresBlurSetting = ignores;
+        if (captureIgnoresBlurSetting != ignores) {
+            captureIgnoresBlurSetting = ignores;
+            glassEngine.invalidateCapturePositions();
+        }
     }
 
     @Nullable
@@ -153,21 +151,8 @@ public class BaseFragmentSimpleGlass {
 
     private View contentView;
     private View clipView;
-    private Theme.ResourcesProvider resourcesProvider;
 
     private IBlur3Capture capture;
-    private final IBlur3Capture captureWithBacking = new IBlur3Capture() {
-        @Override public void capture(Canvas canvas, RectF position) {
-            CrystalGlassSurface.drawWaterlight(canvas, contentView.getWidth(), contentView.getHeight());
-            if (capture != null) capture.capture(canvas, position);
-        }
-
-        @Override public void captureCalculateHash(IBlur3Hash hash, RectF position) {
-            hash.add(contentView.getWidth());
-            hash.add(contentView.getHeight());
-            if (capture != null) capture.captureCalculateHash(hash, position);
-        }
-    };
 
 
 
@@ -282,13 +267,9 @@ public class BaseFragmentSimpleGlass {
 
     /** Moves the header (an {@link ActionBar} or a {@link SimpleActionBar}) above the content and puts it on glass. */
     private void setupHeader(FrameLayout contentView, @Nullable View header, Theme.ResourcesProvider resourceProvider) {
-        resourcesProvider = resourceProvider;
-        glassEngine.setCaptureAvailability(this::isCaptureAllowed);
         if (header == null) {
             return;
         }
-        factory.setCrystalGlassMaterial(resourceProvider);
-        if (menuFactory != factory) menuFactory.setCrystalGlassMaterial(resourceProvider);
         AndroidUtilities.removeFromParent(header);
         contentView.addView(header, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.TOP));
         if (header instanceof SimpleActionBar) {
@@ -315,18 +296,11 @@ public class BaseFragmentSimpleGlass {
         glassEngine.invalidateCapturePositions();
     }
 
-    private boolean isCaptureAllowed() {
-        if (Theme.isWegramCrystalGlass(resourcesProvider)) {
-            return onCaptured != null && WegramCrystalGlass.isBackdropBlurEnabled(contentView);
-        }
-        return captureIgnoresBlurSetting || GlassEngine.getCurrentGlassSettings().isBlurEnabled;
-    }
-
     private void invalidate(int flags) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S || glassCaptureSourceCanvas == null) {
             return;
         }
-        if (!isCaptureAllowed()) {
+        if (!captureIgnoresBlurSetting && !GlassEngine.getCurrentGlassSettings().isBlurEnabled) {
             if (glassCaptureSourceCanvas.clearCapture() && onCaptured != null) {
                 onCaptured.run();
             }
@@ -343,8 +317,7 @@ public class BaseFragmentSimpleGlass {
             glassCaptureSourceCanvas.setPositions(glassPositionsArray);
         }
 
-        glassCaptureSourceCanvas.setCapture(contentView != null && CrystalGlassSurface.isWaterBackground(contentView.getBackground())
-                ? captureWithBacking : capture);
+        glassCaptureSourceCanvas.setCapture(capture);
         glassCaptureSourceCanvas.setRootView(contentView);
         glassCaptureSourceCanvas.setAllowDownsample(!glassEngine.hasScrollEdges());
         glassCaptureSourceCanvas.setOffset(glassEngine.getScrollOffsetX(), glassEngine.getScrollOffsetY());

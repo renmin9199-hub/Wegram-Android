@@ -5,6 +5,8 @@ import android.view.View;
 
 import org.telegram.messenger.NotificationCenter;
 import org.telegram.messenger.R;
+import org.telegram.ui.ActionBar.Theme;
+import org.telegram.ui.ActionBar.ThemeBind;
 import org.telegram.ui.Components.UItem;
 import org.telegram.ui.Components.UniversalAdapter;
 import org.telegram.ui.Components.UniversalFragment;
@@ -35,7 +37,7 @@ final class WegramMessageMenuActivity extends UniversalFragment implements Notif
     @Override
     public View createView(Context context) {
         View view = super.createView(context);
-        WegramSettingsRows.useCrystalPageBackground(view, listView, getResourceProvider());
+        ThemeBind.backgroundColor(view, Theme.key_windowBackgroundGray, getResourceProvider());
         listView.listenReorder((section, rows) -> {
             ArrayList<Integer> favorites = new ArrayList<>();
             for (UItem row : rows) favorites.add((Integer) row.object);

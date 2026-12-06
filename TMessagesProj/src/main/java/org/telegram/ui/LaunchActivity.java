@@ -7703,8 +7703,7 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
                         bitmap = AndroidUtilities.getBitmapFromWindow(getWindow());
                         windowBitmap = bitmap != null;
                     }
-                    // The software snapshot cannot capture the outgoing Liquid Glass material.
-                    if (bitmap == null && !Theme.isWegramCrystalGlass()) {
+                    if (bitmap == null) {
                         bitmap = AndroidUtilities.snapshotView(drawerLayoutContainer);
                     }
                 } catch (Throwable e) {

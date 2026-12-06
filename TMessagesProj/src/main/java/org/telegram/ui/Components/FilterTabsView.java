@@ -28,8 +28,6 @@ import android.graphics.PorterDuffColorFilter;
 import android.graphics.RectF;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
-import android.graphics.drawable.InsetDrawable;
-import android.os.Build;
 import android.os.SystemClock;
 import android.text.Layout;
 import android.text.SpannableStringBuilder;
@@ -52,7 +50,6 @@ import android.view.Gravity;
 import android.widget.TextView;
 
 import androidx.annotation.NonNull;
-import androidx.annotation.Nullable;
 import androidx.core.content.ContextCompat;
 import androidx.core.graphics.ColorUtils;
 import androidx.recyclerview.widget.DefaultItemAnimator;
@@ -74,13 +71,8 @@ import org.telegram.tgnet.ConnectionsManager;
 import org.telegram.tgnet.TLRPC;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.ActionBar.ThemeBind;
-import org.telegram.ui.Components.blur3.BlurredBackgroundDrawableViewFactory;
 import org.telegram.ui.Components.blur3.drawable.BlurredBackgroundDrawable;
-import org.telegram.ui.Components.blur3.drawable.color.impl.BlurredBackgroundProviderImpl;
-import org.telegram.ui.Components.glass.CrystalGlassBadge;
-import org.telegram.ui.Components.glass.WegramCrystalGlass;
 import org.telegram.ui.Stories.recorder.HintView2;
-import org.telegram.utils.glass.GlassEngine;
 
 import java.util.ArrayList;
 import java.util.Map;
@@ -259,14 +251,6 @@ public class FilterTabsView extends FrameLayout {
 
         public TabView(Context context) {
             super(context);
-        }
-
-        @Override
-        protected void drawableStateChanged() {
-            super.drawableStateChanged();
-            if (hasCrystalSelector()) {
-                FilterTabsView.this.invalidate();
-            }
         }
 
         public void setTab(Tab tab, int position) {
@@ -471,8 +455,6 @@ public class FilterTabsView extends FrameLayout {
             }
 
             if (animateCounterEnter || counterText != null || showRemove && (isEditing || editingStartAnimationProgress != 0)) {
-                final boolean crystalCounter = counterText != null && Theme.isWegramCrystalGlass(resourcesProvider);
-                final boolean silentCrystalCounter = !currentTab.isDefault || unreadKey != Theme.key_chats_tabUnreadActiveBackground;
                 if (aBackgroundColorKey < 0) {
                     textCounterPaint.setColor(Theme.getColor(backgroundColorKey, resourcesProvider));
                 } else {
@@ -491,9 +473,7 @@ public class FilterTabsView extends FrameLayout {
                 } else {
                     counterPaint.setColor(textPaint.getColor());
                 }
-                if (crystalCounter) {
-                    textCounterPaint.setColor(CrystalGlassBadge.textColor(silentCrystalCounter));
-                } else if (Theme.hasThemeKey(Theme.key_chats_unreadCounterMutedText)) {
+                if (Theme.hasThemeKey(Theme.key_chats_unreadCounterMutedText)) {
                     int activeText = Theme.getColor(Theme.key_chats_unreadCounterText, resourcesProvider);
                     int mutedText = Theme.getColor(Theme.key_chats_unreadCounterMutedText, resourcesProvider);
                     int background = counterPaint.getColor() | 0xff000000;
@@ -529,11 +509,7 @@ public class FilterTabsView extends FrameLayout {
                     float s = animateCounterEnter ? changeProgress : 1f - changeProgress;
                     canvas.scale(s, s, rect.centerX(), rect.centerY());
                 }
-                if (crystalCounter) {
-                    CrystalGlassBadge.draw(canvas, rect, rect.height() * .5f, silentCrystalCounter, 1f);
-                } else {
-                    canvas.drawRoundRect(rect, 11.5f * AndroidUtilities.density, 11.5f * AndroidUtilities.density, counterPaint);
-                }
+                canvas.drawRoundRect(rect, 11.5f * AndroidUtilities.density, 11.5f * AndroidUtilities.density, counterPaint);
 
                 if (animateCounterReplace) {
                     float y = countTop;
@@ -1333,49 +1309,10 @@ public class FilterTabsView extends FrameLayout {
     }
 
     BlurredBackgroundDrawable blurredBackgroundDrawable;
-    private BlurredBackgroundDrawable crystalSelectorBackdrop;
-    private WegramCrystalGlass.ButtonMaterial crystalSelectorMaterial;
-    private final RectF crystalSelectorBounds = new RectF();
     private View localAction;
 
     public void setBlurredBackground(BlurredBackgroundDrawable drawable) {
-        setBlurredBackground(drawable, null);
-    }
-
-    public void setBlurredBackground(BlurredBackgroundDrawable drawable, @Nullable BlurredBackgroundDrawableViewFactory crystalFactory) {
-        if (crystalFactory != null) {
-            configureCrystalContainer(drawable, this, currentAccount, resourcesProvider);
-            drawable.setNeutralCrystalBackdrop(resourcesProvider);
-            crystalSelectorMaterial = new WegramCrystalGlass.ButtonMaterial();
-            crystalSelectorBackdrop = crystalFactory.create(this);
-            crystalSelectorBackdrop.setNeutralCrystalBackdrop(resourcesProvider);
-            crystalSelectorBackdrop.setRadius(dpf2(14)).setThickness(dp(3));
-            crystalSelectorBackdrop.setOutset(dp(6), dp(6));
-            crystalSelectorBackdrop.setIntensity(.56f);
-        }
         setBackground(blurredBackgroundDrawable = drawable);
-    }
-
-    private boolean needsCrystalFallback() {
-        return needsCrystalFallback(this, currentAccount, resourcesProvider);
-    }
-
-    static void configureCrystalContainer(BlurredBackgroundDrawable drawable, View owner, int account,
-                                          Theme.ResourcesProvider provider) {
-        drawable.setCrystalRim(provider, .52f);
-        drawable.setLocalTranslucentFallback(() -> needsCrystalFallback(owner, account, provider),
-                () -> WegramCrystalGlass.CHAT_FOLDER_FALLBACK_TINT);
-    }
-
-    private static boolean needsCrystalFallback(View owner, int account, Theme.ResourcesProvider provider) {
-        return Theme.isWegramCrystalGlass(provider) && (!owner.isAttachedToWindow() || !owner.isHardwareAccelerated()
-                || !GlassEngine.getCurrentGlassSettings().isBlurEnabled
-                || !WegramCrystalGlass.isBackdropBlurEnabled(owner.getContext())
-                || !BlurredBackgroundProviderImpl.checkBlurEnabled(account, provider));
-    }
-
-    private boolean hasCrystalSelector() {
-        return crystalSelectorMaterial != null && Theme.isWegramCrystalGlass(resourcesProvider);
     }
 
     public void scrollToTab(Tab tab, int position) {
@@ -1531,14 +1468,7 @@ public class FilterTabsView extends FrameLayout {
 
     private void updateLocalActionSelector() {
         if (localAction == null) return;
-        if (!Theme.isWegramCrystalGlass(resourcesProvider)) {
-            localAction.setBackground(Theme.getSelectorDrawable(false, resourcesProvider));
-            return;
-        }
-        final int ripple = Theme.getColor(Theme.key_listSelector, resourcesProvider);
-        localAction.setBackground(new InsetDrawable(
-                Theme.createSelectorDrawable(ripple, Theme.RIPPLE_MASK_ROUNDRECT_6DP, dp(14)),
-                dp(6), dp(9), dp(6), dp(9)));
+        localAction.setBackground(Theme.getSelectorDrawable(false, resourcesProvider));
     }
 
     public void setDefaultTabTitle(String title) {
@@ -1684,17 +1614,9 @@ public class FilterTabsView extends FrameLayout {
 
     @Override
     protected boolean drawChild(@NonNull Canvas canvas, View child, long drawingTime) {
-        final boolean list = child == listView;
-        final boolean crystal = list && hasCrystalSelector();
-        if (crystal) {
-            drawSelector(canvas, true);
-        }
         boolean result = super.drawChild(canvas, child, drawingTime);
-        if (list && !crystal) {
-            if (crystalSelectorBackdrop != null) {
-                crystalSelectorBackdrop.setBounds(0, 0, 0, 0);
-            }
-            drawSelector(canvas, false);
+        if (child == listView) {
+            drawSelector(canvas);
         }
         long newTime = SystemClock.elapsedRealtime();
         long dt = Math.min(17, newTime - lastEditingAnimationTime);
@@ -1749,11 +1671,10 @@ public class FilterTabsView extends FrameLayout {
         return result;
     }
 
-    private void drawSelector(Canvas canvas, boolean crystal) {
+    private void drawSelector(Canvas canvas) {
         final int height = getMeasuredHeight();
         float indicatorX = 0;
         float indicatorWidth = 0;
-        float press = 0;
         if (animatingIndicator || manualScrollingToPosition != -1) {
             int position = layoutManager.findFirstVisibleItemPosition();
             if (position != RecyclerListView.NO_POSITION) {
@@ -1785,10 +1706,9 @@ public class FilterTabsView extends FrameLayout {
             RecyclerListView.ViewHolder holder = listView.findViewHolderForAdapterPosition(currentPosition);
             if (holder != null) {
                 final TabView tabView = (TabView) holder.itemView;
-                press = crystal && tabView.isPressed() ? 1f : 0f;
-                final float laidOutWidth = crystal && tabView.tabWidth == 0 ? tabView.currentTab.getWidth(false) : tabView.tabWidth;
-                final float indicatorWidthC = tabView.animateTabWidth ?
-                        lerp(tabView.animateFromTabWidth, tabView.tabWidth, tabView.changeProgress) : laidOutWidth;
+                final float indicatorWidthC = tabView.animateTabWidth
+                        ? lerp(tabView.animateFromTabWidth, tabView.tabWidth, tabView.changeProgress)
+                        : tabView.tabWidth;
 
                 indicatorWidth = Math.max(dp(16), indicatorWidthC);
 
@@ -1804,10 +1724,6 @@ public class FilterTabsView extends FrameLayout {
             final int left = (int) (indicatorX - dp(TAB_INTERNAL_PADDING) - add);
             final int right = (int) (indicatorX + indicatorWidth + dp(TAB_INTERNAL_PADDING) + add);
             final int y = listView.getTop() + listView.getMeasuredHeight() / 2 - dp(14);
-            if (crystal) {
-                drawCrystalSelector(canvas, left, y, right, y + dp(28), press);
-                return;
-            }
             canvas.save();
             canvas.translate(listView.getX(), 0);
             canvas.scale(listView.getScaleX(), 1f, listView.getPivotX() + listView.getTranslationX(), listView.getPivotY());
@@ -1815,35 +1731,7 @@ public class FilterTabsView extends FrameLayout {
             selectorDrawable.setAlpha(31);
             selectorDrawable.draw(canvas);
             canvas.restore();
-        } else if (crystal) {
-            crystalSelectorBackdrop.setBounds(0, 0, 0, 0);
         }
-    }
-
-    private void drawCrystalSelector(Canvas canvas, int left, int top, int right, int bottom, float press) {
-        final float scale = listView.getScaleX();
-        final float pivot = listView.getPivotX() + listView.getTranslationX();
-        final float offset = listView.getX() + pivot * (1f - scale);
-        // Draw in the same view coordinates that GlassEngine uses to place this capture.
-        final int l = Math.round(offset + left * scale);
-        final int r = Math.round(offset + right * scale);
-        final float alpha = listView.getAlpha();
-        if (r <= listView.getLeft() || l >= listView.getRight() || r <= l || alpha <= 0f) {
-            crystalSelectorBackdrop.setBounds(0, 0, 0, 0);
-            return;
-        }
-        crystalSelectorBounds.set(l, top, r, bottom);
-        final float radius = Math.min(crystalSelectorBounds.width(), crystalSelectorBounds.height()) * .5f;
-        final boolean sample = canvas.isHardwareAccelerated() && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
-                && !needsCrystalFallback();
-        if (!sample) {
-            crystalSelectorBackdrop.setBounds(0, 0, 0, 0);
-        }
-        final int save = canvas.save();
-        canvas.clipRect(listView.getLeft(), 0, listView.getRight(), getHeight());
-        crystalSelectorMaterial.drawWithBackdrop(canvas, crystalSelectorBounds, radius, alpha, press,
-                sample ? crystalSelectorBackdrop : null);
-        canvas.restoreToCount(save);
     }
 
     private final Path clipPath = new Path();
@@ -1851,10 +1739,6 @@ public class FilterTabsView extends FrameLayout {
     @Override
     protected void onSizeChanged(int w, int h, int oldw, int oldh) {
         super.onSizeChanged(w, h, oldw, oldh);
-        if (crystalSelectorBackdrop != null) {
-            // Moving the selection stays within the captured folder bar.
-            crystalSelectorBackdrop.setReservedBounds(dp(7), h / 2 - dp(14), w - dp(7), h / 2 + dp(14));
-        }
         clipPath.rewind();
         clipPath.addRoundRect(dp(9), dp(9), w - dp(9), h - dp(9),
             dp(16), dp(16), Path.Direction.CW);

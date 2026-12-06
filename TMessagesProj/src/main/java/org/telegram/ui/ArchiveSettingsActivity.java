@@ -80,7 +80,6 @@ public class ArchiveSettingsActivity extends BaseFragment implements Notificatio
         });
         listView.setVerticalScrollBarEnabled(false);
         listView.setSectionsDrawBackground(true);
-        WegramSettingsRows.useCrystalNativeSettingsSurface(frameLayout, listView, getResourceProvider());
         listView.setLayoutAnimation(null);
         listView.setAdapter(adapter = new ListAdapter());
         DefaultItemAnimator itemAnimator = new DefaultItemAnimator();

@@ -17,10 +17,6 @@ public abstract class GlassDrawable extends Drawable {
 
     public abstract boolean shouldHaveDisplayList();
 
-    public boolean requiresBackdropCapture() {
-        return true;
-    }
-
     public void getBoundsWithPaddingInset(@NonNull Rect rect) {
         rect.set(getBounds());
     }

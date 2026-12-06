@@ -28,7 +28,6 @@ import android.graphics.PorterDuff;
 import android.graphics.PorterDuffColorFilter;
 import android.graphics.PorterDuffXfermode;
 import android.graphics.Rect;
-import android.graphics.RectF;
 import android.graphics.Region;
 import android.graphics.drawable.Drawable;
 import android.os.Build;
@@ -81,8 +80,6 @@ import org.telegram.ui.Components.CubicBezierInterpolator;
 import org.telegram.ui.Components.ItemOptions;
 import org.telegram.ui.Components.LayoutHelper;
 import org.telegram.ui.LaunchActivity;
-import org.telegram.ui.Components.glass.WegramCrystalGlass;
-import org.telegram.ui.Components.glass.CrystalGlassButtonBackground;
 import org.telegram.utils.glass.BaseFragmentSimpleGlass;
 import org.telegram.utils.glass.GlassEngine;
 
@@ -1231,8 +1228,7 @@ public class BottomSheet extends Dialog implements BaseFragment.AttachedSheet {
                 ThemeBind.textColor(textView, Theme.key_featuredStickers_buttonText, resourcesProvider);
                 textView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14);
                 textView.setTypeface(AndroidUtilities.bold());
-                textView.setBackground(CrystalGlassButtonBackground.adapt(resourcesProvider, 6,
-                        Theme.AdaptiveRipple.filledRect(getThemedColor(Theme.key_featuredStickers_addButton), 6)));
+                textView.setBackground(Theme.AdaptiveRipple.filledRect(getThemedColor(Theme.key_featuredStickers_addButton), 6));
                 addView(textView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT, 0, 16, 16, 16, 16));
             }
         }
@@ -1560,18 +1556,6 @@ public class BottomSheet extends Dialog implements BaseFragment.AttachedSheet {
 
         if (containerView == null) {
             containerView = new FrameLayout(getContext()) {
-                private final RectF crystalBounds = new RectF();
-
-                @Override
-                protected void dispatchDraw(Canvas canvas) {
-                    if (usesCrystalSheetBackground()) {
-                        crystalBounds.set(backgroundPaddingLeft, backgroundPaddingTop,
-                                getWidth() - backgroundPaddingLeft, getHeight() + dp(16));
-                        WegramCrystalGlass.drawRim(canvas, crystalBounds, dp(15), resourcesProvider);
-                    }
-                    super.dispatchDraw(canvas);
-                }
-
                 @Override
                 public boolean hasOverlappingRendering() {
                     return false;
@@ -2394,11 +2378,6 @@ public class BottomSheet extends Dialog implements BaseFragment.AttachedSheet {
                 FileLog.e(e, false);
             }
         }
-    }
-
-    private boolean usesCrystalSheetBackground() {
-        return Theme.isWegramCrystalGlass(resourcesProvider) && backgroundColorKey == Theme.key_dialogBackground
-                && shadowDrawable != null && shadowDrawable.getColorFilter() == themedBackgroundFilter;
     }
 
     protected boolean onCustomCloseAnimation() {

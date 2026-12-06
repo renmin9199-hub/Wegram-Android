@@ -52,7 +52,6 @@ import org.telegram.messenger.UserConfig;
 import org.telegram.tgnet.TLObject;
 import org.telegram.tgnet.TLRPC;
 import org.telegram.ui.ActionBar.Theme;
-import org.telegram.ui.Components.glass.WegramCrystalGlass;
 
 import java.util.HashMap;
 
@@ -111,7 +110,6 @@ public class ScrollSlidingTabStrip extends HorizontalScrollView {
     private int lastScrollX = 0;
     private final Theme.ResourcesProvider resourcesProvider;
     private final boolean isGlassDesign;
-    private WegramCrystalGlass.ButtonMaterial crystalSelection;
 
     SparseArray<StickerTabView> currentPlayingImages = new SparseArray<>();
     SparseArray<StickerTabView> currentPlayingImagesTmp = new SparseArray<>();
@@ -805,22 +803,13 @@ public class ScrollSlidingTabStrip extends HorizontalScrollView {
             h *= AndroidUtilities.lerp(1f, 0.55f, expandProgressInterpolated);
             tabBounds.set(cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2);
 
-            final float radius = tabBounds.height() / 2f;
-            if (Theme.isWegramCrystalGlass(resourcesProvider)) {
-                if (crystalSelection == null) {
-                    crystalSelection = new WegramCrystalGlass.ButtonMaterial();
-                }
-                final View active = tabsContainer.getChildAt(currentPosition);
-                crystalSelection.drawSoftPill(canvas, tabBounds, radius, selectedAlpha, active != null && active.isPressed() ? 1f : 0f);
+            if (isGlassDesign) {
+                selectorPaint.setColor(getGlassIconColor(0.05f));
             } else {
-                if (isGlassDesign) {
-                    selectorPaint.setColor(getGlassIconColor(0.05f));
-                } else {
-                    selectorPaint.setColor(ColorUtils.setAlphaComponent(getThemedColor(Theme.key_chat_emojiPanelIcon), 0x2e));
-                    selectorPaint.setAlpha((int) (selectorPaint.getAlpha() * selectedAlpha));
-                }
-                canvas.drawRoundRect(tabBounds, radius, radius, selectorPaint);
+                selectorPaint.setColor(ColorUtils.setAlphaComponent(getThemedColor(Theme.key_chat_emojiPanelIcon), 0x2e));
+                selectorPaint.setAlpha((int) (selectorPaint.getAlpha() * selectedAlpha));
             }
+            canvas.drawRoundRect(tabBounds, tabBounds.height() / 2, tabBounds.height() / 2, selectorPaint);
         }
 
         super.dispatchDraw(canvas);

@@ -19,7 +19,7 @@
     <string name="WegramIntroPage4Description">Open @huwei from group settings</string>
     <string name="WegramIntroPage5Title">Channel assistant</string>
     <string name="WegramIntroPage5Description">Open @chelp from channel settings</string>
-    <string name="WegramIntroPage6Title">7 custom themes</string>
-    <string name="WegramIntroPage6Description">Liquid Glass · Soft Comfort\nMorning Amber and more</string>
+    <string name="WegramIntroPage6Title">6 custom themes</string>
+    <string name="WegramIntroPage6Description">Frosted Glacier · Soft Comfort\nMorning Amber and more</string>
     <string name="WegramApiMissing">This installation test build has no client API configuration. The developer must configure wegram’s own API ID and API Hash before Telegram login can be tested.</string>
 </resources>

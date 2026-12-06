@@ -218,7 +218,6 @@ public class FiltersSetupActivity extends BaseFragment implements NotificationCe
             addButton.setText(LocaleController.getString(R.string.Add));
             addButton.setBackgroundRoundRect(Theme.getColor(Theme.key_featuredStickers_addButton), Theme.getColor(Theme.key_featuredStickers_addButtonPressed));
             ThemeBind.selectorBackground(addButton, addButton.getBackground(), ThemeBind.of(Theme.key_featuredStickers_addButton), null);
-            addButton.useCrystalMaterial(14, resourcesProvider);
             addView(addButton, LayoutHelper.createFrameRelatively(LayoutHelper.WRAP_CONTENT, 28, Gravity.TOP | Gravity.END, 0, 18, 14, 0));
             updateColors();
         }
@@ -265,15 +264,8 @@ public class FiltersSetupActivity extends BaseFragment implements NotificationCe
     
         @Override
         public void updateColors() {
-            final boolean glassAddButton = Theme.isWegramCrystalGlass(resourcesProvider);
-            if (glassAddButton) {
-                final int ink = Theme.getColor(Theme.key_windowBackgroundWhiteBlackText, resourcesProvider);
-                addButton.setTextColor(ink);
-                addButton.setProgressColor(ink);
-            } else {
-                addButton.setTextColor(Theme.getColor(Theme.key_featuredStickers_buttonText));
-                addButton.setProgressColor(Theme.getColor(Theme.key_featuredStickers_buttonProgress));
-            }
+            addButton.setTextColor(Theme.getColor(Theme.key_featuredStickers_buttonText));
+            addButton.setProgressColor(Theme.getColor(Theme.key_featuredStickers_buttonProgress));
             addButton.invalidate();
         }
 
@@ -338,7 +330,6 @@ public class FiltersSetupActivity extends BaseFragment implements NotificationCe
         private final ImageView shareImageView;
         private PorterDuffColorFilter folderIconFilter;
         private int folderIconColor;
-        private boolean crystalFolderIcons;
         private boolean shareLoading = false;
 
         @Override
@@ -477,16 +468,12 @@ public class FiltersSetupActivity extends BaseFragment implements NotificationCe
         }
 
         private void applyFolderIconColors() {
-            final boolean crystal = Theme.isWegramCrystalGlass(resourceProvider);
-            final int color = crystal
-                    ? Theme.getColor(Theme.key_windowBackgroundWhiteGrayText2, resourceProvider)
-                    : Theme.getColor(Theme.key_stickers_menu);
-            if (folderIconFilter != null && color == folderIconColor && crystal == crystalFolderIcons) {
+            final int color = Theme.getColor(Theme.key_stickers_menu);
+            if (folderIconFilter != null && color == folderIconColor) {
                 return;
             }
             folderIconColor = color;
-            crystalFolderIcons = crystal;
-            folderIconFilter = new PorterDuffColorFilter(color, crystal ? PorterDuff.Mode.SRC_IN : PorterDuff.Mode.MULTIPLY);
+            folderIconFilter = new PorterDuffColorFilter(color, PorterDuff.Mode.MULTIPLY);
             moveImageView.setColorFilter(folderIconFilter);
             optionsImageView.setColorFilter(folderIconFilter);
             shareImageView.setColorFilter(folderIconFilter);
@@ -842,7 +829,6 @@ public class FiltersSetupActivity extends BaseFragment implements NotificationCe
         itemAnimator.setSupportsChangeAnimations(false);
         listView.setItemAnimator(itemAnimator);
         listView.setSectionsDrawBackground(true);
-        WegramSettingsRows.useCrystalNativeSettingsSurface(frameLayout, listView, getResourceProvider());
         ((DefaultItemAnimator) listView.getItemAnimator()).setDelayAnimations(false);
         listView.setLayoutManager(new LinearLayoutManager(context, LinearLayoutManager.VERTICAL, false));
         listView.setVerticalScrollBarEnabled(false);

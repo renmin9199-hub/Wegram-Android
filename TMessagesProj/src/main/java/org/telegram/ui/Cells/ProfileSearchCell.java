@@ -266,15 +266,6 @@ public class ProfileSearchCell extends BaseCell implements NotificationCenter.No
     private final Paint openButtonBackgroundPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final RectF openButtonRect = new RectF();
     private Text openButtonText;
-    private boolean appSearchOpenButtonStyle;
-
-    public void setAppSearchOpenButtonStyle(boolean useAppSearchStyle) {
-        if (appSearchOpenButtonStyle != useAppSearchStyle) {
-            appSearchOpenButtonStyle = useAppSearchStyle;
-            invalidate();
-        }
-    }
-
     public void setOpenBotButton(boolean show) {
         if (openBot == show) return;
         if (openButtonText == null) {
@@ -1168,8 +1159,7 @@ public class ProfileSearchCell extends BaseCell implements NotificationCenter.No
             final float x = LocaleController.isRTL ? dp(15) : getWidth() - buttonWidth - dp(15);
             final float h = dp(28);
 
-            openButtonBackgroundPaint.setColor(appSearchOpenButtonStyle && Theme.isWegramCrystalGlass(resourcesProvider)
-                    ? 0xFF0084FF : Theme.getColor(Theme.key_featuredStickers_addButton));
+            openButtonBackgroundPaint.setColor(Theme.getColor(Theme.key_featuredStickers_addButton));
             openButtonRect.set(x, (getHeight() - h) / 2.0f, x + buttonWidth, (getHeight() + h) / 2.0f);
             canvas.save();
             final float s = openButtonBounce.getScale(.06f);

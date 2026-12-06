@@ -19,7 +19,6 @@ import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.Components.blur3.BlurredBackgroundDrawableViewFactory;
 import org.telegram.ui.Components.blur3.drawable.BlurredBackgroundDrawable;
 import org.telegram.ui.Components.blur3.drawable.color.BlurredBackgroundColorProvider;
-import org.telegram.ui.Components.glass.WegramCrystalGlass;
 import org.telegram.utils.glass.BaseFragmentSimpleGlass;
 import org.telegram.utils.glass.GlassCaptureSourceCanvas;
 import org.telegram.utils.glass.GlassEngine;
@@ -40,13 +39,6 @@ import me.vkryl.core.reference.ReferenceList;
  * Without a capture (before Android 12) the photo under them is darkened as the capture has it, without the blur.
  */
 public final class ProfileButtonsGlass {
-    /** Keep one light face and its dark foreground readable through the entire avatar transition. */
-    public static void drawCrystalFace(Canvas canvas, WegramCrystalGlass.ButtonMaterial material, RectF bounds,
-                                       float radius, float alpha, float press,
-                                       @Nullable BlurredBackgroundDrawable backdrop) {
-        material.drawHighContrast(canvas, bounds, radius, alpha, press, false, backdrop);
-    }
-
     /** What the photo under the buttons goes through, as the blur of the photo under the action buttons had it. */
     private static final float PHOTO_SATURATION = .65f;
     private static final float PHOTO_BRIGHTNESS = .5f;

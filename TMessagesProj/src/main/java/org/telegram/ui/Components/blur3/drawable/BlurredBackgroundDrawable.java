@@ -8,8 +8,6 @@ import android.graphics.BitmapShader;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.ColorFilter;
-import android.graphics.ColorMatrix;
-import android.graphics.ColorMatrixColorFilter;
 import android.graphics.Matrix;
 import android.graphics.Outline;
 import android.graphics.Paint;
@@ -30,11 +28,8 @@ import androidx.annotation.RequiresApi;
 import androidx.core.graphics.ColorUtils;
 import androidx.core.math.MathUtils;
 
-import org.telegram.messenger.ApplicationLoader;
 import org.telegram.messenger.utils.RadiiUtils;
 import org.telegram.ui.ActionBar.Theme;
-import org.telegram.ui.Components.glass.CrystalGlassRim;
-import org.telegram.ui.Components.glass.WegramCrystalGlass;
 import org.telegram.ui.Components.blur3.Blur3HashImpl;
 import org.telegram.ui.Components.blur3.BlurredBackgroundDrawableViewFactory;
 import org.telegram.ui.Components.blur3.LiquidGlassEffect;
@@ -49,14 +44,11 @@ import org.telegram.utils.glass.fade.GlassFadeBlurredDrawable;
 import org.telegram.utils.glass.source.GlassSource;
 import org.telegram.utils.glass.source.GlassSourceBitmap;
 import org.telegram.utils.glass.source.GlassSourceColor;
-import org.telegram.utils.glass.source.GlassSourceEmpty;
 import org.telegram.utils.glass.source.GlassSourceRenderNode;
 import org.telegram.utils.glass.source.GlassSourceWrapped;
 
 import java.lang.ref.WeakReference;
 import java.util.Arrays;
-import java.util.function.BooleanSupplier;
-import java.util.function.IntSupplier;
 
 /**
  * The glass: a rounded rect of a {@link GlassSource} under a tint, with a shadow and a {@link GlassRim}.
@@ -248,9 +240,7 @@ public class BlurredBackgroundDrawable extends GlassDrawable implements Theme.Co
     }
 
     public GlassSource getUnwrappedSource() {
-        checkThemeColors();
-        checkGlassSettings();
-        return resolveSource() ? unwrap(source) : GlassSourceEmpty.INSTANCE;
+        return unwrap(source);
     }
 
     private static GlassSource unwrap(GlassSource source) {
@@ -364,18 +354,6 @@ public class BlurredBackgroundDrawable extends GlassDrawable implements Theme.Co
     @Nullable private GlassRim rim;
     @Nullable private GlassRim rimFromColors;
     private float lightAngle = GlassRim.LIGHT_TOP;
-    private @Nullable Theme.ResourcesProvider crystalRimProvider;
-    private float crystalRelief;
-    private @Nullable CrystalGlassRim crystalRim;
-    private @Nullable RectF crystalRimBounds;
-
-    /** Keeps the source, tint and lens intact and applies the Wegram contour over their result. */
-    public BlurredBackgroundDrawable setCrystalRim(@Nullable Theme.ResourcesProvider provider, float relief) {
-        crystalRimProvider = provider;
-        crystalRelief = relief;
-        invalidateSelf();
-        return this;
-    }
 
     /** A rim of its own (e.g. {@link GlassRim#qrBig()}); null for the crescents and the outline of the color provider. */
     public BlurredBackgroundDrawable setRim(@Nullable GlassRim rim) {
@@ -426,19 +404,6 @@ public class BlurredBackgroundDrawable extends GlassDrawable implements Theme.Co
 
     private void drawRim(Canvas canvas, float alpha) {
         final Rect r = boundProps.boundsWithPadding;
-        if (crystalRelief > 0 && Theme.isWegramCrystalGlass(crystalRimProvider)) {
-            if (crystalRim == null) {
-                crystalRim = new CrystalGlassRim();
-                crystalRimBounds = new RectF();
-            }
-            float corner = 0;
-            for (float radius : boundProps.radii) {
-                corner = Math.max(corner, radius);
-            }
-            crystalRimBounds.set(r);
-            crystalRim.draw(canvas, boundProps.path, crystalRimBounds, corner, alpha, crystalRelief);
-            return;
-        }
         if (boundProps.hasArrow()) {
             rimRenderer.drawPath(canvas, boundProps.path, boundProps.shapeKey, r.left, r.top, r.right, r.bottom, getRim(), alpha);
         } else {
@@ -766,14 +731,6 @@ public class BlurredBackgroundDrawable extends GlassDrawable implements Theme.Co
     /* Liquid glass and the glass settings */
 
     private boolean liquidGlassEffectAllowed;
-    private boolean realtimeAllowedInCrystalGlass;
-    private boolean staticCrystalMaterialActive;
-    private @Nullable Theme.ResourcesProvider crystalMaterialProvider;
-    private @Nullable BooleanSupplier localLiquidGlassRequest;
-    private boolean localLiquidGlassRequested;
-    private @Nullable BooleanSupplier localTranslucentFallbackRequest;
-    private @Nullable IntSupplier localTranslucentFallbackColor;
-    private boolean localTranslucentFallbackActive;
     private int glassSettingsGeneration = GlassEngine.getGlassSettingsGenerationId();
 
     /** The screen wants the liquid glass here: it is drawn while the glass settings have it on (Android 13+). */
@@ -784,52 +741,8 @@ public class BlurredBackgroundDrawable extends GlassDrawable implements Theme.Co
         }
     }
 
-    public void setCrystalMaterialProvider(@Nullable Theme.ResourcesProvider provider) {
-        crystalMaterialProvider = provider;
-        invalidateSelf();
-    }
-
-    /** The main navigation dock can keep its captured background in Crystal. */
-    public void allowRealtimeInCrystalGlass() {
-        realtimeAllowedInCrystalGlass = true;
-        implInvalidated = true;
-        invalidateSelf();
-    }
-
-    public boolean usesStaticCrystalMaterial() {
-        if (realtimeAllowedInCrystalGlass) {
-            return false;
-        }
-        Theme.ResourcesProvider provider = crystalMaterialProvider;
-        if (provider == null) {
-            provider = crystalRimProvider != null ? crystalRimProvider : backdropTheme;
-        }
-        return Theme.isWegramCrystalGlass(provider);
-    }
-
-    @Override
-    public boolean requiresBackdropCapture() {
-        return !usesStaticCrystalMaterial();
-    }
-
-    /** Allows one surface to choose the effect without changing the application setting. */
-    public void setLocalLiquidGlassRequest(@Nullable BooleanSupplier request) {
-        localLiquidGlassRequest = request;
-        implInvalidated = true;
-        invalidateSelf();
-    }
-
-    /** Draw a tint directly over the page when this surface cannot use its sampled backdrop. */
-    public void setLocalTranslucentFallback(@NonNull BooleanSupplier request, @NonNull IntSupplier fillColor) {
-        localTranslucentFallbackRequest = request;
-        localTranslucentFallbackColor = fillColor;
-        implInvalidated = true;
-        invalidateSelf();
-    }
-
     private boolean isLiquidGlassEffectEnabled() {
-        return liquidGlassEffectAllowed && Build.VERSION.SDK_INT >= 33
-                && (localLiquidGlassRequest != null ? localLiquidGlassRequested : getGlassSettings().isLiquidGlassEnabled);
+        return liquidGlassEffectAllowed && getGlassSettings().isLiquidGlassEnabled && Build.VERSION.SDK_INT >= 33;
     }
 
     private GlassSource pickSource() {
@@ -899,85 +812,6 @@ public class BlurredBackgroundDrawable extends GlassDrawable implements Theme.Co
 
     /* Drawing */
 
-    private static final ColorFilter CRYSTAL_CHROME_BACKDROP_FILTER = crystalChromeBackdropFilter();
-
-    private static ColorFilter crystalChromeBackdropFilter() {
-        final ColorMatrix matrix = new ColorMatrix();
-        // The capture uses up to 3x saturation. Keep movement and luminance while reducing color spill.
-        matrix.setSaturation(.25f);
-        return new ColorMatrixColorFilter(matrix);
-    }
-
-    private boolean neutralCrystalBackdrop;
-    private Theme.ResourcesProvider backdropTheme;
-    private Paint backdropLayerPaint;
-    private Path backdropClip;
-
-    /** Soften captured colors for chrome that should retain a neutral surface as content scrolls below it. */
-    public void setNeutralCrystalBackdrop(@Nullable Theme.ResourcesProvider resourcesProvider) {
-        neutralCrystalBackdrop = true;
-        backdropTheme = resourcesProvider;
-        invalidateDisplayList();
-        invalidateSelf();
-    }
-
-    @Nullable
-    private ColorFilter getBackdropColorFilter() {
-        return neutralCrystalBackdrop && Theme.isWegramCrystalGlass(backdropTheme) ? CRYSTAL_CHROME_BACKDROP_FILTER : null;
-    }
-
-    private int saveFilteredBackdropLayer(Canvas canvas, ColorFilter filter, float left, float top, float right, float bottom, int alpha) {
-        if (backdropLayerPaint == null) {
-            backdropLayerPaint = new Paint();
-        }
-        backdropLayerPaint.setColorFilter(filter);
-        backdropLayerPaint.setAlpha(alpha);
-        return canvas.saveLayer(left, top, right, bottom, backdropLayerPaint);
-    }
-
-    /** Draw the tracked, frosted source beneath an independently painted button face. */
-    public void drawBackdrop(@NonNull Canvas canvas, @NonNull RectF face, float cornerRadius, float alpha) {
-        if (alpha <= 0f || face.isEmpty() || !canvas.isHardwareAccelerated()
-                || usesStaticCrystalMaterial()
-                || !WegramCrystalGlass.isBackdropBlurEnabled(ApplicationLoader.applicationContext)) {
-            return;
-        }
-        checkGlassSettings();
-        if (!getGlassSettings().isBlurEnabled) {
-            return;
-        }
-        final GlassSource backdrop = unwrap(frostedSource);
-        if (backdrop == null || backdrop instanceof GlassSourceColor) {
-            return;
-        }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && backdrop instanceof GlassSourceRenderNode
-                && ((GlassSourceRenderNode) backdrop).inRecording()) {
-            return;
-        }
-        if (backdropClip == null) {
-            backdropClip = new Path();
-        }
-        backdropClip.rewind();
-        backdropClip.addRoundRect(face, cornerRadius, cornerRadius, Path.Direction.CW);
-
-        final float x = getSourceOffsetX();
-        final float y = getSourceOffsetY();
-        final ColorFilter filter = getBackdropColorFilter();
-        final int save;
-        if (filter != null) {
-            save = saveFilteredBackdropLayer(canvas, filter, face.left, face.top, face.right, face.bottom, Math.round(255 * alpha));
-        } else {
-            save = alpha >= 1f ? canvas.save() : canvas.saveLayerAlpha(face, Math.round(255 * alpha));
-        }
-        try {
-            canvas.clipPath(backdropClip);
-            canvas.translate(-x, -y);
-            backdrop.draw(canvas, face.left + x, face.top + y, face.right + x, face.bottom + y);
-        } finally {
-            canvas.restoreToCount(save);
-        }
-    }
-
     @Override
     public void draw(@NonNull Canvas canvas) {
         checkThemeColors();
@@ -990,19 +824,10 @@ public class BlurredBackgroundDrawable extends GlassDrawable implements Theme.Co
         GlassSource drawn = source;
         if (impl == renderNodeImpl && !canvas.isHardwareAccelerated()) {
             // a capture into a bitmap: the source's own fallback, drawn as such a source is drawn
-            drawn = softwareSource(unwrap(source));
+            drawn = softwareSource(getUnwrappedSource());
             impl = directImpl(drawn);
         }
-        final boolean translucent = localTranslucentFallbackActive || !canvas.isHardwareAccelerated()
-                && crystalRelief > 0 && localTranslucentFallbackColor != null && Theme.isWegramCrystalGlass(crystalRimProvider);
-        if (translucent) {
-            colorImpl.drawFill(canvas, localTranslucentFallbackColor.getAsInt());
-        } else if (staticCrystalMaterialActive && (backgroundColor != 0 || !(glassSource instanceof GlassSourceColor))) {
-            // The unsampled tint goes over the actual page; compositing it with the source color would make it opaque.
-            colorImpl.drawFill(canvas, backgroundColor);
-        } else {
-            impl.draw(canvas, drawn);
-        }
+        impl.draw(canvas, drawn);
         drawRim(canvas, getAlpha() / 255f);
     }
 
@@ -1026,46 +851,11 @@ public class BlurredBackgroundDrawable extends GlassDrawable implements Theme.Co
     // typed as Impl: the render node one is only loaded on Android 10+
     private Impl renderNodeImpl;
 
-    /** Refreshes the source before a draw or a wrapper's fast-path lookup. Returns false for a direct tint. */
-    private boolean resolveSource() {
-        if (localTranslucentFallbackRequest != null) {
-            final boolean fallback = localTranslucentFallbackRequest.getAsBoolean();
-            if (fallback != localTranslucentFallbackActive) {
-                localTranslucentFallbackActive = fallback;
-                implInvalidated = true;
-                invalidateDisplayList();
-                updateColors();
-            }
-        }
-        final boolean staticCrystal = usesStaticCrystalMaterial();
-        if (staticCrystal != staticCrystalMaterialActive) {
-            staticCrystalMaterialActive = staticCrystal;
-            implInvalidated = true;
-            if (staticCrystal) {
-                source = staticSource;
-                if (renderNodeImpl != null) {
-                    renderNodeImpl.setLiquidGlassEnabled(false);
-                    renderNodeImpl.discard();
-                    renderNodeImpl = null;
-                }
-                if (bitmapImpl != null) {
-                    bitmapImpl.discard();
-                    bitmapImpl = null;
-                }
-                resolvedFor = null;
-                impl = colorImpl;
-            }
-        }
-        if (staticCrystal || localTranslucentFallbackActive) {
-            return false;
-        }
-        if (localLiquidGlassRequest != null) {
-            final boolean requested = localLiquidGlassRequest.getAsBoolean();
-            if (requested != localLiquidGlassRequested) {
-                localLiquidGlassRequested = requested;
-                implInvalidated = true;
-            }
-        }
+    /**
+     * The implementation for the source as it is now: a wrapped source may change, a tint may become opaque (the glass
+     * without blur), the liquid glass may be switched on or off.
+     */
+    private Impl resolveImpl() {
         if (implInvalidated) {
             final GlassSource picked = pickSource();
             if (source != picked) {
@@ -1073,18 +863,7 @@ public class BlurredBackgroundDrawable extends GlassDrawable implements Theme.Co
                 invalidateDisplayList();
             }
         }
-        return true;
-    }
-
-    /**
-     * The implementation for the source as it is now: a wrapped source may change, a tint may become opaque (the glass
-     * without blur), the liquid glass may be switched on or off.
-     */
-    private Impl resolveImpl() {
-        if (!resolveSource()) {
-            return colorImpl;
-        }
-        final GlassSource unwrapped = unwrap(source);
+        final GlassSource unwrapped = getUnwrappedSource();
         final boolean opaque = Color.alpha(backgroundColor) == 255;
         if (impl == null || implInvalidated || resolvedFor != unwrapped || resolvedOpaque != opaque) {
             implInvalidated = false;
@@ -1272,14 +1051,6 @@ public class BlurredBackgroundDrawable extends GlassDrawable implements Theme.Co
         }
 
         @Override
-        void discard() {
-            // The source owns the bitmap. Release only this drawable's shader references.
-            bitmapPaint.setShader(null);
-            bitmapShader = null;
-            bitmapInShader.clear();
-        }
-
-        @Override
         void draw(Canvas canvas, GlassSource s) {
             final GlassSourceBitmap source = (GlassSourceBitmap) unwrap(s);
             final int alpha = getAlpha();
@@ -1304,7 +1075,6 @@ public class BlurredBackgroundDrawable extends GlassDrawable implements Theme.Co
                 shaderMatrix.postTranslate(-getSourceOffsetX(), -getSourceOffsetY());
                 bitmapShader.setLocalMatrix(shaderMatrix);
                 bitmapPaint.setAlpha(alpha);
-                bitmapPaint.setColorFilter(getBackdropColorFilter());
                 boundProps.draw(canvas, bitmapPaint);
             }
 
@@ -1332,12 +1102,7 @@ public class BlurredBackgroundDrawable extends GlassDrawable implements Theme.Co
                 return;
             }
 
-            final ColorFilter filter = getBackdropColorFilter();
-            final boolean crystalSurface = filter != null
-                    || crystalRelief > 0f && Theme.isWegramCrystalGlass(crystalRimProvider);
-            // The layer below already fades the entire surface. Keep the Crystal tint at its authored opacity inside it.
-            final int backgroundColor = crystalSurface ? BlurredBackgroundDrawable.this.backgroundColor
-                    : Theme.multAlpha(BlurredBackgroundDrawable.this.backgroundColor, alpha / 255f);
+            final int backgroundColor = Theme.multAlpha(BlurredBackgroundDrawable.this.backgroundColor, alpha / 255f);
             if (Color.alpha(shadowColor) > 0 && alpha == 255 && shadowAlpha > 0) {
                 shadowPaint.setShadowLayer(shadowLayerRadius, shadowLayerDx, shadowLayerDy, Theme.multAlpha(shadowColor, shadowAlpha));
                 boundProps.drawShadows(canvas, shadowPaint, inAppKeyboardOptimization);
@@ -1354,12 +1119,12 @@ public class BlurredBackgroundDrawable extends GlassDrawable implements Theme.Co
                 canvas.saveLayerAlpha(b.left, b.top, b.right, b.bottom, alpha);
             }
 
-            final int save = filter != null ? saveFilteredBackdropLayer(canvas, filter, b.left, b.top, b.right, b.bottom, 255) : canvas.save();
+            canvas.save();
             canvas.clipPath(boundProps.path);
             canvas.translate(b.left, b.top);
             canvas.translate(-sL, -sT);
             source.draw(canvas, sL, sT, sR, sB);
-            canvas.restoreToCount(save);
+            canvas.restore();
 
             if (Color.alpha(backgroundColor) > 0) {
                 fillPaint.setColor(backgroundColor);
@@ -1529,9 +1294,6 @@ public class BlurredBackgroundDrawable extends GlassDrawable implements Theme.Co
             }
 
             Canvas c = renderNodeFill.beginRecording();
-            final ColorFilter filter = getBackdropColorFilter();
-            final int backdropLayer = filter == null ? -1 : saveFilteredBackdropLayer(c, filter,
-                0, 0, renderNodeFill.getWidth(), renderNodeFill.getHeight(), 255);
             if (downsample > 1) {
                 sourceBounds.set(sL, sT, sR, sB);
                 ((GlassFadeBlurredDrawable.GlassFadeDownsampledSource) source).drawDownsampled(c, sourceBounds, downsample, originX, originY);
@@ -1540,9 +1302,6 @@ public class BlurredBackgroundDrawable extends GlassDrawable implements Theme.Co
                 c.translate(-sL, -sT);
                 source.draw(c, sL, sT, sR, sB);
                 c.restore();
-            }
-            if (backdropLayer != -1) {
-                c.restoreToCount(backdropLayer);
             }
             renderNodeFill.endRecording();
 

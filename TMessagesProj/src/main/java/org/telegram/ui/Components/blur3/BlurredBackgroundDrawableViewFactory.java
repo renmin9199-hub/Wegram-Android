@@ -7,7 +7,6 @@ import androidx.annotation.Nullable;
 
 import org.telegram.ui.Components.blur3.drawable.BlurredBackgroundDrawable;
 import org.telegram.ui.Components.blur3.drawable.color.BlurredBackgroundColorProvider;
-import org.telegram.ui.ActionBar.Theme;
 import org.telegram.utils.glass.source.GlassSource;
 import org.telegram.ui.Components.chat.ViewPositionWatcher;
 import org.telegram.utils.glass.GlassEngine;
@@ -97,15 +96,9 @@ public class BlurredBackgroundDrawableViewFactory {
 
 
     private boolean isLiquidGlassEffectAllowed;
-    private @Nullable Theme.ResourcesProvider crystalMaterialProvider;
 
     public void setLiquidGlassEffectAllowed(boolean liquidGlassEffectAllowed) {
         isLiquidGlassEffectAllowed = liquidGlassEffectAllowed;
-    }
-
-    /** Resolves the Crystal material against the theme of the owning surface. */
-    public void setCrystalGlassMaterial(@Nullable Theme.ResourcesProvider provider) {
-        crystalMaterialProvider = provider;
     }
 
     public BlurredBackgroundDrawable create() {
@@ -165,9 +158,6 @@ public class BlurredBackgroundDrawableViewFactory {
 
     public BlurredBackgroundDrawable create(View view, BlurredBackgroundColorProvider provider, boolean multiwindow) {
         final BlurredBackgroundDrawable drawable = createDrawable();
-        if (crystalMaterialProvider != null) {
-            drawable.setCrystalMaterialProvider(crystalMaterialProvider);
-        }
         if (isLiquidGlassEffectAllowed) {
             // drawn while the glass settings have it on
             drawable.setLiquidGlassEffectAllowed();
@@ -189,7 +179,7 @@ public class BlurredBackgroundDrawableViewFactory {
             viewPositionWatcher.subscribe(view, parent, (v, pos) -> {
                 drawable.setSourceOffset(pos.left, pos.top);
                 final View viewR = viewInstance.get();
-                if (viewR != null && drawable.requiresBackdropCapture()) {
+                if (viewR != null) {
                     viewR.invalidate();
                 }
             }, multiwindow);

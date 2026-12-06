@@ -89,7 +89,6 @@ public class InviteUserCell extends FrameLayout implements Theme.Colorable {
             ThemeBind.textColor(button, Theme.key_featuredStickers_buttonText);
             button.setProgressColor(Theme.getColor(Theme.key_featuredStickers_buttonProgress));
             ThemeBind.selectorBackground(button, Theme.AdaptiveRipple.filledRect(Theme.getColor(Theme.key_telegram_color), 16), ThemeBind.of(Theme.key_telegram_color), ThemeBind.adaptiveRipple(Theme.key_telegram_color));
-            button.useCrystalMaterial(16, null);
             button.setPadding(AndroidUtilities.dp(14), 0, AndroidUtilities.dp(14), 0);
             nameAndButton.addView(button, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, 28, 0f, Gravity.CENTER_VERTICAL, 18, 0, 18, 0));
             button.setOnClickListener(v -> InviteUserCell.this.performClick());

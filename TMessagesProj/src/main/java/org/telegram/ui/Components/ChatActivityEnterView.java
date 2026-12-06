@@ -187,7 +187,6 @@ import org.telegram.ui.Components.Premium.boosts.BoostRepository;
 import org.telegram.ui.Components.blur3.BlurredBackgroundDrawableViewFactory;
 import org.telegram.ui.Components.blur3.drawable.BlurredBackgroundDrawable;
 import org.telegram.ui.Components.blur3.drawable.color.BlurredBackgroundColorProviderThemed;
-import org.telegram.ui.Components.glass.WegramCrystalGlass;
 import org.telegram.ui.Components.chat.SendButtonBlockedByTypingView;
 import org.telegram.ui.Components.chat.layouts.ChatActivitySideControlsButtonsLayout;
 import org.telegram.ui.Components.inset.WindowInsetsInAppController;
@@ -4371,12 +4370,6 @@ public class ChatActivityEnterView extends FrameLayout implements
             @Override
             public boolean onTouchEvent(MotionEvent motionEvent) {
                 if (isLiveComment) return false;
-                if (Theme.isWegramCrystalGlass(resourcesProvider)) {
-                    final int action = motionEvent.getActionMasked();
-                    if (action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
-                        crystalPress.setPressed(action == MotionEvent.ACTION_DOWN);
-                    }
-                }
                 if (dictGestureCommitted) { // [DICTATION] after the commit: moving back or lifting does nothing (no send, no cancel)
                     final int am = motionEvent.getActionMasked();
                     if (am == MotionEvent.ACTION_UP || am == MotionEvent.ACTION_CANCEL || am == MotionEvent.ACTION_DOWN) {
@@ -4666,8 +4659,6 @@ public class ChatActivityEnterView extends FrameLayout implements
 
             private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
             private final RectF backgroundRect = new RectF();
-            private final ButtonBounce crystalPress = new ButtonBounce(this);
-            private WegramCrystalGlass.ButtonMaterial buttonMaterial;
 
             @Override
             protected void dispatchDraw(@NonNull Canvas canvas) {
@@ -4694,15 +4685,7 @@ public class ChatActivityEnterView extends FrameLayout implements
 
                     canvas.save();
                     canvas.scale(s, s, backgroundRect.centerX(), backgroundRect.centerY());
-                    if (Theme.isWegramCrystalGlass(resourcesProvider)) {
-                        if (buttonMaterial == null) {
-                            buttonMaterial = new WegramCrystalGlass.ButtonMaterial();
-                        }
-                        final float press = Math.max(crystalPress.isPressedProgress(), isFocused() ? .38f : 0f);
-                        buttonMaterial.draw(canvas, backgroundRect, r, 1f, press);
-                    } else {
-                        canvas.drawRoundRect(backgroundRect, r, r, paint);
-                    }
+                    canvas.drawRoundRect(backgroundRect, r, r, paint);
                     canvas.restore();
                 }
                 super.dispatchDraw(canvas);
@@ -15202,8 +15185,7 @@ public class ChatActivityEnterView extends FrameLayout implements
         if (audioVideoButtonContainerForbidden) {
             return getThemedColor(Theme.key_glass_defaultIcon);
         }
-        return Theme.isWegramCrystalGlass(resourcesProvider)
-            ? getThemedColor(Theme.key_chat_messagePanelSendForeground) : Color.WHITE;
+        return Color.WHITE;
     }
     @Override
     public void addColorKeys(HashSet<Integer> colors) {
@@ -19993,7 +19975,6 @@ public class ChatActivityEnterView extends FrameLayout implements
         public boolean center;
 
         private final Paint backgroundPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private WegramCrystalGlass.ButtonMaterial buttonMaterial;
 
         public SendButton(Context context, int resId, Theme.ResourcesProvider resourcesProvider) {
             this(context, resId, resourcesProvider, false);
@@ -20269,9 +20250,6 @@ public class ChatActivityEnterView extends FrameLayout implements
             }
             updateColors();
             checkBackgroundRect();
-            final boolean crystal = Theme.isWegramCrystalGlass(resourcesProvider);
-            final float press = Math.max(bounce.isPressedProgress(), isFocused() ? .38f : 0f);
-            final float buttonVisibility = isEnabled() && !isInactive() ? 1f : .6f;
             final boolean aiFxOn = aiFx != null && isNewDesignSendButton && starsPrice <= 0 && Math.abs(backgroundRect.width() - backgroundRect.height()) < 1 // [AI-ALWAYS]
                 && (aiOwner == null || !aiOwner.isPlainMediaSend()); // [VOICE-SEND-SPARKLE] no AI sparkles on a plain voice / video note
             if (!aiFxOn && aiFx != null && aiOwner != null && aiOwner.aiPlainMediaUptime != 0) { // [VOICE-SEND-SPARKLE] back after the grace
@@ -20280,11 +20258,7 @@ public class ChatActivityEnterView extends FrameLayout implements
             }
             // user 11-25: no halo around the send button while Always-AI rewrites (aiFx.drawGlow)
             if (isNewDesignSendButton) {
-                if (crystal) {
-                    drawCrystalSurface(canvas, backgroundRect, dp(RADIUS), buttonVisibility, press);
-                } else {
-                    canvas.drawRoundRect(backgroundRect, dp(RADIUS), dp(RADIUS), backgroundPaint);
-                }
+                canvas.drawRoundRect(backgroundRect, dp(RADIUS), dp(RADIUS), backgroundPaint);
             }
             if (aiFxOn) aiFx.drawUnder(canvas, backgroundRect, backgroundPaint.getColor());
 
@@ -20378,21 +20352,15 @@ public class ChatActivityEnterView extends FrameLayout implements
                     AndroidUtilities.rectTmp.round(AndroidUtilities.rectTmp2);
                     AndroidUtilities.rectTmp2.inset(-dp(7), -dp(7));
                     blurredBackgroundDrawable.setBounds(AndroidUtilities.rectTmp2);
-                    if (!crystal) {
-                        blurredBackgroundDrawable.draw(canvas);
-                    }
+                    blurredBackgroundDrawable.draw(canvas);
                 }
 
                 if (!isNewDesignSendButton) {
-                    if (!crystal) {
-                        canvas.drawPath(path, backgroundPaint);
-                    } else {
-                        drawCrystalSurface(canvas, AndroidUtilities.rectTmp, r, buttonVisibility, press);
-                    }
+                    canvas.drawPath(path, backgroundPaint);
                 }
                 canvas.clipPath(path);
                 if (loadingShown > 0) {
-                    loadingPaint.setColor(crystal ? drawableInverseColor : Color.WHITE);
+                    loadingPaint.setColor(0xFFFFFFFF);
                     loadingPaint.setAlpha((int) (0xFF * loadingShown));
                     final float R = dp(8.66f);
                     AndroidUtilities.rectTmp.set(right - w / 2.0f - R, cy - R, right - w / 2.0f + R, cy + R);
@@ -20529,18 +20497,6 @@ public class ChatActivityEnterView extends FrameLayout implements
 
         private BlurredBackgroundDrawable blurredBackgroundDrawable;
 
-        private void drawCrystalSurface(Canvas canvas, RectF bounds, float radius, float visibility, float press) {
-            if (buttonMaterial == null) {
-                buttonMaterial = new WegramCrystalGlass.ButtonMaterial();
-            }
-            if (blurredBackgroundDrawable == null) {
-                buttonMaterial.draw(canvas, bounds, radius, visibility, press);
-            } else {
-                // The photo viewer's send button sits directly over the selected photo or video.
-                buttonMaterial.drawHighContrast(canvas, bounds, radius, visibility, press, true, blurredBackgroundDrawable);
-            }
-        }
-
         public void setBlurredBackgroundDrawable(BlurredBackgroundDrawable blurredBackgroundDrawable) {
             this.blurredBackgroundDrawable = blurredBackgroundDrawable;
             this.blurredBackgroundDrawable.setRadius(dp(22));
@@ -20580,26 +20536,11 @@ public class ChatActivityEnterView extends FrameLayout implements
         }
 
         private int drawableColor, inactiveDrawableColor, drawableInverseColor;
-        private int priceTextColor = Color.WHITE;
-        private int countTextColor = Color.WHITE;
 
         public void updateColors() {
             int color = Theme.getColor(isNewDesignSendButton ? Theme.key_chat_messagePanelSendForeground : Theme.key_chat_messagePanelSend, resourcesProvider);
             int c = Theme.getColor(Theme.key_glass_defaultIcon, resourcesProvider);
             int inverseColor = Theme.getColor(Theme.key_chat_messagePanelVoicePressed, resourcesProvider);
-            final boolean crystal = Theme.isWegramCrystalGlass(resourcesProvider);
-            if (crystal) {
-                inverseColor = blurredBackgroundDrawable == null
-                    ? Theme.getColor(Theme.key_chat_messagePanelSendForeground, resourcesProvider) : Color.WHITE;
-            }
-            final int priceColor = crystal ? inverseColor : Color.WHITE;
-            if (priceTextColor != priceColor) {
-                priceText.setTextColor(priceTextColor = priceColor);
-            }
-            final int countColor = crystal && isNewDesignSendButton ? inverseColor : Color.WHITE;
-            if (countTextColor != countColor) {
-                count.setTextColor(countTextColor = countColor);
-            }
             if (color != drawableColor || c != inactiveDrawableColor || inverseColor != drawableInverseColor) {
                 drawableColor = color;
                 inactiveDrawableColor = c;

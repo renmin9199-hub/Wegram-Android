@@ -108,7 +108,6 @@ import org.telegram.ui.Components.StickerEmptyView;
 import org.telegram.ui.Components.blur3.BlurredBackgroundDrawableViewFactory;
 import org.telegram.ui.Components.blur3.drawable.BlurredBackgroundDrawable;
 import org.telegram.ui.Components.blur3.drawable.color.impl.BlurredBackgroundProviderImpl;
-import org.telegram.ui.Components.glass.CrystalGlassSurface;
 import org.telegram.ui.Components.inset.WindowAnimatedInsetsProvider;
 import org.telegram.utils.localization.WegramStrings;
 
@@ -278,9 +277,6 @@ public class ContactsActivity extends BaseFragment implements FactorAnimator.Tar
     public View createView(Context context) {
         searching = false;
         searchWas = false;
-        if (hasMainTabs) {
-            simpleActionBar.setUseLightCrystalButtonFace(true);
-        }
 
         if (destroyAfterSelect) {
             if (returnAsResult) {
@@ -471,8 +467,7 @@ public class ContactsActivity extends BaseFragment implements FactorAnimator.Tar
             }
         };
         listView.setSections();
-        listView.setCrystalGlassSurfaceSections();
-        contentView.setBackground(CrystalGlassSurface.pageBackground(getResourceProvider(), Theme.key_windowBackgroundGray));
+        ThemeBind.backgroundColor(contentView, Theme.key_windowBackgroundGray, getResourceProvider());
 
         FlickerLoadingView flickerLoadingView = new FlickerLoadingView(context);
         flickerLoadingView.setViewType(FlickerLoadingView.PROFILE_SEARCH_CELL);
@@ -981,8 +976,7 @@ public class ContactsActivity extends BaseFragment implements FactorAnimator.Tar
         });
 
         BlurredBackgroundDrawableViewFactory factory = getBaseSimpleGlass().factory;
-        factory.setCrystalGlassMaterial(getResourceProvider());
-        BlurredBackgroundDrawable background = factory.create(contactFolderTabs, BlurredBackgroundProviderImpl.folderTabs(getResourceProvider()));
+        BlurredBackgroundDrawable background = factory.create(contactFolderTabs, BlurredBackgroundProviderImpl.topPanel(getResourceProvider()));
         background.setRadius(dp(18));
         background.setPadding(dp(6.666f));
         contactFolderTabs.setPadding(0, dp(7), 0, dp(7));

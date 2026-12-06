@@ -73,7 +73,6 @@ import org.telegram.ui.Components.SnowflakesEffect;
 import org.telegram.ui.Components.blur3.BlurredBackgroundDrawableViewFactory;
 import org.telegram.ui.Components.blur3.drawable.BlurredBackgroundDrawable;
 import org.telegram.ui.Components.blur3.drawable.color.BlurredBackgroundColorProvider;
-import org.telegram.ui.Components.glass.WegramCrystalGlass;
 import org.telegram.utils.glass.source.GlassSourceCrossfade;
 import org.telegram.ui.MainTabsLayout;
 
@@ -99,8 +98,6 @@ public class ActionBar extends FrameLayout implements FactorAnimator.Target, The
     private BlurredBackgroundDrawable glassDrawable;
     private BlurredBackgroundDrawable glassDrawableBack;
     private BlurredBackgroundDrawable glassDrawableMenu;
-    private WegramCrystalGlass.ButtonMaterial glassControlMaterial;
-    private final RectF glassControlBounds = new RectF();
     private INavigationLayout.BackButtonState backButtonState = INavigationLayout.BackButtonState.BACK;
     public ImageView backButtonImageView;
     private BackupImageView avatarSearchImageView;
@@ -243,13 +240,11 @@ public class ActionBar extends FrameLayout implements FactorAnimator.Target, The
 
         glassDrawableBack = factory.create(this)
                 .setColorProvider(colorProvider)
-                .setCrystalRim(resourcesProvider, .86f)
                 .setRadius(dp(23))
                 .setPadding(dp(6));
 
         glassDrawableMenu = factory.create(this)
                 .setColorProvider(colorProvider)
-                .setCrystalRim(resourcesProvider, .86f)
                 .setRadius(dp(23))
                 .setPadding(dp(6));
 
@@ -397,13 +392,7 @@ public class ActionBar extends FrameLayout implements FactorAnimator.Target, The
         if (backButtonImageView != null) {
             return;
         }
-        backButtonImageView = new ImageView(getContext()) {
-            @Override
-            protected void drawableStateChanged() {
-                super.drawableStateChanged();
-                if (glassDrawableBack != null && Theme.isWegramCrystalGlass(resourcesProvider)) ActionBar.this.invalidate();
-            }
-        };
+        backButtonImageView = new ImageView(getContext());
         backButtonImageView.setScaleType(ImageView.ScaleType.CENTER);
         backButtonImageView.setBackgroundDrawable(Theme.createSelectorDrawable(itemsBackgroundColor));
         backButtonImageView.setPadding(dp(1), 0, 0, 0);
@@ -2352,10 +2341,6 @@ public class ActionBar extends FrameLayout implements FactorAnimator.Target, The
         setBackground(null);
     }
 
-    protected boolean shouldDrawBlurBackdrop() {
-        return true;
-    }
-
     private boolean doNotDrawChild;
 
     /**
@@ -2562,20 +2547,15 @@ public class ActionBar extends FrameLayout implements FactorAnimator.Target, The
         }
         if (glassDrawableBack != null && hasBackButton) {
             glassDrawableBack.setBounds(0, t, s + p * 2, b);
-            drawGlassControl(canvas, glassDrawableBack, 0, t, s + p * 2, b, p,
-                    backButtonImageView, 1f, actionModeFactor > .5f ? itemsActionModeColor : itemsColor);
+            glassDrawableBack.draw(canvas);
         }
         if (glassDrawableMenu != null && menuWidth > 0 && !glassOnlyBack && !doNotDrawGlassMenu && !isMenuPillInOverlay()) {
-            final int menuLeft = getWidth() - Math.max(s, menuWidth) - p * 2;
-            final float opacity = hasForcedMenuWidth ? 1f : animatorHasMenuItems.getFloatValue();
-            glassDrawableMenu.setBounds(menuLeft, t, getWidth(), b);
-            glassDrawableMenu.setAlpha((int) (255 * opacity));
-            // Its ActionBarMenuItem children keep their own selector feedback within this shared face.
-            drawGlassControl(canvas, glassDrawableMenu, menuLeft, t, getWidth(), b, p, null,
-                    opacity, actionModeFactor > .5f ? itemsActionModeColor : itemsColor);
+            glassDrawableMenu.setBounds(getWidth() - Math.max(s, menuWidth) - p * 2, t, getWidth(), b);
+            glassDrawableMenu.setAlpha(hasForcedMenuWidth ? 255 : (int) (255 * animatorHasMenuItems.getFloatValue()));
+            glassDrawableMenu.draw(canvas);
         }
 
-        if (blurredBackground && actionBarColor != Color.TRANSPARENT && shouldDrawBlurBackdrop()) {
+        if (blurredBackground && actionBarColor != Color.TRANSPARENT) {
             rectTmp.set(0, 0, getMeasuredWidth(), getMeasuredHeight());
             blurScrimPaint.setColor(actionBarColor);
             if (adaptiveBackground) {
@@ -2595,23 +2575,6 @@ public class ActionBar extends FrameLayout implements FactorAnimator.Target, The
         }
 
         super.dispatchDraw(canvas);
-    }
-
-    private void drawGlassControl(Canvas canvas, BlurredBackgroundDrawable background, int left, int top, int right,
-                                  int bottom, int padding, View control, float opacity, int iconColor) {
-        if (!Theme.isWegramCrystalGlass(resourcesProvider)) {
-            background.draw(canvas);
-            return;
-        }
-        if (glassControlMaterial == null) glassControlMaterial = new WegramCrystalGlass.ButtonMaterial();
-        glassControlBounds.set(left + padding, top + padding, right - padding, bottom - padding);
-        float press = control == null ? 0f : WegramCrystalGlass.ButtonMaterial.pressFor(control);
-        if (control != null && !control.isEnabled()) opacity *= .6f;
-        if (ColorUtils.calculateLuminance(iconColor) > .55f) {
-            glassControlMaterial.drawHighContrast(canvas, glassControlBounds, dp(23), opacity, press, true, background);
-        } else {
-            glassControlMaterial.drawWithBackdrop(canvas, glassControlBounds, dp(23), opacity, press, background);
-        }
     }
 
     private int customHeaderAlpha = 255;

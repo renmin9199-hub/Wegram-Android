@@ -95,7 +95,6 @@ public class FeaturedStickerSetCell extends FrameLayout implements Theme.Colorab
         ThemeBind.textColor(addButton, Theme.key_featuredStickers_buttonText);
         addButton.setProgressColor(Theme.getColor(Theme.key_featuredStickers_buttonProgress));
         ThemeBind.selectorBackground(addButton, Theme.AdaptiveRipple.filledRect(Theme.getColor(Theme.key_featuredStickers_addButton), 14), ThemeBind.of(Theme.key_featuredStickers_addButton), ThemeBind.adaptiveRipple(Theme.key_featuredStickers_addButton));
-        addButton.useCrystalMaterial(14, null);
         addView(addButton, LayoutHelper.createFrameRelatively(LayoutHelper.WRAP_CONTENT, 28, Gravity.TOP | Gravity.END, 0, 18, 14, 0));
 
         checkImage = new ImageView(context);

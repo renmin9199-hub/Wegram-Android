@@ -23,7 +23,6 @@ import org.telegram.ui.Components.CubicBezierInterpolator;
 import org.telegram.ui.Components.LayoutHelper;
 import org.telegram.ui.Components.SharedMediaLayout;
 import org.telegram.ui.Components.ViewPagerFixed;
-import org.telegram.ui.Components.blur3.BlurredBackgroundDrawableViewFactory;
 import org.telegram.ui.Stories.StoriesController;
 
 import java.util.ArrayList;
@@ -47,7 +46,7 @@ public class ProfileStoriesCollectionTabs extends FrameLayout implements Notific
 
     public ProfileStoriesCollectionTabs(Context context, StoriesController.StoriesCollections collections,
                                        Theme.ResourcesProvider resourcesProvider,
-                                       BlurredBackgroundDrawableViewFactory backdropFactory, Delegate delegate) {
+                                       Delegate delegate) {
         super(context);
 
         this.collections = collections;
@@ -85,7 +84,6 @@ public class ProfileStoriesCollectionTabs extends FrameLayout implements Notific
         viewPager.setAdapter(adapter);
         viewPager.setTranslationY(dp(42));
         tabsView = viewPager.createTabsView(true, 10);
-        tabsView.setCrystalCategoryContainer(backdropFactory, collections.currentAccount);
         tabsView.setColors(
             Theme.key_profile_tabSelectedLine,
             Theme.key_windowBackgroundWhiteBlackText,

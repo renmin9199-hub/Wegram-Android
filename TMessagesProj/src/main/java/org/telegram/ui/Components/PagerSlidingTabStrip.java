@@ -33,7 +33,6 @@ import androidx.viewpager.widget.ViewPager.OnPageChangeListener;
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.FileLog;
 import org.telegram.ui.ActionBar.Theme;
-import org.telegram.ui.Components.glass.WegramCrystalGlass;
 
 public class PagerSlidingTabStrip extends HorizontalScrollView implements Theme.Colorable {
 
@@ -266,7 +265,6 @@ public class PagerSlidingTabStrip extends HorizontalScrollView implements Theme.
 
     private AnimatedFloat lineLeftAnimated = new AnimatedFloat(this, 350, CubicBezierInterpolator.EASE_OUT_QUINT);
     private AnimatedFloat lineRightAnimated = new AnimatedFloat(this, 350, CubicBezierInterpolator.EASE_OUT_QUINT);
-    private WegramCrystalGlass.ButtonMaterial crystalSelection;
 
     @Override
     protected void onDraw(@NonNull Canvas canvas) {
@@ -312,18 +310,10 @@ public class PagerSlidingTabStrip extends HorizontalScrollView implements Theme.
             }
 
             if (indicatorHeight != 0) {
+                rectPaint.setColor(indicatorColor);
                 AndroidUtilities.rectTmp.set(lineLeft - AndroidUtilities.dp(11), getPaddingTop(), lineRight  + AndroidUtilities.dp(11), height - getPaddingBottom());
                 AndroidUtilities.rectTmp.offset(getPaddingLeft(), 0);
-                final float radius = AndroidUtilities.rectTmp.height() / 2f;
-                if (Theme.isWegramCrystalGlass(resourcesProvider)) {
-                    if (crystalSelection == null) {
-                        crystalSelection = new WegramCrystalGlass.ButtonMaterial();
-                    }
-                    crystalSelection.drawSoftPill(canvas, AndroidUtilities.rectTmp, radius, 1f, currentTab.isPressed() ? 1f : 0f);
-                } else {
-                    rectPaint.setColor(indicatorColor);
-                    canvas.drawRoundRect(AndroidUtilities.rectTmp, radius, radius, rectPaint);
-                }
+                canvas.drawRoundRect(AndroidUtilities.rectTmp, AndroidUtilities.rectTmp.height() / 2f, AndroidUtilities.rectTmp.height() / 2f, rectPaint);
             }
         }
 

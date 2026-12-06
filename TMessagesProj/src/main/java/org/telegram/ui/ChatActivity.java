@@ -312,8 +312,6 @@ import org.telegram.utils.glass.source.GlassSource;
 import org.telegram.utils.glass.source.GlassSourceBitmap;
 import org.telegram.utils.glass.source.GlassSourceRenderNode;
 import org.telegram.ui.Components.blur3.drawable.BlurredBackgroundDrawable;
-import org.telegram.ui.Components.glass.CrystalGlassSurface;
-import org.telegram.ui.Components.glass.WegramCrystalGlass;
 import org.telegram.ui.Components.chat.layouts.ChatActivityFadeView;
 import org.telegram.ui.Components.chat.layouts.ChatActivitySideControlsButtonsLayout;
 import org.telegram.ui.Components.inset.WindowInsetsStateHolder;
@@ -3163,7 +3161,6 @@ public class ChatActivity extends BaseFragment implements
             .add(NotificationCenter.botForumDraftDelete)
             .add(NotificationCenter.joinedGroup)
             .addGlobal(NotificationCenter.emojiLoaded)
-            .addGlobal(NotificationCenter.wegramCrystalTransparencyChanged)
             .addGlobal(NotificationCenter.invalidateMotionBackground)
             .addGlobal(NotificationCenter.didSetNewWallpapper)
             .addGlobal(NotificationCenter.didApplyNewTheme)
@@ -3782,21 +3779,14 @@ public class ChatActivity extends BaseFragment implements
         final GlassEngine glassEngine = getGlassEngine();
         if (parentChatActivity == null) {
             glassEngine.setGlassInvalidationListener(this::invalidateBlurCaptures);
-            glassEngine.setCaptureAvailability(this::canCaptureGlassBackdrop);
             if (scrollableViewNoiseSuppressor != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 glassEngine.addNoiseSuppressor(scrollableViewNoiseSuppressor);
             }
 
             glassBackgroundDrawableFactory.setGlassEngine(glassEngine);
             glassBackgroundDrawableFactoryFrosted.setGlassEngine(glassEngine);
-            glassBackgroundDrawableFactory.setCrystalGlassMaterial(themeDelegate);
-            if (glassBackgroundDrawableFactoryFrosted != glassBackgroundDrawableFactory) {
-                glassBackgroundDrawableFactoryFrosted.setCrystalGlassMaterial(themeDelegate);
-            }
             navbarContentDrawableFactory.setGlassEngine(glassEngine);
             scrimBlur3Factory.setGlassEngine(glassEngine);
-            navbarContentDrawableFactory.setCrystalGlassMaterial(themeDelegate);
-            scrimBlur3Factory.setCrystalGlassMaterial(themeDelegate);
         } else {
             glassBackgroundDrawableFactory = parentChatActivity.glassBackgroundDrawableFactory;
             glassBackgroundDrawableFactoryFrosted = parentChatActivity.glassBackgroundDrawableFactoryFrosted;
@@ -3809,9 +3799,6 @@ public class ChatActivity extends BaseFragment implements
             public int getBackgroundColor() {
                 if (!BlurredBackgroundProviderImpl.checkBlurEnabled(currentAccount, themeDelegate)) {
                     return ColorUtils.setAlphaComponent(getThemedColor(Theme.key_chat_messagePanelBackground), 255);
-                }
-                if (Theme.isWegramCrystalGlass(themeDelegate)) {
-                    return BlurredBackgroundProviderImpl.crystalGlassSurface(themeDelegate, Theme.key_chat_messagePanelBackground, themeDelegate.wallpaper != null ? 242 : 226);
                 }
 
                 final boolean isThemeLight = themeDelegate != null && !themeDelegate.isDark();
@@ -3852,9 +3839,6 @@ public class ChatActivity extends BaseFragment implements
             public int getBackgroundColor() {
                 if (!BlurredBackgroundProviderImpl.checkBlurEnabled(currentAccount, themeDelegate)) {
                     return ColorUtils.setAlphaComponent(getThemedColor(Theme.key_windowBackgroundWhite), 255);
-                }
-                if (Theme.isWegramCrystalGlass(themeDelegate)) {
-                    return BlurredBackgroundProviderImpl.crystalGlassSurface(themeDelegate, Theme.key_windowBackgroundWhite, themeDelegate.wallpaper != null ? 242 : 229);
                 }
 
                 final boolean isThemeLight = themeDelegate != null && !themeDelegate.isDark();
@@ -12686,8 +12670,7 @@ public class ChatActivity extends BaseFragment implements
 
     private void requestScrimBlurBitmaps(boolean includeBackground) {
         final View captureView = fragmentView;
-        if (isFinished || removingFromParent || captureView == null || !captureView.isAttachedToWindow()
-                || Theme.isWegramCrystalGlass(themeDelegate)) {
+        if (isFinished || removingFromParent || captureView == null || !captureView.isAttachedToWindow()) {
             return;
         }
         final BlurredBackgroundDrawableViewFactory captureFactory = scrimBlur3Factory;
@@ -12704,8 +12687,8 @@ public class ChatActivity extends BaseFragment implements
                 return;
             }
             final boolean current = !isFinished && !removingFromParent && captureView == fragmentView && captureView.isAttachedToWindow()
-                    && captureFactory == scrimBlur3Factory && captureTheme == Theme.getActiveTheme() && themeGeneration == Theme.getThemeGenerationId()
-                    && !Theme.isWegramCrystalGlass(themeDelegate);
+                    && captureFactory == scrimBlur3Factory && captureTheme == Theme.getActiveTheme()
+                    && themeGeneration == Theme.getThemeGenerationId();
             if (current && ownsOptionsSource && optionsGeneration == scrimOptionsCaptureGeneration) {
                 scrimBitmapTheme = captureTheme;
                 scrimBlur3SourceBitmap.setBitmap(bitmapOptions);
@@ -19392,11 +19375,6 @@ public class ChatActivity extends BaseFragment implements
                     }
                 } else {
                     float listTop = chatListView.getY() + chatListViewPaddingTop - chatListViewPaddingVisibleOffset - AndroidUtilities.dp(4);
-                    // The plain dim leaves the list backdrop visible. Repainting a translucent bubble here would make it look white.
-                    final boolean plainCrystalMessageDim = scrimView instanceof ChatMessageCell
-                            && scrimViewTask == null && scrimViewReaction == null && scrimBlurBitmapPaint == null
-                            && Theme.isWegramCrystalGlass(themeDelegate);
-                    final boolean reuseCrystalBubble = plainCrystalMessageDim && !WegramCrystalGlass.isBackdropBlurEnabled(getContext());
                     MessageObject.GroupedMessages scrimGroup;
                     if (scrimView instanceof ChatMessageCell) {
                         scrimGroup = ((ChatMessageCell) scrimView).getCurrentMessagesGroup();
@@ -19456,19 +19434,17 @@ public class ChatActivity extends BaseFragment implements
                                 }
                             }
 
-                            if (!reuseCrystalBubble || !scrimGroup.transitionParams.cell.usesCrystalAlbumBubble(selected)) {
-                                canvas.save();
-                                float viewClipBottom2 = getMeasuredHeight()
-                                        - windowInsetsStateHolder.getCurrentMaxBottomInset()
-                                        - inputIslandHeightCurrent
-                                        - dp(9)
-                                        - (mentionContainer != null ? mentionContainer.clipBottom() : 0);
+                            canvas.save();
+                            float viewClipBottom2 = getMeasuredHeight()
+                                    - windowInsetsStateHolder.getCurrentMaxBottomInset()
+                                    - inputIslandHeightCurrent
+                                    - dp(9)
+                                    - (mentionContainer != null ? mentionContainer.clipBottom() : 0);
 
-                                canvas.clipRect(0, listTop + (mentionContainer != null ? mentionContainer.clipTop() : 0), getMeasuredWidth(), viewClipBottom2);
-                                canvas.translate(0, chatListView.getY());
-                                scrimGroup.transitionParams.cell.drawBackground(canvas, (int) l, (int) t, (int) r, (int) b, scrimGroup.transitionParams.pinnedTop, scrimGroup.transitionParams.pinnedBotton, selected, 0);
-                                canvas.restore();
-                            }
+                            canvas.clipRect(0, listTop + (mentionContainer != null ? mentionContainer.clipTop() : 0), getMeasuredWidth(), viewClipBottom2);
+                            canvas.translate(0, chatListView.getY());
+                            scrimGroup.transitionParams.cell.drawBackground(canvas, (int) l, (int) t, (int) r, (int) b, scrimGroup.transitionParams.pinnedTop, scrimGroup.transitionParams.pinnedBotton, selected, 0);
+                            canvas.restore();
                             groupedBackgroundWasDraw = true;
                         }
 
@@ -19526,8 +19502,7 @@ public class ChatActivity extends BaseFragment implements
                             }
                             canvas.clipRect(viewClipLeft, viewClipTop, viewClipRight, viewClipBottom);
                             canvas.translate(chatListView.getLeft() + child.getX(), chatListView.getY() + child.getY());
-                            final boolean drawsBackgroundInParent = cell != null && scrimGroup == null && cell.drawBackgroundInParent();
-                            if (drawsBackgroundInParent) {
+                            if (cell != null && scrimGroup == null && cell.drawBackgroundInParent()) {
                                 canvas.save();
                                 canvas.translate(0, cell.getPaddingTop());
                                 cell.drawBackgroundInternal(canvas, true);
@@ -19536,12 +19511,7 @@ public class ChatActivity extends BaseFragment implements
                             if (cell != null && scrimGroup == null) {
                                 cell.drawCompactScrimBackground(canvas, scrimViewProgress);
                             }
-                            if (cell != null && scrimGroup == null && !drawsBackgroundInParent
-                                    && (reuseCrystalBubble || plainCrystalMessageDim && cell.usesCrystalBubbleDepth())) {
-                                cell.drawMenuScrimWithExistingCrystalBubble(canvas);
-                            } else {
-                                child.draw(canvas);
-                            }
+                            child.draw(canvas);
                             if (cell != null && cell.hasOutboundsContent()) {
                                 canvas.save();
                                 canvas.translate(0, cell.getPaddingTop());
@@ -20268,18 +20238,11 @@ public class ChatActivity extends BaseFragment implements
             if (isCompactMode()) {
                 return getCompactBackground();
             }
-            if (themeDelegate != null && themeDelegate.usesCrystalChatBackground()) {
-                if (crystalChatBackground == null) {
-                    crystalChatBackground = CrystalGlassSurface.pageBackground(themeDelegate, Theme.key_chat_wallpaper);
-                }
-                return crystalChatBackground;
-            }
             Drawable drawable = themeDelegate.getWallpaperDrawable();
             return drawable != null ? drawable : super.getNewDrawable();
         }
 
         private ColorDrawable compactBackground;
-        private Drawable crystalChatBackground;
 
         Drawable getCompactBackground() {
             final int color = getThemedColor(Theme.key_chat_compact_background);
@@ -20290,9 +20253,6 @@ public class ChatActivity extends BaseFragment implements
         }
 
         protected boolean getNewDrawableMotion() {
-            if (themeDelegate != null && themeDelegate.usesCrystalChatBackground()) {
-                return false;
-            }
             if (themeDelegate.wallpaper == null) {
                 return super.getNewDrawableMotion();
             }
@@ -22169,11 +22129,7 @@ public class ChatActivity extends BaseFragment implements
 
     @Override
     public void didReceivedNotification(int id, int account, final Object... args) {
-        if (id == NotificationCenter.wegramCrystalTransparencyChanged) {
-            if (args.length > 3 && Boolean.TRUE.equals(args[3])) {
-                invalidateVisibleCrystalBubbles();
-            }
-        } else if (id == NotificationCenter.messagesDidLoad) {
+        if (id == NotificationCenter.messagesDidLoad) {
             didReceivedNotification_messagesDidLoad(id, account, args);
         } else {
             didReceivedNotification2(id, account, args);
@@ -22183,15 +22139,6 @@ public class ChatActivity extends BaseFragment implements
             didReceivedNotification6(id, account, args);
             didReceivedNotification7(id, account, args);
         }
-    }
-
-    private void invalidateVisibleCrystalBubbles() {
-        if (chatListView == null || themeDelegate == null || !themeDelegate.usesCrystalMessageMaterial()) return;
-        for (int i = 0; i < chatListView.getChildCount(); i++) {
-            View child = chatListView.getChildAt(i);
-            if (child instanceof ChatMessageCell) child.invalidate();
-        }
-        if (messageEnterTransitionContainer != null) messageEnterTransitionContainer.invalidate();
     }
 
     private void didReceivedNotification_messagesDidLoad(int id, int account, final Object... args) {
@@ -45330,24 +45277,8 @@ public class ChatActivity extends BaseFragment implements
         }
 
         @Override
-        public boolean usesAppGlassMaterial() {
+        public boolean usesAppMessageLinkPalette() {
             return chatTheme == null && !isDark();
-        }
-
-        public boolean usesCrystalChatBackground() {
-            final Theme.ThemeInfo theme = Theme.getActiveTheme();
-            return usesCrystalMessageMaterial() && wallpaper == null && theme != null && theme.overrideWallpaper == null;
-        }
-
-        public boolean usesCrystalMessageMaterial() {
-            // A wallpaper owns the backdrop; only an independent chat theme owns message colors.
-            return parentThemeDelegate == null && !isCompactMode() && Theme.isWegramCrystalGlass(this);
-        }
-
-        public boolean usesCrystalMessageMaterial(boolean text) {
-            final Theme.ThemeInfo theme = Theme.getActiveTheme();
-            return usesCrystalMessageMaterial() && theme != null && (text || wallpaper == null
-                    && (theme.overrideWallpaper == null || theme.overrideWallpaper.isDefault()));
         }
 
         // a compact chat in a non-compact app draws its bubbles and service elements with its own resources
@@ -46159,13 +46090,6 @@ public class ChatActivity extends BaseFragment implements
 
     private void updateBackground() {
         if (contentView == null || parentThemeDelegate != null) {
-            return;
-        }
-        if (themeDelegate.usesCrystalChatBackground()) {
-            final Drawable drawable = contentView.getNewDrawable();
-            if (contentView.getBackgroundImage() != drawable) {
-                contentView.setBackgroundImage(drawable, false);
-            }
             return;
         }
         if (themeDelegate.backgroundDrawable != null && contentView.getBackgroundImage() != null) {
@@ -49284,12 +49208,8 @@ public class ChatActivity extends BaseFragment implements
         return topicsTabs != null ? topicsTabs.getTabsVisibleSpaceWithPadding(position, dp(7)) : 0;
     }
 
-    private boolean canCaptureGlassBackdrop() {
-        return !Theme.isWegramCrystalGlass(themeDelegate);
-    }
-
     private void invalidateBlurCaptures(int flags) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S || scrollableViewNoiseSuppressor == null || !canCaptureGlassBackdrop()) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S || scrollableViewNoiseSuppressor == null) {
             return;
         }
 
@@ -49372,7 +49292,7 @@ public class ChatActivity extends BaseFragment implements
     public void onThemeColorsChanged() {
         try {
             super.onThemeColorsChanged();
-            if (scrimBitmapTheme != null && (scrimBitmapTheme != Theme.getActiveTheme() || Theme.isWegramCrystalGlass(themeDelegate))) {
+            if (scrimBitmapTheme != null && scrimBitmapTheme != Theme.getActiveTheme()) {
                 clearScrimBlurBitmaps();
             }
             invalidateGlassSources();

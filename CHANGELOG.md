@@ -1,5 +1,18 @@
 # Changelog
 
+<!-- wegram-release:74129 -->
+## 13.4.4 (74129)
+
+### English
+
+- Removed the Wegram Liquid Glass theme and its dedicated rendering and settings. Frosted Glacier is the default light theme and replaces the former built-in selection on upgrade.
+- Updated the theme picker and onboarding to show the six current themes.
+
+### 中文
+
+- 移除 Wegram 液态玻璃主题、专用绘制和设置。默认日间主题改为雾面冰川，升级时自动迁移旧主题选择。
+- 更新主题列表及引导页，展示当前六款主题。
+
 <!-- wegram-release:74119 -->
 ## 13.4.4 (74119)
 

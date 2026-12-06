@@ -69,7 +69,6 @@ import org.telegram.ui.Cells.TextSettingsCell;
 import org.telegram.ui.Components.AlertsCreator;
 import org.telegram.ui.Components.LayoutHelper;
 import org.telegram.ui.Components.RecyclerListView;
-import org.telegram.ui.Components.glass.CrystalGlassSurface;
 import org.telegram.utils.glass.BaseFragmentSimpleGlass;
 
 import java.util.ArrayList;
@@ -497,11 +496,9 @@ public class NotificationsSettingsActivity extends BaseFragment implements Notif
 
         fragmentView = new FrameLayout(context);
         FrameLayout frameLayout = (FrameLayout) fragmentView;
-        frameLayout.setBackground(CrystalGlassSurface.pageBackground(getResourceProvider(), -1));
 
         listView = new RecyclerListView(context, getResourceProvider());
         listView.setSections();
-        listView.setCrystalGlassSurfaceSections();
         listView.setItemAnimator(null);
         listView.setSectionsDrawBackground(true);
         listView.setLayoutAnimation(null);

@@ -130,9 +130,6 @@ public class NewsActivity extends BaseFragment implements MainTabsActivity.TabFr
                 saveInterestsBlurSource.setColor(getThemedColor(Theme.key_windowBackgroundWhite));
             }
             if (searchField != null) searchField.updateColors();
-            if (tabs != null && tabs.getBackground() instanceof BlurredBackgroundDrawable) {
-                updateTabsPalette((BlurredBackgroundDrawable) tabs.getBackground());
-            }
             int pillColor = getThemedColor(Theme.key_windowBackgroundWhiteBlueText);
             for (int i = 0; i < 2; i++) {
                 FeedState state = feeds[i];
@@ -161,7 +158,6 @@ public class NewsActivity extends BaseFragment implements MainTabsActivity.TabFr
     private int lastFontSize = SharedConfig.fontSize;
     private ViewPagerFixed pager;
     private FilterTabsView tabs;
-    private boolean crystalTabsPalette;
     // The chat list's search pill under the header; it scrolls away with the feed and opens the search mode.
     private FragmentSearchField searchField;
     private float searchFieldOpen;
@@ -2946,7 +2942,7 @@ public class NewsActivity extends BaseFragment implements MainTabsActivity.TabFr
             }
         };
         BlurredBackgroundDrawable background = getBaseSimpleGlass().factory.create(view);
-        updateTabsPalette(background);
+        background.setColorProvider(BlurredBackgroundProviderImpl.topPanelTabs(resourceProvider));
         background.setRadius(dp(18)).setPadding(dp(6.666f));
         // Reuse the chat-folder selector without subscribing it to a live capture.
         view.setBlurredBackground(background, new BlurredBackgroundDrawableViewFactory(new GlassSourceColor()));
@@ -2979,17 +2975,6 @@ public class NewsActivity extends BaseFragment implements MainTabsActivity.TabFr
         view.finishAddingTabs(false);
         view.selectTabWithId(0, 1f);
         return view;
-    }
-
-    private void updateTabsPalette(BlurredBackgroundDrawable background) {
-        final boolean crystal = Theme.isWegramCrystalGlass(resourceProvider);
-        if (background.getColorProvider() != null && crystalTabsPalette == crystal) {
-            return;
-        }
-        crystalTabsPalette = crystal;
-        background.setColorProvider(crystal
-                ? BlurredBackgroundProviderImpl.folderTabs(resourceProvider, currentAccount)
-                : BlurredBackgroundProviderImpl.topPanelTabs(resourceProvider));
     }
 
     private boolean hasMessageItems(FeedState state) {

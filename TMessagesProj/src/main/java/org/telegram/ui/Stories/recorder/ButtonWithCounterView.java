@@ -37,7 +37,6 @@ import org.telegram.ui.Components.LayoutHelper;
 import org.telegram.ui.Components.Loadable;
 import org.telegram.ui.Components.LoadingDrawable;
 import org.telegram.ui.Components.ScaleStateListAnimator;
-import org.telegram.ui.Components.glass.CrystalGlassButtonBackground;
 
 public class ButtonWithCounterView extends FrameLayout implements Loadable, Theme.Colorable {
 
@@ -57,10 +56,6 @@ public class ButtonWithCounterView extends FrameLayout implements Loadable, Them
     private boolean neutral;
     private boolean customBackgroundColor;
     private int backgroundColor;
-    private Drawable filledBackground;
-    private boolean crystalBackgroundApplied;
-    private boolean parentOwnsCrystalBackground;
-    private boolean explicitBackground;
 
     public ButtonWithCounterView(Context context, Theme.ResourcesProvider resourcesProvider) {
         this(context, true, resourcesProvider);
@@ -68,22 +63,6 @@ public class ButtonWithCounterView extends FrameLayout implements Loadable, Them
 
     public void setUseWrapContent(boolean useWrapContent) {
         this.useWrapContent = useWrapContent;
-    }
-
-    /** Keeps a filled action's layout and text when its clickable parent paints the crystal surface. */
-    public void useParentCrystalBackground() {
-        parentOwnsCrystalBackground = true;
-        if (filled && !customBackgroundColor && getBackground() == filledBackground) {
-            setFilledBackground();
-        }
-    }
-
-    /** The caller manages its own background and needs access to the native button's fill. */
-    public void useExplicitBackground() {
-        explicitBackground = true;
-        if (filled && !customBackgroundColor && getBackground() == filledBackground) {
-            setFilledBackground();
-        }
     }
 
     public ButtonWithCounterView setRound() {
@@ -138,8 +117,7 @@ public class ButtonWithCounterView extends FrameLayout implements Loadable, Them
         addView(rippleView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
 
         if (filled) {
-            backgroundColor = Theme.getColor(Theme.key_featuredStickers_addButton, resourcesProvider);
-            setFilledBackground();
+            ThemeBind.fillBackground(this, Theme.createRoundRectDrawable(dp(8), backgroundColor = Theme.getColor(Theme.key_featuredStickers_addButton, resourcesProvider)), ThemeBind.of(Theme.key_featuredStickers_addButton), resourcesProvider);
         }
 
         paint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -189,22 +167,12 @@ public class ButtonWithCounterView extends FrameLayout implements Loadable, Them
     }
 
     private void setFilledBackground() {
-        crystalBackgroundApplied = shouldUseCrystalBackground();
-        if (crystalBackgroundApplied) {
-            filledBackground = parentOwnsCrystalBackground ? null : new CrystalGlassButtonBackground(radiusDp);
-            setBackground(filledBackground);
+        final Drawable drawable = Theme.createRoundRectDrawable(dp(radiusDp), backgroundColor);
+        if (customBackgroundColor) {
+            setBackground(drawable);
         } else {
-            filledBackground = Theme.createRoundRectDrawable(dp(radiusDp), backgroundColor);
-            if (customBackgroundColor) {
-                setBackground(filledBackground);
-            } else {
-                ThemeBind.fillBackground(this, filledBackground, ThemeBind.of(neutral ? Theme.key_buttonNeutral : Theme.key_featuredStickers_addButton), resourcesProvider);
-            }
+            ThemeBind.fillBackground(this, drawable, ThemeBind.of(neutral ? Theme.key_buttonNeutral : Theme.key_featuredStickers_addButton), resourcesProvider);
         }
-    }
-
-    private boolean shouldUseCrystalBackground() {
-        return !explicitBackground && !customBackgroundColor && Theme.isWegramCrystalGlass(resourcesProvider);
     }
 
     private boolean customTextColor;
@@ -220,8 +188,7 @@ public class ButtonWithCounterView extends FrameLayout implements Loadable, Them
     public void setColor(int color) {
         if (filled) {
             customBackgroundColor = true;
-            backgroundColor = color;
-            setFilledBackground();
+            setBackground(Theme.createRoundRectDrawable(dp(radiusDp), backgroundColor = color));
         } else {
             customTextColor = true;
             text.setTextColor(color);
@@ -240,10 +207,6 @@ public class ButtonWithCounterView extends FrameLayout implements Loadable, Them
     public void updateColors() {
         if (!customBackgroundColor) {
             backgroundColor = Theme.getColor(neutral ? Theme.key_buttonNeutral : Theme.key_featuredStickers_addButton, resourcesProvider);
-            if (filled && getBackground() == filledBackground
-                    && crystalBackgroundApplied != shouldUseCrystalBackground()) {
-                setFilledBackground();
-            }
         }
         if (!customTextColor) {
             final int key = textColorKey >= 0 ? textColorKey : filled ? (neutral ? Theme.key_buttonNeutralText : Theme.key_featuredStickers_buttonText) : Theme.key_featuredStickers_addButton;
@@ -566,9 +529,7 @@ public class ButtonWithCounterView extends FrameLayout implements Loadable, Them
 
     @Override
     protected void onDraw(Canvas canvas) {
-        if (!filled || !crystalBackgroundApplied || getBackground() != filledBackground) {
-            rippleView.draw(canvas);
-        }
+        rippleView.draw(canvas);
 
         if (flickeringLoading) {
             if (loading) {
@@ -600,7 +561,6 @@ public class ButtonWithCounterView extends FrameLayout implements Loadable, Them
             if (loadingDrawable == null) {
                 loadingDrawable = new CircularProgressDrawable(text.getTextColor());
             }
-            loadingDrawable.setColor(text.getTextColor());
             if (scaleLoading) {
                 loadingDrawable.setBounds(0, 0, getWidth(), getHeight());
                 loadingDrawable.setAlpha((int) (0xFF * loadingT));
