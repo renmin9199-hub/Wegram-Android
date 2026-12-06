@@ -102,6 +102,8 @@ import org.telegram.ui.Components.UniversalAdapter;
 import org.telegram.ui.Components.UniversalRecyclerView;
 import org.telegram.ui.Components.ViewPagerFixed;
 import org.telegram.ui.Components.blur3.BlurredBackgroundDrawableViewFactory;
+import org.telegram.ui.Components.blur3.drawable.BlurredBackgroundDrawable;
+import org.telegram.ui.Components.blur3.drawable.color.BlurredBackgroundColorProviderThemed;
 import org.telegram.ui.LaunchActivity;
 import org.telegram.ui.PeerColorActivity;
 import org.telegram.ui.ProfileActivity;
@@ -1359,7 +1361,11 @@ public class ProfileGiftsContainer extends FrameLayout implements NotificationCe
         addView(tabsView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 42, Gravity.TOP));
 
         ProfileActivity.Button2 button2 = new ProfileActivity.Button2(context);
-        button2.setButtonGlass(buttonGlassFactory, resourcesProvider);
+        BlurredBackgroundDrawable drawable = buttonGlassFactory.create(button2,
+                new BlurredBackgroundColorProviderThemed(resourcesProvider, Theme.key_windowBackgroundWhite));
+        drawable.setPadding(dp(8));
+        drawable.setRadius(dp(22));
+        button2.setBackground(drawable);
         ScaleStateListAnimator.apply(button2, .02f, 1.2f);
 
         buttonContainer = new FrameLayout(context);

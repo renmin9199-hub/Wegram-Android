@@ -2945,7 +2945,7 @@ public class NewsActivity extends BaseFragment implements MainTabsActivity.TabFr
         background.setColorProvider(BlurredBackgroundProviderImpl.topPanelTabs(resourceProvider));
         background.setRadius(dp(18)).setPadding(dp(6.666f));
         // Reuse the chat-folder selector without subscribing it to a live capture.
-        view.setBlurredBackground(background, new BlurredBackgroundDrawableViewFactory(new GlassSourceColor()));
+        view.setBlurredBackground(background);
         view.setPadding(0, dp(7), 0, dp(7));
         view.setDelegate(new FilterTabsView.FilterTabsViewDelegate() {
             @Override public void onPageSelected(FilterTabsView.Tab tab, boolean forward) {

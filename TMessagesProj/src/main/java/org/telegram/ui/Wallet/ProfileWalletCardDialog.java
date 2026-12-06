@@ -47,6 +47,8 @@ import org.telegram.ui.Components.ProfileBalanceView;
 import org.telegram.ui.Components.ScaleStateListAnimator;
 import org.telegram.ui.Components.ScrimOptions;
 import org.telegram.ui.Components.blur3.BlurredBackgroundDrawableViewFactory;
+import org.telegram.ui.Components.blur3.drawable.BlurredBackgroundDrawable;
+import org.telegram.ui.Components.blur3.drawable.color.BlurredBackgroundColorProviderThemed;
 import org.telegram.utils.glass.source.GlassSourceBitmap;
 import org.telegram.ui.Components.blur3.utils.Blur3Utils;
 import org.telegram.ui.Components.chat.ViewPositionWatcher;
@@ -230,7 +232,11 @@ public class ProfileWalletCardDialog extends Dialog {
         buttonBlurFactory = new BlurredBackgroundDrawableViewFactory(buttonBlur);
         buttonBlurFactory.setSourceRootView(new ViewPositionWatcher(root), root);
         sendPill = new ProfileActivity.Button2(getContext());
-        sendPill.setButtonGlass(buttonBlurFactory, fragment.getResourceProvider());
+        BlurredBackgroundDrawable background = buttonBlurFactory.create(sendPill,
+                new BlurredBackgroundColorProviderThemed(fragment.getResourceProvider(), Theme.key_windowBackgroundWhite));
+        background.setPadding(dp(8));
+        background.setRadius(dp(22));
+        sendPill.setBackground(background);
         ScaleStateListAnimator.apply(sendPill, .02f, 1.2f);
         ButtonWithCounterView send = new ButtonWithCounterView(getContext(), fragment.getResourceProvider());
         send.setUseWrapContent(true);

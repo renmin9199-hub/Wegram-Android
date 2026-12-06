@@ -6601,7 +6601,7 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
                     .setRadius(dp(20)).setPadding(dp(7)), dp(54), dp(54)));
         }
 
-        editCoverButton = new EditCoverButton(parentActivity, LocaleController.getString(R.string.EditorSetCover), true, resourcesProvider) {
+        editCoverButton = new EditCoverButton(parentActivity, LocaleController.getString(R.string.EditorSetCover), true) {
             @Override
             public void setVisibility(int visibility) {
                 super.setVisibility(visibility);

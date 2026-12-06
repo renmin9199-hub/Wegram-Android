@@ -1706,7 +1706,7 @@ public class PeerColorActivity extends BaseFragment implements NotificationCente
         frameLayout.addView(actionBarContainer, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.TOP | Gravity.FILL_HORIZONTAL));
 
         if (!isChannel) {
-            tabsView = new FilledTabsView(context, getResourceProvider());
+            tabsView = new FilledTabsView(context);
             tabsView.setTabs(
                     getString(isChannel ? R.string.ChannelColorTabProfile : R.string.UserColorTabProfile),
                     getString(isChannel ? R.string.ChannelColorTabName : R.string.UserColorTabName)

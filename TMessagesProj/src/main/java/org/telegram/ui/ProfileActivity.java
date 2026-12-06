@@ -10310,7 +10310,6 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
             previousActionBar = null;
         }
 
-            fragmentView.setBackgroundColor(0);
         final boolean fromChat = previousTransitionFragment instanceof ChatActivity && ((ChatActivity) previousTransitionFragment).getCurrentChat() != null;
         if (previousTransitionFragment != null) {
             updateCommunityArrowItem();
@@ -10345,6 +10344,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                 layoutParams.width = (int) ((AndroidUtilities.displaySize.x - dp(32)) / 1.38f);
                 nameTextView.setLayoutParams(layoutParams);
             }
+            fragmentView.setBackgroundColor(0);
             setAvatarAnimationProgress(0);
             ArrayList<Animator> animators = new ArrayList<>();
             animators.add(ObjectAnimator.ofFloat(this, "avatarAnimationProgress", 0.0f, 1.0f));

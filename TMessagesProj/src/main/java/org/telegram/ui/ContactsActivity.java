@@ -980,7 +980,7 @@ public class ContactsActivity extends BaseFragment implements FactorAnimator.Tar
         background.setRadius(dp(18));
         background.setPadding(dp(6.666f));
         contactFolderTabs.setPadding(0, dp(7), 0, dp(7));
-        contactFolderTabs.setBlurredBackground(background, factory);
+        contactFolderTabs.setBlurredBackground(background);
 
         ImageView addFolder = new ImageView(context);
         addFolder.setImageResource(R.drawable.msg_add);
