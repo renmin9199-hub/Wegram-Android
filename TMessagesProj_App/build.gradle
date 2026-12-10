@@ -6,6 +6,7 @@ apply plugin: 'org.telegram.build-app-plugin'
 def wegramPublicBeta = providers.gradleProperty('wegramPublicBeta').orNull == 'true'
 def wegramDev = providers.gradleProperty('wegramDev').orNull == 'true'
 def wegramOfficialRelease = providers.gradleProperty('wegramOfficialRelease').orNull == 'true'
+def wegramPlayRelease = providers.gradleProperty('wegramPlayRelease').orNull == 'true'
 def hasDevelopmentConfig = providers.environmentVariable('WEGRAM_DEV_PROPERTIES_FILE').isPresent()
 def injectedTestOnly = providers.gradleProperty('android.injected.testOnly').orNull == 'true'
 def requestedAbis = providers.gradleProperty('android.injected.build.abi').orNull
@@ -17,13 +18,28 @@ def checkReleaseIsolation = {
         throw new GradleException('Official Wegram release builds must use all configured ABIs.')
     }
 }
-if (wegramOfficialRelease) {
+if (wegramOfficialRelease || wegramPlayRelease) {
     checkReleaseIsolation()
 }
+if (wegramPlayRelease && wegramPublicBeta) {
+    throw new GradleException('Choose either the Google Play release or the existing Wegram Public Beta.')
+}
 gradle.taskGraph.whenReady { graph ->
+    if (wegramPlayRelease && graph.allTasks.any { task ->
+        task.project.path.startsWith(':TMessagesProj_App') && task.project.path != ':TMessagesProj_App' &&
+                task.name ==~ /(?:assemble|bundle|package|sign)[A-Z].*/
+    }) {
+        throw new GradleException('The Google Play setting is only for the Wegram Google Play app module.')
+    }
     if (graph.allTasks.any { task -> task.project.path == ':TMessagesProj_App' &&
             task.name ==~ /(?:bundle(?:Afat|BundleAfat)Release|(?:package|sign)(?:Afat|BundleAfat)ReleaseBundle)/ }) {
         checkReleaseIsolation()
+    }
+    if (wegramPlayRelease && !rootProject.wegramFirebase && graph.allTasks.any { task ->
+        task.project.path == ':TMessagesProj_App' &&
+                task.name ==~ /(?:assembleAfatRelease|bundleAfatRelease|(?:package|sign)AfatRelease(?:Bundle)?)/
+    }) {
+        throw new GradleException('Google Play distribution requires WEGRAM_FIREBASE_ENABLED and a google-services.json for its application ID.')
     }
 }
 if (wegramDev && !wegramPublicBeta) {
@@ -79,10 +95,10 @@ android {
 
     signingConfigs {
         release {
-            storeFile rootProject.wegramStoreFile
-            storePassword rootProject.wegramStorePassword
-            keyAlias rootProject.wegramKeyAlias
-            keyPassword rootProject.wegramKeyPassword
+            storeFile wegramPlayRelease ? rootProject.wegramPlayUploadStoreFile : rootProject.wegramStoreFile
+            storePassword wegramPlayRelease ? rootProject.wegramPlayUploadStorePassword : rootProject.wegramStorePassword
+            keyAlias wegramPlayRelease ? rootProject.wegramPlayUploadKeyAlias : rootProject.wegramKeyAlias
+            keyPassword wegramPlayRelease ? rootProject.wegramPlayUploadKeyPassword : rootProject.wegramKeyPassword
         }
     }
 
@@ -122,8 +138,10 @@ android {
             debuggable false
             jniDebuggable false
             signingConfig signingConfigs.release
-            // Both distribution formats must upgrade the installed public Beta.
-            applicationIdSuffix ".beta"
+            if (!wegramPlayRelease) {
+                // The website distribution upgrades the installed public Beta.
+                applicationIdSuffix ".beta"
+            }
             minifyEnabled true
             shrinkResources true
             multiDexEnabled true
@@ -166,6 +184,12 @@ android {
         sourceSets.wegramDev.manifest.srcFile '../TMessagesProj/config/release/AndroidManifest_SDK23.xml'
         sourceSets.maybeCreate('afatWegramDev').manifest.srcFile 'src/wegramDev/AndroidManifest.xml'
     }
+    if (wegramPlayRelease) {
+        sourceSets.maybeCreate('afatRelease').with {
+            manifest.srcFile 'src/playRelease/AndroidManifest.xml'
+            res.srcDir 'src/playRelease/res'
+        }
+    }
 
     flavorDimensions = ["minApi"]
 
@@ -189,12 +213,12 @@ android {
             sourceSets.standalone {
                 manifest.srcFile '../TMessagesProj/config/release/AndroidManifest_standalone.xml'
             }
-            buildConfigField "boolean", "BUNDLE", "false"
+            buildConfigField "boolean", "BUNDLE", wegramPlayRelease.toString()
         }
     }
 
     defaultConfig {
-        manifestPlaceholders = [wegramMapsKey: rootProject.wegramMapsKey]
+        manifestPlaceholders = [wegramMapsKey: wegramPlayRelease ? rootProject.wegramPlayMapsKey : rootProject.wegramMapsKey]
         minSdk 23
         targetSdk 36
         versionCode = Integer.parseInt(APP_VERSION_CODE)
@@ -208,7 +232,8 @@ android {
         externalNativeBuild {
             cmake {
                 version '3.22.1'
-                arguments '-DANDROID_STL=c++_static', '-DANDROID_PLATFORM=android-23' // , '-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON'
+                arguments '-DANDROID_STL=c++_static', '-DANDROID_PLATFORM=android-23',
+                        '-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON'
                 targets 'tmessages.49', 'twidget'
             }
         }
@@ -222,6 +247,14 @@ android {
 
     lint {
         checkReleaseBuilds = false
+    }
+}
+
+if (wegramPlayRelease) {
+    androidComponents.beforeVariants(androidComponents.selector().all()) { variant ->
+        if (variant.name != 'afatRelease') {
+            variant.enable = false
+        }
     }
 }
 

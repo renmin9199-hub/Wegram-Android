@@ -54,6 +54,7 @@ import androidx.recyclerview.widget.RecyclerView;
 
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.ApplicationLoader;
+import org.telegram.messenger.BuildConfig;
 import org.telegram.messenger.BuildVars;
 import org.telegram.messenger.ChatObject;
 import org.telegram.messenger.ContactsController;
@@ -92,6 +93,7 @@ import org.telegram.ui.Cells.ProfileSearchCell;
 import org.telegram.ui.Cells.TextCell;
 import org.telegram.ui.Cells.UserCell;
 import org.telegram.ui.Components.AlertsCreator;
+import org.telegram.ui.Components.WegramPlayPrivacy;
 import org.telegram.ui.Components.Bulletin;
 import org.telegram.ui.Components.BulletinFactory;
 import org.telegram.ui.Components.ContactsEmptyView;
@@ -996,14 +998,25 @@ public class ContactsActivity extends BaseFragment implements FactorAnimator.Tar
     private void refreshContactFolders() {
         if (contactFolderTabs == null) return;
         final boolean sameSession = isContactFolderAccountActive();
-        contactFolderStore = WegramContactFolders.forAccount(currentAccount);
-        long userId = contactFolderStore != null ? getUserConfig().getClientUserId() : 0;
+        final WegramContactFolders request = WegramContactFolders.forAccount(currentAccount);
+        contactFolderStore = request;
+        long userId = request != null ? getUserConfig().getClientUserId() : 0;
         if (!sameSession || displayedContactFolderAccount != userId) {
             selectedContactFolderId = 0;
             requestedContactFolderUsers.clear();
             displayedContactFolderAccount = userId;
+            showContactFolders(Collections.emptyList());
         }
-        contactFolders = contactFolderStore != null ? contactFolderStore.getFolders() : Collections.emptyList();
+        if (request != null) {
+            request.loadFolders(folders -> {
+                if (isFinished || contactFolderTabs == null || contactFolderStore != request || !request.isActive()) return;
+                if (folders != null) showContactFolders(folders);
+            });
+        }
+    }
+
+    private void showContactFolders(List<WegramContactFolders.Folder> folders) {
+        contactFolders = folders;
         if (selectedContactFolderId != 0 && getSelectedContactFolder() == null) {
             selectedContactFolderId = 0;
         }
@@ -1505,6 +1518,12 @@ public class ContactsActivity extends BaseFragment implements FactorAnimator.Tar
                 checkPermission = false;
                 if (activity.checkSelfPermission(Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED/* ||
                     activity.checkSelfPermission(Manifest.permission.WRITE_CONTACTS) != PackageManager.PERMISSION_GRANTED*/) {
+                    if (BuildConfig.WEGRAM_PLAY_RELEASE) {
+                        if (askAboutContacts && getUserConfig().syncContacts) {
+                            showDialog(WegramPlayPrivacy.contactSyncDisclosure(activity, getResourceProvider(), () -> askForPermissons(false)));
+                        }
+                        return;
+                    }
                     if (activity.shouldShowRequestPermissionRationale(Manifest.permission.READ_CONTACTS)/* ||
                         activity.shouldShowRequestPermissionRationale(Manifest.permission.WRITE_CONTACTS)*/) {
                         AlertDialog.Builder builder = AlertsCreator.createContactsPermissionDialog(activity, param -> {

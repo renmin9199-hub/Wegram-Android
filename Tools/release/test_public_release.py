@@ -22,6 +22,7 @@ DOWNLOAD = f"{WEB}/releases/download/{TAG}/{NAME}"
 RELEASE = f"{WEB}/releases/tag/{TAG}"
 GITHUB_RELEASE = f"{API}/releases/tags/{TAG}"
 GITHUB_REF = f"{API}/git/ref/tags/{TAG}"
+GITHUB_MAIN = f"{API}/git/ref/heads/main"
 GITHUB_COMMIT = f"{API}/git/commits/{COMMIT}"
 GITHUB_SOURCE = f"https://raw.githubusercontent.com/{REPO}/{COMMIT}/WEGRAM_SOURCE_MANIFEST.json"
 CDN = "https://release-assets.githubusercontent.com/asset/identity?signature=synthetic"
@@ -94,6 +95,7 @@ class PublicReleaseTests(unittest.TestCase):
         self.transport.set(CATALOG, [self.release])
         self.transport.set(GITHUB_RELEASE, self.release)
         self.set_tag(COMMIT)
+        self.set_main(COMMIT)
         self.transport.set(GITHUB_COMMIT, {"sha": COMMIT, "tree": {"sha": TREE}})
         self.transport.set(GITHUB_SOURCE, SOURCE)
         self.transport.set(DOWNLOAD, ASSET, final=CDN, headers={"Content-Disposition": f'attachment; filename="{NAME}"'})
@@ -106,6 +108,9 @@ class PublicReleaseTests(unittest.TestCase):
 
     def set_tag(self, sha):
         self.transport.set(GITHUB_REF, {"ref": f"refs/tags/{TAG}", "object": {"type": "commit", "sha": sha}})
+
+    def set_main(self, sha):
+        self.transport.set(GITHUB_MAIN, {"ref": "refs/heads/main", "object": {"type": "commit", "sha": sha}})
 
     def inspect(self, path):
         self.assertEqual(path.read_bytes(), ASSET)
@@ -137,7 +142,17 @@ class PublicReleaseTests(unittest.TestCase):
         self.prepare_preflight()
         result = verify_preflight(self.manifest, config=self.config, transport=self.transport)
         self.assertEqual(result["priorPublicVersionCode"], 73759)
+        self.assertEqual(result["githubMainCommit"], COMMIT)
         self.assertNotIn(DOWNLOAD, self.transport.requests)
+
+    def test_wrong_main_blocks_publication(self):
+        self.set_main("d" * 40)
+        with self.assertRaisesRegex(ValueError, "GitHub main"):
+            self.github()
+        self.assertNotIn(DOWNLOAD, self.transport.requests)
+        self.prepare_preflight()
+        with self.assertRaisesRegex(ValueError, "GitHub main"):
+            verify_preflight(self.manifest, config=self.config, transport=self.transport)
 
     def test_wrong_tag_target(self):
         self.set_tag("e" * 40)

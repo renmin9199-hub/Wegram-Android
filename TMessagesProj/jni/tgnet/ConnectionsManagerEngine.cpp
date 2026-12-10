@@ -707,7 +707,7 @@ void ConnectionsManager::engineSetOnline(bool online) {
 // session id is the engine's own, and account.registerDevice with token_type 7 needs it). An update arriving then
 // wakes the app as an internal push does.
 bool ConnectionsManager::engineSessionSleeps(bool main) {
-    return engine->paused && !(main && pushConnectionEnabled && currentUserId != 0);
+    return !backgroundConnectionAllowed.load() || (engine->paused && !(main && pushConnectionEnabled && currentUserId != 0));
 }
 
 void ConnectionsManager::engineSetPaused(bool paused) {
@@ -735,6 +735,9 @@ void ConnectionsManager::engineApplyPause() {
             session.paused = sleeps;
             mt_session_set_paused(EngineHost::getInstance()->engine(), session.handle, (uint8_t) sleeps);
         }
+    }
+    for (auto &iter : engine->proxyChecks) {
+        mt_session_set_paused(EngineHost::getInstance()->engine(), iter.first, (uint8_t) !backgroundConnectionAllowed.load());
     }
 }
 

@@ -7,7 +7,11 @@ include(${CMAKE_CURRENT_LIST_DIR}/webrtc_sources.cmake)
 
 # WebRTC includes its dependencies at their Chromium checkout paths (third_party/opus/src/include/opus.h, ...):
 # map those paths onto the app's own copies instead of patching the sources
-set(WEBRTC_SHIMS ${CMAKE_BINARY_DIR}/webrtc_shims/third_party)
+set(WEBRTC_INCLUDE_ROOT "${CMAKE_BINARY_DIR}/webrtc_shims")
+if (CMAKE_HOST_WIN32)
+    set(WEBRTC_INCLUDE_ROOT "${CMAKE_BINARY_DIR}/webrtc_headers")
+endif()
+set(WEBRTC_SHIMS "${WEBRTC_INCLUDE_ROOT}/third_party")
 file(MAKE_DIRECTORY ${WEBRTC_SHIMS}/opus ${WEBRTC_SHIMS}/libvpx/source ${WEBRTC_SHIMS}/openh264 ${WEBRTC_SHIMS}/libyuv ${WEBRTC_SHIMS}/dav1d ${WEBRTC_SHIMS}/sframe)
 foreach(shim
         "opus/src|third_party/xiph/opus"
@@ -23,8 +27,21 @@ foreach(shim
     string(REPLACE "|" ";" shim_parts ${shim})
     list(GET shim_parts 0 shim_link)
     list(GET shim_parts 1 shim_target)
-    if (NOT EXISTS ${WEBRTC_SHIMS}/${shim_link})
-        file(CREATE_LINK ${CMAKE_HOME_DIRECTORY}/${shim_target} ${WEBRTC_SHIMS}/${shim_link} SYMBOLIC)
+    set(shim_source "${CMAKE_HOME_DIRECTORY}/${shim_target}")
+    set(shim_destination "${WEBRTC_SHIMS}/${shim_link}")
+    if (CMAKE_HOST_WIN32)
+        # Include the original header by its canonical path so pragma once also covers both spellings.
+        file(GLOB_RECURSE shim_headers LIST_DIRECTORIES false RELATIVE "${shim_source}"
+                "${shim_source}/*.h" "${shim_source}/*.hh" "${shim_source}/*.hpp"
+                "${shim_source}/*.inc" "${shim_source}/*.inl")
+        foreach(shim_header IN LISTS shim_headers)
+            get_filename_component(shim_parent "${shim_header}" DIRECTORY)
+            file(MAKE_DIRECTORY "${shim_destination}/${shim_parent}")
+            file(CONFIGURE OUTPUT "${shim_destination}/${shim_header}"
+                    CONTENT "#include \"${shim_source}/${shim_header}\"\n" @ONLY)
+        endforeach()
+    elseif (NOT EXISTS "${shim_destination}")
+        file(CREATE_LINK "${shim_source}" "${shim_destination}" SYMBOLIC)
     endif()
 endforeach()
 
@@ -192,7 +209,7 @@ target_include_directories(tgcalls PUBLIC
         voip/third_party/jni_zero
         voip/webrtc_jni_generated
         voip/webrtc_generated
-        ${CMAKE_BINARY_DIR}/webrtc_shims)
+        ${WEBRTC_INCLUDE_ROOT})
 
 if (${ANDROID_ABI} STREQUAL "armeabi-v7a")
     target_sources(tgcalls PRIVATE
@@ -276,7 +293,7 @@ target_include_directories(voipandroid PUBLIC
         voip/webrtc
         voip/webrtc_jni_generated
         voip/webrtc_generated
-        ${CMAKE_BINARY_DIR}/webrtc_shims
+        ${WEBRTC_INCLUDE_ROOT}
         third_party/xiph/opus/include
         third_party/xiph/opus/silk
         third_party/xiph/opus/silk/float

@@ -1135,6 +1135,12 @@ public class PremiumPreviewFragment extends BaseFragment implements Notification
     }
 
     public static void buyPremium(BaseFragment fragment, SubscriptionTier tier, String source, boolean forcePremium, BillingFlowParams.SubscriptionUpdateParams updateParams) {
+        if (!BuildVars.canPurchaseInApp()) {
+            if (fragment != null) {
+                BulletinFactory.of(fragment).createErrorBulletin(getString(R.string.WgPlayPurchaseUnavailable)).show();
+            }
+            return;
+        }
         if (BuildVars.IS_BILLING_UNAVAILABLE) {
             if (fragment == null) {
                 new PremiumNotAvailableBottomSheet(fragment).show();
@@ -1192,12 +1198,17 @@ public class PremiumPreviewFragment extends BaseFragment implements Notification
             return;
         }
 
+        if (!BuildVars.allowExternalDigitalPayments() && (!BillingController.getInstance().isReady()
+                || selectedTier == null || BillingController.PREMIUM_PRODUCT_DETAILS == null)) {
+            BulletinFactory.of(fragment).createErrorBulletin(getString(R.string.WgPlayPurchaseUnavailable)).show();
+            return;
+        }
         if (BillingController.PREMIUM_PRODUCT_DETAILS == null) {
             return;
         }
 
         List<ProductDetails.SubscriptionOfferDetails> offerDetails = BillingController.PREMIUM_PRODUCT_DETAILS.getSubscriptionOfferDetails();
-        if (offerDetails.isEmpty()) {
+        if (offerDetails == null || offerDetails.isEmpty()) {
             return;
         }
 
@@ -1457,7 +1468,8 @@ public class PremiumPreviewFragment extends BaseFragment implements Notification
             showAdsInfoRow = rowCount++;
         }
 
-        AndroidUtilities.updateViewVisibilityAnimated(buttonContainer, !getUserConfig().isPremium() || currentSubscriptionTier != null && currentSubscriptionTier.getMonths() < subscriptionTiers.get(selectedTierIndex).getMonths() && !forcePremium, 1f, false);
+        AndroidUtilities.updateViewVisibilityAnimated(buttonContainer, BuildVars.canPurchaseInApp() &&
+                (!getUserConfig().isPremium() || currentSubscriptionTier != null && currentSubscriptionTier.getMonths() < subscriptionTiers.get(selectedTierIndex).getMonths() && !forcePremium), 1f, false);
 
         int buttonHeight = buttonContainer.getVisibility() == View.VISIBLE ? dp(64) : 0;
         layoutManager.setAdditionalHeight(buttonHeight + statusBarHeight - dp(16));
@@ -1933,7 +1945,8 @@ public class PremiumPreviewFragment extends BaseFragment implements Notification
                         }
                     }
 
-                    AndroidUtilities.updateViewVisibilityAnimated(buttonContainer, !getUserConfig().isPremium() || currentSubscriptionTier != null && currentSubscriptionTier.getMonths() < subscriptionTiers.get(selectedTierIndex).getMonths() && !forcePremium);
+                    AndroidUtilities.updateViewVisibilityAnimated(buttonContainer, BuildVars.canPurchaseInApp() &&
+                            (!getUserConfig().isPremium() || currentSubscriptionTier != null && currentSubscriptionTier.getMonths() < subscriptionTiers.get(selectedTierIndex).getMonths() && !forcePremium));
                 }
             });
             Path path = new Path();
@@ -2130,7 +2143,7 @@ public class PremiumPreviewFragment extends BaseFragment implements Notification
     }
 
     private void updateButtonText(boolean animated) {
-        if (premiumButtonView == null) {
+        if (premiumButtonView == null || !BuildVars.canPurchaseInApp()) {
             return;
         }
         if (getUserConfig().isPremium() && currentSubscriptionTier != null && selectedTierIndex < subscriptionTiers.size() && subscriptionTiers.get(selectedTierIndex).getMonths() < currentSubscriptionTier.getMonths()) {
@@ -2145,7 +2158,8 @@ public class PremiumPreviewFragment extends BaseFragment implements Notification
             return;
         }
         if (!BuildVars.useInvoiceBilling() && (!BillingController.getInstance().isReady() || subscriptionTiers.isEmpty() || selectedTierIndex >= subscriptionTiers.size() || subscriptionTiers.get(selectedTierIndex).googlePlayProductDetails == null)) {
-            premiumButtonView.setButton(getString(R.string.Loading), null, animated);
+            premiumButtonView.setButton(getString(BuildVars.allowExternalDigitalPayments()
+                    ? R.string.Loading : R.string.WgPlayPurchaseUnavailable), null, animated);
             buttonContainerInternal.setOnClickListener(v -> {});
             premiumButtonView.setFlickerDisabled(true);
             return;

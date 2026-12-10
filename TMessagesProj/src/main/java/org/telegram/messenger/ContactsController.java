@@ -110,10 +110,11 @@ public class ContactsController extends BaseController {
     private class MyContentObserver extends ContentObserver {
 
         private Runnable checkRunnable = () -> {
-            for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
-                if (UserConfig.getInstance(a).isClientActivated()) {
-                    ConnectionsManager.getInstance(a).resumeNetworkMaybe();
-                    ContactsController.getInstance(a).checkContacts();
+            for (int account : UserConfig.getActivatedAccounts()) {
+                ConnectionsManager connection = ConnectionsManager.getInstanceIfCreated(account);
+                if (connection != null && BackgroundConnectionPolicy.allowsAutomaticNetwork(account)) {
+                    connection.resumeNetworkMaybe();
+                    ContactsController.getInstance(account).checkContacts();
                 }
             }
         };
@@ -404,7 +405,8 @@ public class ContactsController extends BaseController {
                     Account acc = accounts[a];
                     boolean found = false;
                     for (int b = 0; b < UserConfig.MAX_ACCOUNT_COUNT; b++) {
-                        TLRPC.User user = UserConfig.getInstance(b).getCurrentUser();
+                        TLRPC.User user = UserConfig.isAccountActivated(b)
+                                ? UserConfig.getAccountForDisplay(b).getCurrentUser() : null;
                         if (user != null) {
                             if (acc.name.equals("" + user.id)) {
                                 if (b == currentAccount) {
@@ -446,16 +448,14 @@ public class ContactsController extends BaseController {
             systemAccount = null;
             AccountManager am = AccountManager.get(ApplicationLoader.applicationContext);
             Account[] accounts = am.getAccountsByType(getSystemAccountType());
+            ArrayList<Long> activeUsers = UserConfig.getLoggedInAccountIds();
             for (int a = 0; a < accounts.length; a++) {
                 Account acc = accounts[a];
                 boolean found = false;
-                for (int b = 0; b < UserConfig.MAX_ACCOUNT_COUNT; b++) {
-                    TLRPC.User user = UserConfig.getInstance(b).getCurrentUser();
-                    if (user != null) {
-                        if (acc.name.equals("" + user.id)) {
-                            found = true;
-                            break;
-                        }
+                for (long userId : activeUsers) {
+                    if (acc.name.equals(Long.toString(userId))) {
+                        found = true;
+                        break;
                     }
                 }
                 if (!found) {
@@ -501,6 +501,12 @@ public class ContactsController extends BaseController {
     }
 
     public void deleteAllContacts(final Runnable runnable) {
+        final long owner = getUserConfig().getClientUserId();
+        final long session = getUserConfig().getLocalDataSession(owner);
+        if (session == 0) {
+            runnable.run();
+            return;
+        }
         resetImportedContacts();
         TLRPC.TL_contacts_deleteContacts req = new TLRPC.TL_contacts_deleteContacts();
         for (int a = 0, size = contacts.size(); a < size; a++) {
@@ -508,7 +514,7 @@ public class ContactsController extends BaseController {
             req.id.add(getMessagesController().getInputUser(contact.user_id));
         }
         getConnectionsManager().sendRequest(req, (response, error) -> {
-            if (error == null) {
+            if (error == null && getUserConfig().getLocalDataSession(owner) == session) {
                 contactsBookSPhones.clear();
                 contactsBook.clear();
                 completedRequestsCount = 0;
@@ -519,27 +525,26 @@ public class ContactsController extends BaseController {
                 contactsBookLoaded = false;
                 lastContactsVersions = "";
                 AndroidUtilities.runOnUIThread(() -> {
+                    if (getUserConfig().getLocalDataSession(owner) != session) {
+                        runnable.run();
+                        return;
+                    }
                     AccountManager am = AccountManager.get(ApplicationLoader.applicationContext);
                     try {
                         Account[] accounts = am.getAccountsByType(getSystemAccountType());
                         systemAccount = null;
                         for (int a = 0; a < accounts.length; a++) {
                             Account acc = accounts[a];
-                            for (int b = 0; b < UserConfig.MAX_ACCOUNT_COUNT; b++) {
-                                TLRPC.User user = UserConfig.getInstance(b).getCurrentUser();
-                                if (user != null) {
-                                    if (acc.name.equals("" + user.id)) {
-                                        am.removeAccount(acc, null, null);
-                                        break;
-                                    }
-                                }
+                            if (acc.name.equals(Long.toString(owner))) {
+                                am.removeAccount(acc, null, null);
+                                break;
                             }
                         }
                     } catch (Throwable ignore) {
 
                     }
                     try {
-                        systemAccount = new Account("" + getUserConfig().getClientUserId(), getSystemAccountType());
+                        systemAccount = new Account(Long.toString(owner), getSystemAccountType());
                         am.addAccountExplicitly(systemAccount, "", null);
                     } catch (Exception ignore) {
 
@@ -579,7 +584,7 @@ public class ContactsController extends BaseController {
     private boolean checkContactsInternal() {
         boolean reload = false;
         try {
-            if (!hasContactsPermission()) {
+            if ((BuildConfig.WEGRAM_PLAY_RELEASE && !getUserConfig().syncContacts) || !hasContactsPermission()) {
                 return false;
             }
             ContentResolver cr = ApplicationLoader.applicationContext.getContentResolver();
@@ -2028,7 +2033,7 @@ public class ContactsController extends BaseController {
         long time = System.currentTimeMillis();
         try {
             Account account = systemAccount;
-            if (!hasContactsPermission() || account == null || !hasContactsWritePermission()) {
+            if ((BuildConfig.WEGRAM_PLAY_RELEASE && !getUserConfig().syncContacts) || !hasContactsPermission() || account == null || !hasContactsWritePermission()) {
                 return;
             }
             final SharedPreferences settings = MessagesController.getMainSettings(currentAccount);

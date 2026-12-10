@@ -1203,11 +1203,7 @@ public class PopupNotificationActivity extends Activity implements NotificationC
             }
             popupMessages.addAll(NotificationsController.getInstance(account).popupReplyMessages);
         } else {
-            for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
-                if (UserConfig.getInstance(a).isClientActivated()) {
-                    popupMessages.addAll(NotificationsController.getInstance(a).popupMessages);
-                }
-            }
+            addExistingPopupMessages();
         }
         KeyguardManager km = (KeyguardManager) getSystemService(KEYGUARD_SERVICE);
         if (km.inKeyguardRestrictedInputMode() || !ApplicationLoader.isScreenOn) {
@@ -1228,6 +1224,15 @@ public class PopupNotificationActivity extends Activity implements NotificationC
             currentMessageNum = 0;
         }
         getNewMessage();
+    }
+
+    private void addExistingPopupMessages() {
+        for (int account : UserConfig.getActivatedAccounts()) {
+            final NotificationsController controller = NotificationsController.getInstanceIfCreated(account);
+            if (controller != null) {
+                popupMessages.addAll(controller.popupMessages);
+            }
+        }
     }
 
     private void getNewMessage() {
@@ -1473,11 +1478,7 @@ public class PopupNotificationActivity extends Activity implements NotificationC
         } else if (id == NotificationCenter.pushMessagesUpdated) {
             if (!isReply) {
                 popupMessages.clear();
-                for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
-                    if (UserConfig.getInstance(a).isClientActivated()) {
-                        popupMessages.addAll(NotificationsController.getInstance(a).popupMessages);
-                    }
-                }
+                addExistingPopupMessages();
                 getNewMessage();
                 if (!popupMessages.isEmpty()) {
                     for (int a = 0; a < 3; a++) {

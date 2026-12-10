@@ -17,6 +17,7 @@ import android.animation.AnimatorListenerAdapter;
 import android.animation.ValueAnimator;
 import android.app.Activity;
 import android.content.Context;
+import android.content.DialogInterface;
 import android.graphics.Canvas;
 import android.graphics.Matrix;
 import android.graphics.Paint;
@@ -66,6 +67,7 @@ import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 
 import org.telegram.messenger.AndroidUtilities;
+import org.telegram.messenger.BuildVars;
 import org.telegram.messenger.ApplicationLoader;
 import org.telegram.messenger.BillingController;
 import org.telegram.messenger.BirthdayController;
@@ -463,6 +465,7 @@ public class StarsIntroActivity extends GradientHeaderActivity implements Notifi
         topupButton.setOnClickListener(v -> {
             new StarsOptionsSheet(context, resourceProvider).show();
         });
+        topupButton.setVisibility(BuildVars.canPurchaseInApp() ? View.VISIBLE : View.GONE);
         twoButtonsLayout.addView(topupButton, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 48, Gravity.CENTER, 1, 0, 0, 8, 0));
 
         withdrawButton = new ButtonWithCounterView(getContext(), resourceProvider);
@@ -489,6 +492,7 @@ public class StarsIntroActivity extends GradientHeaderActivity implements Notifi
             StarsController.getInstance(currentAccount).getGiftOptions();
             GiftRecipientSheet.openStars(BirthdayController.getInstance(currentAccount).getState());
         });
+        giftButton.setVisibility(BuildVars.canPurchaseInApp() ? View.VISIBLE : View.GONE);
         balanceLayout.addView(giftButton, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 48, Gravity.CENTER, 20, 8, 20, 0));
 
         updateBalance();
@@ -521,6 +525,11 @@ public class StarsIntroActivity extends GradientHeaderActivity implements Notifi
     private boolean twoButtons;
     private void updateButtonsLayouts(boolean two, boolean animated) {
         twoButtons = two;
+        if (!BuildVars.canPurchaseInApp()) {
+            oneButtonsLayout.setVisibility(View.GONE);
+            twoButtonsLayout.setVisibility(two ? View.VISIBLE : View.GONE);
+            return;
+        }
         if (animated) {
             oneButtonsLayout.setVisibility(View.VISIBLE);
             twoButtonsLayout.setVisibility(View.VISIBLE);
@@ -844,7 +853,7 @@ public class StarsIntroActivity extends GradientHeaderActivity implements Notifi
         items.add(UItem.asCustom(balanceLayout));
 
         if (giftButton != null) {
-            giftButton.setVisibility(getMessagesController().config.starsGiftsEnabled.get() ? View.VISIBLE : View.GONE);
+            giftButton.setVisibility(BuildVars.canPurchaseInApp() && getMessagesController().config.starsGiftsEnabled.get() ? View.VISIBLE : View.GONE);
         }
 
         items.add(UItem.asShadow(null));
@@ -2758,6 +2767,7 @@ public class StarsIntroActivity extends GradientHeaderActivity implements Notifi
 
         @Override
         public void show() {
+            if (!BuildVars.canPurchaseInApp()) return;
             long balance = StarsController.getInstance(currentAccount).getBalance().amount;
             BaseFragment lastFragment = LaunchActivity.getLastFragment();
             if (lastFragment instanceof ChatActivity) {
@@ -2908,8 +2918,36 @@ public class StarsIntroActivity extends GradientHeaderActivity implements Notifi
         private final FrameLayout footerView;
         private final FireworksOverlay fireworksOverlay;
         private Runnable whenPurchased;
+        private DialogInterface.OnDismissListener unavailableDismissListener;
         private final TLRPC.InputPeer purposePeer;
         private final boolean canBuy;
+
+        @Override
+        public void setOnDismissListener(@Nullable DialogInterface.OnDismissListener listener) {
+            if (BuildVars.canPurchaseInApp()) {
+                super.setOnDismissListener(listener);
+            } else {
+                unavailableDismissListener = listener;
+            }
+        }
+
+        @Override
+        public void setOnDismissListener(Runnable listener) {
+            if (BuildVars.canPurchaseInApp()) {
+                super.setOnDismissListener(listener);
+            } else {
+                unavailableDismissListener = listener == null ? null : dialog -> listener.run();
+            }
+        }
+
+        private void finishUnavailablePurchase() {
+            whenPurchased = null;
+            DialogInterface.OnDismissListener listener = unavailableDismissListener;
+            unavailableDismissListener = null;
+            if (listener != null) {
+                listener.onDismiss(this);
+            }
+        }
 
         @Override
         public void didReceivedNotification(int id, int account, Object... args) {
@@ -2939,6 +2977,9 @@ public class StarsIntroActivity extends GradientHeaderActivity implements Notifi
                     .createSimpleBulletin(R.raw.stars_topup,
                         getString(R.string.PaymentInvoiceDisabledStarsText)
                     ).show();
+                if (!BuildVars.canPurchaseInApp()) {
+                    finishUnavailablePurchase();
+                }
                 return;
             }
 
@@ -2949,6 +2990,12 @@ public class StarsIntroActivity extends GradientHeaderActivity implements Notifi
                     whenPurchased.run();
                     whenPurchased = null;
                 }
+                return;
+            }
+            if (!BuildVars.canPurchaseInApp()) {
+                BulletinFactory.of(Bulletin.BulletinWindow.make(getContext()), resourcesProvider)
+                        .createSimpleBulletin(R.raw.stars_topup, getString(R.string.WgPlayPurchaseUnavailable)).show();
+                finishUnavailablePurchase();
                 return;
             }
             BaseFragment lastFragment = LaunchActivity.getLastFragment();
@@ -3302,6 +3349,7 @@ public class StarsIntroActivity extends GradientHeaderActivity implements Notifi
 
         @Override
         public void show() {
+            if (!BuildVars.canPurchaseInApp()) return;
             BaseFragment lastFragment = LaunchActivity.getLastFragment();
             if (lastFragment instanceof ChatActivity) {
                 ChatActivity chatActivity = (ChatActivity) lastFragment;

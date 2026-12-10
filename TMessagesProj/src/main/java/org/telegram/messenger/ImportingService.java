@@ -18,14 +18,7 @@ import androidx.core.app.NotificationManagerCompat;
 public class ImportingService extends Service implements NotificationCenter.NotificationCenterDelegate {
 
     private NotificationCompat.Builder builder;
-
-    public ImportingService() {
-        super();
-        for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
-            NotificationCenter.getInstance(a).addObserver(this, NotificationCenter.historyImportProgressChanged);
-            NotificationCenter.getInstance(a).addObserver(this, NotificationCenter.stickersImportProgressChanged);
-        }
-    }
+    private int observedAccounts;
 
     public IBinder onBind(Intent arg2) {
         return null;
@@ -39,9 +32,10 @@ public class ImportingService extends Service implements NotificationCenter.Noti
 
         }
         NotificationManagerCompat.from(ApplicationLoader.applicationContext).cancel(5);
-        for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
-            NotificationCenter.getInstance(a).removeObserver(this, NotificationCenter.historyImportProgressChanged);
-            NotificationCenter.getInstance(a).removeObserver(this, NotificationCenter.stickersImportProgressChanged);
+        for (int mask = observedAccounts; mask != 0; mask &= mask - 1) {
+            NotificationCenter center = NotificationCenter.getInstance(Integer.numberOfTrailingZeros(mask));
+            center.removeObserver(this, NotificationCenter.historyImportProgressChanged);
+            center.removeObserver(this, NotificationCenter.stickersImportProgressChanged);
         }
         if (BuildVars.LOGS_ENABLED) {
             FileLog.d("destroy import service");
@@ -51,35 +45,36 @@ public class ImportingService extends Service implements NotificationCenter.Noti
     @Override
     public void didReceivedNotification(int id, int account, Object... args) {
         if (id == NotificationCenter.historyImportProgressChanged || id == NotificationCenter.stickersImportProgressChanged) {
-            if (!hasImportingStickers() && !hasImportingStickers()) {
+            if ((getImportingAccounts(false) | getImportingAccounts(true)) == 0) {
                 stopSelf();
             }
         }
     }
 
-    private boolean hasImportingHistory() {
-        for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
-            if (SendMessagesHelper.getInstance(a).isImportingHistory()) {
-                return true;
+    private static int getImportingAccounts(boolean history) {
+        int result = 0;
+        for (int account : UserConfig.getActivatedAccounts()) {
+            SendMessagesHelper helper = SendMessagesHelper.getInstanceIfCreated(account);
+            if (helper != null && (history ? helper.isImportingHistory() : helper.isImportingStickers())) {
+                result |= 1 << account;
             }
         }
-        return false;
-    }
-
-    private boolean hasImportingStickers() {
-        for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
-            if (SendMessagesHelper.getInstance(a).isImportingStickers()) {
-                return true;
-            }
-        }
-        return false;
+        return result;
     }
 
     public int onStartCommand(Intent intent, int flags, int startId) {
-        if (!hasImportingStickers() && !hasImportingHistory()) {
+        final int history = getImportingAccounts(true);
+        final int importing = history | getImportingAccounts(false);
+        if (importing == 0) {
             stopSelf();
             return Service.START_NOT_STICKY;
         }
+        for (int mask = importing & ~observedAccounts; mask != 0; mask &= mask - 1) {
+            NotificationCenter center = NotificationCenter.getInstance(Integer.numberOfTrailingZeros(mask));
+            center.addObserver(this, NotificationCenter.historyImportProgressChanged);
+            center.addObserver(this, NotificationCenter.stickersImportProgressChanged);
+        }
+        observedAccounts |= importing;
         if (BuildVars.LOGS_ENABLED) {
             FileLog.d("start import service");
         }
@@ -90,7 +85,7 @@ public class ImportingService extends Service implements NotificationCenter.Noti
             builder.setWhen(System.currentTimeMillis());
             builder.setChannelId(NotificationsController.OTHER_NOTIFICATIONS_CHANNEL);
             builder.setContentTitle(LocaleController.getString(R.string.AppName));
-            if (hasImportingHistory()) {
+            if (history != 0) {
                 builder.setTicker(LocaleController.getString(R.string.ImporImportingService));
                 builder.setContentText(LocaleController.getString(R.string.ImporImportingService));
             } else {

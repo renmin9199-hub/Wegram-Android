@@ -720,9 +720,7 @@ public class FragmentContextView extends FrameLayout implements NotificationCent
                 }
                 builder.setPositiveButton(getString(R.string.Stop), (dialogInterface, i) -> {
                     if (fragment instanceof DialogsActivity) {
-                        for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
-                            LocationController.getInstance(a).removeAllLocationSharings();
-                        }
+                        LocationController.stopAllLocationSharings(getContext());
                     } else {
                         LocationController.getInstance(fragment.getCurrentAccount()).removeSharingLocation(chatActivity.getDialogId());
                     }
@@ -803,15 +801,12 @@ public class FragmentContextView extends FrameLayout implements NotificationCent
                 if (chatActivity != null) {
                     did = chatActivity.getDialogId();
                     account = fragment.getCurrentAccount();
-                } else if (LocationController.getLocationsCount() == 1) {
-                    for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
-                        ArrayList<LocationController.SharingLocationInfo> arrayList = LocationController.getInstance(a).sharingLocationsUI;
-                        if (!arrayList.isEmpty()) {
-                            LocationController.SharingLocationInfo info = LocationController.getInstance(a).sharingLocationsUI.get(0);
-                            did = info.did;
-                            account = info.messageObject.currentAccount;
-                            break;
-                        }
+                } else {
+                    final ArrayList<LocationController.SharingLocationInfo> infos = LocationController.getAllSharingLocations();
+                    if (infos.size() == 1) {
+                        final LocationController.SharingLocationInfo info = infos.get(0);
+                        did = info.did;
+                        account = info.account;
                     }
                 }
                 if (did != 0) {
@@ -1422,7 +1417,10 @@ public class FragmentContextView extends FrameLayout implements NotificationCent
         removeObservers();
         if (!isLocation) {
             for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
-                GroupCallMessagesController.getInstance(a).unsubscribeFromCallMessages(0, this);
+                GroupCallMessagesController calls = GroupCallMessagesController.getInstanceIfCreated(a);
+                if (calls != null) {
+                    calls.unsubscribeFromCallMessages(0, this);
+                }
             }
         }
 
@@ -1716,10 +1714,7 @@ public class FragmentContextView extends FrameLayout implements NotificationCent
                 String liveLocation = getString(R.string.LiveLocationContext);
                 String param;
                 String str;
-                ArrayList<LocationController.SharingLocationInfo> infos = new ArrayList<>();
-                for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
-                    infos.addAll(LocationController.getInstance(a).sharingLocationsUI);
-                }
+                final ArrayList<LocationController.SharingLocationInfo> infos = LocationController.getAllSharingLocations();
                 if (infos.size() == 1) {
                     LocationController.SharingLocationInfo info = infos.get(0);
                     long dialogId = info.messageObject.getDialogId();

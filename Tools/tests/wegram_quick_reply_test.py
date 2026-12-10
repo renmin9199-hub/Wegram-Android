@@ -171,7 +171,7 @@ STUBS = {
         import android.content.SharedPreferences;
         public class WegramLocal {
             static java.util.Map<Long,SharedPreferences> data=new java.util.concurrent.ConcurrentHashMap<>();
-            static boolean commitDeletion(SharedPreferences p,SharedPreferences.Editor e){return e.commit();}
+            static boolean deleteOwnerSettings(String section,long id){return settings(section,id).edit().clear().commit();}
             public static SharedPreferences settings(String section,long id){
                 if (!section.equals("quick_replies")) throw new AssertionError(section);
                 return data.computeIfAbsent(id,ignored->new SharedPreferences());
@@ -307,6 +307,7 @@ public class QuickReplyTest {
         try {
             originalTests();
             faultTests();
+            capacityTests();
         } finally {
             java.lang.reflect.Field writer=QuickReplyStore.class.getDeclaredField("writer");
             writer.setAccessible(true);
@@ -363,6 +364,27 @@ public class QuickReplyTest {
         check(QuickReplyStore.list(0,first).get(0).id==quote&&QuickReplyStore.list(0,first).get(0).text.equals("edit"),"editing keeps order");
         check(delete(0,first,support)&&QuickReplyStore.list(0,first).size()==1,"delete only requested row");
         check(!save(0,first,0,"空","x","","　 "), "reject blank reply");
+    }
+    static void capacityTests() throws Exception {
+        long owner=9_123_456_789L;
+        UserConfig.owners[2]=owner;
+        var prefs=WegramLocal.settings("quick_replies",owner);
+        check(save(2,owner,0,"sample","sample","","body"),"seed capacity test");
+        String baseline=prefs.onDisk("replies");
+        check(result(cb->QuickReplyStore.save(2,owner,0,"宽".repeat(700_000),"big","","body",cb))
+            ==WriteResult.CAPACITY_LIMIT,"limit measures UTF-8 bytes");
+        check(baseline.equals(prefs.onDisk("replies")),"oversize write keeps confirmed snapshot");
+        String row=baseline.substring(1,baseline.length()-1);
+        long seedId=QuickReplyStore.list(2,owner).get(0).id;
+        String idField=Character.toString(34)+"id"+Character.toString(34)+":";
+        ArrayList<String> rows=new ArrayList<>();
+        for(int i=1;i<=1_001;i++) rows.add(row.replace(idField+seedId,idField+i));
+        prefs.edit().putString("replies","["+String.join(",",rows)+"]").commit();
+        clearCache();
+        check(QuickReplyStore.list(2,owner).size()==1_001,"retain pre-existing over-limit library");
+        check(result(cb->QuickReplyStore.save(2,owner,0,"extra","extra","","body",cb))
+            ==WriteResult.CAPACITY_LIMIT,"refuse growth beyond legacy count");
+        check(delete(2,owner,1)&&QuickReplyStore.list(2,owner).size()==1_000,"allow deletion from over-limit library");
     }
     static void faultTests() throws Exception {
         long owner=4_294_967_297L, other=8_589_934_591L;

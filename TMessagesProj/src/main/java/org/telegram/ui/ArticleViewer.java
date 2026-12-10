@@ -4443,6 +4443,10 @@ public class ArticleViewer extends IArticleViewer implements NotificationCenter.
                                 }
                                 actionBar.showAddress(false, true);
                                 Uri uri = Utilities.uriParseSafe(query);
+                                if (Browser.shouldUseExternalBrowserForCleartext(uri)) {
+                                    Browser.openUrl(activity, uri);
+                                    return;
+                                }
                                 if (spans.length > 0 && start == 0 && end > 0 || uri != null && uri.getScheme() != null) {
                                     if (uri != null && uri.getScheme() == null && uri.getHost() == null && uri.getPath() != null) {
                                         query = Browser.replace(uri, "https", null, uri.getEncodedPath(), "/");
@@ -4482,6 +4486,10 @@ public class ArticleViewer extends IArticleViewer implements NotificationCenter.
                         }
                         Uri uri = Utilities.uriParseSafe(url);
                         if (uri != null && TextUtils.equals(uri.getScheme(), "javascript")) return;
+                        if (Browser.shouldUseExternalBrowserForCleartext(uri)) {
+                            Browser.openUrl(activity, uri);
+                            return;
+                        }
                         if (spans.length > 0 && start == 0 && end > 0 || uri != null && uri.getScheme() != null) {
                             if (uri != null && uri.getScheme() == null && uri.getHost() == null && uri.getPath() != null) {
                                 url = Browser.replace(uri, "https", null, uri.getEncodedPath(), "/");
@@ -5156,6 +5164,8 @@ public class ArticleViewer extends IArticleViewer implements NotificationCenter.
                 sheet.dismiss(true);
             }
             Browser.openAsInternalIntent(parentActivity, link);
+        } else if (Browser.shouldUseExternalBrowserForCleartext(Uri.parse(link))) {
+            Browser.openUrl(parentActivity, link);
         } else if (!Browser.openInExternalApp(parentActivity, link, false)) {
             if (pages[0] == null || pages[0].getWebView() == null) {
                 Browser.openInTelegramBrowser(parentActivity, link, null);
@@ -5168,7 +5178,9 @@ public class ArticleViewer extends IArticleViewer implements NotificationCenter.
     public void openHistoryEntry(BrowserHistory.Entry entry) {
         if (parentActivity == null || entry == null) return;
         actionBar.showAddress(false, true);
-        if (pages[0] == null || pages[0].getWebView() == null) {
+        if (Browser.shouldUseExternalBrowserForCleartext(Utilities.uriParseSafe(entry.url))) {
+            Browser.openUrl(parentActivity, entry.url);
+        } else if (pages[0] == null || pages[0].getWebView() == null) {
             Browser.openInTelegramBrowser(parentActivity, entry.url, null);
         } else {
             pages[0].getWebView().loadUrl(entry.url, entry.meta);

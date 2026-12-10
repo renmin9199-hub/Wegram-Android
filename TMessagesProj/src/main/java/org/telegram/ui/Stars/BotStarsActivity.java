@@ -38,6 +38,8 @@ import androidx.recyclerview.widget.RecyclerView;
 
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.BillingController;
+import org.telegram.messenger.BuildConfig;
+import org.telegram.messenger.BuildVars;
 import org.telegram.messenger.FileLog;
 import org.telegram.messenger.LocaleController;
 import org.telegram.messenger.MessagesController;
@@ -353,6 +355,7 @@ public class BotStarsActivity extends BaseFragment implements NotificationCenter
 
         balanceButtonsLayout = new LinearLayout(context);
         balanceButtonsLayout.setOrientation(LinearLayout.HORIZONTAL);
+        balanceButtonsLayout.setVisibility(BuildVars.allowExternalRevenuePayouts() ? View.VISIBLE : View.GONE);
 
         balanceButton = new ButtonWithCounterView(context, getResourceProvider()) {
             @Override
@@ -420,7 +423,8 @@ public class BotStarsActivity extends BaseFragment implements NotificationCenter
         tonBalanceLayout.addView(tonBalanceSubtitle, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 17, Gravity.CENTER_HORIZONTAL | Gravity.TOP, 22, 4, 22, 0));
 
         tonBalanceButton = new ButtonWithCounterView(context, resourceProvider).setRound();
-        tonBalanceButton.setEnabled(MessagesController.getInstance(currentAccount).config.channelRevenueWithdrawalEnabled.get());
+        tonBalanceButton.setEnabled(!BuildConfig.WEGRAM_PLAY_RELEASE
+                && MessagesController.getInstance(currentAccount).config.channelRevenueWithdrawalEnabled.get());
         tonBalanceButton.setText(getString(self ? R.string.MonetizationSelfWithdraw : R.string.MonetizationWithdraw), false);
         tonBalanceButton.setVisibility(View.GONE);
         tonBalanceButton.setOnClickListener(v -> {
@@ -707,6 +711,7 @@ public class BotStarsActivity extends BaseFragment implements NotificationCenter
 
     private Bulletin withdrawalBulletin;
     private void withdraw() {
+        if (!BuildVars.allowExternalRevenuePayouts()) return;
         if (!balanceButton.isEnabled() || balanceButton.isLoading()) {
             return;
         }
@@ -789,7 +794,7 @@ public class BotStarsActivity extends BaseFragment implements NotificationCenter
                 totalProceedsValue.currency = "USD";
                 setStarsBalance(stats.status.available_balance, stats.status.next_withdrawal_at);
 
-                balanceButtonsLayout.setVisibility(stats.status.withdrawal_enabled ? View.VISIBLE : View.GONE);
+                balanceButtonsLayout.setVisibility(BuildVars.allowExternalRevenuePayouts() && stats.status.withdrawal_enabled ? View.VISIBLE : View.GONE);
             }
             items.add(UItem.asProceedOverview(availableValue));
             items.add(UItem.asProceedOverview(totalValue));
@@ -797,7 +802,7 @@ public class BotStarsActivity extends BaseFragment implements NotificationCenter
             items.add(UItem.asShadow(-2, getString(self ? R.string.SelfStarsOverviewInfo : R.string.BotStarsOverviewInfo)));
             items.add(UItem.asBlackHeader(getString(R.string.BotStarsAvailableBalance)));
             items.add(UItem.asCustom(BALANCE, balanceLayout));
-            items.add(UItem.asShadow(-3, withdrawInfo));
+            if (BuildVars.allowExternalRevenuePayouts()) items.add(UItem.asShadow(-3, withdrawInfo));
             if (!self) {
                 if (getMessagesController().config.starrefConnectAllowed.get()) {
                     items.add(AffiliateProgramFragment.ColorfulTextCell.Factory.as(BUTTON_AFFILIATE, Theme.getColor(Theme.key_color_green, resourceProvider), R.drawable.filled_earn_stars, applyNewSpan(getString(R.string.BotAffiliateProgramRowTitle)), getString(R.string.BotAffiliateProgramRowText)));
@@ -850,7 +855,8 @@ public class BotStarsActivity extends BaseFragment implements NotificationCenter
                 tonLifetimeValue.amount = (long) (tonLifetimeValue.crypto_amount / 1_000_000_000.0 * ton_rate * 100.0);
                 tonLifetimeValue.currency = "USD";
                 proceedsAvailable = true;
-                tonBalanceButton.setVisibility(stats.status.available_balance.amount > 0 && stats.status.withdrawal_enabled ? View.VISIBLE : View.GONE);
+                tonBalanceButton.setVisibility(!BuildConfig.WEGRAM_PLAY_RELEASE && stats.status.available_balance.amount > 0
+                        && stats.status.withdrawal_enabled ? View.VISIBLE : View.GONE);
             }
             if (proceedsAvailable) {
                 items.add(UItem.asBlackHeader(getString(R.string.BotMonetizationOverview)));
@@ -902,7 +908,7 @@ public class BotStarsActivity extends BaseFragment implements NotificationCenter
         }
         balanceTitle.setText(ssb);
         balanceSubtitle.setText("≈" + BillingController.getInstance().formatCurrency(amount, "USD"));
-        balanceEditTextContainer.setVisibility(amount > 0 ? View.VISIBLE : View.GONE);
+        balanceEditTextContainer.setVisibility(BuildVars.allowExternalRevenuePayouts() && amount > 0 ? View.VISIBLE : View.GONE);
         if (balanceEditTextAll) {
             balanceEditTextIgnore = true;
             balanceEditText.setText(Long.toString(balanceEditTextValue = crypto_amount.amount));
@@ -1049,6 +1055,9 @@ public class BotStarsActivity extends BaseFragment implements NotificationCenter
     }
 
     private void initWithdraw(boolean stars, long stars_amount, TLRPC.InputCheckPasswordSRP password, TwoStepVerificationActivity passwordFragment) {
+        if (!BuildVars.allowExternalRevenuePayouts()) {
+            return;
+        }
         Activity parentActivity = getParentActivity();
         TLRPC.User currentUser = UserConfig.getInstance(currentAccount).getCurrentUser();
         if (parentActivity == null || currentUser == null) return;

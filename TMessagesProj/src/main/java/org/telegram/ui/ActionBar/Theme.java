@@ -103,7 +103,6 @@ import org.telegram.tgnet.SerializedData;
 import org.telegram.tgnet.TLRPC;
 import org.telegram.tgnet.tl.TL_account;
 import org.telegram.tgnet.tl.TL_keyboard;
-import org.telegram.ui.BlurSettingsBottomSheet;
 import org.telegram.ui.Cells.BaseCell;
 import org.telegram.ui.ChatActivity;
 import org.telegram.ui.Components.AudioVisualizerDrawable;
@@ -1918,6 +1917,29 @@ public class Theme {
         default boolean usesAppMessageLinkPalette() {
             return !isDark();
         }
+
+        /**
+         * The colours of the windows opened from views of this provider (sheets, dialogs, menus), which have backgrounds
+         * of their own: itself, unless it colours content over a background of its own screen.
+         */
+        default ResourcesProvider getWindowsProvider() {
+            return this;
+        }
+    }
+
+    /** A provider whose cards (e.g. the gifts' cells) have a colour of their own, see {@link #getCardColor}. */
+    public interface CardColorProvider {
+        int getCardColor();
+    }
+
+    /** The fill of the cards inside a list: the white of the theme, unless the provider has see-through cards. */
+    public static int getCardColor(ResourcesProvider resourcesProvider) {
+        return resourcesProvider instanceof CardColorProvider ? ((CardColorProvider) resourcesProvider).getCardColor() : getColor(key_windowBackgroundWhite, resourcesProvider);
+    }
+
+    /** See {@link ResourcesProvider#getWindowsProvider()}. */
+    public static ResourcesProvider getWindowsProvider(ResourcesProvider resourcesProvider) {
+        return resourcesProvider == null ? null : resourcesProvider.getWindowsProvider();
     }
 
     public static boolean isCompactMode(ResourcesProvider resourcesProvider) {
@@ -2907,8 +2929,6 @@ public class Theme {
     public static final int key_chat_inTextSelectionHighlight = colorsCount++;
     public static final int key_chat_TextSelectionCursor = colorsCount++;
     public static final int key_chat_inBubbleLocationPlaceholder = colorsCount++;
-    public static final int key_chat_BlurAlpha = colorsCount++;
-    public static final int key_chat_BlurAlphaSlow = colorsCount++;
     public static final int key_chat_editMediaButton = colorsCount++;
 
     public static final int key_chat_msgIvButtonDefaultIn = colorsCount++;
@@ -3901,8 +3921,9 @@ public class Theme {
 
         ThemeInfo applyingTheme = null;
         SharedPreferences preferences = MessagesController.getGlobalMainSettings();
-        // Only migrate the former built-in key, after loading any user-installed themes.
-        if (!themesDict.containsKey(RETIRED_THEME_KEY)) {
+        // A restored record for a missing file must not mask the retired built-in key.
+        ThemeInfo customTheme = themesDict.get(RETIRED_THEME_KEY);
+        if (customTheme == null || TextUtils.isEmpty(customTheme.pathToFile) || !new File(customTheme.pathToFile).isFile()) {
             migrateRetiredTheme(preferences, "theme", FROSTED_GLACIER_THEME_KEY);
             migrateRetiredTheme(preferences, "nighttheme", "Dark Blue");
             migrateRetiredTheme(themeConfig, "lastDayTheme", FROSTED_GLACIER_THEME_KEY);
@@ -5633,7 +5654,6 @@ public class Theme {
         } catch (Exception e) {
             FileLog.e(e);
         }
-        BlurSettingsBottomSheet.onThemeApplyed();
         if (previousTheme == null && save && !switchingNightTheme && !themeInfo.isWegramBuiltIn()) {
             MessagesController.getInstance(themeInfo.account).saveTheme(themeInfo, themeInfo.getAccent(false), nightTheme, false);
         }

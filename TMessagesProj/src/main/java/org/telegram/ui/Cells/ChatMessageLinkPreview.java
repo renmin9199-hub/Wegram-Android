@@ -58,7 +58,6 @@ import org.telegram.ui.Components.MediaActionDrawable;
 import org.telegram.utils.wallpaper.drawable.MotionBackgroundDrawable;
 import org.telegram.ui.Components.ReplyMessageLine;
 import org.telegram.ui.Components.URLSpanBotCommand;
-import org.telegram.ui.Components.spoilers.SpoilerEffect;
 import org.telegram.ui.Stories.recorder.DominantColors;
 
 class ChatMessageLinkPreview {
@@ -482,7 +481,7 @@ class ChatMessageLinkPreview {
             TextPaint paint = cell.titleLayout.getPaint();
             int wasAlpha = paint.getAlpha();
             paint.setAlpha((int) (wasAlpha * alpha));
-            SpoilerEffect.layoutDrawMaybe(cell.titleLayout, canvas);
+            cell.titleLayout.draw(canvas);
             paint.setAlpha(wasAlpha);
             canvas.restore();
             linkPreviewY += cell.titleLayout.getLineBottom(cell.titleLayout.getLineCount() - 1);
@@ -500,7 +499,7 @@ class ChatMessageLinkPreview {
             TextPaint paint = authorLayout.getPaint();
             int wasAlpha = paint.getAlpha();
             paint.setAlpha((int) (wasAlpha * alpha));
-            SpoilerEffect.layoutDrawMaybe(authorLayout, canvas);
+            authorLayout.draw(canvas);
             paint.setAlpha(wasAlpha);
             canvas.restore();
             linkPreviewY += authorLayout.getLineBottom(authorLayout.getLineCount() - 1);
@@ -531,7 +530,7 @@ class ChatMessageLinkPreview {
             }
             int wasAlpha = paint.getAlpha();
             paint.setAlpha((int) (wasAlpha * alpha));
-            SpoilerEffect.layoutDrawMaybe(cell.descriptionLayout, canvas);
+            cell.descriptionLayout.draw(canvas);
             paint.setAlpha(wasAlpha);
             AnimatedEmojiSpan.drawAnimatedEmojis(canvas, cell.descriptionLayout, cell.animatedEmojiDescriptionStack, 0, null, 0, 0, 0, 1f, cell.getAdaptiveEmojiColorFilter(1, cell.descriptionLayout.getPaint().getColor()));
             canvas.restore();
@@ -819,14 +818,14 @@ class ChatMessageLinkPreview {
 
     private static void drawLinkText(Canvas canvas, StaticLayout layout, int linkTextColor, float alpha) {
         if (linkTextColor == 0) {
-            SpoilerEffect.layoutDrawMaybe(layout, canvas);
+            layout.draw(canvas);
             return;
         }
         final TextPaint paint = layout.getPaint();
         final int originalColor = paint.getColor();
         paint.setColor(Theme.multAlpha(linkTextColor, alpha));
         try {
-            SpoilerEffect.layoutDrawMaybe(layout, canvas);
+            layout.draw(canvas);
         } finally {
             paint.setColor(originalColor);
         }

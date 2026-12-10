@@ -37,6 +37,7 @@ import org.telegram.messenger.AccountNotificationScope;
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.ApplicationLoader;
 import org.telegram.messenger.BackgroundConnectionPolicy;
+import org.telegram.messenger.BuildConfig;
 import org.telegram.messenger.ChatObject;
 import org.telegram.messenger.DialogObject;
 import org.telegram.messenger.FileLog;
@@ -216,7 +217,7 @@ public class NotificationsSettingsActivity extends BaseFragment implements Notif
         otherSection2Row = rowCount++;
 
         otherSectionRow = rowCount++;
-        notificationsServiceRow = rowCount++;
+        notificationsServiceRow = BuildConfig.WEGRAM_PLAY_RELEASE ? -1 : rowCount++;
         notificationsServiceConnectionRow = rowCount++;
         androidAutoAlertRow = -1;
         repeatRow = rowCount++;
@@ -624,12 +625,9 @@ public class NotificationsSettingsActivity extends BaseFragment implements Notif
                     ConnectionsManager.getInstance(currentAccount).sendRequest(req, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
                         getMessagesController().enableJoined = true;
                         reseting = false;
-                        SharedPreferences preferences = MessagesController.getNotificationsSettings(currentAccount);
-                        SharedPreferences.Editor editor = preferences.edit();
-                        editor.clear();
-                        editor.commit();
+                        BackgroundConnectionPolicy.resetNotificationSettings(currentAccount);
                         ConnectionsManager.getInstance(currentAccount).setPushConnectionEnabled(
-                                BackgroundConnectionPolicy.isConnectionEnabled(currentAccount));
+                                BackgroundConnectionPolicy.shouldUseNativePushConnection(currentAccount));
                         ApplicationLoader.startPushService();
                         exceptionChats.clear();
                         exceptionUsers.clear();
@@ -736,9 +734,19 @@ public class NotificationsSettingsActivity extends BaseFragment implements Notif
                 editor.commit();
                 getNotificationsController().updateBadge();
             } else if (position == notificationsServiceConnectionRow) {
-                enabled = BackgroundConnectionPolicy.isConnectionEnabled(currentAccount);
-                BackgroundConnectionPolicy.setConnectionEnabled(currentAccount, !enabled);
-                ApplicationLoader.startPushService();
+                final boolean enableConnection = !BackgroundConnectionPolicy.isConnectionEnabled(currentAccount);
+                BackgroundConnectionPolicy.setConnectionEnabledAsync(currentAccount, getUserConfig().getClientUserId(),
+                        enableConnection, result -> {
+                            if (isFinished || isPaused()) {
+                                return;
+                            }
+                            if (result == BackgroundConnectionPolicy.ChangeResult.APPLIED) {
+                                adapter.notifyItemChanged(notificationsServiceConnectionRow);
+                            } else {
+                                SleepingAccountsActivity.showChangeError(this, result);
+                            }
+                        });
+                return;
             } else if (position == accountsAllRow) {
                 enabled = AccountNotificationScope.isAllAccounts();
                 NotificationsController.setAccountNotificationScope(!enabled);
@@ -1010,7 +1018,10 @@ public class NotificationsSettingsActivity extends BaseFragment implements Notif
                     } else if (position == notificationsServiceRow) {
                         checkCell.setTextAndValueAndCheck(getString("NotificationsService", R.string.NotificationsService), getString("NotificationsServiceInfo", R.string.NotificationsServiceInfo), BackgroundConnectionPolicy.isServiceEnabled(), true, true);
                     } else if (position == notificationsServiceConnectionRow) {
-                        checkCell.setTextAndValueAndCheck(getString("NotificationsServiceConnection", R.string.NotificationsServiceConnection), getString("NotificationsServiceConnectionInfo", R.string.NotificationsServiceConnectionInfo), BackgroundConnectionPolicy.isConnectionEnabled(currentAccount), true, true);
+                        checkCell.setTextAndValueAndCheck(
+                                getString(BuildConfig.WEGRAM_PLAY_RELEASE ? R.string.WgPlayBackgroundNotifications : R.string.NotificationsServiceConnection),
+                                getString(BuildConfig.WEGRAM_PLAY_RELEASE ? R.string.WgPlayBackgroundNotificationsInfo : R.string.NotificationsServiceConnectionInfo),
+                                BackgroundConnectionPolicy.isConnectionEnabled(currentAccount), true, true);
                     } else if (position == badgeNumberShowRow) {
                         checkCell.setTextAndCheck(getString("BadgeNumberShow", R.string.BadgeNumberShow), getNotificationsController().showBadgeNumber, true);
                     } else if (position == badgeNumberMutedRow) {

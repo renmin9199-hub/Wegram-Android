@@ -122,7 +122,17 @@ public class BoostRepository {
         return BillingController.getInstance().isReady();
     }
 
+    private static TLRPC.TL_error playPurchaseUnavailable() {
+        final TLRPC.TL_error error = new TLRPC.TL_error();
+        error.text = LocaleController.getString(R.string.WgPlayPurchaseUnavailable);
+        return error;
+    }
+
     public static void payGiftCodeByInvoice(List<TLObject> users, TLRPC.TL_premiumGiftCodeOption option, TLRPC.Chat chat, TLRPC.TL_textWithEntities message, BaseFragment baseFragment, Utilities.Callback<Void> onSuccess, Utilities.Callback<TLRPC.TL_error> onError) {
+        if (!BuildVars.allowExternalDigitalPayments()) {
+            onError.run(playPurchaseUnavailable());
+            return;
+        }
         MessagesController controller = MessagesController.getInstance(UserConfig.selectedAccount);
         ConnectionsManager connection = ConnectionsManager.getInstance(UserConfig.selectedAccount);
 
@@ -190,6 +200,10 @@ public class BoostRepository {
     }
 
     public static void payGiftCodeByGoogle(List<TLObject> users, TLRPC.TL_premiumGiftCodeOption option, TLRPC.Chat chat, TLRPC.TL_textWithEntities message, BaseFragment baseFragment, Utilities.Callback<Void> onSuccess, Utilities.Callback<TLRPC.TL_error> onError) {
+        if (!BuildVars.allowExternalDigitalPayments() && (TextUtils.isEmpty(option.store_product) || !BillingController.getInstance().isReady())) {
+            onError.run(playPurchaseUnavailable());
+            return;
+        }
         MessagesController controller = MessagesController.getInstance(UserConfig.selectedAccount);
         ConnectionsManager connection = ConnectionsManager.getInstance(UserConfig.selectedAccount);
         TLRPC.TL_inputStorePaymentPremiumGiftCode payload = new TLRPC.TL_inputStorePaymentPremiumGiftCode();
@@ -214,6 +228,10 @@ public class BoostRepository {
                 .setProductId(option.store_product)
                 .build();
         BillingController.getInstance().queryProductDetails(Arrays.asList(product), (billingResult, list) -> {
+            if (!BuildVars.allowExternalDigitalPayments() && (list.isEmpty() || list.get(0).getOneTimePurchaseOfferDetails() == null)) {
+                AndroidUtilities.runOnUIThread(() -> onError.run(playPurchaseUnavailable()));
+                return;
+            }
             ProductDetails.OneTimePurchaseOfferDetails offerDetails = list.get(0).getOneTimePurchaseOfferDetails();
             payload.currency = offerDetails.getPriceCurrencyCode();
             payload.amount = (long) ((offerDetails.getPriceAmountMicros() / Math.pow(10, 6)) * Math.pow(10, BillingController.getInstance().getCurrencyExp(option.currency)));
@@ -223,6 +241,10 @@ public class BoostRepository {
             connection.sendRequest(req, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
                 if (error != null) {
                     onError.run(error);
+                    return;
+                }
+                if (!BuildVars.allowExternalDigitalPayments() && !(response instanceof TLRPC.TL_boolTrue)) {
+                    onError.run(playPurchaseUnavailable());
                     return;
                 }
                 if (response != null) {
@@ -346,6 +368,10 @@ public class BoostRepository {
                                             TLRPC.Chat chat, int date, boolean onlyNewSubscribers, BaseFragment baseFragment,
                                             boolean winnersVisible, boolean withAdditionPrize, String prizeDesc,
                                             Utilities.Callback<Void> onSuccess, Utilities.Callback<TLRPC.TL_error> onError) {
+        if (!BuildVars.allowExternalDigitalPayments()) {
+            onError.run(playPurchaseUnavailable());
+            return;
+        }
         MessagesController controller = MessagesController.getInstance(UserConfig.selectedAccount);
         ConnectionsManager connection = ConnectionsManager.getInstance(UserConfig.selectedAccount);
 
@@ -423,6 +449,10 @@ public class BoostRepository {
                                            TLRPC.Chat chat, int date, boolean onlyNewSubscribers, BaseFragment baseFragment,
                                            boolean winnersVisible, boolean withAdditionPrize, String prizeDesc,
                                            Utilities.Callback<Void> onSuccess, Utilities.Callback<TLRPC.TL_error> onError) {
+        if (!BuildVars.allowExternalDigitalPayments() && (TextUtils.isEmpty(option.store_product) || !BillingController.getInstance().isReady())) {
+            onError.run(playPurchaseUnavailable());
+            return;
+        }
         MessagesController controller = MessagesController.getInstance(UserConfig.selectedAccount);
         ConnectionsManager connection = ConnectionsManager.getInstance(UserConfig.selectedAccount);
         TLRPC.TL_inputStorePaymentPremiumGiveaway payload = new TLRPC.TL_inputStorePaymentPremiumGiveaway();
@@ -454,6 +484,10 @@ public class BoostRepository {
                 .setProductId(option.store_product)
                 .build();
         BillingController.getInstance().queryProductDetails(Arrays.asList(product), (billingResult, list) -> {
+            if (!BuildVars.allowExternalDigitalPayments() && (list.isEmpty() || list.get(0).getOneTimePurchaseOfferDetails() == null)) {
+                AndroidUtilities.runOnUIThread(() -> onError.run(playPurchaseUnavailable()));
+                return;
+            }
             ProductDetails.OneTimePurchaseOfferDetails offerDetails = list.get(0).getOneTimePurchaseOfferDetails();
             payload.currency = offerDetails.getPriceCurrencyCode();
             payload.amount = (long) ((offerDetails.getPriceAmountMicros() / Math.pow(10, 6)) * Math.pow(10, BillingController.getInstance().getCurrencyExp(option.currency)));
@@ -463,6 +497,10 @@ public class BoostRepository {
             connection.sendRequest(req, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
                 if (error != null) {
                     onError.run(error);
+                    return;
+                }
+                if (!BuildVars.allowExternalDigitalPayments() && !(response instanceof TLRPC.TL_boolTrue)) {
+                    onError.run(playPurchaseUnavailable());
                     return;
                 }
                 if (response != null) {

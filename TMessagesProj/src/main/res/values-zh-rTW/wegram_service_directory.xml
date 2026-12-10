@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="WgBotBox">機器人盒子</string>
+    <string name="WgServiceDirectoryUnavailable">無法載入服務目錄。</string>
+    <string name="WgServiceDirectoryEmpty">暫無可用服務。</string>
+    <string name="WgServiceUnavailable">此服務暫時無法使用。</string>
+</resources>

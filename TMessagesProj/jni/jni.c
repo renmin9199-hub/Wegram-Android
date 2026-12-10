@@ -6,6 +6,7 @@
 #include <stdlib.h>
 #include <openssl/aes.h>
 #include <openssl/aes_ige.h>
+#include <openssl/curve25519.h>
 #include <openssl/evp.h>
 #include <unistd.h>
 #include <dirent.h>
@@ -44,6 +45,31 @@ jint JNI_OnLoad(JavaVM *vm, void *reserved) {
 
 void JNI_OnUnload(JavaVM *vm, void *reserved) {
 
+}
+
+JNIEXPORT jboolean JNICALL Java_org_telegram_ui_WegramServiceDirectory_verifyEd25519(
+        JNIEnv *env, jclass clazz, jbyteArray payload, jbyteArray publicKey, jbyteArray signature) {
+    if (payload == NULL || publicKey == NULL || signature == NULL ||
+            (*env)->GetArrayLength(env, publicKey) != ED25519_PUBLIC_KEY_LEN ||
+            (*env)->GetArrayLength(env, signature) != ED25519_SIGNATURE_LEN) {
+        return JNI_FALSE;
+    }
+
+    uint8_t keyBytes[ED25519_PUBLIC_KEY_LEN];
+    uint8_t signatureBytes[ED25519_SIGNATURE_LEN];
+    (*env)->GetByteArrayRegion(env, publicKey, 0, ED25519_PUBLIC_KEY_LEN, (jbyte *) keyBytes);
+    (*env)->GetByteArrayRegion(env, signature, 0, ED25519_SIGNATURE_LEN, (jbyte *) signatureBytes);
+    if ((*env)->ExceptionCheck(env)) {
+        return JNI_FALSE;
+    }
+    jsize payloadLength = (*env)->GetArrayLength(env, payload);
+    jbyte *payloadBytes = (*env)->GetByteArrayElements(env, payload, NULL);
+    if (payloadBytes == NULL) {
+        return JNI_FALSE;
+    }
+    int valid = ED25519_verify((const uint8_t *) payloadBytes, (size_t) payloadLength, signatureBytes, keyBytes);
+    (*env)->ReleaseByteArrayElements(env, payload, payloadBytes, JNI_ABORT);
+    return valid ? JNI_TRUE : JNI_FALSE;
 }
 
 JNIEXPORT void Java_org_telegram_messenger_Utilities_aesIgeEncryption(JNIEnv *env, jclass class, jobject buffer, jbyteArray key, jbyteArray iv, jboolean encrypt, jint offset, jint length) {

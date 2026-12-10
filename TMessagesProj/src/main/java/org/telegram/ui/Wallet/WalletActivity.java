@@ -79,6 +79,7 @@ import com.google.zxing.qrcode.decoder.ErrorCorrectionLevel;
 
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.ApplicationLoader;
+import org.telegram.messenger.BuildConfig;
 import org.telegram.messenger.BuildVars;
 import org.telegram.messenger.Emoji;
 import org.telegram.messenger.FileLog;
@@ -4023,6 +4024,9 @@ public class WalletActivity extends UniversalFragment implements NotificationCen
     }
 
     private void openStake(boolean unstake) {
+        if (BuildConfig.WEGRAM_PLAY_RELEASE) {
+            return;
+        }
         if (GramWalletStaking.getInstance(currentAccount).isUpdating()) {
             BulletinFactory.of(this).createSimpleBulletin(R.raw.error, LocaleController.getString(R.string.WalletStakingUpdating)).show();
             return;
@@ -4168,6 +4172,9 @@ public class WalletActivity extends UniversalFragment implements NotificationCen
 
     @Override
     public boolean onFragmentCreate() {
+        if (!BuildVars.allowNativeWallet()) {
+            return false;
+        }
         WalletCard2DMaterial.prewarm(org.telegram.messenger.ApplicationLoader.applicationContext);
         getNotificationCenter().addWeakObserver(this, NotificationCenter.walletUpdate);
         getNotificationCenter().addWeakObserver(this, NotificationCenter.starBalanceUpdated);

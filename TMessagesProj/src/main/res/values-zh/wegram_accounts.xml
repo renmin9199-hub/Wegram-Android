@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="WgSleepingAccounts">休眠账号</string>
+    <string name="WgMoveAccountToSleep">移入休眠</string>
+    <string name="WgSleepingAccountsCount">休眠账号（%1$d）</string>
+    <string name="WgSleepingAccountsHint">休眠账号已关闭后台连接，消息同步及通知可能延迟，切换使用时自动恢复连接。</string>
+    <string name="WgAccountSlotLimit">最多可登录30个账号。</string>
+    <string name="WgSleepingAccountsEmpty">所有账号都已开启后台连接。</string>
+    <string name="WgBackgroundConnectionLimit">最多允许10个账号开启后台连接，请先关闭其他账号的后台连接。</string>
+    <string name="WgBackgroundConnectionSaveError">无法保存后台连接设置，请重试。</string>
+</resources>

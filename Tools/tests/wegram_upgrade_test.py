@@ -1,4 +1,7 @@
-"""Run extracted production methods on a host JVM. No Android or network traffic."""
+"""Run extracted production methods on a host JVM. No Android or network traffic.
+
+The complete forward target group store is covered by forward_group_store_test.py.
+"""
 from argparse import ArgumentParser
 from pathlib import Path
 import re
@@ -235,23 +238,9 @@ public class WegramChecks {
   JSONArray optJSONArray(String k){return data.containsKey(k)?new JSONArray((List)data.get(k)):null;}
   public String toString(){return groovy.json.JsonOutput.toJson(data);}
  }
- static class Groups {
-  private static final Object WRITE_LOCK=new Object();
-  private static final String ORDER_KEY="group_order";
-  private static final Comparator<Group> BY_NAME=Comparator.comparing((Group group)->group.name,String.CASE_INSENSITIVE_ORDER).thenComparing(group->group.id);
-  final int account;final long owner;final String session;final SharedPreferences preferences;
-  Groups(int account){this.account=account;owner=WegramLocal.owner(account);session=UserConfig.getInstance(account).getNotificationSessionId();preferences=WegramLocal.settings("targets",owner);}
-  @GROUPS@
- }
  static class MessageObject {
   boolean textOnly; boolean isMediaEmpty(){return textOnly;} int id; static final int MESSAGE_SEND_STATE_SEND_ERROR=2; static class Msg extends TLRPC.Message {}
   long getDialogId(){return messageOwner.uid;} static long getDialogId(TLRPC.Message m){return m.uid;} Msg messageOwner=new Msg();int getId(){return id;}
- }
- @RECEIPT@
- static class ForwardReceipt{
-  static ForwardReceipt active;static ForwardReceipt latest(int a){return active;}Map<Long,Entry> byRandom=new HashMap<>();
-  void sync(Runnable r){MessagesController.syncs++;r.run();}
-  @ALLOW@
  }
  static int n(long d,long t,Selection s){return Collections.frequency(s.groupSelection(),MessagesStorage.TopicKey.of(d,t));}
  public static void main(String[] args) {
@@ -274,12 +263,12 @@ public class WegramChecks {
   check(sel.groupSelection().size()==4);check(n(9,0,sel)==1 && n(-11,2,sel)==1 && n(-11,3,sel)==1 && n(10,0,sel)==1);
   sel.removeGroupTarget(MessagesStorage.TopicKey.of(-11,2));check(n(-11,2,sel)==0&&n(-11,3,sel)==1);
   sel.removeGroupTarget(MessagesStorage.TopicKey.of(-11,3));sel.refreshGroupSelection();check(n(-11,0,sel)==0&&sel.groupSelection().size()==2);
-  Downloads d=Downloads.getInstance(0);d.mobilePreset.enabled=true;d.roamingPreset.enabled=true;Downloads.migrateActiveAccounts();
+  Downloads d=Downloads.getInstance(0);d.mobilePreset.enabled=true;d.roamingPreset.enabled=true;Downloads.migrateAccount(0);
   check(d.networkSwitches()==5);check(WegramLocal.settings("download",0).getInt("user_111",-1)==5);
   UserConfig.slots[0].uid=0;d.prepareLogin(333);check(d.networkSwitches()==0);
   for(int net=0;net<=2;net++){ApplicationLoader.net=net;check(d.getCurrentDownloadMask()==0);}
   check(MessagesController.getMainSettings(0).getString("wifiPreset","?").equals("false"));UserConfig.slots[0].uid=333;
-  d.wifiPreset.enabled=true;d.rememberNetworkSwitches();Downloads.migrateActiveAccounts();check(d.networkSwitches()==2);
+  d.wifiPreset.enabled=true;d.rememberNetworkSwitches();Downloads.migrateAccount(0);check(d.networkSwitches()==2);
   UserConfig.slots[0].uid=0;d.prepareLogin(444);check(d.networkSwitches()==0);d.prepareLogin(333);check(d.networkSwitches()==2);d.prepareLogin(111);check(d.networkSwitches()==5);
   ArrayList<CharSequence> labels=new ArrayList<>(Arrays.asList("unknown","forward","pin"));
   ArrayList<Integer> ids=new ArrayList<>(Arrays.asList(8099,10,11));ArrayList<Integer> icons=new ArrayList<>(Arrays.asList(51,52,53));
@@ -327,31 +316,6 @@ public class WegramChecks {
   check(!composer.handleRichHtmlPaste() && field.getText().toString().equals("@张"));history.finishComposition();
   composer.onCustomEmojiSelected(8765,null,"😀",false);composer.currentAccount=1;field.resetComposerHistory();field.setText("另一会话");
   AndroidUtilities.dispatch();history.undo();check(field.getText().toString().equals("另一会话") && !history.canUndo());
-  String id="69fbf92d-69bb-4747-a7dc-a1faa9769107",otherId="dbb26f30-8dc1-407d-8cad-09080b514d22";
-  UserConfig.slots[0].uid=111;
-  SharedPreferences oldGroups=WegramLocal.settings("targets",111);
-  oldGroups.edit().putString(id,"{\"name\":\"News\",\"targets\":[[-558899,42],[-558899,42],[9007199254740997,0]]}").apply();
-  Groups ga=new Groups(0);
-  ArrayList<MessagesStorage.TopicKey> chosen=new ArrayList<>();
-  chosen.add(MessagesStorage.TopicKey.of(-558899,42));chosen.add(MessagesStorage.TopicKey.of(-558899,42));chosen.add(MessagesStorage.TopicKey.of(9007199254740997L,0));
-  check(ga.list().size()==1 && ga.get(id).targets.size()==2);check(ga.get(id).targets.get(1).dialogId==9007199254740997L);
-  check(ga.get(id).targets.get(0).topicId==42 && !ga.save(otherId,"nEwS",chosen));
-  UserConfig.selectedAccount=1;Groups gb=new Groups(1);check(gb.get(id)==null && ga.get(id)==null);
-  check(!gb.save(id,"Other",Collections.emptyList()) && gb.save(id,"Other",chosen));
-  UserConfig.selectedAccount=0;chosen.remove(2);check(ga.update(id,"Renamed",chosen));ga=new Groups(0);
-  check(ga.get(id).name.equals("Renamed") && ga.get(id).targets.size()==1);check(ga.save(otherId,"Second",chosen));
-  check(ga.reorder(List.of(otherId,id)) && new Groups(0).list().get(0).id.equals(otherId));check(ga.remove(id) && new Groups(0).get(id)==null);
-  UserConfig.selectedAccount=1;check(gb.get(id).name.equals("Other"));UserConfig.selectedAccount=0;
-  MessageObject m=new MessageObject();m.id=-7;Entry e=new Entry(m,8);check(!e.canRetry()&&!e.sent());m.messageOwner.send_state=2;check(!e.canRetry());
-  e.rejection="CHAT_WRITE_FORBIDDEN";check(e.canRetry());m.id=7;check(e.sent()&&!e.canRetry());m.id=-7;e.confirmed=true;check(e.sent()&&!e.canRetry());
-  UserConfig.slots[0].uid=111;m=new MessageObject();m.id=-9;m.messageOwner.send_state=2;m.messageOwner.params.put("wg_owner","111");
-  check(!ForwardReceipt.allowNativeRetry(0,m)&&MessagesController.syncs==1);
-  ForwardReceipt.rejected(0,m.messageOwner,new TLRPC.TL_error(500,"TIMEOUT"));check(!ForwardReceipt.allowNativeRetry(0,m));
-  ForwardReceipt.rejected(0,m.messageOwner,new TLRPC.TL_error(400,"RANDOM_ID_DUPLICATE"));check(!ForwardReceipt.allowNativeRetry(0,m));
-  ForwardReceipt.rejected(0,m.messageOwner,new TLRPC.TL_error(403,"CHAT_WRITE_FORBIDDEN"));check(!ForwardReceipt.allowNativeRetry(1,m));
-  check(ForwardReceipt.allowNativeRetry(0,m));check(!ForwardReceipt.allowNativeRetry(0,m));
-  ForwardReceipt.active=new ForwardReceipt();e=new Entry(m,1);ForwardReceipt.active.byRandom.put(123L,e);e.confirmed=true;
-  ForwardReceipt.rejected(0,m.messageOwner,new TLRPC.TL_error(403,"CHAT_WRITE_FORBIDDEN"));check(!ForwardReceipt.allowNativeRetry(0,m));
   MessageObject plain=new MessageObject(),photo=new MessageObject();plain.textOnly=true;
   channel.plain=false;channel.media=true;check(matches(channel,1,1));check(!canForwardGroupContent(channel,Arrays.asList(plain)));
   check(canForwardGroupContent(channel,Arrays.asList(photo)));channel.plain=true;channel.media=false;
@@ -364,23 +328,11 @@ def insert(key, file, markers):
     global harness
     harness = harness.replace("@"+key+"@", "\n".join(method(file,m) for m in markers))
 
-insert("GROUPS","ui/ForwardGroupStore",[
-    "public boolean isActive()", "public List<Group> list()", "public Group get(String id)",
-    "public boolean save(String id", "public boolean update(String id", "private boolean save(String id",
-    "public boolean remove(String id)", "public boolean reorder(", "private static boolean validId(",
-    "private static List<Group> readGroups(", "private static Map<String, Integer> readOrder(",
-    "private static Group readGroup(", "private static Long storedLong(", "public static final class Group",
-])
-start=harness.index(" static class Groups"); end=harness.index(" static class MessageObject",start)
-harness=harness[:start]+re.sub(r"(?<![.\w])TopicKey\b", "MessagesStorage.TopicKey", harness[start:end])+harness[end:]
-insert("ALLOW","messenger/ForwardReceipt",["private static boolean owns","private static String errorKey","static boolean allowNativeRetry","static void rejected"])
-harness=harness.replace("android.content.SharedPreferences failures","SharedPreferences failures")
-insert("RECEIPT","messenger/ForwardReceipt",["public static final class Entry"])
 insert("LOCAL","messenger/WegramLocal",["public static long owner","public static String note","public static String title"])
 insert("NATIVE","messenger/ChatObject",["private static boolean isForbidden","public static boolean isNotInChat","public static boolean isCommunity(TLRPC.Chat","public static boolean isChannel(TLRPC.Chat","public static boolean isMegagroup(TLRPC.Chat","public static boolean isChannelAndNotMegaGroup(TLRPC.Chat","public static boolean hasAdminRights(TLRPC.Chat"])
 insert("SENDRIGHTS","ui/DialogsActivity",["public static boolean canForwardGroupContent"])
 insert("MATCH","ui/ManagedChatsActivity",["static boolean matches"])
-insert("DOWNLOAD","messenger/DownloadController",["private int networkSwitches","static void migrateActiveAccounts","public void prepareLogin","public void rememberNetworkSwitches","public int getCurrentDownloadMask"])
+insert("DOWNLOAD","messenger/DownloadController",["private int networkSwitches","static void migrateAccount","public void prepareLogin","public void rememberNetworkSwitches","public int getCurrentDownloadMask"])
 harness=harness.replace("DownloadController controller =", "Downloads controller =")
 insert("TOPIC","messenger/MessagesStorage",["public static class TopicKey"])
 insert("SELECTION","ui/DialogsActivity",["ArrayList<MessagesStorage.TopicKey> groupSelection","void addGroupTarget","void removeGroupTarget"])

@@ -23,6 +23,7 @@ public class AppStartReceiver extends BroadcastReceiver {
         }
         if (Intent.ACTION_MY_PACKAGE_REPLACED.equals(intent.getAction())) {
             LauncherIconController.tryFixLauncherIconIfNeeded(context);
+            ApplicationLoader.onBackgroundServiceStartOpportunity();
         } else if (Intent.ACTION_BOOT_COMPLETED.equals(intent.getAction())) {
             AndroidUtilities.runOnUIThread(() -> {
                 SharedConfig.loadConfig();
@@ -30,9 +31,7 @@ public class AppStartReceiver extends BroadcastReceiver {
                     SharedConfig.appLocked = true;
                     SharedConfig.saveConfig();
                 }
-                if (BackgroundConnectionPolicy.shouldRunService()) {
-                    ApplicationLoader.startPushService();
-                }
+                ApplicationLoader.onBackgroundServiceStartOpportunity();
             });
         }
     }

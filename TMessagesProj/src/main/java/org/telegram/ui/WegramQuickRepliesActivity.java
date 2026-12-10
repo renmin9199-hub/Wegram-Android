@@ -435,6 +435,7 @@ final class WegramQuickRepliesActivity extends UniversalFragment implements Noti
         Context context = getContext();
         if (context != null) {
             final int message = result == WriteResult.READ_ONLY ? R.string.WgQuickReplyReadOnly
+                    : result == WriteResult.CAPACITY_LIMIT ? R.string.WgQuickReplyCapacityLimit
                     : result == WriteResult.STORAGE_ERROR ? R.string.WgQuickReplyStorageError
                     : R.string.WgQuickReplyChangeError;
             Toast.makeText(context, text(message), Toast.LENGTH_SHORT).show();

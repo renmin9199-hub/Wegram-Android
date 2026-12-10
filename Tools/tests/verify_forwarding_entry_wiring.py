@@ -104,6 +104,7 @@ def main():
     prepare_call="delegate.prepareForSending(DialogsActivity.this, scheduledTargets, comment)"
     check(menu.index("final CharSequence comment = commentView.getFieldText()")<menu.index(prepare_call)<menu.index("AlertsCreator.createScheduleDatePickerDialog"),"schedule captures the actual editable spans before date picker")
     check(menu.index("final String scheduledComment")<menu.index("AlertsCreator.createScheduleDatePickerDialog"),"schedule freezes comment before date picker")
+    check(menu.index("forwardGroups.readyToSend()")<menu.index("final ArrayList<MessagesStorage.TopicKey> scheduledTargets"),"scheduled group sending never freezes a partially loaded selection")
     check("scheduledDelegate.didSelectDialogs(DialogsActivity.this, scheduledTargets, scheduledComment" in menu,"date callback uses frozen targets/comment and prepared delegate")
     check("delegate.supportsForwardingOptions()" in menu,"unrelated gift/URL delegates excluded from hide-source menu")
     chat=(base/"ChatActivity.java").read_text(encoding="utf-8-sig")
@@ -116,10 +117,16 @@ def main():
     check(chat_send.index("!checkForwardingAllowed(snapshot, fragment) || !snapshot.beginSend()")<chat_send.index("SendMessagesHelper.SendMessageParams.of"),"chat rechecks permissions and one-shot gate before sending any comment")
     target_check=block((base/"ForwardGroups.java").read_text(encoding="utf-8-sig"),"ForwardingOptions.Snapshot checkTargets(")
     check("picker.groupTargetError(target, !TextUtils.isEmpty(input.comment), input.hideSource)" in target_check,"target revalidation reads the same frozen comment and hiding option")
+    check("groupAdded.contains(target)" in target_check and "!readyToSend()" in target_check,"full picker rechecks group-added entries without filtering unrelated manual selections")
     check("return input.withTargets(allowed);" in target_check,"filtering targets does not reparse plain comment text")
-    share=block((base/"Components/ShareAlert.java").read_text(encoding="utf-8-sig"),"protected void sendInternal(")
+    share_code=(base/"Components/ShareAlert.java").read_text(encoding="utf-8-sig")
+    share=block(share_code,"protected void sendInternal(")
     share_comment=call_arguments(share,"SendMessagesHelper.SendMessageParams.of")
     check(share_comment[0]=="forwardingSnapshot.comment" and share_comment[6]=="forwardingSnapshot.copyCommentEntities()","ShareAlert uses the same snapshot payload as the full picker")
+    share_recheck=block(share_code,"private boolean recheckGroupSelection(")
+    check(share_recheck.index("targetGroupPicker.isApplying()")<share_recheck.index("groupAddedDialogs.isEmpty()"),"ShareAlert waits before sending even if every selected group entry is still loading")
+    check("return false;" in block(share_code,"public boolean supportsMultipleTopics("),"ShareAlert retains its native one-topic-per-peer rule")
+    check("forwardingSnapshot.copyTargets().equals(currentGroupSelection())" in share,"late payment callback rejects stale grouped selections")
     print("PASS "+str(count)+" static integration assertions; no Java/UI/network execution claimed.")
 
 if __name__=="__main__":

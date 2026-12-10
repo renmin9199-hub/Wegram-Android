@@ -56,6 +56,7 @@ import androidx.recyclerview.widget.RecyclerView;
 
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.ApplicationLoader;
+import org.telegram.messenger.BuildVars;
 import org.telegram.messenger.BotWebViewVibrationEffect;
 import org.telegram.messenger.FileLog;
 import org.telegram.messenger.LocaleController;
@@ -1373,7 +1374,7 @@ public class ChangeUsernameActivity extends BaseFragment {
                                     statusTextView.setText(LocaleController.getString(R.string.UsernameInvalidShort));
                                     statusTextView.setTag(Theme.key_text_RedRegular);
                                     ThemeBind.textColor(statusTextView, Theme.key_text_RedRegular);
-                                } else if (error != null && "USERNAME_PURCHASE_AVAILABLE".equals(error.text)) {
+                                } else if (BuildVars.allowNativeWallet() && error != null && "USERNAME_PURCHASE_AVAILABLE".equals(error.text)) {
                                     if (req.username.length() == 4) {
                                         statusTextView.setText(LocaleController.getString(R.string.UsernameInvalidShortPurchase));
                                     } else {

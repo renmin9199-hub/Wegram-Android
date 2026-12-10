@@ -25,6 +25,7 @@ import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.ContactsController;
 import org.telegram.messenger.LocaleController;
 import org.telegram.messenger.R;
+import org.telegram.messenger.BackgroundConnectionPolicy;
 import org.telegram.messenger.UserConfig;
 import org.telegram.tgnet.TLObject;
 import org.telegram.tgnet.TLRPC;
@@ -34,6 +35,7 @@ import org.telegram.ui.ActionBar.ThemeBind;
 import org.telegram.ui.Components.AvatarDrawable;
 import org.telegram.ui.Components.BackupImageView;
 import org.telegram.ui.Components.LayoutHelper;
+import org.telegram.ui.SleepingAccountsActivity;
 
 public class AccountSelectCell extends FrameLayout {
 
@@ -132,11 +134,15 @@ public class AccountSelectCell extends FrameLayout {
 
     public void setAccount(int account, boolean check) {
         accountNumber = account;
-        TLRPC.User user = UserConfig.getInstance(accountNumber).getCurrentUser();
+        TLRPC.User user = UserConfig.getAccountForDisplay(accountNumber).getCurrentUser();
         avatarDrawable.setInfo(account, user);
-        textView.setText(ContactsController.formatName(user.first_name, user.last_name));
+        textView.setText(user == null ? "" : ContactsController.formatName(user.first_name, user.last_name));
         imageView.getImageReceiver().setCurrentAccount(account);
-        imageView.setForUserOrChat(user, avatarDrawable);
+        if (account == UserConfig.selectedAccount || BackgroundConnectionPolicy.isConnectionEnabled(account)) {
+            imageView.setForUserOrChat(user, avatarDrawable);
+        } else {
+            SleepingAccountsActivity.bindLocalAvatar(imageView, avatarDrawable, user);
+        }
         checkImageView.setVisibility(check && account == UserConfig.selectedAccount ? VISIBLE : INVISIBLE);
     }
 

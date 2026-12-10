@@ -6,6 +6,7 @@ import static org.telegram.messenger.LocaleController.getString;
 import android.content.Context;
 
 import org.telegram.messenger.AndroidUtilities;
+import org.telegram.messenger.BuildConfig;
 import org.telegram.messenger.MessagesController;
 import org.telegram.messenger.R;
 import org.telegram.messenger.UserConfig;
@@ -57,7 +58,7 @@ public class GramEarningsWithdraw {
     }
 
     public static boolean isAvailable(int currentAccount) {
-        return MessagesController.getInstance(currentAccount).config.walletAvailable.get();
+        return !BuildConfig.WEGRAM_PLAY_RELEASE && MessagesController.getInstance(currentAccount).config.isWalletAvailable();
     }
 
     /**
@@ -65,7 +66,7 @@ public class GramEarningsWithdraw {
      * the screen (current_balance also counts Grams that cannot be withdrawn yet). Loads fresh stats first.
      */
     public static void showAvailable(BaseFragment fragment, org.telegram.ui.Stories.recorder.ButtonWithCounterView button) {
-        if (fragment == null || button == null || button.isLoading()) return;
+        if (BuildConfig.WEGRAM_PLAY_RELEASE || fragment == null || button == null || button.isLoading()) return;
         button.setLoading(true);
         loadStatus(fragment.getCurrentAccount(), (status, err) -> {
             button.setLoading(false);
@@ -141,6 +142,9 @@ public class GramEarningsWithdraw {
      */
     public static void showUseForPurchase(Context context, int currentAccount, long available, long needed, Theme.ResourcesProvider resourcesProvider,
                                           Utilities.Callback<Boolean> setLoading, Runnable onReady) {
+        if (BuildConfig.WEGRAM_PLAY_RELEASE) {
+            return;
+        }
         new AlertDialog.Builder(context, resourcesProvider)
             .setTitle(getString(R.string.GramEarningsUseTitle))
             .setMessage(AndroidUtilities.replaceTags(formatString(R.string.GramEarningsUseText, formatString(R.string.GiftOnchainGramAmount, GramWallet.formatGrams(available)))))
@@ -200,7 +204,7 @@ public class GramEarningsWithdraw {
      *                           shows an explanation instead
      */
     public static void show(BaseFragment fragment, long amount, Utilities.Callback2<TLRPC.InputCheckPasswordSRP, TwoStepVerificationActivity> fallbackToFragment) {
-        if (fragment == null || fragment.getContext() == null) return;
+        if (BuildConfig.WEGRAM_PLAY_RELEASE || fragment == null || fragment.getContext() == null) return;
         new AlertDialog.Builder(fragment.getContext(), fragment.getResourceProvider())
             .setTitle(formatString(R.string.GramEarningsWithdrawTitle, GramWallet.formatGramsWithUnit(amount)))
             .setMessage(withIcons(getString(R.string.GramEarningsWithdrawText)))
@@ -219,6 +223,9 @@ public class GramEarningsWithdraw {
     /** @param onWithdrawn instead of the history animation and the toast: a purchase waits for the Grams */
     private static void withdraw(BaseFragment fragment, long amount, TLRPC.InputCheckPasswordSRP password, TwoStepVerificationActivity passwordFragment,
                                  Utilities.Callback2<TLRPC.InputCheckPasswordSRP, TwoStepVerificationActivity> fallbackToFragment, Runnable onWithdrawn) {
+        if (BuildConfig.WEGRAM_PLAY_RELEASE) {
+            return;
+        }
         final int currentAccount = fragment.getCurrentAccount();
         if (withdrawing[currentAccount]) return;
         withdrawing[currentAccount] = true;

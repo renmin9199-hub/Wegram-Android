@@ -591,7 +591,10 @@ public class VoIPPreNotificationService { // } extends Service implements AudioM
         stopRinging();
         if (!answered) {
             for (int i = 0; i < UserConfig.MAX_ACCOUNT_COUNT; ++i) {
-                MessagesController.getInstance(i).ignoreSetOnline = false;
+                MessagesController controller = MessagesController.getInstanceIfCreated(i);
+                if (controller != null) {
+                    controller.ignoreSetOnline = false;
+                }
             }
             AndroidUtilities.runOnUIThread(() -> {
                 final LaunchActivity activity = LaunchActivity.instance;

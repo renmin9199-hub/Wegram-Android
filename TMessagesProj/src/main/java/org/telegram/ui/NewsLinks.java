@@ -19,6 +19,7 @@ import android.text.style.URLSpan;
 import org.telegram.PhoneFormat.PhoneFormat;
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.ApplicationLoader;
+import org.telegram.messenger.BuildVars;
 import org.telegram.messenger.ChatObject;
 import org.telegram.messenger.ContactsController;
 import org.telegram.messenger.DialogObject;
@@ -380,7 +381,7 @@ public class NewsLinks {
                 AndroidUtilities.addToClipboard("@" + username);
                 BulletinFactory.of(fragment).createCopyBulletin(getString(R.string.UsernameCopied)).show();
             });
-            if (selling) {
+            if (selling && BuildVars.allowNativeWallet()) {
                 options.add(R.drawable.outline_gram_24, getString(R.string.BuyUsernameOnFragment), () -> {
                     Browser.openUrl(fragment.getContext(), "https://fragment.com/username/" + username);
                 });
@@ -486,7 +487,7 @@ public class NewsLinks {
             if (fragment.getParentActivity() == null) return;
             final ItemOptions options = ItemOptions.makeOptions(fragment, view, true);
             final ScrimOptions dialog = makeScrim(options);
-            if (valid && controller().config.walletAvailable.get()) {
+            if (valid && controller().config.isWalletAvailable()) {
                 options.add(R.drawable.ic_gram, getString(R.string.WalletSendMoney), () -> {
                     fragment.presentFragment(new WalletSendEnterAmount(address));
                 });

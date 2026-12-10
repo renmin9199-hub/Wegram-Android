@@ -302,13 +302,7 @@ public class BotStorage {
         final String value = thisJSON.optString(key);
         boolean can_restore = false;
         if (secured && value == null && !thisJSON.keys().hasNext()) {
-            final HashSet<Long> activeUsers = new HashSet<>();
-            for (int i = 0; i < UserConfig.MAX_ACCOUNT_COUNT; ++i) {
-                final UserConfig userConfig = UserConfig.getInstance(i);
-                if (userConfig.isClientActivated()) {
-                    activeUsers.add(userConfig.getClientUserId());
-                }
-            }
+            final HashSet<Long> activeUsers = new HashSet<>(UserConfig.getLoggedInAccountIds());
             final HashMap<String, StorageConfig> config = readConfig();
             final Set<StorageConfig> lostConfigs =
                 config.values().stream()
@@ -342,13 +336,7 @@ public class BotStorage {
 
         final ArrayList<StorageConfig> result = new ArrayList<>();
 
-        final HashSet<Long> activeUsers = new HashSet<>();
-        for (int i = 0; i < UserConfig.MAX_ACCOUNT_COUNT; ++i) {
-            final UserConfig userConfig = UserConfig.getInstance(i);
-            if (userConfig.isClientActivated()) {
-                activeUsers.add(userConfig.getClientUserId());
-            }
-        }
+        final HashSet<Long> activeUsers = new HashSet<>(UserConfig.getLoggedInAccountIds());
         final HashMap<String, StorageConfig> config = readConfig();
         final Set<StorageConfig> lostConfigs =
             config.values().stream()
@@ -379,13 +367,7 @@ public class BotStorage {
             throw new RuntimeException("STORAGE_NOT_EMPTY");
         }
 
-        final HashSet<Long> activeUsers = new HashSet<>();
-        for (int i = 0; i < UserConfig.MAX_ACCOUNT_COUNT; ++i) {
-            final UserConfig userConfig = UserConfig.getInstance(i);
-            if (userConfig.isClientActivated()) {
-                activeUsers.add(userConfig.getClientUserId());
-            }
-        }
+        final HashSet<Long> activeUsers = new HashSet<>(UserConfig.getLoggedInAccountIds());
 
         final HashMap<String, StorageConfig> config = readConfig();
         final StorageConfig storageConfig = config.get(id);

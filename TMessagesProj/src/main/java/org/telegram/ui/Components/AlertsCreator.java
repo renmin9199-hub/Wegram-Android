@@ -81,6 +81,7 @@ import androidx.core.util.Consumer;
 import org.telegram.messenger.AccountInstance;
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.ApplicationLoader;
+import org.telegram.messenger.BuildConfig;
 import org.telegram.messenger.BuildVars;
 import org.telegram.messenger.ChatObject;
 import org.telegram.messenger.ContactsController;
@@ -753,9 +754,9 @@ public class AlertsCreator {
         builder.setTitle(strings.getString(R.string.WgUpdateTitle));
         builder.setMessage(strings.getString(messageResource) + "\n\n"
                 + strings.getString(R.string.WgUpdateInstalledVersion, BuildVars.BUILD_VERSION_STRING, SharedConfig.buildVersion()));
-        builder.setPositiveButton(strings.getString(R.string.WgUpdateOpenDownloads), (dialog, which) -> {
+        builder.setPositiveButton(strings.getString(BuildConfig.WEGRAM_PLAY_RELEASE ? R.string.UpdateApp : R.string.WgUpdateOpenDownloads), (dialog, which) -> {
             if (activity == null || !activity.isFinishing() && !activity.isDestroyed()) {
-                Browser.openInExternalBrowser(context, BuildVars.WEGRAM_DOWNLOAD_URL, false);
+                Browser.openInExternalBrowser(context, BuildConfig.WEGRAM_PLAY_RELEASE ? BuildVars.PLAYSTORE_APP_URL : BuildVars.WEGRAM_DOWNLOAD_URL, false);
             }
         });
         builder.setNegativeButton(strings.getString(R.string.WgUpdateClose), null);
@@ -966,6 +967,8 @@ public class AlertsCreator {
     }
 
     public static void createSimpleTextInputAlert(Context context, BaseFragment fragment, final String title, final String info, final String hint, final String name, int maxLength, String positiveButton, Theme.ResourcesProvider resourcesProvider, MessagesStorage.StringCallback whenDone) {
+        // the field is in the dialog, not over the content the provider may colour
+        resourcesProvider = Theme.getWindowsProvider(resourcesProvider);
         final Activity activity = AndroidUtilities.findActivity(context);
         final View currentFocus = activity != null ? activity.getCurrentFocus() : null;
 
@@ -2261,7 +2264,15 @@ public class AlertsCreator {
     }
 
     public static void createBotLaunchAlert(BaseFragment fragment, AtomicBoolean allowWrite, TLRPC.User user, Runnable loadBotSheet) {
+        createBotLaunchAlert(fragment, allowWrite, user, loadBotSheet, null);
+    }
+
+    public static void createBotLaunchAlert(BaseFragment fragment, AtomicBoolean allowWrite, TLRPC.User user,
+                                            Runnable loadBotSheet, Runnable onDismiss) {
         if (fragment == null) {
+            if (onDismiss != null) {
+                onDismiss.run();
+            }
             return;
         }
         Context context = fragment.getContext();
@@ -2380,7 +2391,11 @@ public class AlertsCreator {
         builder.setPositiveButton(LocaleController.getString(R.string.Start), (dialogInterface, i) -> loadBotSheet.run());
         builder.setNegativeButton(LocaleController.getString(R.string.Cancel), null);
         AlertDialog dialog = builder.create();
-        fragment.showDialog(dialog);
+        if (onDismiss == null) {
+            fragment.showDialog(dialog);
+        } else if (fragment.showDialog(dialog, d -> onDismiss.run()) == null) {
+            onDismiss.run();
+        }
 
         messageTextView.setText(AndroidUtilities.replaceSingleTag(getString(R.string.BotWebViewStartPermission2), () -> {
             if (dialog != null) {
@@ -7247,6 +7262,7 @@ public class AlertsCreator {
         } else {
             titleTextView.setText(LocaleController.getString(R.string.LiveLocationAlertGroup));
         }
+        titleTextView.setText(WegramPlayPrivacy.withLiveLocationDisclosure(parentActivity, titleTextView.getText()));
         ThemeBind.textColor(titleTextView, Theme.key_dialogTextBlack, resourcesProvider);
         titleTextView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 16);
         titleTextView.setGravity((LocaleController.isRTL ? Gravity.RIGHT : Gravity.LEFT) | Gravity.TOP);
@@ -7678,7 +7694,8 @@ public class AlertsCreator {
     }
 
     public static AlertDialog createAccountSelectDialog(Activity parentActivity, final AccountSelectDelegate delegate) {
-        if (UserConfig.getActivatedAccountsCount() < 2) {
+        int[] accounts = UserConfig.getActivatedAccounts();
+        if (accounts.length < 2) {
             return null;
         }
 
@@ -7688,8 +7705,8 @@ public class AlertsCreator {
 
         final LinearLayout linearLayout = new LinearLayout(parentActivity);
         linearLayout.setOrientation(LinearLayout.VERTICAL);
-        for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
-            TLRPC.User u = UserConfig.getInstance(a).getCurrentUser();
+        for (int a : accounts) {
+            TLRPC.User u = UserConfig.getAccountForDisplay(a).getCurrentUser();
             if (u != null) {
                 AccountSelectCell cell = new AccountSelectCell(parentActivity, false);
                 cell.setAccount(a, false);
@@ -7702,7 +7719,9 @@ public class AlertsCreator {
                     }
                     dismissRunnable.run();
                     AccountSelectCell cell1 = (AccountSelectCell) v;
-                    delegate.didSelectAccount(cell1.getAccountNumber());
+                    if (UserConfig.isValidAccount(cell1.getAccountNumber())) {
+                        delegate.didSelectAccount(cell1.getAccountNumber());
+                    }
                 });
             }
         }

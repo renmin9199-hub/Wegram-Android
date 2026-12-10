@@ -16,9 +16,7 @@ import android.animation.ValueAnimator;
 import android.annotation.SuppressLint;
 import android.content.Context;
 import android.graphics.Canvas;
-import android.graphics.Color;
 import android.graphics.LinearGradient;
-import android.graphics.Matrix;
 import android.graphics.Paint;
 import android.graphics.Point;
 import android.graphics.PorterDuff;
@@ -85,9 +83,6 @@ public class AboutLinkCell extends FrameLayout implements Theme.Colorable {
     private FrameLayout showMoreTextBackgroundView;
     private FrameLayout bottomShadow;
     private Drawable showMoreBackgroundDrawable;
-    private final Paint showMoreTextMask = new Paint();
-    private final LinearGradient showMoreTextFade = new LinearGradient(0, 0, 1, 0, Color.TRANSPARENT, Color.BLACK, Shader.TileMode.CLAMP);
-    private final Matrix showMoreTextFadeMatrix = new Matrix();
 
     private LinkSpanDrawable pressedLink;
     private float pressedLinkYOffset;
@@ -195,8 +190,6 @@ public class AboutLinkCell extends FrameLayout implements Theme.Colorable {
         );
         showMoreTextBackgroundView.addView(showMoreTextView, LayoutHelper.createFrame(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT));
         addView(showMoreTextBackgroundView, LayoutHelper.createFrame(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, Gravity.RIGHT | Gravity.BOTTOM, 18 - showMoreTextBackgroundView.getPaddingLeft() / AndroidUtilities.density, 0, 18 - showMoreTextBackgroundView.getPaddingRight() / AndroidUtilities.density, 6));
-        showMoreTextMask.setShader(showMoreTextFade);
-        showMoreTextMask.setXfermode(new PorterDuffXfermode(PorterDuff.Mode.DST_OUT));
         backgroundPaint.setColor(Theme.getColor(Theme.key_windowBackgroundWhite, resourcesProvider));
 
         setWillNotDraw(false);
@@ -282,59 +275,67 @@ public class AboutLinkCell extends FrameLayout implements Theme.Colorable {
         return false;
     }
 
-    protected boolean hasOpaqueBackdrop() {
-        return true;
-    }
-
     private Paint backgroundPaint = new Paint();
+    private final Paint fadePaint = new Paint();
+    private LinearGradient bottomFade, moreFade;
+    private int bottomFadeHeight, moreFadeWidth;
+
     @Override
     public void draw(Canvas canvas) {
         super.draw(canvas);
 
         View parent = (View) getParent();
         float alpha = parent == null ? 1f : (float) Math.pow(parent.getAlpha(), 2f);
-        final boolean opaqueBackdrop = hasOpaqueBackdrop();
-        final float moreAlpha = showMoreTextBackgroundView.getAlpha();
-        final boolean maskBioText = !opaqueBackdrop && moreAlpha > 0 && showMoreTextView.getVisibility() == VISIBLE;
 
-        if (maskBioText) {
-            // Fade only the bio glyphs under More so the glass section remains visible.
-            final int textLayer = canvas.saveLayer(0, 0, getWidth(), getHeight(), null);
-            drawText(canvas);
-            final int moreLeft = showMoreTextBackgroundView.getLeft();
-            showMoreTextFadeMatrix.setScale(Math.max(1, showMoreTextView.getLeft()), 1);
-            showMoreTextFadeMatrix.postTranslate(moreLeft, 0);
-            showMoreTextFade.setLocalMatrix(showMoreTextFadeMatrix);
-            showMoreTextMask.setAlpha(Math.round(moreAlpha * 255));
-            canvas.drawRect(moreLeft, showMoreTextBackgroundView.getTop(), showMoreTextBackgroundView.getRight(),
-                    showMoreTextBackgroundView.getBottom(), showMoreTextMask);
-            canvas.restoreToCount(textLayer);
-        } else {
-            drawText(canvas);
-        }
-
-        if (moreAlpha > 0 && (opaqueBackdrop || maskBioText)) {
-            final int moreLayer = canvas.saveLayerAlpha(0, 0, getWidth(), getHeight(), (int) (moreAlpha * 255), Canvas.ALL_SAVE_FLAG);
-            canvas.translate(showMoreTextBackgroundView.getLeft(), showMoreTextBackgroundView.getTop());
-            if (opaqueBackdrop) {
-                showMoreBackgroundDrawable.setAlpha((int) (alpha * 255));
-                showMoreTextBackgroundView.draw(canvas);
-            } else {
-                canvas.translate(showMoreTextView.getLeft(), showMoreTextView.getTop());
-                showMoreTextView.draw(canvas);
+        // the collapsed text fades out by a mask, not by the background's colour over it: under the card there can be a
+        // picture (the profile's colours), not one colour
+        final float moreAlpha = shouldExpand && showMoreTextView.getVisibility() == View.VISIBLE ? showMoreTextBackgroundView.getAlpha() * alpha : 0f;
+        final float bottomAlpha = shouldExpand ? bottomShadow.getAlpha() : 0f;
+        final int layer = moreAlpha > 0 || bottomAlpha > 0 ? canvas.saveLayer(0, 0, getWidth(), getHeight(), null) : -1;
+        drawText(canvas);
+        if (moreAlpha > 0) {
+            // under "more": the text goes out over its padding, none under the label
+            final int left = showMoreTextBackgroundView.getLeft(), width = showMoreTextBackgroundView.getPaddingLeft();
+            if (moreFade == null || moreFadeWidth != width) {
+                moreFade = new LinearGradient(0, 0, width, 0, 0, 0xFF000000, Shader.TileMode.CLAMP);
+                moreFadeWidth = width;
             }
-            canvas.restoreToCount(moreLayer);
+            canvas.save();
+            canvas.translate(left, 0);
+            fadePaint.setShader(moreFade);
+            fadePaint.setXfermode(DST_OUT);
+            fadePaint.setAlpha((int) (0xFF * moreAlpha));
+            canvas.drawRect(0, showMoreTextBackgroundView.getTop(), showMoreTextBackgroundView.getWidth(), showMoreTextBackgroundView.getBottom(), fadePaint);
+            canvas.restore();
         }
-        final float shadowAlpha = bottomShadow.getAlpha();
-        if (shadowAlpha > 0 && opaqueBackdrop) {
-            final int shadowLayer = canvas.saveLayerAlpha(0, 0, getWidth(), getHeight(), (int) (shadowAlpha * 255), Canvas.ALL_SAVE_FLAG);
-            canvas.translate(bottomShadow.getLeft(), bottomShadow.getTop());
-            bottomShadow.draw(canvas);
-            canvas.restoreToCount(shadowLayer);
+        if (bottomAlpha > 0) {
+            final int height = bottomShadow.getHeight();
+            if (bottomFade == null || bottomFadeHeight != height) {
+                bottomFade = new LinearGradient(0, 0, 0, height, 0, 0xFF000000, Shader.TileMode.CLAMP);
+                bottomFadeHeight = height;
+            }
+            canvas.save();
+            canvas.translate(0, bottomShadow.getTop());
+            fadePaint.setShader(bottomFade);
+            fadePaint.setXfermode(DST_OUT);
+            fadePaint.setAlpha((int) (0xFF * bottomAlpha));
+            canvas.drawRect(bottomShadow.getLeft(), 0, bottomShadow.getRight(), height, fadePaint);
+            canvas.restore();
+        }
+        if (layer >= 0) {
+            canvas.restoreToCount(layer);
+        }
+        if (moreAlpha > 0) {
+            canvas.saveLayerAlpha(0, 0, getWidth(), getHeight(), (int) (0xFF * moreAlpha), Canvas.ALL_SAVE_FLAG);
+            canvas.translate(showMoreTextBackgroundView.getLeft() + showMoreTextView.getLeft(), showMoreTextBackgroundView.getTop() + showMoreTextView.getTop());
+            showMoreTextView.draw(canvas);
+            canvas.restore();
         }
 
         container.draw(canvas);
     }
+
+    private static final PorterDuffXfermode DST_OUT = new PorterDuffXfermode(PorterDuff.Mode.DST_OUT);
 
     final float SPACE = dp(3f);
     private void drawText(Canvas canvas) {
@@ -346,8 +347,11 @@ public class AboutLinkCell extends FrameLayout implements Theme.Colorable {
         }
         canvas.translate(0, textY = dp(8));
 
+        // the paint is shared, its color is the theme's: the text takes this cell's colors for its draw only
+        final int themeTextColor = Theme.profile_aboutTextPaint.getColor();
         try {
             Theme.profile_aboutTextPaint.linkColor = getLinkColor();
+            Theme.profile_aboutTextPaint.setColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlackText, resourcesProvider));
             if (firstThreeLinesLayout == null || !shouldExpand) {
                 if (textLayout != null) {
                     textLayout.draw(canvas);
@@ -383,6 +387,8 @@ public class AboutLinkCell extends FrameLayout implements Theme.Colorable {
             }
         } catch (Exception e) {
             FileLog.e(e);
+        } finally {
+            Theme.profile_aboutTextPaint.setColor(themeTextColor);
         }
         canvas.restore();
     }

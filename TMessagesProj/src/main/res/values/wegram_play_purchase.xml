@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="WgPlayPurchaseUnavailable">Purchases are currently unavailable in this Google Play version.</string>
+</resources>

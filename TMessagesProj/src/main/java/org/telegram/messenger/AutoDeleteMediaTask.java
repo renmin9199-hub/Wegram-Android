@@ -1,248 +1,217 @@
 package org.telegram.messenger;
 
-import static org.telegram.messenger.CacheByChatsController.KEEP_MEDIA_TYPE_STORIES;
-
+import android.os.SystemClock;
+import android.util.LongSparseArray;
 import android.util.SparseArray;
-
-
 
 import java.io.File;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
+import java.util.Comparator;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 public class AutoDeleteMediaTask {
 
     public static Set<String> usingFilePaths = Collections.newSetFromMap(new ConcurrentHashMap<>());
 
+    private static final int CHECK_INTERVAL_SECONDS = 24 * 60 * 60;
+    private static final long RETRY_INTERVAL_MS = 60 * 60 * 1000L;
+    private static final String STICKER_CHECK_TIME = "lastStickerCacheCheckTime";
+    private static final AtomicBoolean checkQueued = new AtomicBoolean();
+    private static volatile long nextMediaAttempt;
+
     public static void run() {
         int time = (int) (System.currentTimeMillis() / 1000);
-        if (Math.abs(time - SharedConfig.lastKeepMediaCheckTime) < 24 * 60 * 60) {
+        if ((!shouldCheckMedia(time) && !shouldCheckStickers(time)) || !checkQueued.compareAndSet(false, true)) {
             return;
         }
-        SharedConfig.lastKeepMediaCheckTime = time;
-        File cacheDir = FileLoader.checkDirectory(FileLoader.MEDIA_DIR_CACHE);
-
         Utilities.cacheClearQueue.postRunnable(() -> {
-            long startTime = System.currentTimeMillis();
-            if (BuildVars.LOGS_ENABLED) {
-                FileLog.d("checkKeepMedia start task");
-            }
-            boolean hasExceptions = false;
-            ArrayList<CacheByChatsController> cacheByChatsControllers = new ArrayList<>();
-            for (int account = 0; account < UserConfig.MAX_ACCOUNT_COUNT; account++) {
-                if (UserConfig.getInstance(account).isClientActivated()) {
-                    CacheByChatsController cacheByChatsController = UserConfig.getInstance(account).getMessagesController().getCacheByChatsController();
-                    cacheByChatsControllers.add(cacheByChatsController);
-                    if (cacheByChatsController.getKeepMediaExceptionsByDialogs().size() > 0) {
-                        hasExceptions = true;
+            try {
+                if (shouldCheckStickers(time)) {
+                    SharedConfig.getPreferences().edit().putInt(STICKER_CHECK_TIME, time).apply();
+                    clearStickerCache(FileLoader.checkDirectory(FileLoader.MEDIA_DIR_CACHE), time);
+                }
+                if (shouldCheckMedia(time)) {
+                    nextMediaAttempt = SystemClock.elapsedRealtime() + RETRY_INTERVAL_MS;
+                    if (deleteExpiredMedia(time)) {
+                        SharedConfig.lastKeepMediaCheckTime = time;
+                        SharedConfig.getPreferences().edit().putInt("lastKeepMediaCheckTime", time).apply();
                     }
                 }
-            }
-
-            int[] keepMediaByTypes = new int[4];
-            boolean allKeepMediaTypesForever = true;
-            long keepMediaMinSeconds = Long.MAX_VALUE;
-            for (int i = 0; i < 4; i++) {
-                keepMediaByTypes[i] = SharedConfig.getPreferences().getInt("keep_media_type_" + i, CacheByChatsController.getDefault(i));
-                if (keepMediaByTypes[i] != CacheByChatsController.KEEP_MEDIA_FOREVER) {
-                    allKeepMediaTypesForever = false;
-                }
-                long days = CacheByChatsController.getDaysInSeconds(keepMediaByTypes[i]);
-                if (days < keepMediaMinSeconds) {
-                    keepMediaMinSeconds = days;
-                }
-            }
-            if (hasExceptions) {
-                allKeepMediaTypesForever = false;
-            }
-            int autoDeletedFiles = 0;
-            long autoDeletedFilesSize = 0;
-
-            int deletedFilesBySize = 0;
-            long deletedFilesBySizeSize = 0;
-            int skippedFiles = 0;
-
-            //if (!allKeepMediaTypesForever) {
-                //long currentTime = time - 60 * 60 * 24 * days;
-                final SparseArray<File> paths = ImageLoader.getInstance().createMediaPaths();
-                for (int a = 0; a < paths.size(); a++) {
-                    if (allKeepMediaTypesForever && (paths.keyAt(a) == FileLoader.MEDIA_DIR_AUDIO || paths.keyAt(a) == FileLoader.MEDIA_DIR_DOCUMENT)) {
-                        continue;
-                    }
-                    boolean isCacheDir = false;
-                    if (paths.keyAt(a) == FileLoader.MEDIA_DIR_CACHE) {
-                        isCacheDir = true;
-                    }
-                    File dir = paths.valueAt(a);
-                    try {
-                        File[] files = dir.listFiles();
-                        ArrayList<CacheByChatsController.KeepMediaFile> keepMediaFiles = new ArrayList<>();
-                        if (files != null) {
-                            for (int i = 0; i < files.length; i++) {
-                                if (files[i].isDirectory() || usingFilePaths.contains(files[i].getAbsolutePath())) {
-                                    continue;
-                                }
-                                keepMediaFiles.add(new CacheByChatsController.KeepMediaFile(files[i]));
-                            }
-                        }
-                        for (int i = 0; i < cacheByChatsControllers.size(); i++) {
-                            cacheByChatsControllers.get(i).lookupFiles(keepMediaFiles);
-                        }
-                        for (int i = 0; i < keepMediaFiles.size(); i++) {
-                            CacheByChatsController.KeepMediaFile file = keepMediaFiles.get(i);
-                            long timeLocal;
-                            if (file.isStory) {
-                                long seconds = CacheByChatsController.getDaysInSeconds(keepMediaByTypes[KEEP_MEDIA_TYPE_STORIES]);
-                                timeLocal = time - seconds;
-                            } else {
-                                if (file.keepMedia == CacheByChatsController.KEEP_MEDIA_FOREVER) {
-                                    continue;
-                                }
-                                long seconds;
-                                if (file.keepMedia >= 0) {
-                                    seconds = CacheByChatsController.getDaysInSeconds(file.keepMedia);
-                                } else if (file.dialogType >= 0) {
-                                    seconds = CacheByChatsController.getDaysInSeconds(keepMediaByTypes[file.dialogType]);
-                                } else if (isCacheDir) {
-                                    continue;
-                                } else {
-                                    seconds = keepMediaMinSeconds;
-                                }
-                                if (seconds == Long.MAX_VALUE) {
-                                    continue;
-                                }
-
-                                timeLocal = time - seconds;
-                            }
-                            long lastUsageTime = Utilities.getLastUsageFileTime(file.file.getAbsolutePath());
-                            boolean needDelete = lastUsageTime > 316000000 && lastUsageTime < timeLocal && !usingFilePaths.contains(file.file.getPath());
-                            if (needDelete) {
-                                try {
-                                    if (BuildVars.LOGS_ENABLED) {
-                                        autoDeletedFiles++;
-                                        autoDeletedFilesSize += file.file.length();
-                                    }
-                                    if (BuildVars.DEBUG_PRIVATE_VERSION) {
-                                        FileLog.d("delete file " + file.file.getPath() + " last_usage_time=" + lastUsageTime + " time_local=" + timeLocal + " story=" + file.isStory);
-                                    }
-                                    file.file.delete();
-                                } catch (Exception exception) {
-                                    FileLog.e(exception);
-                                }
-                            }
-                        }
-                    } catch (Throwable e) {
-                        FileLog.e(e);
-                    }
-                }
-            //}
-
-            int maxCacheGb = SharedConfig.getPreferences().getInt("cache_limit", Integer.MAX_VALUE);
-            if (maxCacheGb != Integer.MAX_VALUE) {
-                long maxCacheSize;
-                if (maxCacheGb == 1) {
-                    maxCacheSize = 1024L * 1024L * 300L;
-                } else {
-                    maxCacheSize = maxCacheGb * 1024L * 1024L * 1000L;
-                }
-                long totalSize = 0;
-                for (int a = 0; a < paths.size(); a++) {
-                    totalSize += Utilities.getDirSize(paths.valueAt(a).getAbsolutePath(), 0, true);
-                }
-                if (totalSize > maxCacheSize) {
-                    ArrayList<FileInfoInternal> allFiles = new ArrayList<>();
-                    for (int a = 0; a < paths.size(); a++) {
-                        File dir = paths.valueAt(a);
-                        fillFilesRecursive(dir, allFiles);
-                    }
-                    for (int i = 0; i < cacheByChatsControllers.size(); i++) {
-                        cacheByChatsControllers.get(i).lookupFiles(allFiles);
-                    }
-                    Collections.sort(allFiles, (o1, o2) -> {
-                        if (o2.lastUsageDate > o1.lastUsageDate) {
-                            return -1;
-                        } else if (o2.lastUsageDate < o1.lastUsageDate) {
-                            return 1;
-                        }
-                        return 0;
-                    });
-
-                    for (int i = 0; i < allFiles.size(); i++) {
-                        if (allFiles.get(i).keepMedia == CacheByChatsController.KEEP_MEDIA_FOREVER) {
-                            continue;
-                        }
-                        if (allFiles.get(i).lastUsageDate <= 0) {
-                            skippedFiles++;
-                            continue;
-                        }
-                        long size = allFiles.get(i).file.length();
-                        totalSize -= size;
-
-                        try {
-                            deletedFilesBySize++;
-                            deletedFilesBySizeSize += size;
-                            allFiles.get(i).file.delete();
-                        } catch (Exception e) {
-
-                        }
-
-                        if (totalSize < maxCacheSize) {
-                            break;
-                        }
-                    }
-                }
-            }
-
-            File stickersPath = new File(cacheDir, "acache");
-            if (stickersPath.exists()) {
-                long currentTime = time - 60 * 60 * 24;
-                try {
-                    Utilities.clearDir(stickersPath.getAbsolutePath(), 0, currentTime, false);
-                } catch (Throwable e) {
-                    FileLog.e(e);
-                }
-            }
-            MessagesController.getGlobalMainSettings().edit()
-                    .putInt("lastKeepMediaCheckTime", SharedConfig.lastKeepMediaCheckTime)
-                    .apply();
-
-            if (BuildVars.LOGS_ENABLED) {
-                FileLog.d("checkKeepMedia task end time " + (System.currentTimeMillis() - startTime) + " auto deleted info: files " + autoDeletedFiles + " size " + AndroidUtilities.formatFileSize(autoDeletedFilesSize) + "   deleted by size limit info: files " + deletedFilesBySize + " size " + AndroidUtilities.formatFileSize(deletedFilesBySizeSize) + " unknownTimeFiles " + skippedFiles);
+            } catch (RuntimeException error) {
+                FileLog.e(error);
+            } finally {
+                checkQueued.set(false);
             }
         });
     }
 
-    private static void fillFilesRecursive(final File fromFolder, ArrayList<FileInfoInternal> fileInfoList) {
-        if (fromFolder == null) {
-            return;
+    private static boolean shouldCheckMedia(int time) {
+        return SystemClock.elapsedRealtime() >= nextMediaAttempt
+                && Math.abs((long) time - SharedConfig.lastKeepMediaCheckTime) >= CHECK_INTERVAL_SECONDS;
+    }
+
+    private static boolean shouldCheckStickers(int time) {
+        int lastCheck = SharedConfig.getPreferences().getInt(STICKER_CHECK_TIME, 0);
+        return Math.abs((long) time - lastCheck) >= CHECK_INTERVAL_SECONDS;
+    }
+
+    private static boolean deleteExpiredMedia(int time) {
+        long[] durationByType = new long[4];
+        long longestDefault = 0;
+        for (int type = 0; type < durationByType.length; type++) {
+            int keepMedia = SharedConfig.getPreferences().getInt("keep_media_type_" + type, CacheByChatsController.getDefault(type));
+            durationByType[type] = CacheByChatsController.getDaysInSeconds(keepMedia);
+            longestDefault = Math.max(longestDefault, durationByType[type]);
         }
-        File[] files = fromFolder.listFiles();
-        if (files == null) {
-            return;
+
+        int maxCacheGb = SharedConfig.getPreferences().getInt("cache_limit", Integer.MAX_VALUE);
+        long maxCacheSize = maxCacheGb == Integer.MAX_VALUE ? Long.MAX_VALUE
+                : maxCacheGb == 1 ? 300L * 1024 * 1024 : maxCacheGb * 1000L * 1024 * 1024;
+        SparseArray<File> paths = ImageLoader.getInstance().createMediaPaths();
+        long totalSize = 0;
+        if (maxCacheSize != Long.MAX_VALUE) {
+            for (int i = 0; i < paths.size(); i++) {
+                totalSize += Utilities.getDirSize(paths.valueAt(i).getAbsolutePath(), 0, true);
+            }
         }
-        for (final File fileEntry : files) {
-            if (fileEntry.isDirectory()) {
-                fillFilesRecursive(fileEntry, fileInfoList);
-            } else {
-                if (fileEntry.getName().equals(".nomedia")) {
+
+        Map<String, MediaFile> candidates = new LinkedHashMap<>();
+        for (int i = 0; i < paths.size(); i++) {
+            collectFiles(paths.valueAt(i), candidates, true, totalSize > maxCacheSize);
+        }
+        if (candidates.isEmpty()) {
+            return true;
+        }
+
+        boolean complete = true;
+        boolean hasExceptions = false;
+        int[] accounts = UserConfig.getActivatedAccounts();
+        long[] owners = new long[accounts.length];
+        long[] sessions = new long[accounts.length];
+        for (int i = 0; i < accounts.length; i++) {
+            UserConfig config = UserConfig.getAccountForDisplay(accounts[i]);
+            owners[i] = config.getClientUserId();
+            sessions[i] = config.getLocalDataSession(owners[i]);
+            if (sessions[i] == 0) {
+                return false;
+            }
+        }
+        Map<String, ArrayList<CacheByChatsController.KeepMediaFile>> candidatesByPath =
+                FilePathDatabase.indexFilesForRetention(candidates.values());
+        for (int account : accounts) {
+            LongSparseArray<CacheByChatsController.KeepMediaException> exceptions =
+                    CacheByChatsController.readKeepMediaExceptionsByDialog(account);
+            hasExceptions |= exceptions.size() != 0;
+            if (!FilePathDatabase.lookupRetention(account, candidatesByPath, durationByType, exceptions)) {
+                if (exceptions.size() != 0) {
+                    // Every shared path is potentially owned by this account. Its
+                    // explicit protection cannot be resolved until the index is readable.
+                    return false;
+                }
+                complete = false;
+            }
+        }
+        if (!Arrays.equals(accounts, UserConfig.getActivatedAccounts())) {
+            return false;
+        }
+        for (int i = 0; i < accounts.length; i++) {
+            if (UserConfig.getAccountForDisplay(accounts[i]).getLocalDataSession(owners[i]) != sessions[i]) {
+                return false;
+            }
+        }
+
+        ArrayList<MediaFile> evictionCandidates = new ArrayList<>();
+        for (MediaFile file : candidates.values()) {
+            boolean unclassified = file.retentionSeconds == 0;
+            if (unclassified && !complete && hasExceptions) {
+                continue;
+            }
+            file.lastUsage = Utilities.getLastUsageFileTime(file.file.getAbsolutePath());
+            long duration = complete && !unclassified ? file.retentionSeconds : Math.max(file.retentionSeconds, longestDefault);
+            if (file.ageCandidate && file.lastUsage > 316000000 && expired(file.lastUsage, duration, time)) {
+                long size = file.file.length();
+                if (deleteIfUnused(file.file)) {
+                    totalSize -= size;
                     continue;
                 }
-                if (usingFilePaths.contains(fileEntry.getAbsolutePath())) {
-                    continue;
-                }
-                fileInfoList.add(new FileInfoInternal(fileEntry));
+            }
+            if (totalSize > maxCacheSize && file.lastUsage > 0 && expired(file.lastUsage, file.exceptionSeconds, time)) {
+                evictionCandidates.add(file);
+            }
+        }
+
+        evictionCandidates.sort(Comparator.comparingLong(file -> file.lastUsage));
+        for (MediaFile file : evictionCandidates) {
+            if (totalSize <= maxCacheSize) {
+                break;
+            }
+            long size = file.file.length();
+            if (deleteIfUnused(file.file)) {
+                totalSize -= size;
+            }
+        }
+        return complete;
+    }
+
+    private static boolean expired(long lastUsage, long duration, long now) {
+        return duration != Long.MAX_VALUE && lastUsage < now - duration;
+    }
+
+    private static boolean deleteIfUnused(File file) {
+        if (usingFilePaths.contains(file.getAbsolutePath()) || usingFilePaths.contains(file.getPath())) {
+            return false;
+        }
+        try {
+            return file.delete();
+        } catch (SecurityException error) {
+            FileLog.e(error);
+            return false;
+        }
+    }
+
+    private static void clearStickerCache(File cacheDir, int time) {
+        if (cacheDir == null) {
+            return;
+        }
+        File stickersPath = new File(cacheDir, "acache");
+        if (stickersPath.exists()) {
+            try {
+                Utilities.clearDir(stickersPath.getAbsolutePath(), 0, time - (long) CHECK_INTERVAL_SECONDS, false);
+            } catch (Throwable error) {
+                FileLog.e(error);
             }
         }
     }
 
-    private static class FileInfoInternal extends CacheByChatsController.KeepMediaFile {
-        final long lastUsageDate;
+    private static void collectFiles(File folder, Map<String, MediaFile> candidates, boolean ageCandidate, boolean recursive) {
+        File[] entries = folder.listFiles();
+        if (entries == null) {
+            return;
+        }
+        for (File entry : entries) {
+            if (entry.isDirectory()) {
+                if (recursive) {
+                    collectFiles(entry, candidates, false, true);
+                }
+            } else if (!".nomedia".equals(entry.getName()) && !usingFilePaths.contains(entry.getAbsolutePath())) {
+                MediaFile file = candidates.computeIfAbsent(entry.getAbsolutePath(), key -> new MediaFile(entry));
+                file.ageCandidate |= ageCandidate;
+            }
+        }
+    }
 
-        private FileInfoInternal(File file) {
+    private static final class MediaFile extends CacheByChatsController.KeepMediaFile {
+        boolean ageCandidate;
+        long lastUsage;
+
+        MediaFile(File file) {
             super(file);
-            this.lastUsageDate = Utilities.getLastUsageFileTime(file.getAbsolutePath());
         }
     }
 

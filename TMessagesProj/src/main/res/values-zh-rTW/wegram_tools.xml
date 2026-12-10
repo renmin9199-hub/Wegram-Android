@@ -1,4 +1,5 @@
 <resources>
+    <string name="WgLoginBackendUnverified">無法確認相符帳號使用的伺服器。請先檢查該帳號，再試一次。</string>
     <string name="WgManaged">我管理的</string>
     <string name="WgOwner">我建立的</string>
     <string name="WgAdmin">我參與管理的</string>
@@ -78,6 +79,7 @@
     <string name="WgTargetGroupRemoveConfirm">從此目標組移除「%1$s」？</string>
     <string name="WgTargetGroupSaved">已儲存目標組</string>
     <string name="WgTargetGroupSaveError">無法儲存此目標組。</string>
+    <string name="WgTargetGroupCapacityLimit">最多可儲存 100 個目標組，每組最多 250 個目標。</string>
     <string name="WgTargetGroupDeleted">已刪除目標組</string>
     <string name="WgTargetGroupDeleteError">無法刪除此目標組。</string>
 </resources>

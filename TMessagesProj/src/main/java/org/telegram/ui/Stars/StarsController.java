@@ -270,7 +270,7 @@ public class StarsController {
     }
 
     public boolean canUseTon() {
-        if (!ton) {
+        if (!ton || !BuildVars.allowExternalDigitalPayments()) {
             return false;
         }
         if (TONIntroActivity.allowTopUp()) {
@@ -749,6 +749,10 @@ public class StarsController {
     }
 
     public void showStarsTopup(Activity activity, long amount, String purpose) {
+        if (!BuildVars.canPurchaseInApp()) {
+            if (activity != null) showPlayPurchaseUnavailable(activity, null);
+            return;
+        }
         if (!balanceAvailable()) {
             getBalance(() -> {
                 showStarsTopupInternal(activity, amount, purpose);
@@ -786,6 +790,26 @@ public class StarsController {
         return true;
     }
 
+    private static boolean rejectUnavailablePlayPurchase(Activity activity, Utilities.Callback2<Boolean, String> whenDone) {
+        if (BuildVars.canPurchaseInApp()) {
+            return false;
+        }
+        showPlayPurchaseUnavailable(activity, whenDone);
+        return true;
+    }
+
+    private static void showPlayPurchaseUnavailable(Activity activity, Utilities.Callback2<Boolean, String> whenDone) {
+        if (whenDone != null) {
+            whenDone.run(false, null);
+        }
+        if (!activity.isFinishing() && !activity.isDestroyed()) {
+            new AlertDialog.Builder(activity)
+                    .setMessage(getString(R.string.WgPlayPurchaseUnavailable))
+                    .setPositiveButton(getString(R.string.OK), null)
+                    .show();
+        }
+    }
+
     public void buy(
         Activity activity,
         TL_stars.TL_starsTopupOption option,
@@ -806,8 +830,12 @@ public class StarsController {
             return;
         }
 
+        if (rejectUnavailablePlayPurchase(activity, whenDone)) {
+            return;
+        }
         final boolean isInvoiceBillingDisabled = isInvoiceBillingDisabled(purposePeer);
-        if ((BuildVars.useInvoiceBilling() || !BillingController.getInstance().isReady()) && !isInvoiceBillingDisabled) {
+        if (BuildVars.allowExternalDigitalPayments()
+                && (BuildVars.useInvoiceBilling() || !BillingController.getInstance().isReady()) && !isInvoiceBillingDisabled) {
             final TLRPC.TL_inputStorePaymentStarsTopup purpose = new TLRPC.TL_inputStorePaymentStarsTopup();
             purpose.stars = option.stars;
             purpose.amount = option.amount;
@@ -893,7 +921,11 @@ public class StarsController {
         BillingController.getInstance().queryProductDetails(Arrays.asList(product), (billingResult, list) -> AndroidUtilities.runOnUIThread(() -> {
             if (list.isEmpty()) {
                 FileLog.d("StarsController.buy queryProductDetails done: no products");
-                AndroidUtilities.runOnUIThread(() -> whenDone.run(false, "PRODUCT_NOT_FOUND"));
+                if (!BuildVars.allowExternalDigitalPayments()) {
+                    showPlayPurchaseUnavailable(activity, whenDone);
+                } else if (whenDone != null) {
+                    whenDone.run(false, "PRODUCT_NOT_FOUND");
+                }
                 return;
             }
 
@@ -901,30 +933,49 @@ public class StarsController {
             ProductDetails.OneTimePurchaseOfferDetails offerDetails = productDetails.getOneTimePurchaseOfferDetails();
             if (offerDetails == null) {
                 FileLog.d("StarsController.buy queryProductDetails done: no details");
-                AndroidUtilities.runOnUIThread(() -> whenDone.run(false, "PRODUCT_NO_ONETIME_OFFER_DETAILS"));
+                if (!BuildVars.allowExternalDigitalPayments()) {
+                    showPlayPurchaseUnavailable(activity, whenDone);
+                } else if (whenDone != null) {
+                    whenDone.run(false, "PRODUCT_NO_ONETIME_OFFER_DETAILS");
+                }
                 return;
             }
 
             payload.currency = offerDetails.getPriceCurrencyCode();
             payload.amount = (long) ((offerDetails.getPriceAmountMicros() / Math.pow(10, 6)) * Math.pow(10, BillingController.getInstance().getCurrencyExp(option.currency)));
 
-            BillingController.getInstance().addResultListener(productDetails.getProductId(), billingResult1 -> {
-                final boolean success = billingResult1.getResponseCode() == BillingClient.BillingResponseCode.OK;
-                final String error = success ? null : BillingController.getResponseCodeString(billingResult1.getResponseCode());
-                FileLog.d("StarsController.buy onResult " + success + " " + error);
-                AndroidUtilities.runOnUIThread(() -> whenDone.run(success, error));
-            });
-            BillingController.getInstance().setOnCanceled(() -> {
-                FileLog.d("StarsController.buy onCanceled");
-                AndroidUtilities.runOnUIThread(() -> whenDone.run(false, null));
-            });
-            FileLog.d("StarsController.buy launchBillingFlow");
-            BillingController.getInstance().launchBillingFlow(
-                    activity, AccountInstance.getInstance(UserConfig.selectedAccount), payload,
-                    Collections.singletonList(BillingFlowParams.ProductDetailsParams.newBuilder()
-                            .setProductDetails(list.get(0))
-                            .build())
-            );
+            final boolean externalPaymentsAllowed = BuildVars.allowExternalDigitalPayments();
+            final Runnable launch = () -> {
+                BillingController.getInstance().addResultListener(productDetails.getProductId(), billingResult1 -> {
+                    final boolean success = billingResult1.getResponseCode() == BillingClient.BillingResponseCode.OK;
+                    final String error = success ? null : BillingController.getResponseCodeString(billingResult1.getResponseCode());
+                    FileLog.d("StarsController.buy onResult " + success + " " + error);
+                    if (whenDone != null) AndroidUtilities.runOnUIThread(() -> whenDone.run(success, error));
+                });
+                BillingController.getInstance().setOnCanceled(() -> {
+                    FileLog.d("StarsController.buy onCanceled");
+                    if (whenDone != null) AndroidUtilities.runOnUIThread(() -> whenDone.run(false, null));
+                });
+                FileLog.d("StarsController.buy launchBillingFlow");
+                BillingController.getInstance().launchBillingFlow(
+                        activity, AccountInstance.getInstance(externalPaymentsAllowed ? UserConfig.selectedAccount : currentAccount), payload,
+                        Collections.singletonList(BillingFlowParams.ProductDetailsParams.newBuilder().setProductDetails(productDetails).build())
+                );
+            };
+            if (externalPaymentsAllowed) {
+                launch.run();
+            } else {
+                final TLRPC.TL_payments_canPurchaseStore request = new TLRPC.TL_payments_canPurchaseStore();
+                request.purpose = payload;
+                ConnectionsManager.getInstance(currentAccount).sendRequest(request, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
+                    if (response instanceof TLRPC.TL_boolTrue && currentAccount == UserConfig.selectedAccount
+                            && BillingController.getInstance().isReady() && !activity.isFinishing() && !activity.isDestroyed()) {
+                        launch.run();
+                    } else {
+                        showPlayPurchaseUnavailable(activity, whenDone);
+                    }
+                }));
+            }
         }));
     }
 
@@ -943,7 +994,10 @@ public class StarsController {
             return;
         }
 
-        if (BuildVars.useInvoiceBilling() || !BillingController.getInstance().isReady()) {
+        if (rejectUnavailablePlayPurchase(activity, whenDone)) {
+            return;
+        }
+        if (BuildVars.allowExternalDigitalPayments() && (BuildVars.useInvoiceBilling() || !BillingController.getInstance().isReady())) {
             TLRPC.TL_inputStorePaymentStarsGift purpose = new TLRPC.TL_inputStorePaymentStarsGift();
             purpose.stars = option.stars;
             purpose.amount = option.amount;
@@ -1022,14 +1076,22 @@ public class StarsController {
                 .build();
         BillingController.getInstance().queryProductDetails(Arrays.asList(product), (billingResult, list) -> AndroidUtilities.runOnUIThread(() -> {
             if (list.isEmpty()) {
-                AndroidUtilities.runOnUIThread(() -> whenDone.run(false, "PRODUCT_NOT_FOUND"));
+                if (!BuildVars.allowExternalDigitalPayments()) {
+                    showPlayPurchaseUnavailable(activity, whenDone);
+                } else if (whenDone != null) {
+                    whenDone.run(false, "PRODUCT_NOT_FOUND");
+                }
                 return;
             }
 
             ProductDetails productDetails = list.get(0);
             ProductDetails.OneTimePurchaseOfferDetails offerDetails = productDetails.getOneTimePurchaseOfferDetails();
             if (offerDetails == null) {
-                AndroidUtilities.runOnUIThread(() -> whenDone.run(false, "PRODUCT_NO_ONETIME_OFFER_DETAILS"));
+                if (!BuildVars.allowExternalDigitalPayments()) {
+                    showPlayPurchaseUnavailable(activity, whenDone);
+                } else if (whenDone != null) {
+                    whenDone.run(false, "PRODUCT_NO_ONETIME_OFFER_DETAILS");
+                }
                 return;
             }
 
@@ -1120,7 +1182,11 @@ public class StarsController {
         payload.amount = option.amount;
         payload.users = users;
 
-        if (BuildVars.useInvoiceBilling() || !BillingController.getInstance().isReady() || option.store_product == null) {
+        if (rejectUnavailablePlayPurchase(activity, whenDone)) {
+            return;
+        }
+        if (BuildVars.allowExternalDigitalPayments()
+                && (BuildVars.useInvoiceBilling() || !BillingController.getInstance().isReady() || option.store_product == null)) {
 
             TLRPC.TL_inputInvoiceStars invoice = new TLRPC.TL_inputInvoiceStars();
             invoice.purpose = payload;
@@ -1188,14 +1254,22 @@ public class StarsController {
                 .build();
         BillingController.getInstance().queryProductDetails(Arrays.asList(product), (billingResult, list) -> AndroidUtilities.runOnUIThread(() -> {
             if (list.isEmpty()) {
-                AndroidUtilities.runOnUIThread(() -> whenDone.run(false, "PRODUCT_NOT_FOUND"));
+                if (!BuildVars.allowExternalDigitalPayments()) {
+                    showPlayPurchaseUnavailable(activity, whenDone);
+                } else if (whenDone != null) {
+                    whenDone.run(false, "PRODUCT_NOT_FOUND");
+                }
                 return;
             }
 
             ProductDetails productDetails = list.get(0);
             ProductDetails.OneTimePurchaseOfferDetails offerDetails = productDetails.getOneTimePurchaseOfferDetails();
             if (offerDetails == null) {
-                AndroidUtilities.runOnUIThread(() -> whenDone.run(false, "PRODUCT_NO_ONETIME_OFFER_DETAILS"));
+                if (!BuildVars.allowExternalDigitalPayments()) {
+                    showPlayPurchaseUnavailable(activity, whenDone);
+                } else if (whenDone != null) {
+                    whenDone.run(false, "PRODUCT_NO_ONETIME_OFFER_DETAILS");
+                }
                 return;
             }
 
@@ -2831,6 +2905,11 @@ public class StarsController {
     }
 
     public void getResellingGiftForm(TL_stars.StarGift gift, long dialogId, TLRPC.TL_textWithEntities message, boolean hideMyName, Utilities.Callback<TLRPC.TL_payments_paymentFormStarGift> whenDone) {
+        if (ton && !BuildVars.allowExternalDigitalPayments()) {
+            BulletinFactory.global().createErrorBulletin(getString(R.string.WgPlayPurchaseUnavailable)).show();
+            if (whenDone != null) whenDone.run(null);
+            return;
+        }
         final Context context = LaunchActivity.instance != null ? LaunchActivity.instance : ApplicationLoader.applicationContext;
         final Theme.ResourcesProvider resourcesProvider = getResourceProvider();
 
@@ -2895,6 +2974,11 @@ public class StarsController {
     }
 
     public void buyResellingGift(TLRPC.TL_payments_paymentFormStarGift form, TL_stars.StarGift gift, long dialogId, TLRPC.TL_textWithEntities message, boolean hideMyName, Utilities.Callback2<Boolean, String> whenDone) {
+        if (ton && !BuildVars.allowExternalDigitalPayments()) {
+            BulletinFactory.global().createErrorBulletin(getString(R.string.WgPlayPurchaseUnavailable)).show();
+            if (whenDone != null) whenDone.run(false, null);
+            return;
+        }
         final Context context = LaunchActivity.instance != null ? LaunchActivity.instance : ApplicationLoader.applicationContext;
         final Theme.ResourcesProvider resourcesProvider = getResourceProvider();
 
@@ -3807,13 +3891,15 @@ public class StarsController {
                 request = req;
             }
             final int[] reqId = new int[1];
+            // the own user, the owner of the gifts, may come as it was before an own change on its way meanwhile
+            final int selfStateVersion = MessagesController.getInstance(currentAccount).getSelfStateVersion();
             reqId[0] = currentRequestId = ConnectionsManager.getInstance(currentAccount).sendRequest(request, (res, err) -> AndroidUtilities.runOnUIThread(() -> {
                 if (reqId[0] != currentRequestId) return;
                 loading = false;
                 currentRequestId = -1;
                 if (res instanceof TL_stars.TL_payments_savedStarGifts) {
                     final TL_stars.TL_payments_savedStarGifts rez = (TL_stars.TL_payments_savedStarGifts) res;
-                    MessagesController.getInstance(currentAccount).putUsers(rez.users, false);
+                    MessagesController.getInstance(currentAccount).putUsers(rez.users, false, selfStateVersion);
                     MessagesController.getInstance(currentAccount).putChats(rez.chats, false);
 
                     if (first) {

@@ -7,6 +7,7 @@ import android.text.TextUtils;
 
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.ApplicationLoader;
+import org.telegram.messenger.BuildConfig;
 import org.telegram.messenger.FileLog;
 import org.telegram.messenger.LocaleController;
 import org.telegram.messenger.MessagesController;
@@ -89,7 +90,8 @@ public class GramWalletStaking {
 
     /** Whether staking is shown at all: the server sends the key only while the wallet is ready. */
     public boolean isEnabled() {
-        return MessagesController.getInstance(currentAccount).config.walletStaking.get() && GramWallet.getInstance(currentAccount).isReady();
+        return !BuildConfig.WEGRAM_PLAY_RELEASE
+                && MessagesController.getInstance(currentAccount).config.walletStaking.get() && GramWallet.getInstance(currentAccount).isReady();
     }
 
     /** The last known position, null until the first answer (the cached one from the last run included). */
@@ -311,6 +313,10 @@ public class GramWalletStaking {
     }
 
     private void prepare(org.telegram.tgnet.TLMethod<TL_wallet.walletStakingPrepared> req, boolean retry, Check check, ActionOf action, AmountOf amount, Utilities.Callback<String> sent) {
+        if (BuildConfig.WEGRAM_PLAY_RELEASE) {
+            sent.run("WALLET_STAKING_DISABLED");
+            return;
+        }
         if (retry) {
             if (isUpdating()) {
                 sent.run("WALLET_STAKING_BUSY");

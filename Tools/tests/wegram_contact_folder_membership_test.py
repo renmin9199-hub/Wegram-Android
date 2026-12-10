@@ -2,6 +2,8 @@
 
 import argparse
 from pathlib import Path
+import re
+import sqlite3
 import subprocess
 from tempfile import TemporaryDirectory
 
@@ -33,11 +35,14 @@ def main():
     assert "search(query, members)" in block(contacts, "private void searchContactResults(")
     assert "matchesFolder(dialogId)" in block(search, "private int appendPage(")
 
+    check_sqlite_migration(store)
+    limits = re.findall(r"private static final int MAX_MEMBERS_PER_\w+ = [\d_]+;", store)
     code = JAVA.replace("/* STORE */", "\n".join(block(store, signature) for signature in (
         "private WegramContactFolders(int account", "public static WegramContactFolders forAccount(",
         "public boolean isActive(", "public boolean canAssign(", "public boolean isMemberId(",
-        "private boolean canSaveNewMembers(",
-    )))
+        "private boolean canSaveNewMembers(", "private static boolean hasMember(", "private long ownedMemberCount(",
+        "private boolean canGrowMembership(",
+    )) + "\n" + "\n".join(limits))
     code = code.replace("/* SEARCH */", "\n".join(block(search, signature) for signature in (
         "private boolean matchesFolder(", "public boolean canOpenDialog(", "public boolean canOpenUser(",
     )))
@@ -47,6 +52,39 @@ def main():
         source.write_text(code, encoding="utf-8")
         subprocess.run([str(args.jdk / "bin" / ("javac" + suffix)), "-encoding", "UTF-8", "-d", tmp, str(source)], check=True)
         subprocess.run([str(args.jdk / "bin" / ("java" + suffix)), "-cp", tmp, "MembershipHarness"], check=True)
+
+
+def check_sqlite_migration(source):
+    names = dict(re.findall(r'private static final String (FOLDERS|MEMBERS) = "([^"]+)";', source))
+
+    def sql(statements):
+        return ["".join(text or names[name] for text, name in re.findall(
+            r'"([^"]*)"|\b(FOLDERS|MEMBERS)\b', statement))
+            for statement in re.findall(r"db\.execSQL\((.*?)\);", statements, re.S)]
+
+    schema = sql(block(source, "public void onCreate("))
+    migration = sql(block(source, "private static void createMemberOrderIndex("))
+    assert "oldVersion == 1 && newVersion == 2" in block(source, "public void onUpgrade(")
+    assert "createMemberOrderIndex(db)" in block(source, "public void onUpgrade(")
+    with sqlite3.connect(":memory:") as db:
+        db.execute("PRAGMA foreign_keys=ON")
+        for statement in schema:
+            db.execute(statement)
+        db.executemany("INSERT INTO contact_folders VALUES (?, ?, ?, ?)",
+                       [(1, 11, "Family", 0), (2, 22, "Friends", 0), (3, 11, "Work", 1)])
+        db.executemany("INSERT INTO contact_folder_members VALUES (?, ?, ?)",
+                       [(1, 60, 1), (1, 70, 0), (2, 80, 0), (3, 90, 0)])
+        before = db.execute("SELECT * FROM contact_folder_members ORDER BY folder_id, member_order, user_id").fetchall()
+        for statement in migration:
+            db.execute(statement)
+        assert db.execute("SELECT * FROM contact_folder_members ORDER BY folder_id, member_order, user_id").fetchall() == before
+        assert db.execute("PRAGMA foreign_key_check").fetchall() == []
+        plan = db.execute("EXPLAIN QUERY PLAN SELECT user_id FROM contact_folder_members "
+                          "WHERE folder_id=1 ORDER BY member_order, user_id").fetchall()
+        assert any("contact_folder_members_order" in detail for _, _, _, detail in plan)
+        db.execute("DELETE FROM contact_folders WHERE owner_id=11")
+        assert db.execute("SELECT * FROM contact_folder_members").fetchall() == [(2, 80, 0)]
+    print("PASS contact-folder version 1 SQLite upgrade preserves ordering and owner-scoped cascade deletion.")
 
 
 JAVA = r'''
@@ -86,15 +124,20 @@ public final class MembershipHarness {
         static ContactsController getInstance(int slot) { return new ContactsController(); }
         final Map<Long,Boolean> contactsDict=Map.of(41L,true);
     }
-    static final class SQLiteDatabase { final Set<String> members=new HashSet<>(); }
+    static final class SQLiteDatabase { final Set<String> members=new HashSet<>(); long ownedMembers; }
     static final class DatabaseUtils {
         static long longForQuery(SQLiteDatabase db,String sql,String[] args) {
+            if (sql.contains("f.owner_id = ?")) {
+                check(args.length == 1 && args[0].equals("11"));
+                return db.ownedMembers;
+            }
             check(sql.contains("folder_id = ? AND user_id = ?"));
             return db.members.contains(args[0]+":"+args[1]) ? 1 : 0;
         }
     }
     static final class WegramContactFolders {
         private static final String MEMBERS="contact_folder_members";
+        private static final String FOLDERS="contact_folders";
         final int account; final long ownerId,session;
         static String decimal(long id) { return Long.toString(id); }
         /* STORE */
@@ -122,6 +165,12 @@ public final class MembershipHarness {
         check(folders.canSaveNewMembers(db,0,List.of(41L,42L,43L)));
         check(!folders.canSaveNewMembers(db,0,List.of(44L))&&!folders.canSaveNewMembers(db,0,List.of(46L)));
         check(folders.canSaveNewMembers(db,9,List.of(43L,44L,46L))&&!folders.canSaveNewMembers(db,8,List.of(44L)));
+        db.ownedMembers=WegramContactFolders.MAX_MEMBERS_PER_OWNER-1;
+        check(folders.canGrowMembership(db,0,1) && !folders.canGrowMembership(db,0,2));
+        db.ownedMembers=0;
+        int maximum=WegramContactFolders.MAX_MEMBERS_PER_FOLDER;
+        check(folders.canGrowMembership(db,0,maximum) && !folders.canGrowMembership(db,0,maximum+1));
+        check(folders.canGrowMembership(db,maximum+2,maximum+1));
         FolderSearch search=new FolderSearch(folders,Map.of(contact.id,contact,bot.id,bot,noncontact.id,noncontact));
         check(search.canOpenDialog(43)&&search.canOpenUser(42)&&!search.canOpenDialog(44));
         bot.deleted=true;

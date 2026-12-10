@@ -449,7 +449,8 @@ public class ChannelBoostLayout extends FrameLayout {
 
             items.add(new ItemInternal(HEADER_VIEW_TYPE, LocaleController.getString(R.string.LinkForBoosting)));
             items.add(new ItemInternal(LINK_VIEW_TYPE, boostsStatus.boost_url));
-            if (MessagesController.getInstance(currentAccount).config.giveawayGiftsPurchaseAvailable.get() && ChatObject.hasAdminRights(currentChat)) {
+            if (org.telegram.messenger.BuildVars.canPurchaseInApp() &&
+                    MessagesController.getInstance(currentAccount).config.giveawayGiftsPurchaseAvailable.get() && ChatObject.hasAdminRights(currentChat)) {
                 items.add(new ItemInternal(DIVIDER_TEXT_VIEW_TYPE, LocaleController.getString(isChannel() ? R.string.BoostingShareThisLink : R.string.BoostingShareThisLinkGroup)));
                 items.add(new ItemInternal(SHOW_BOOST_BY_GIFTS, true));
                 items.add(new ItemInternal(DIVIDER_TEXT_VIEW_TYPE, LocaleController.getString(isChannel() ? R.string.BoostingGetMoreBoosts2 : R.string.BoostingGetMoreBoostsGroup)));

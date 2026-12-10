@@ -92,6 +92,34 @@ defaultConfig.versionCode * 10 + variant.productFlavors.get(0).abiVersionCode
             check_release(args, report)
         self.assertEqual(report['checks']['buildEvidence'], 'PASS')
 
+    def test_preflight_requires_forwarding_regression_on_locked_checkout(self):
+        from verify_release import CONFIG, check_release
+        from argparse import Namespace
+
+        path = self.root / 'release-manifest.json'
+        write_json(path, self.build())
+        args = Namespace(mode='preflight', apk=self.apk, manifest=path, evidence=self.receipt, repo=self.repo,
+                         git=self.git, build_tools=self.root, java=None, public_config=CONFIG)
+        with (patch('verify_release.inspect_apk', return_value=self.facts),
+              patch('verify_release.verify_preflight', return_value={'githubMainCommit': self.commit}),
+              patch('verify_release.run_forwarding_regression') as regression):
+            report = {'checks': {}}
+            check_release(args, report)
+            regression.assert_called_once_with(self.repo, None)
+            self.assertEqual(report['checks']['forwardingHostRegression'], 'PASS')
+            regression.side_effect = subprocess.CalledProcessError(1, 'forwarding suite')
+            report = {'checks': {}}
+            with self.assertRaises(subprocess.CalledProcessError):
+                check_release(args, report)
+            self.assertNotIn('forwardingHostRegression', report['checks'])
+            dirty = self.repo / 'untracked.java'
+            try:
+                dirty.touch()
+                with self.assertRaisesRegex(ValueError, 'clean locked build checkout'):
+                    check_release(args, {'checks': {}})
+            finally:
+                dirty.unlink()
+
     def test_stale_source_manifest_version(self):
         path = self.repo / 'WEGRAM_SOURCE_MANIFEST.json'
         source = json.loads(path.read_bytes())

@@ -32,8 +32,8 @@ public class BuildVars {
     // SafetyNet key for Google Identity SDK, set it to empty to disable
     public static String SAFETYNET_KEY = "";
     public static final String WEGRAM_DOWNLOAD_URL = WegramLinks.DOWNLOAD;
-    public static String PLAYSTORE_APP_URL = "https://play.google.com/store/apps/details?id=org.telegram.messenger";
-    public static String HUAWEI_STORE_URL = "https://appgallery.huawei.com/app/C101184875";
+    public static String PLAYSTORE_APP_URL = "https://play.google.com/store/apps/details?id=app.wegram.android";
+    public static String HUAWEI_STORE_URL = WEGRAM_DOWNLOAD_URL;
     public static String GOOGLE_AUTH_CLIENT_ID = "";
 
     public static String HUAWEI_APP_ID = "101184875";
@@ -63,8 +63,25 @@ public class BuildVars {
         }
     }
 
+    public static boolean allowExternalDigitalPayments() {
+        return !BuildConfig.WEGRAM_PLAY_RELEASE;
+    }
+
+    public static boolean canPurchaseInApp() {
+        return !BuildConfig.WEGRAM_PLAY_RELEASE;
+    }
+
+    public static boolean allowNativeWallet() {
+        return !BuildConfig.WEGRAM_PLAY_RELEASE;
+    }
+
+    public static boolean allowExternalRevenuePayouts() {
+        return !BuildConfig.WEGRAM_PLAY_RELEASE;
+    }
+
     public static boolean useInvoiceBilling() {
-        return BillingController.billingClientEmpty || DEBUG_VERSION && false || ApplicationLoader.isStandaloneBuild() || isBetaApp() && false || isHuaweiStoreApp() || hasDirectCurrency();
+        return allowExternalDigitalPayments() && (BillingController.billingClientEmpty || DEBUG_VERSION && false
+                || ApplicationLoader.isStandaloneBuild() || isBetaApp() && false || isHuaweiStoreApp() || hasDirectCurrency());
     }
 
     private static boolean hasDirectCurrency() {

@@ -16,7 +16,8 @@ if (!(apiId ==~ /\d+/) || (apiId != '0' && !(apiHash ==~ /[a-fA-F0-9]{32}/))) {
 }
 ext.wegramApiId = Integer.parseInt(apiId)
 ext.wegramApiHash = apiHash
-ext.wegramFirebase = read('WEGRAM_FIREBASE_ENABLED', 'false').toBoolean()
+def wegramPlayRelease = providers.gradleProperty('wegramPlayRelease').orNull == 'true'
+ext.wegramFirebase = read('WEGRAM_FIREBASE_ENABLED', wegramPlayRelease ? 'true' : 'false').toBoolean()
 def configuredStore = new File(read('WEGRAM_STORE_FILE', 'private/wegram-test.jks'))
 ext.wegramStoreFile = explicitDevConfig && !configuredStore.isAbsolute() ?
         new File(config.parentFile, configuredStore.path) : rootProject.file(configuredStore)
@@ -24,6 +25,12 @@ ext.wegramStorePassword = read('WEGRAM_STORE_PASSWORD', '')
 ext.wegramKeyAlias = read('WEGRAM_KEY_ALIAS', 'wegram-test')
 ext.wegramKeyPassword = read('WEGRAM_KEY_PASSWORD', wegramStorePassword)
 ext.wegramMapsKey = read('WEGRAM_MAPS_KEY', '')
+def playUploadStore = read('WEGRAM_PLAY_UPLOAD_STORE_FILE', '')
+ext.wegramPlayUploadStoreFile = playUploadStore ? rootProject.file(playUploadStore) : null
+ext.wegramPlayUploadStorePassword = read('WEGRAM_PLAY_UPLOAD_STORE_PASSWORD', '')
+ext.wegramPlayUploadKeyAlias = read('WEGRAM_PLAY_UPLOAD_KEY_ALIAS', '')
+ext.wegramPlayUploadKeyPassword = read('WEGRAM_PLAY_UPLOAD_KEY_PASSWORD', '')
+ext.wegramPlayMapsKey = read('WEGRAM_PLAY_MAPS_KEY', '')
 
 // A missing API is permitted only for an explicitly requested install/UI smoke build.
 gradle.taskGraph.whenReady { graph ->
@@ -35,7 +42,12 @@ gradle.taskGraph.whenReady { graph ->
     if (distribution && providers.gradleProperty('wegramDev').orNull == 'true') {
         throw new GradleException('Run the dedicated development variant separately from distribution builds.')
     }
-    if ((distribution || developmentApk) &&
+    if (distribution && wegramPlayRelease &&
+            (wegramApiId == 0 || !wegramPlayUploadStoreFile?.isFile() || !wegramPlayUploadStorePassword ||
+                    !wegramPlayUploadKeyAlias || !wegramPlayUploadKeyPassword || !wegramPlayMapsKey.trim())) {
+        throw new GradleException('Configure the Wegram client API, the explicit Google Play upload signing inputs, and WEGRAM_PLAY_MAPS_KEY.')
+    }
+    if (((distribution && !wegramPlayRelease) || developmentApk) &&
             (wegramApiId == 0 || !wegramStoreFile.isFile() || !wegramStorePassword || !wegramKeyAlias || !wegramKeyPassword)) {
         throw new GradleException('Configure the Wegram client API and existing distribution signing key.')
     }

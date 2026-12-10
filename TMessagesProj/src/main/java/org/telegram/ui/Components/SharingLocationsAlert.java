@@ -183,9 +183,7 @@ public class SharingLocationsAlert extends BottomSheet implements NotificationCe
         ThemeBind.textColor(pickerBottomLayout.cancelButton, Theme.key_text_RedBold, resourcesProvider);
         pickerBottomLayout.cancelButton.setText(LocaleController.getString(R.string.StopAllLocationSharings));
         pickerBottomLayout.cancelButton.setOnClickListener(view -> {
-            for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
-                LocationController.getInstance(a).removeAllLocationSharings();
-            }
+            LocationController.stopAllLocationSharings(context);
             dismiss();
         });
         ThemeBind.textColor(pickerBottomLayout.doneButtonTextView, Theme.key_dialogTextBlue2, resourcesProvider);
@@ -232,7 +230,11 @@ public class SharingLocationsAlert extends BottomSheet implements NotificationCe
 
     private LocationController.SharingLocationInfo getLocation(int position) {
         for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
-            ArrayList<LocationController.SharingLocationInfo> infos = LocationController.getInstance(a).sharingLocationsUI;
+            final LocationController controller = LocationController.getInstanceIfCreated(a);
+            if (controller == null) {
+                continue;
+            }
+            ArrayList<LocationController.SharingLocationInfo> infos = controller.sharingLocationsUI;
             if (position >= infos.size()) {
                 position -= infos.size();
             } else {

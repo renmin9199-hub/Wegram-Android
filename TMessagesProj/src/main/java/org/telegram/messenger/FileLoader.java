@@ -162,7 +162,8 @@ public class FileLoader extends BaseController {
     public interface FileLoaderDelegate {
         void fileUploadProgressChanged(FileUploadOperation operation, String location, long uploadedSize, long totalSize, boolean isEncrypted);
 
-        void fileDidUploaded(String location, TLRPC.InputFile inputFile, TLRPC.InputEncryptedFile inputEncryptedFile, byte[] key, byte[] iv, long totalFileSize);
+        void fileDidUploaded(String location, TLRPC.InputFile inputFile, TLRPC.InputEncryptedFile inputEncryptedFile, byte[] key, byte[] iv, long totalFileSize,
+                             BackgroundConnectionPolicy.WorkLease networkWorkLease);
 
         void fileDidFailedUpload(String location, boolean isEncrypted);
 
@@ -223,7 +224,7 @@ public class FileLoader extends BaseController {
     private String forceLoadingFile;
 
     private static SparseArray<File> mediaDirs = null;
-    private FileLoaderDelegate delegate = null;
+    private volatile FileLoaderDelegate delegate;
 
     private int lastReferenceId;
     private final ConcurrentHashMap<Integer, Object> parentObjectReferences = new ConcurrentHashMap<>();
@@ -241,6 +242,10 @@ public class FileLoader extends BaseController {
             }
         }
         return localInstance;
+    }
+
+    static synchronized FileLoader getInstanceIfCreated(int num) {
+        return Instance[num];
     }
 
     public FileLoader(int instance) {
@@ -423,6 +428,7 @@ public class FileLoader extends BaseController {
                 }
             }
             FileUploadOperation operation = new FileUploadOperation(currentAccount, location, encrypted, esimated, type);
+            ensureDelegate();
             if (delegate != null && estimatedSize != 0) {
                 delegate.fileUploadProgressChanged(operation, location, 0, estimatedSize, encrypted);
             }
@@ -437,6 +443,7 @@ public class FileLoader extends BaseController {
             operation.setDelegate(new FileUploadOperation.FileUploadOperationDelegate() {
                 @Override
                 public void didFinishUploadingFile(final FileUploadOperation operation, final TLRPC.InputFile inputFile, final TLRPC.InputEncryptedFile inputEncryptedFile, final byte[] key, final byte[] iv) {
+                    final BackgroundConnectionPolicy.WorkLease networkWorkLease = operation.takeNetworkWorkLease();
                     fileLoaderQueue.postRunnable(() -> {
                         if (encrypted) {
                             uploadOperationPathsEnc.remove(location);
@@ -463,7 +470,9 @@ public class FileLoader extends BaseController {
                             }
                         }
                         if (delegate != null) {
-                            delegate.fileDidUploaded(location, inputFile, inputEncryptedFile, key, iv, operation.getTotalFileSize());
+                            delegate.fileDidUploaded(location, inputFile, inputEncryptedFile, key, iv, operation.getTotalFileSize(), networkWorkLease);
+                        } else if (networkWorkLease != null) {
+                            networkWorkLease.close();
                         }
                     });
                 }
@@ -839,6 +848,7 @@ public class FileLoader extends BaseController {
             FileLog.e(new RuntimeException("cant get hash from " + document));
             return null;
         }
+        ensureDelegate();
         if (cacheType != 10 && !TextUtils.isEmpty(fileName) && !fileName.contains("" + Integer.MIN_VALUE)) {
             loadOperationPathsUI.put(fileName, new LoadOperationUIObject());
         }
@@ -849,6 +859,8 @@ public class FileLoader extends BaseController {
 
         final String finalFileName = fileName;
         FileLoadOperation operation = loadOperationPaths.get(finalFileName);
+        boolean userTransfer = cacheType != 10 && (stream != null || parentObject instanceof MessageObject
+                && ((MessageObject) parentObject).putInDownloadsStore);
 
         priority = getPriorityValue(priority);
 
@@ -858,6 +870,9 @@ public class FileLoader extends BaseController {
             }
             operation.setForceRequest(priority > 0);
             operation.setStream(stream, streamPriority, streamOffset);
+            if (userTransfer) {
+                operation.keepNetworkWhileLoading();
+            }
             boolean priorityChanged = false;
             if (operation.getPriority() != priority) {
                 priorityChanged = true;
@@ -1002,6 +1017,7 @@ public class FileLoader extends BaseController {
 
             @Override
             public void didFinishLoadingFile(FileLoadOperation operation, File finalFile) {
+                operation.releaseNetworkWorkLease();
                 if (!operation.isPreloadVideoOperation() && operation.isPreloadFinished()) {
                     checkDownloadQueue(operation, operation.getQueue(), 0);
                     return;
@@ -1029,6 +1045,7 @@ public class FileLoader extends BaseController {
 
             @Override
             public void didFailedLoadingFile(FileLoadOperation operation, int reason) {
+                operation.releaseNetworkWorkLease();
                 loadOperationPathsUI.remove(fileName);
                 checkDownloadQueue(operation, operation.getQueue());
                 if (delegate != null) {
@@ -1073,6 +1090,9 @@ public class FileLoader extends BaseController {
         }
         if (stream != null) {
             operation.setStream(stream, streamPriority, streamOffset);
+        }
+        if (userTransfer) {
+            operation.keepNetworkWhileLoading();
         }
 
         loaderQueue.add(operation);
@@ -1222,8 +1242,10 @@ public class FileLoader extends BaseController {
         }, delay);
     }
 
-    public void setDelegate(FileLoaderDelegate fileLoaderDelegate) {
-        delegate = fileLoaderDelegate;
+    private synchronized void ensureDelegate() {
+        if (delegate == null) {
+            delegate = ImageLoader.getInstance().createFileLoaderDelegate(currentAccount);
+        }
     }
 
     public static String getMessageFileName(TLRPC.Message message) {

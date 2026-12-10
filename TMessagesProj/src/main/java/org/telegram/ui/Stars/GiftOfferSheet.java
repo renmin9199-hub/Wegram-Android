@@ -40,6 +40,7 @@ import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.FileLog;
 import org.telegram.messenger.AppGlobalConfig;
 import org.telegram.messenger.BillingController;
+import org.telegram.messenger.BuildConfig;
 import org.telegram.messenger.DialogObject;
 import org.telegram.messenger.LocaleController;
 import org.telegram.messenger.MessagesController;
@@ -561,6 +562,10 @@ public class GiftOfferSheet extends BottomSheet {
     /* * */
 
     private void openConfirmAlert() {
+        if (BuildConfig.WEGRAM_PLAY_RELEASE && inputAmount.currency == AmountUtils.Currency.TON) {
+            BulletinFactory.global().createErrorBulletin(getString(R.string.WgPlayPurchaseUnavailable)).show();
+            return;
+        }
         final String amountFmt = inputAmount.asFormatString();
         // final String amountFmtFee = getFee().asFormatString();
         // final String amountFmtFull = getFullOfferWithFee().asFormatString();
@@ -620,6 +625,9 @@ public class GiftOfferSheet extends BottomSheet {
         new AlertDialog.Builder(getContext(), resourcesProvider)
             .setView(topView)
             .setPositiveButton(ssb, (di, w) -> {
+                if (BuildConfig.WEGRAM_PLAY_RELEASE && inputAmount.currency == AmountUtils.Currency.TON) {
+                    return;
+                }
                 if (paywall > 0) {
                     final StarsController starsController = StarsController.getInstance(currentAccount, AmountUtils.Currency.STARS);
                     final AmountUtils.Amount balance = starsController.balanceAvailable() ? AmountUtils.Amount.of(starsController.getBalance()) : null;

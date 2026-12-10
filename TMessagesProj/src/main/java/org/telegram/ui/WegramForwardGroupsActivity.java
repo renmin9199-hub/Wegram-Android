@@ -173,7 +173,7 @@ public final class WegramForwardGroupsActivity extends BaseFragment implements N
     }
 
     private void refreshRows() {
-        if (adapter == null || dragging || orderChanged || !store.isActive()) {
+        if (adapter == null || dragging || orderChanged || !store.isActive() || store.isWriting()) {
             return;
         }
         simpleActionBar.setTitle(text(R.string.WgMyTargetGroups));
@@ -200,12 +200,15 @@ public final class WegramForwardGroupsActivity extends BaseFragment implements N
         for (ForwardGroupStore.Group group : groups) {
             ids.add(group.id);
         }
-        if (!store.reorder(ids) && canInteract()) {
-            BulletinFactory.of(this).createErrorBulletin(text(R.string.WgTargetGroupSaveError)).show();
-        }
-        if (!isFinished) {
+        store.reorder(ids, result -> {
+            if (isFinished || result == ForwardGroupStore.WriteResult.STALE) {
+                return;
+            }
+            if (result != ForwardGroupStore.WriteResult.SAVED && canInteract()) {
+                BulletinFactory.of(this).createErrorBulletin(text(R.string.WgTargetGroupSaveError)).show();
+            }
             refreshRows();
-        }
+        });
     }
 
     private void openEditor(String id) {
@@ -242,7 +245,8 @@ public final class WegramForwardGroupsActivity extends BaseFragment implements N
     }
 
     private boolean canInteract() {
-        return !isFinished && !isPaused() && isLastFragment() && getParentActivity() != null && store.isActive();
+        return !isFinished && !isPaused() && isLastFragment() && getParentActivity() != null
+                && store.isActive() && !store.isWriting();
     }
 
     private String text(int id) {

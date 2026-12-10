@@ -44,6 +44,7 @@ import androidx.recyclerview.widget.RecyclerView;
 
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.BillingController;
+import org.telegram.messenger.BuildConfig;
 import org.telegram.messenger.BuildVars;
 import org.telegram.messenger.ChatObject;
 import org.telegram.messenger.FileLog;
@@ -230,7 +231,8 @@ public class ChannelMonetizationLayout extends SiblingRecyclerPagerLayout implem
         titleInfo = AndroidUtilities.replaceArrows(AndroidUtilities.replaceSingleTag(formatString(R.string.MonetizationInfo, 50), -1, REPLACING_TAG_TYPE_LINK_NBSP, () -> {
             fragment.showDialog(makeLearnSheet(context, false, resourcesProvider));
         }, resourcesProvider), true);
-        balanceInfo = AndroidUtilities.replaceArrows(AndroidUtilities.replaceSingleTag(getString(MessagesController.getInstance(currentAccount).config.channelRevenueWithdrawalEnabled.get() ? R.string.MonetizationBalanceInfo : R.string.MonetizationBalanceInfoNotAvailable), -1, REPLACING_TAG_TYPE_LINK_NBSP, () -> {
+        balanceInfo = AndroidUtilities.replaceArrows(AndroidUtilities.replaceSingleTag(getString(!BuildConfig.WEGRAM_PLAY_RELEASE
+                && MessagesController.getInstance(currentAccount).config.channelRevenueWithdrawalEnabled.get() ? R.string.MonetizationBalanceInfo : R.string.MonetizationBalanceInfoNotAvailable), -1, REPLACING_TAG_TYPE_LINK_NBSP, () -> {
             Browser.openUrl(getContext(), getString(R.string.MonetizationBalanceInfoLink));
         }), true);
         final int proceedsInfoText = starsRevenueAvailable && tonRevenueAvailable ? R.string.MonetizationProceedsStarsTONInfo : starsRevenueAvailable ? R.string.MonetizationProceedsStarsInfo : R.string.MonetizationProceedsTONInfo;
@@ -293,7 +295,8 @@ public class ChannelMonetizationLayout extends SiblingRecyclerPagerLayout implem
         balanceLayout.addView(balanceSubtitle, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 17, Gravity.CENTER_HORIZONTAL | Gravity.TOP, 22, 4, 22, 0));
 
         balanceButton = new ButtonWithCounterView(context, resourcesProvider).setRound();
-        balanceButton.setEnabled(MessagesController.getInstance(currentAccount).config.channelRevenueWithdrawalEnabled.get());
+        balanceButton.setEnabled(!BuildConfig.WEGRAM_PLAY_RELEASE
+                && MessagesController.getInstance(currentAccount).config.channelRevenueWithdrawalEnabled.get());
         balanceButton.setText(getString(R.string.MonetizationWithdraw), false);
         balanceButton.setVisibility(View.GONE);
         balanceButton.setOnClickListener(v -> {
@@ -414,6 +417,7 @@ public class ChannelMonetizationLayout extends SiblingRecyclerPagerLayout implem
 
         starsBalanceButtonsLayout = new LinearLayout(context);
         starsBalanceButtonsLayout.setOrientation(LinearLayout.HORIZONTAL);
+        starsBalanceButtonsLayout.setVisibility(BuildVars.allowExternalRevenuePayouts() ? View.VISIBLE : View.GONE);
 
         starsBalanceButton = new ButtonWithCounterView(context, resourcesProvider) {
             @Override
@@ -423,7 +427,7 @@ public class ChannelMonetizationLayout extends SiblingRecyclerPagerLayout implem
         }.setRound();
         starsBalanceButton.setEnabled(false);
         starsBalanceButton.setText(formatPluralString("MonetizationStarsWithdraw", 0), false);
-        starsBalanceButton.setVisibility(View.VISIBLE);
+        starsBalanceButton.setVisibility(BuildVars.allowExternalRevenuePayouts() ? View.VISIBLE : View.GONE);
         starsBalanceButton.setOnClickListener(v -> {
             if (!v.isEnabled() || starsBalanceButton.isLoading() || balanceButton.isLoading()) {
                 return;
@@ -493,7 +497,7 @@ public class ChannelMonetizationLayout extends SiblingRecyclerPagerLayout implem
         starsBalanceLayout.addView(starsBalanceButtonsLayout, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 48, Gravity.TOP | Gravity.FILL_HORIZONTAL, 18, 13, 18, 0));
 
         starsBalanceEditText.setOnEditorActionListener((textView, i, keyEvent) -> {
-            if (i == EditorInfo.IME_ACTION_NEXT) {
+            if (BuildVars.allowExternalRevenuePayouts() && i == EditorInfo.IME_ACTION_NEXT) {
                 TwoStepVerificationActivity passwordFragment = new TwoStepVerificationActivity();
                 passwordFragment.setDelegate(1, password -> initWithdraw(true, password, passwordFragment));
                 starsBalanceButton.setLoading(true);
@@ -585,7 +589,7 @@ public class ChannelMonetizationLayout extends SiblingRecyclerPagerLayout implem
     }
 
     private void initWithdraw(boolean stars, TLRPC.InputCheckPasswordSRP password, TwoStepVerificationActivity passwordFragment) {
-        if (fragment == null) return;
+        if (!BuildVars.allowExternalRevenuePayouts() || fragment == null) return;
         Activity parentActivity = fragment.getParentActivity();
         TLRPC.User currentUser = UserConfig.getInstance(currentAccount).getCurrentUser();
         if (parentActivity == null || currentUser == null) return;
@@ -751,7 +755,7 @@ public class ChannelMonetizationLayout extends SiblingRecyclerPagerLayout implem
         starsBalance = amount;
         starsBalanceTitle.setText(ssb);
         starsBalanceSubtitle.setText("≈" + BillingController.getInstance().formatCurrency((long) (stars_rate * amount.amount * 100.0), "USD"));
-        starsBalanceEditTextContainer.setVisibility(amount.amount > 0 ? VISIBLE : GONE);
+        starsBalanceEditTextContainer.setVisibility(BuildVars.allowExternalRevenuePayouts() && amount.amount > 0 ? VISIBLE : GONE);
         if (starsBalanceEditTextAll) {
             starsBalanceEditTextIgnore = true;
             starsBalanceEditText.setText(Long.toString(starsBalanceEditTextValue = amount.amount));
@@ -892,7 +896,8 @@ public class ChannelMonetizationLayout extends SiblingRecyclerPagerLayout implem
             lifetimeValue.amount = (long) (lifetimeValue.crypto_amount / 1_000_000_000.0 * ton_rate * 100.0);
             lifetimeValue.currency = "USD";
             proceedsAvailable = true;
-            balanceButton.setVisibility(balances.available_balance.amount > 0 && balances.withdrawal_enabled ? View.VISIBLE : View.GONE);
+            balanceButton.setVisibility(!BuildConfig.WEGRAM_PLAY_RELEASE && balances.available_balance.amount > 0
+                    && balances.withdrawal_enabled ? View.VISIBLE : View.GONE);
         } else {
             if (stars_rate == 0) {
                 return;
@@ -912,10 +917,11 @@ public class ChannelMonetizationLayout extends SiblingRecyclerPagerLayout implem
             lifetimeValue.currency = "USD";
             proceedsAvailable = true;
             if (starsBalanceButtonsLayout != null) {
-                starsBalanceButtonsLayout.setVisibility(balances.withdrawal_enabled ? View.VISIBLE : View.GONE);
+                starsBalanceButtonsLayout.setVisibility(BuildVars.allowExternalRevenuePayouts() && balances.withdrawal_enabled ? View.VISIBLE : View.GONE);
             }
             if (starsBalanceButton != null) {
-                starsBalanceButton.setVisibility(balances.available_balance.amount > 0 || BuildVars.DEBUG_PRIVATE_VERSION ? View.VISIBLE : View.GONE);
+                starsBalanceButton.setVisibility(BuildVars.allowExternalRevenuePayouts() &&
+                        (balances.available_balance.amount > 0 || BuildVars.DEBUG_PRIVATE_VERSION) ? View.VISIBLE : View.GONE);
             }
         }
 

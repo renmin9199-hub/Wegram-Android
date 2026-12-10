@@ -2,6 +2,7 @@ package org.telegram.messenger;
 
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.os.Build;
 import android.text.TextUtils;
 import org.telegram.tgnet.TLRPC;
 
@@ -20,7 +21,23 @@ public final class WegramLocal {
     private WegramLocal() {}
 
     public static SharedPreferences settings(String section, long user) {
-        return ApplicationLoader.applicationContext.getSharedPreferences("wegram_" + section + "_" + user, Context.MODE_PRIVATE);
+        return ApplicationLoader.applicationContext.getSharedPreferences(settingsName(section, user), Context.MODE_PRIVATE);
+    }
+
+    private static String settingsName(String section, long user) {
+        return "wegram_" + section + "_" + user;
+    }
+
+    static boolean deleteOwnerSettings(String section, long userId) {
+        SharedPreferences preferences = settings(section, userId);
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) {
+            return commitDeletion(preferences, preferences.edit().clear());
+        }
+        // Drain already-queued writes before deleting the file and its backup. Avoid scheduling
+        // a marker removal via apply(), which could write a new file after deletion.
+        boolean next = !preferences.getBoolean(DELETION_WRITE_MARKER, false);
+        return preferences.edit().clear().putBoolean(DELETION_WRITE_MARKER, next).commit()
+                && ApplicationLoader.applicationContext.deleteSharedPreferences(settingsName(section, userId));
     }
     private static SharedPreferences deletionJournal() {
         return settings("pending_account_deletion", 0);
@@ -90,11 +107,14 @@ public final class WegramLocal {
             return;
         }
         persistDeletionMarker(userId, marker);
-        boolean written = WegramContactFolders.clearDeletedOwner(userId);
+        WegramContactFolders.clearDeletedOwnerAsync(userId,
+                foldersCleared -> finishDeletionStores(userId, completion, marker, foldersCleared));
+    }
+
+    private static void finishDeletionStores(long userId, Utilities.Callback<Boolean> completion, String marker, boolean written) {
         try {
             for (String section : new String[]{"notes", "targets", "managed_folder", "forward_errors", "chat_behavior"}) {
-                SharedPreferences preferences = settings(section, userId);
-                written &= commitDeletion(preferences, preferences.edit().clear());
+                written &= deleteOwnerSettings(section, userId);
             }
             SharedPreferences downloads = settings("download", 0);
             written &= commitDeletion(downloads, downloads.edit().remove("user_" + userId));
@@ -132,6 +152,7 @@ public final class WegramLocal {
                     // Only records written by recordConfirmedDeletion are actionable.
                 }
             }
+            LegacyForwardErrors.cleanup(ApplicationLoader.applicationContext);
         });
     }
 

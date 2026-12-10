@@ -55,6 +55,7 @@ public final class WegramSettingsActivity extends UniversalFragment implements N
     private static final int ABOUT = 20;
     private static final int FORWARD_GROUPS = 21;
     private static final int TEST_UPDATES = 22;
+    private static final int BOT_BOX = 23;
     private static final int SECTION_GAP = 8;
     private static final long CHANNEL_RESOLVE_TIMEOUT_MS = 20_000L;
 
@@ -191,6 +192,8 @@ public final class WegramSettingsActivity extends UniversalFragment implements N
 
         items.add(UItem.asSpace(SECTION_GAP));
         items.add(WegramSettingsRows.header(text(R.string.WgAboutAndSupport)));
+        items.add(WegramSettingsRows.action(BOT_BOX, text(R.string.WgBotBox),
+                IconBackgroundColors.BLUE, R.drawable.msg_bots));
         items.add(WegramAboutActivity.infoLink(WEBSITE, IconBackgroundColors.BLUE, R.drawable.msg_openin,
                 text(R.string.WgSupportWebsite), WegramLinks.SITE));
         items.add(WegramAboutActivity.infoLink(OFFICIAL_CHANNEL, IconBackgroundColors.BLUE_DEEP, R.drawable.msg_channel,
@@ -266,6 +269,9 @@ public final class WegramSettingsActivity extends UniversalFragment implements N
                 return;
             case MESSAGE_MENU:
                 presentFragment(new WegramMessageMenuActivity(currentAccount));
+                return;
+            case BOT_BOX:
+                presentFragment(new WegramBotBoxActivity(currentAccount));
                 return;
             case WEBSITE:
                 openExternalLink(WegramLinks.SITE);

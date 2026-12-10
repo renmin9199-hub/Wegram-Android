@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="WgSleepingAccounts">休眠帳號</string>
+    <string name="WgMoveAccountToSleep">移入休眠</string>
+    <string name="WgSleepingAccountsCount">休眠帳號（%1$d）</string>
+    <string name="WgSleepingAccountsHint">休眠帳號已關閉背景連線，訊息同步與通知可能延遲，切換使用時會自動恢復連線。</string>
+    <string name="WgAccountSlotLimit">最多可登入30個帳號。</string>
+    <string name="WgSleepingAccountsEmpty">所有帳號都已開啟背景連線。</string>
+    <string name="WgBackgroundConnectionLimit">最多允許10個帳號開啟背景連線，請先關閉其他帳號的背景連線。</string>
+    <string name="WgBackgroundConnectionSaveError">無法儲存背景連線設定，請再試一次。</string>
+</resources>

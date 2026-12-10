@@ -872,7 +872,7 @@ public class PasscodeActivity extends BaseFragment implements NotificationCenter
         autoLockRow = rowCount++;
         autoLockDetailRow = rowCount++;
 
-        if (getMessagesController().config.walletAvailable.get()) {
+        if (getMessagesController().config.isWalletAvailable()) {
             walletHeaderRow = rowCount++;
             walletPasscodeRow = rowCount++;
             if (GramWalletStorage.deviceHasFingerprint(ApplicationLoader.applicationContext)) {

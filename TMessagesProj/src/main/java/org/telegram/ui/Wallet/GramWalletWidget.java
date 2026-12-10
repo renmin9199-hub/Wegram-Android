@@ -17,6 +17,7 @@ import android.widget.TextView;
 
 import org.json.JSONObject;
 import org.telegram.messenger.AndroidUtilities;
+import org.telegram.messenger.BuildVars;
 import org.telegram.messenger.FileLog;
 import org.telegram.messenger.LocaleController;
 import org.telegram.messenger.MessagesController;
@@ -86,6 +87,10 @@ public final class GramWalletWidget {
     public static void open(Context context, int account, TLRPC.User bot, JSONObject call,
             Theme.ResourcesProvider resourcesProvider, Delegate delegate) {
         Delegate once = once(delegate);
+        if (!BuildVars.allowNativeWallet()) {
+            once.badRequest();
+            return;
+        }
         GramWallet wallet = GramWallet.getInstance(account);
         boolean[] started = {false};
         Runnable start = () -> {

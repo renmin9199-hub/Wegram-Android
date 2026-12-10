@@ -250,11 +250,17 @@ public class GiftPremiumBottomSheet extends BottomSheetWithRecyclerListView impl
     }
 
     private void updateButtonText(boolean animated) {
+        if (!BuildVars.canPurchaseInApp()) {
+            premiumButtonView.setVisibility(View.GONE);
+            return;
+        }
         if (LocaleController.isRTL) {
             animated = false;
         }
-        if (!BuildVars.useInvoiceBilling() && (!BillingController.getInstance().isReady() || giftTiers.get(selectedTierIndex).googlePlayProductDetails == null)) {
-            premiumButtonView.setButton(LocaleController.getString(R.string.Loading), v -> {}, !LocaleController.isRTL);
+        if (!BuildVars.useInvoiceBilling() && (!BillingController.getInstance().isReady()
+                || selectedTierIndex >= giftTiers.size() || giftTiers.get(selectedTierIndex).googlePlayProductDetails == null)) {
+            premiumButtonView.setButton(LocaleController.getString(BuildVars.allowExternalDigitalPayments()
+                    ? R.string.Loading : R.string.WgPlayPurchaseUnavailable), null, !LocaleController.isRTL);
             premiumButtonView.setFlickerDisabled(true);
             return;
         }
@@ -298,6 +304,7 @@ public class GiftPremiumBottomSheet extends BottomSheetWithRecyclerListView impl
     }
 
     private void onGiftPremium() {
+        if (!BuildVars.canPurchaseInApp()) return;
         GiftTier tier = giftTiers.get(selectedTierIndex);
         if (BuildVars.useInvoiceBilling()) {
             if (getBaseFragment().getParentActivity() instanceof LaunchActivity) {

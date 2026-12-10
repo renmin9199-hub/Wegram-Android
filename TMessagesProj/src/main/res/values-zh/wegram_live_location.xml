@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="WgLiveLocationStopDeferred">待停止的实时位置共享会在相应账号重新连接时处理。</string>
+    <string name="WgLiveLocationStopSaveError">有些停止实时位置共享的请求未能保存，请重试。</string>
+</resources>

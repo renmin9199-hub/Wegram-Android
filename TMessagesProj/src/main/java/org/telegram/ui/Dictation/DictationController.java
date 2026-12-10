@@ -1345,7 +1345,8 @@ public class DictationController implements DictationRecognizer.Listener, Dictat
 
     /** Secret chats: no Enhance / AI styles (the text would leave the device for the server). */
     private boolean aiAllowed() {
-        return !org.telegram.messenger.DialogObject.isEncryptedDialog(host.getDialogId());
+        return org.telegram.ui.Components.AIEditorAlert.isGenerationEnabled()
+                && !org.telegram.messenger.DialogObject.isEncryptedDialog(host.getDialogId());
     }
 
     /** The field already holds the text (put there by the live transcript): enter the READY state as after dictation —

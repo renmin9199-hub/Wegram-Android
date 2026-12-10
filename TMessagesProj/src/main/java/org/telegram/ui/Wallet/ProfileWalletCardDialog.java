@@ -99,7 +99,7 @@ public class ProfileWalletCardDialog extends Dialog {
         this.anchor = anchor;
         this.profileCard = profileCard;
         isSelf = user != null && user.id == UserConfig.getInstance(fragment.getCurrentAccount()).getClientUserId();
-        showSendMoney = user != null && !isSelf && MessagesController.getInstance(fragment.getCurrentAccount()).config.walletAvailable.get();
+        showSendMoney = user != null && !isSelf && MessagesController.getInstance(fragment.getCurrentAccount()).config.isWalletAvailable();
         showHowItWorks = user != null && !isSelf && !showSendMoney;
         anchor.getButtonBoundsOnScreen(source);
         AndroidUtilities.enableEdgeToEdge(getWindow());
@@ -406,6 +406,7 @@ public class ProfileWalletCardDialog extends Dialog {
 
     @Override
     public void show() {
+        if (!org.telegram.messenger.BuildVars.allowNativeWallet()) return;
         if (!AndroidUtilities.isSafeToShow(getContext())) return;
         // Capture before attaching this window, so the card never enters its own blur.
         ScrimOptions.makeGlobalBlurBitmaps((background, button) -> {

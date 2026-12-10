@@ -1615,6 +1615,7 @@ public class WalletSendEnterAmount extends UniversalFragment implements Notifica
 
     @Override
     public boolean onFragmentCreate() {
+        if (!org.telegram.messenger.BuildVars.allowNativeWallet()) return false;
         getNotificationCenter().addWeakObserver(this, NotificationCenter.walletUpdate);
         return super.onFragmentCreate();
     }

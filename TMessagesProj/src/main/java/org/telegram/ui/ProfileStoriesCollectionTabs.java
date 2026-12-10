@@ -44,9 +44,12 @@ public class ProfileStoriesCollectionTabs extends FrameLayout implements Notific
         void onTabAlbumLongClick(View view, int albumId);
     }
 
-    public ProfileStoriesCollectionTabs(Context context, StoriesController.StoriesCollections collections,
-                                       Theme.ResourcesProvider resourcesProvider,
-                                       Delegate delegate) {
+    public ProfileStoriesCollectionTabs(Context context, StoriesController.StoriesCollections collections, Delegate delegate) {
+        this(context, collections, delegate, null);
+    }
+
+    /** The tabs take the colours of the provider, e.g. light ones over a profile's colours. */
+    public ProfileStoriesCollectionTabs(Context context, StoriesController.StoriesCollections collections, Delegate delegate, Theme.ResourcesProvider resourcesProvider) {
         super(context);
 
         this.collections = collections;

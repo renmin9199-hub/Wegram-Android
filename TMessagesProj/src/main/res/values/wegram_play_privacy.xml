@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="WgPlayContactSyncTitle">Sync device contacts</string>
+    <string name="WgPlayContactSyncDisclosure">If you continue, Wegram can read contact names and phone numbers from your device and send them to Telegram to find contacts and keep them in sync, including in the background. Wegram may also save your Telegram contacts to this device. You can continue chatting without syncing contacts and turn sync off in Privacy and Security.</string>
+    <string name="WgPlayLocationTitle">Allow location access</string>
+    <string name="WgPlayLocationDisclosure">Wegram uses device location to center the map and find nearby places through Telegram. The location you choose to send is shared with the chat through Telegram. If you start live location sharing, updates continue in the background, even when the app is closed or not in use, until you stop sharing or the selected duration ends.</string>
+    <string name="WgPlayLocationAndPhotoDisclosure">Wegram uses device location to center the map and find nearby places through Telegram. The location you choose to send is shared with the chat through Telegram. Live location updates continue in the background until you stop sharing or the selected duration ends. Wegram can also read the location stored in the selected photo to suggest a place for your story.</string>
+    <string name="WgPlayPhotoLocationDisclosure">Wegram can read the location stored in the selected photo to suggest a place for your story. The place is shared through Telegram only if you choose to add it and publish the story.</string>
+    <string name="WgPlayThemeLocationDisclosure">Wegram uses your location to calculate sunrise and sunset for automatic dark mode. Android can look up the nearby city to display it in this setting. You can set a schedule manually.</string>
+    <string name="WgPlayLiveLocationDisclosure">Wegram sends location updates through Telegram to this chat in the background, even when the app is closed or not in use. Sharing stops when the selected duration ends or you stop it.</string>
+</resources>

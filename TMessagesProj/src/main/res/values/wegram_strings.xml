@@ -9,8 +9,8 @@
     <string name="WegramIntroDarkTheme">Switch to dark theme</string>
     <string name="WegramIntroGetStarted">Get started</string>
     <string name="WegramIntroPagePosition">Page %1$d of %2$d</string>
-    <string name="WegramIntroPage1Title">Manage 10 accounts</string>
-    <string name="WegramIntroPage1Description">Built for communication and channel operations</string>
+    <string name="WegramIntroPage1Title">Up to %1$d accounts</string>
+    <string name="WegramIntroPage1Description">Up to %1$d active in the background</string>
     <string name="WegramIntroPage2Title">Replies &amp; menus</string>
     <string name="WegramIntroPage2Description">Keyword quick replies\nEditor and message menu order</string>
     <string name="WegramIntroPage3Title">Contacts &amp; chats</string>

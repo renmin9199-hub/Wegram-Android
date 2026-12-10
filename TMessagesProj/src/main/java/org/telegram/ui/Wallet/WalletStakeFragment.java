@@ -34,6 +34,7 @@ import androidx.core.view.WindowInsetsCompat;
 
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.BotWebViewVibrationEffect;
+import org.telegram.messenger.BuildConfig;
 import org.telegram.messenger.LocaleController;
 import org.telegram.messenger.NotificationCenter;
 import org.telegram.messenger.R;
@@ -111,6 +112,9 @@ public class WalletStakeFragment extends UniversalFragment implements Notificati
 
     @Override
     public boolean onFragmentCreate() {
+        if (BuildConfig.WEGRAM_PLAY_RELEASE) {
+            return false;
+        }
         getNotificationCenter().addObserver(this, NotificationCenter.walletUpdate);
         getNotificationCenter().addObserver(this, NotificationCenter.walletStakingUpdate);
         openedAt = SystemClock.elapsedRealtime();

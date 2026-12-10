@@ -16,8 +16,6 @@ import android.view.View;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 
-import androidx.core.content.FileProvider;
-
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.ApplicationLoader;
 import org.telegram.messenger.LocaleController;
@@ -148,14 +146,12 @@ public final class WegramTestingUpdatesActivity extends UniversalFragment {
                 });
             }
         } else if (requestCode == INSTALL_APK_REQUEST && installing != null) {
-            Activity activity = getParentActivity();
-            if (activity != null) {
-                try {
-                    activity.revokeUriPermission(apkUri(activity, installing), Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                } catch (RuntimeException ignored) {
-                }
+            Context context = ApplicationLoader.applicationContext;
+            if (context != null) {
+                WegramTestUpdatePackage.discardInstallerFile(context, installing.file);
+            } else {
+                installing.file.delete();
             }
-            installing.file.delete();
             installing = null;
             refresh();
         }
@@ -315,7 +311,7 @@ public final class WegramTestingUpdatesActivity extends UniversalFragment {
             return;
         }
         try {
-            Uri source = apkUri(activity, candidate);
+            Uri source = WegramTestUpdatePackage.installerUri(activity, candidate.file);
             Intent install = new Intent(Intent.ACTION_INSTALL_PACKAGE);
             install.setDataAndType(source, WegramTestUpdatePackage.APK_MIME);
             install.setClipData(ClipData.newRawUri("Wegram test update", source));
@@ -325,6 +321,8 @@ public final class WegramTestingUpdatesActivity extends UniversalFragment {
                 if (match.activityInfo != null && match.activityInfo.applicationInfo != null
                         && (match.activityInfo.applicationInfo.flags & (ApplicationInfo.FLAG_SYSTEM | ApplicationInfo.FLAG_UPDATED_SYSTEM_APP)) != 0) {
                     install.setComponent(new ComponentName(match.activityInfo.packageName, match.activityInfo.name));
+                    // Retain the staged file for the installer even if it was prepared a while ago.
+                    candidate.file.setLastModified(System.currentTimeMillis());
                     activity.startActivityForResult(install, INSTALL_APK_REQUEST);
                     installing = candidate;
                     prepared = null;
@@ -335,10 +333,6 @@ public final class WegramTestingUpdatesActivity extends UniversalFragment {
         } catch (RuntimeException ignored) {
         }
         message(R.string.WgTestUpdatesInstallerUnavailable);
-    }
-
-    private static Uri apkUri(Activity activity, Verified candidate) {
-        return FileProvider.getUriForFile(activity, activity.getPackageName() + ".provider", candidate.file);
     }
 
     private interface Job<T> {

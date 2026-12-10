@@ -47,6 +47,7 @@ import android.widget.TextView;
 import androidx.annotation.NonNull;
 
 import org.telegram.messenger.AndroidUtilities;
+import org.telegram.messenger.BuildVars;
 import org.telegram.messenger.ChatObject;
 import org.telegram.messenger.FileLog;
 import org.telegram.messenger.ImageLocation;
@@ -1333,7 +1334,7 @@ public class ChannelCreateActivity extends BaseFragment implements NotificationC
                         if (error != null && "USERNAME_INVALID".equals(error.text) && req.username.length() == 4) {
                             checkTextView.setText(LocaleController.getString(R.string.UsernameInvalidShort));
                             ThemeBind.textColor(checkTextView, Theme.key_text_RedRegular);
-                        } else if (error != null && "USERNAME_PURCHASE_AVAILABLE".equals(error.text)) {
+                        } else if (BuildVars.allowNativeWallet() && error != null && "USERNAME_PURCHASE_AVAILABLE".equals(error.text)) {
                             if (req.username.length() == 4) {
                                 checkTextView.setText(LocaleController.getString(R.string.UsernameInvalidShortPurchase));
                             } else {

@@ -29,6 +29,7 @@ import org.telegram.tgnet.tl.TL_account;
 import org.telegram.ui.ActionBar.AlertDialog;
 
 import java.util.Arrays;
+import java.util.function.LongPredicate;
 
 import kotlin.Result;
 import kotlin.coroutines.Continuation;
@@ -36,6 +37,7 @@ import kotlin.coroutines.CoroutineContext;
 import kotlin.coroutines.EmptyCoroutineContext;
 
 public class PasskeysController {
+    public static final String LOGIN_BACKEND_UNVERIFIED = "LOGIN_BACKEND_UNVERIFIED";
 
     @RequiresApi(api = 28)
     public static void create(Context context, int currentAccount, Utilities.Callback2<TL_account.Passkey, String> done) {
@@ -145,7 +147,7 @@ public class PasskeysController {
     }
 
     @RequiresApi(api = 28)
-    public static Runnable login(Context context, int currentAccount, boolean clickedButton, Utilities.Callback3<Long, TLRPC.auth_Authorization, String> done) {
+    public static Runnable login(Context context, int currentAccount, boolean clickedButton, LongPredicate mayFinishLogin, Utilities.Callback3<Long, TLRPC.auth_Authorization, String> done) {
         if (!BuildVars.SUPPORTS_PASSKEYS) return null;
 
         final CredentialManager credentialManager = CredentialManager.create(context);
@@ -217,6 +219,14 @@ public class PasskeysController {
                         } catch (Exception e) {
                             FileLog.e(e);
                             done.run(0L, null, e.getMessage());
+                            return;
+                        }
+
+                        if (cancelled[0]) {
+                            return;
+                        }
+                        if (!mayFinishLogin.test(userId)) {
+                            done.run(0L, null, LOGIN_BACKEND_UNVERIFIED);
                             return;
                         }
 

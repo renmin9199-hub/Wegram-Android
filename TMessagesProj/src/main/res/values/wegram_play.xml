@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="WgPlayApkUnavailable">This version cannot install APK files. To update Wegram, use Google Play.</string>
+    <string name="WgPlayBackgroundNotifications">Background notifications</string>
+    <string name="WgPlayBackgroundNotificationsInfo">Use Google push for this account. Accounts with background notifications disabled may update later.</string>
+</resources>

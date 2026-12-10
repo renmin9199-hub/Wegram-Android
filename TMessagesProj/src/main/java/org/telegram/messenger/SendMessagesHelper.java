@@ -970,6 +970,10 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
         return localInstance;
     }
 
+    static synchronized SendMessagesHelper getInstanceIfCreated(int account) {
+        return Instance[account];
+    }
+
     public SendMessagesHelper(int instance) {
         super(instance);
 
@@ -1719,7 +1723,6 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
             }
             return false;
         }
-        if (!ForwardReceipt.allowNativeRetry(currentAccount, messageObject)) return false;
         if (messageObject.messageOwner.action instanceof TLRPC.TL_messageActionGramTransfer) {
             // A chat retry must never turn a wallet operation into messages.sendMessage
             // or sign another transfer. Interrupted submissions need wallet-side resolution.
@@ -1775,8 +1778,15 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
             unsentMessages.put(messageObject.getId(), messageObject);
         }
         SendMessagesHelper.SendMessageParams params = SendMessagesHelper.SendMessageParams.of(messageObject);
-        params.payStars = params.params != null && params.params.containsKey("wg_paid")
-                ? Utilities.parseLong(params.params.get("wg_paid")) : payStars;
+        params.payStars = payStars;
+        if (params.params != null && params.params.containsKey("wg_paid")) {
+            if (unsent) {
+                params.payStars = Utilities.parseLong(params.params.get("wg_paid"));
+            } else {
+                params.params.put("wg_paid", Long.toString(payStars));
+            }
+        }
+        ForwardReceipt.retryStarted(currentAccount, messageObject);
         sendMessage(params);
         return true;
     }
@@ -2887,6 +2897,7 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
                                                 final int fromMode = scheduled ? ChatActivity.MODE_SCHEDULED : 0;
                                                 final int toMode = currentSchedule ? ChatActivity.MODE_SCHEDULED : 0;
                                                 AndroidUtilities.runOnUIThread(() -> {
+                                                    ForwardReceipt.confirmedByServer(currentAccount, newMsgObj1, message.id);
                                                     getMessagesStorage().getStorageQueue().postRunnable(() -> {
                                                         getMessagesStorage().putMessages(sentMessages, true, false, false, 0, toMode, 0);
                                                         AndroidUtilities.runOnUIThread(() -> {
@@ -2953,8 +2964,8 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
                                     getMessagesStorage().updateMessageCustomParams(MessageObject.getDialogId(newMsgObj1), newMsgObj1);
                                 }
                                 AndroidUtilities.runOnUIThread(() -> {
-                                    ForwardReceipt.rejected(currentAccount, newMsgObj1, error);
                                     newMsgObj1.send_state = MessageObject.MESSAGE_SEND_STATE_SEND_ERROR;
+                                    ForwardReceipt.rejected(currentAccount, newMsgObj1, error);
                                     getNotificationCenter().postNotificationName(NotificationCenter.messageSendError, newMsgObj1.id);
                                     processSentMessage(newMsgObj1.id);
                                     removeFromSendingMessages(newMsgObj1.id, scheduleDate != 0);
@@ -5114,7 +5125,9 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
                 }
                 newMsg.reply_to.flags |= 16;
                 newMsg.reply_to.reply_to_msg_id = replyToMsg.getId();
-                if (replyToTopMsg != null && (replyToTopMsg != replyToMsg || ephemeralReceiverBotId != 0) && replyToTopMsg.getId() != 1) {
+                // bot forums need top_msg_id even for messages sent straight into the topic, or the server drops them into "All"
+                final boolean botForumTopic = replyToTopMsg != null && replyToTopMsg == replyToMsg && replyToTopMsg.isTopicMainMessage && BotForumHelper.isBotForum(currentAccount, peer);
+                if (replyToTopMsg != null && (replyToTopMsg != replyToMsg || ephemeralReceiverBotId != 0 || botForumTopic) && replyToTopMsg.getId() != 1) {
                     newMsg.reply_to.reply_to_top_id = replyToTopMsg.getId();
                     newMsg.reply_to.flags |= 2;
                     if (replyToTopMsg.isTopicMainMessage) {
@@ -6815,7 +6828,7 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
                         req.media = media;
                         final boolean spoiler = media.spoiler;
                         final int ttlSeconds = media.ttl_seconds;
-                        getConnectionsManager().sendRequest(req, (res, err) -> AndroidUtilities.runOnUIThread(() -> {
+                        getConnectionsManager().sendMessageUploadRequest(req, (res, err) -> continueMediaSendOnUIThread(() -> {
                             if (res instanceof TLRPC.TL_messageMediaDocument) {
                                 final TLRPC.TL_messageMediaDocument mediaDocument = (TLRPC.TL_messageMediaDocument) res;
 
@@ -6857,7 +6870,7 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
                         final TLRPC.TL_inputMediaUploadedPhoto coverMedia = new TLRPC.TL_inputMediaUploadedPhoto();
                         coverMedia.file = message.coverFile;
                         req.media = coverMedia;
-                        getConnectionsManager().sendRequest(req, (res, err) -> AndroidUtilities.runOnUIThread(() -> {
+                        getConnectionsManager().sendMessageUploadRequest(req, (res, err) -> continueMediaSendOnUIThread(() -> {
                             if (res instanceof TLRPC.TL_messageMediaPhoto) {
                                 final TLRPC.TL_messageMediaPhoto mediaPhoto = (TLRPC.TL_messageMediaPhoto) res;
                                 final TLRPC.Photo photo = mediaPhoto.photo;
@@ -7132,7 +7145,7 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
                                 final TLRPC.TL_messages_uploadMedia req = new TLRPC.TL_messages_uploadMedia();
                                 req.peer = peer;
                                 req.media = finalMedia;
-                                getConnectionsManager().sendRequest(req, (res, err) -> AndroidUtilities.runOnUIThread(() -> {
+                                getConnectionsManager().sendMessageUploadRequest(req, (res, err) -> continueMediaSendOnUIThread(() -> {
                                     if (res instanceof TLRPC.TL_messageMediaDocument) {
                                         final TLRPC.TL_messageMediaDocument mediaDocument = (TLRPC.TL_messageMediaDocument) res;
 
@@ -7175,7 +7188,7 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
                                 coverMedia.file = message.coverFile;
                                 req.media = coverMedia;
                                 final String videoLocation = documentLocation;
-                                getConnectionsManager().sendRequest(req, (res, err) -> AndroidUtilities.runOnUIThread(() -> {
+                                getConnectionsManager().sendMessageUploadRequest(req, (res, err) -> continueMediaSendOnUIThread(() -> {
                                     if (res instanceof TLRPC.TL_messageMediaPhoto) {
                                         final TLRPC.TL_messageMediaPhoto mediaPhoto = (TLRPC.TL_messageMediaPhoto) res;
                                         final TLRPC.Photo photo = mediaPhoto.photo;
@@ -7372,7 +7385,7 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
                     }
                 }
             }
-            getConnectionsManager().sendRequest(req, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
+            getConnectionsManager().sendMessageUploadRequest(req, (response, error) -> continueMediaSendOnUIThread(() -> {
                 TLRPC.InputMedia newInputMedia = null;
                 if (response != null) {
                     final TLRPC.MessageMedia messageMedia = (TLRPC.MessageMedia) response;
@@ -7474,6 +7487,11 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
             }
             sendReadyToSendGroup(message, false, true);
         }
+    }
+
+    private void continueMediaSendOnUIThread(Runnable continuation) {
+        BackgroundConnectionPolicy.WorkLease lease = BackgroundConnectionPolicy.acquireRequestLease(currentAccount);
+        AndroidUtilities.runOnUIThread(() -> BackgroundConnectionPolicy.runWithWorkLease(lease, continuation));
     }
 
     private void sendReadyToSendGroup(DelayedMessage message, boolean add, boolean check) {
@@ -8127,7 +8145,7 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
                 final TLRPC.TL_messages_uploadMedia req2 = new TLRPC.TL_messages_uploadMedia();
                 req2.peer = r.peer;
                 req2.media = r.answer.input_media;
-                getConnectionsManager().sendRequest(req2, (res, err) -> AndroidUtilities.runOnUIThread(() -> {
+                getConnectionsManager().sendMessageUploadRequest(req2, (res, err) -> continueMediaSendOnUIThread(() -> {
                     if (res instanceof TLRPC.TL_messageMediaDocument) {
                         final TLRPC.TL_messageMediaDocument mediaDocument = (TLRPC.TL_messageMediaDocument) res;
                         final TLRPC.Document document = mediaDocument.document;
@@ -8558,6 +8576,7 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
                             newMsgObj.errorNewPriceStars = 0;
                             newMsgObj.errorAllowedPriceStars = 0;
                             if (scheduled != currentSchedule) {
+                                ForwardReceipt.confirmedByServer(currentAccount, newMsgObj, newMsgObj.id);
                                 final boolean finalCurrentSchedule = currentSchedule;
                                 ArrayList<Integer> messageIds = new ArrayList<>();
                                 messageIds.add(oldId);
@@ -8610,9 +8629,9 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
                         isSentError = true;
                     }
                     if (isSentError) {
-                        ForwardReceipt.rejected(currentAccount, newMsgObj, error);
                         getMessagesStorage().markMessageAsSendError(newMsgObj, scheduled ? 1 : 0);
                         newMsgObj.send_state = MessageObject.MESSAGE_SEND_STATE_SEND_ERROR;
+                        ForwardReceipt.rejected(currentAccount, newMsgObj, error);
                         if (error != null && error.text != null && error.text.startsWith("ALLOW_PAYMENT_REQUIRED_")) {
                             newMsgObj.errorAllowedPriceStars = StarsController.getInstance(currentAccount).getAllowedPaidStars(req);
                             newMsgObj.errorNewPriceStars = Long.parseLong(error.text.substring("ALLOW_PAYMENT_REQUIRED_".length()));

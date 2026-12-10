@@ -45,7 +45,10 @@ public class LocationSharingService extends Service implements NotificationCente
             handler.postDelayed(runnable, 1000);
             Utilities.stageQueue.postRunnable(() -> {
                 for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
-                    LocationController.getInstance(a).update();
+                    final LocationController controller = LocationController.getInstanceIfCreated(a);
+                    if (controller != null) {
+                        controller.update();
+                    }
                 }
             });
         };
@@ -83,14 +86,7 @@ public class LocationSharingService extends Service implements NotificationCente
     }
 
     private ArrayList<LocationController.SharingLocationInfo> getInfos() {
-        ArrayList<LocationController.SharingLocationInfo> infos = new ArrayList<>();
-        for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
-            ArrayList<LocationController.SharingLocationInfo> arrayList = LocationController.getInstance(a).sharingLocationsUI;
-            if (!arrayList.isEmpty()) {
-                infos.addAll(arrayList);
-            }
-        }
-        return infos;
+        return LocationController.getAllSharingLocations();
     }
 
     private void updateNotification(boolean post) {
@@ -187,16 +183,12 @@ public class LocationSharingService extends Service implements NotificationCente
         boolean hasSharings = false;
         boolean forever = false;
         long timeLeft = 0;
-        for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
-            final ArrayList<LocationController.SharingLocationInfo> infos = LocationController.getInstance(a).sharingLocationsUI;
-            for (int i = 0; i < infos.size(); i++) {
-                final LocationController.SharingLocationInfo info = infos.get(i);
-                hasSharings = true;
-                if (info.stopTime == Integer.MAX_VALUE) {
-                    forever = true;
-                } else {
-                    timeLeft = Math.max(timeLeft, (info.stopTime - (long) ConnectionsManager.getInstance(info.account).getCurrentTime()) * 1000L);
-                }
+        for (LocationController.SharingLocationInfo info : LocationController.getAllSharingLocations()) {
+            hasSharings = true;
+            if (info.stopTime == Integer.MAX_VALUE) {
+                forever = true;
+            } else {
+                timeLeft = Math.max(timeLeft, (info.stopTime - (long) ConnectionsManager.getInstance(info.account).getCurrentTime()) * 1000L);
             }
         }
         if (!hasSharings || !forever && timeLeft <= 0) {

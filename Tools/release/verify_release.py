@@ -2,6 +2,7 @@
 
 import argparse
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 from zipfile import BadZipFile
@@ -16,6 +17,14 @@ from public_release import verify_github, verify_preflight, verify_public
 from release_common import REPOSITORY, check_manifest, git, now, read_json, require, sha256, write_json
 
 CONFIG = Path(__file__).with_name('public-config.json')
+
+
+def run_forwarding_regression(repo, java):
+    executable = shutil.which(java or 'java')
+    require(executable, "A local JDK is required for forwarding regression.")
+    jdk = Path(executable).resolve(strict=True).parent.parent
+    subprocess.run([sys.executable, '-B', str(repo / 'Tools/tests/run_forwarding_regressions.py'), '--jdk', str(jdk)],
+                   cwd=repo, check=True)
 
 
 def check_release(args, report):
@@ -48,6 +57,11 @@ def check_release(args, report):
             "The configured release repository or public website inventory is incomplete.")
     if args.mode == 'preflight':
         report['checks']['preflight'] = verify_preflight(m, config=config)
+        require(git(repo, args.git, 'rev-parse', 'HEAD').decode().strip() == m['gitCommit']
+                and not git(repo, args.git, 'status', '--porcelain').strip(),
+                "Forwarding regression requires the clean locked build checkout.")
+        run_forwarding_regression(repo, args.java)
+        report['checks']['forwardingHostRegression'] = 'PASS'
     elif args.public_phase == 'github':
         report['checks']['github'] = verify_github(m, config=config, inspect_apk=inspect)
     else:

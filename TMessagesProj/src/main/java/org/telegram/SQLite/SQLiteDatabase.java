@@ -28,6 +28,15 @@ public class SQLiteDatabase {
 		isOpen = true;
 	}
 
+	public static SQLiteDatabase openReadOnly(String fileName) throws SQLiteException {
+		return new SQLiteDatabase(openReadOnlyDatabase(fileName));
+	}
+
+	private SQLiteDatabase(long handle) {
+		sqliteHandle = handle;
+		isOpen = true;
+	}
+
 	public boolean tableExists(String tableName) throws SQLiteException {
 		checkOpened();
 		String s = "SELECT rowid FROM sqlite_master WHERE type='table' AND name=?;";
@@ -144,6 +153,7 @@ public class SQLiteDatabase {
     }
 
 	native long opendb(String fileName, String tempDir) throws SQLiteException;
+	private static native long openReadOnlyDatabase(String fileName) throws SQLiteException;
 	native void closedb(long sqliteHandle) throws SQLiteException;
     native void beginTransaction(long sqliteHandle);
     native void commitTransaction(long sqliteHandle);

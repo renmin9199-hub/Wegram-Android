@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="WgPlayApkUnavailable">這個版本無法安裝 APK 檔案。請透過 Google Play 更新 Wegram。</string>
+    <string name="WgPlayBackgroundNotifications">背景通知</string>
+    <string name="WgPlayBackgroundNotificationsInfo">此帳號使用 Google 推播。關閉背景通知後，帳號訊息可能延遲更新。</string>
+</resources>

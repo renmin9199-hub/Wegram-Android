@@ -7506,7 +7506,7 @@ public class StarGiftSheet extends BottomSheetWithRecyclerListView implements No
     public static boolean isHiddenOnchainLot(int currentAccount, TL_stars.StarGift gift) {
         if (!OnchainGiftSale.isOnchainLot(gift)) return false;
         final AppGlobalConfig config = MessagesController.getInstance(currentAccount).config;
-        if (!config.walletAvailable.get()) return true;
+        if (!config.isWalletAvailable()) return true;
         if (((TL_stars.TL_starGiftUnique) gift).fixed_sale) return false;
         return !config.stargiftsFragmentResaleEnabled.get();
     }
@@ -7540,7 +7540,7 @@ public class StarGiftSheet extends BottomSheetWithRecyclerListView implements No
         if (!mine) return false;
         final AppGlobalConfig config = MessagesController.getInstance(currentAccount).config;
         // every on-chain listing, price change and cancel is signed by the built-in wallet
-        if (!config.walletAvailable.get()) return false;
+        if (!config.isWalletAvailable()) return false;
         // an existing sale of one's own is still repriced and cancelled while new listings are off
         return config.stargiftsFragmentResaleEnabled.get() || config.stargiftsFixedSaleEnabled.get() || isMyOnchainLot(gift);
     }

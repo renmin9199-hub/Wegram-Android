@@ -19,6 +19,7 @@ import org.telegram.messenger.AppGlobalConfig;
 import org.telegram.messenger.MessagesController;
 import org.telegram.messenger.NotificationCenter;
 import org.telegram.messenger.BillingController;
+import org.telegram.messenger.BuildConfig;
 import org.telegram.messenger.FileLog;
 import org.telegram.messenger.LocaleController;
 import org.telegram.messenger.R;
@@ -124,6 +125,10 @@ public class OnchainGiftSale {
      */
     public static void buy(Context context, int currentAccount, TL_stars.TL_starGiftUnique gift, long recipientId, TLRPC.TL_textWithEntities caption, boolean showName,
                            Theme.ResourcesProvider resourcesProvider, Utilities.Callback<Boolean> setLoading, BulletinFactory bulletins, Runnable onSent, Runnable onBought) {
+        if (BuildConfig.WEGRAM_PLAY_RELEASE) {
+            showAlert(context, resourcesProvider, getString(R.string.WgPlayPurchaseUnavailable));
+            return;
+        }
         if (gift == null || TextUtils.isEmpty(gift.slug)) return;
         final long selfId = UserConfig.getInstance(currentAccount).getClientUserId();
         final long toId = recipientId != 0 && recipientId != selfId ? recipientId : 0;
@@ -223,12 +228,13 @@ public class OnchainGiftSale {
      * stars_resale_ton_topup_enabled): a Stars listing that isn't an on-chain lot, for oneself or another user.
      */
     public static boolean canPayStarsLotFromWallet(int currentAccount, TL_stars.TL_starGiftUnique gift, long recipientId) {
-        if (gift == null || TextUtils.isEmpty(gift.slug) || gift.resale_ton_only || isOnchainLot(gift) || gift.onchain_sale || gift.fixed_sale) {
+        if (BuildConfig.WEGRAM_PLAY_RELEASE || gift == null || TextUtils.isEmpty(gift.slug) || gift.resale_ton_only
+                || isOnchainLot(gift) || gift.onchain_sale || gift.fixed_sale) {
             return false;
         }
         if (recipientId < 0) return false;
         final AppGlobalConfig config = MessagesController.getInstance(currentAccount).config;
-        return config.starsResaleTonTopupEnabled.get() && config.walletAvailable.get()
+        return config.starsResaleTonTopupEnabled.get() && config.isWalletAvailable()
             && gift.getResellAmount(AmountUtils.Currency.STARS).asDecimal() > 0;
     }
 
@@ -244,6 +250,10 @@ public class OnchainGiftSale {
      */
     public static void buyStarsLot(Context context, int currentAccount, TL_stars.TL_starGiftUnique gift, long recipientId, TLRPC.TL_textWithEntities caption, boolean showName,
                                    Theme.ResourcesProvider resourcesProvider, Utilities.Callback<Boolean> setLoading, BulletinFactory bulletins, Runnable onSent, Runnable onPaid) {
+        if (BuildConfig.WEGRAM_PLAY_RELEASE) {
+            showAlert(context, resourcesProvider, getString(R.string.WgPlayPurchaseUnavailable));
+            return;
+        }
         if (gift == null || TextUtils.isEmpty(gift.slug) || recipientId < 0) return;
         final long selfId = UserConfig.getInstance(currentAccount).getClientUserId();
         final long toId = recipientId != 0 && recipientId != selfId ? recipientId : 0;

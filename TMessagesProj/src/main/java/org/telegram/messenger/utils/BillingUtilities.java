@@ -255,15 +255,14 @@ public class BillingUtilities {
     }
 
     private static AccountInstance findAccountById(long accountId) {
-        AccountInstance result = null;
-        for (int i = 0; i < UserConfig.MAX_ACCOUNT_COUNT; i++) {
-            AccountInstance acc = AccountInstance.getInstance(i);
-            if (acc.getUserConfig().getClientUserId() == accountId) {
-                result = acc;
-                break;
+        if (accountId > 0) {
+            for (int account : UserConfig.getActivatedAccounts()) {
+                if (UserConfig.getAccountForDisplay(account).getClientUserId() == accountId) {
+                    return AccountInstance.getInstance(account);
+                }
             }
         }
-        return result;
+        return null;
     }
 
     public static Pair<AccountInstance, TLRPC.InputStorePaymentPurpose> extractDeveloperPayload(Purchase purchase) {

@@ -48,6 +48,7 @@ import org.telegram.messenger.SharedConfig;
 import org.telegram.messenger.StatsController;
 import org.telegram.messenger.UserConfig;
 import org.telegram.messenger.Utilities;
+import org.telegram.tgnet.tl.TL_ephemeral;
 import org.telegram.utils.proxy.WebProxyConnectionTester;
 import org.telegram.utils.proxy.WebProxyTransport;
 import org.telegram.utils.proxy.ProxySettings;
@@ -55,7 +56,9 @@ import org.telegram.ui.Components.VideoPlayer;
 import org.telegram.ui.LoginActivity;
 
 import java.io.ByteArrayOutputStream;
+import java.io.DataInputStream;
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.InputStream;
 import java.net.Inet4Address;
 import java.net.Inet6Address;
@@ -131,6 +134,8 @@ public class ConnectionsManager extends BaseController {
     private boolean appPaused = true;
     private boolean isUpdating;
     private int connectionState;
+    private volatile boolean appliedPushConnectionEnabled;
+    private volatile boolean backgroundConnectionAllowed;
     private AtomicInteger lastRequestToken = new AtomicInteger(1);
     private int appResumeCount;
 
@@ -199,6 +204,9 @@ public class ConnectionsManager extends BaseController {
     private static int lastClassGuid = 1;
     
     private static final ConnectionsManager[] Instance = new ConnectionsManager[UserConfig.MAX_ACCOUNT_COUNT];
+    // Guarded by the class monitor, which also serializes account manager construction.
+    private static String nativePushRegistrationId;
+
     public static ConnectionsManager getInstance(int num) {
         ConnectionsManager localInstance = Instance[num];
         if (localInstance == null) {
@@ -212,9 +220,12 @@ public class ConnectionsManager extends BaseController {
         return localInstance;
     }
 
-    public ConnectionsManager(int instance) {
+    public static synchronized ConnectionsManager getInstanceIfCreated(int num) {
+        return Instance[num];
+    }
+
+    private ConnectionsManager(int instance) {
         super(instance);
-        connectionState = native_getConnectionState(currentAccount);
         String deviceModel;
         String systemLangCode;
         String langCode;
@@ -275,9 +286,13 @@ public class ConnectionsManager extends BaseController {
             userPremium = getUserConfig().getCurrentUser().premium;
         }
         init(SharedConfig.buildVersion(), TLRPC.LAYER, BuildVars.APP_ID, deviceModel, systemVersion, appVersion, langCode, systemLangCode, configPath, FileLog.getNetworkLogPath(), pushString, fingerprint, timezoneOffset, getUserConfig().getClientUserId(), userPremium, enablePushConnection);
+        connectionState = native_getConnectionState(currentAccount);
     }
 
     private String getRegId() {
+        if (nativePushRegistrationId != null) {
+            return nativePushRegistrationId;
+        }
         String pushString = SharedConfig.pushString;
         if (!TextUtils.isEmpty(pushString) && SharedConfig.pushType == PushListenerController.PUSH_TYPE_HUAWEI) {
             pushString = "huawei://" + pushString;
@@ -293,7 +308,7 @@ public class ConnectionsManager extends BaseController {
     }
 
     public boolean isPushConnectionEnabled() {
-        return BackgroundConnectionPolicy.isConnectionEnabled(currentAccount);
+        return BackgroundConnectionPolicy.shouldUseNativePushConnection(currentAccount);
     }
 
     public long getCurrentTimeMillis() {
@@ -404,19 +419,81 @@ public class ConnectionsManager extends BaseController {
 
     public int sendRequestSync(final TLObject object, final RequestDelegate onComplete, final QuickAckDelegate onQuickAck, final WriteToSocketDelegate onWriteToSocket, final int flags, final int datacenterId, final int connectionType, final boolean immediate) {
         final int requestToken = lastRequestToken.getAndIncrement();
-        sendRequestInternal(object, onComplete, null, onQuickAck, onWriteToSocket, flags, datacenterId, connectionType, immediate, requestToken);
+        final BackgroundConnectionPolicy.WorkLease workLease = obtainMessageWorkLease(object);
+        sendRequestInternal(object, onComplete, null, onQuickAck, onWriteToSocket, flags, datacenterId, connectionType, immediate, requestToken, workLease);
         return requestToken;
     }
 
     public int sendRequest(final TLObject object, final RequestDelegate onComplete, final RequestDelegateTimestamp onCompleteTimestamp, final QuickAckDelegate onQuickAck, final WriteToSocketDelegate onWriteToSocket, final int flags, final int datacenterId, final int connectionType, final boolean immediate) {
+        return enqueueRequest(object, onComplete, onCompleteTimestamp, onQuickAck, onWriteToSocket,
+                flags, datacenterId, connectionType, immediate, obtainMessageWorkLease(object));
+    }
+
+    public int sendMessageUploadRequest(TLRPC.TL_messages_uploadMedia request, RequestDelegate onComplete) {
+        return enqueueRequest(request, onComplete, null, null, null, 0,
+                DEFAULT_DATACENTER_ID, ConnectionTypeGeneric, true,
+                BackgroundConnectionPolicy.acquireRequestLease(currentAccount));
+    }
+
+    public static int sendForegroundUrlAuthRequest(int account, long owner, String session,
+            TLMethod<TLRPC.UrlAuthResult> method, Utilities.Callback2<TLRPC.UrlAuthResult, TLRPC.TL_error> complete) {
+        if (!(method instanceof TLRPC.TL_messages_requestUrlAuth)
+                && !(method instanceof TLRPC.TL_messages_acceptUrlAuth)) {
+            return 0;
+        }
+        BackgroundConnectionPolicy.WorkLease lease = BackgroundConnectionPolicy.acquireUrlAuthRequestLease(account, owner, session);
+        if (lease == null) {
+            return 0;
+        }
+        try {
+            ConnectionsManager connection = getInstance(account);
+            final int token = connection.lastRequestToken.getAndIncrement();
+            Utilities.stageQueue.postRunnable(() -> {
+                if (!UserConfig.getAccountForDisplay(account).matchesLoginSession(owner, session)) {
+                    lease.close();
+                    TLRPC.TL_error error = new TLRPC.TL_error();
+                    error.text = "SESSION_REVOKED";
+                    AndroidUtilities.runOnUIThread(() -> complete.run(null, error));
+                    return;
+                }
+                connection.sendRequestInternal(method, (response, error) -> AndroidUtilities.runOnUIThread(
+                        () -> complete.run((TLRPC.UrlAuthResult) response, error)),
+                        null, null, null, 0, DEFAULT_DATACENTER_ID, ConnectionTypeGeneric, true, token, lease);
+            });
+            return token;
+        } catch (RuntimeException error) {
+            lease.close();
+            throw error;
+        }
+    }
+
+    private int enqueueRequest(TLObject object, RequestDelegate onComplete, RequestDelegateTimestamp onCompleteTimestamp, QuickAckDelegate onQuickAck, WriteToSocketDelegate onWriteToSocket, int flags, int datacenterId, int connectionType, boolean immediate, BackgroundConnectionPolicy.WorkLease workLease) {
         final int requestToken = lastRequestToken.getAndIncrement();
         Utilities.stageQueue.postRunnable(() -> {
-            sendRequestInternal(object, onComplete, onCompleteTimestamp, onQuickAck, onWriteToSocket, flags, datacenterId, connectionType, immediate, requestToken);
+            sendRequestInternal(object, onComplete, onCompleteTimestamp, onQuickAck, onWriteToSocket, flags, datacenterId, connectionType, immediate, requestToken, workLease);
         });
         return requestToken;
     }
 
-    private void sendRequestInternal(TLObject object, RequestDelegate onComplete, RequestDelegateTimestamp onCompleteTimestamp, QuickAckDelegate onQuickAck, WriteToSocketDelegate onWriteToSocket, int flags, int datacenterId, int connectionType, boolean immediate, int requestToken) {
+    private BackgroundConnectionPolicy.WorkLease obtainMessageWorkLease(TLObject object) {
+        if (object instanceof TLRPC.TL_messages_sendMessage
+                || object instanceof TLRPC.TL_messages_sendMedia
+                || object instanceof TLRPC.TL_messages_sendMultiMedia
+                || object instanceof TLRPC.TL_messages_forwardMessages
+                || object instanceof TLRPC.TL_messages_editMessage
+                || object instanceof TLRPC.TL_messages_sendInlineBotResult
+                || object instanceof TLRPC.TL_messages_sendScheduledMessages
+                || object instanceof TLRPC.TL_messages_sendQuickReplyMessages
+                || object instanceof TLRPC.TL_messages_sendEncrypted
+                || object instanceof TLRPC.TL_messages_sendEncryptedFile
+                || object instanceof TLRPC.TL_messages_addPollAnswer
+                || object instanceof TL_ephemeral.TL_sendMessage) {
+            return BackgroundConnectionPolicy.acquireRequestLease(currentAccount);
+        }
+        return null;
+    }
+
+    private void sendRequestInternal(TLObject object, RequestDelegate onComplete, RequestDelegateTimestamp onCompleteTimestamp, QuickAckDelegate onQuickAck, WriteToSocketDelegate onWriteToSocket, int flags, int datacenterId, int connectionType, boolean immediate, int requestToken, BackgroundConnectionPolicy.WorkLease workLease) {
         if (BuildVars.LOGS_ENABLED) {
             FileLog.d("send request " + object + " with token = " + requestToken);
         }
@@ -431,6 +508,7 @@ public class ConnectionsManager extends BaseController {
             }
             long finalStartRequestTime = startRequestTime;
             listen(requestToken, (response, errorCode, errorText, networkType, timestamp, requestMsgId, dcId) -> {
+                boolean completionQueued = false;
                 try {
                     TLObject resp = null;
                     TLRPC.TL_error error = null;
@@ -481,7 +559,7 @@ public class ConnectionsManager extends BaseController {
                     }
                     final TLObject finalResponse = resp;
                     final TLRPC.TL_error finalError = error;
-                    Utilities.stageQueue.postRunnable(() -> {
+                    Runnable complete = () -> {
                         if (onComplete != null) {
                             onComplete.run(finalResponse, finalError);
                         } else if (onCompleteTimestamp != null) {
@@ -493,11 +571,18 @@ public class ConnectionsManager extends BaseController {
                         if (finalResponse != null) {
                             finalResponse.freeResources();
                         }
-                    });
+                    };
+                    Utilities.stageQueue.postRunnable(workLease == null ? complete
+                            : () -> BackgroundConnectionPolicy.runWithWorkLease(workLease, complete));
+                    completionQueued = true;
                 } catch (Exception e) {
                     FileLog.e(e);
+                } finally {
+                    if (!completionQueued && workLease != null) {
+                        workLease.close();
+                    }
                 }
-            }, onQuickAck, onWriteToSocket);
+            }, onQuickAck, onWriteToSocket, workLease);
             int downloadSize = 0;
             // Only FileLoadOperation opts in. Live call segments retain their existing scheduling.
             if ((flags & RequestFlagDownloadByteBudget) != 0 && (connectionType & 0xffff) == ConnectionTypeDownload) {
@@ -511,6 +596,10 @@ public class ConnectionsManager extends BaseController {
             }
             native_sendRequest(currentAccount, buffer.address, flags, datacenterId, connectionType, immediate, requestToken, downloadSize);
         } catch (Exception e) {
+            if (workLease != null) {
+                requestCallbacks.remove(requestToken);
+                workLease.close();
+            }
             FileLog.e(e);
         }
     }
@@ -521,15 +610,17 @@ public class ConnectionsManager extends BaseController {
         public QuickAckDelegate onQuickAck;
         public WriteToSocketDelegate onWriteToSocket;
         public Runnable onCancelled;
-        public RequestCallbacks(RequestDelegateInternal onComplete, QuickAckDelegate onQuickAck, WriteToSocketDelegate onWriteToSocket) {
+        public final BackgroundConnectionPolicy.WorkLease workLease;
+        public RequestCallbacks(RequestDelegateInternal onComplete, QuickAckDelegate onQuickAck, WriteToSocketDelegate onWriteToSocket, BackgroundConnectionPolicy.WorkLease workLease) {
             this.onComplete = onComplete;
             this.onQuickAck = onQuickAck;
             this.onWriteToSocket = onWriteToSocket;
+            this.workLease = workLease;
         }
     }
 
-    private void listen(int requestToken, RequestDelegateInternal onComplete, QuickAckDelegate onQuickAck, WriteToSocketDelegate onWriteToSocket) {
-        requestCallbacks.put(requestToken, new RequestCallbacks(onComplete, onQuickAck, onWriteToSocket));
+    private void listen(int requestToken, RequestDelegateInternal onComplete, QuickAckDelegate onQuickAck, WriteToSocketDelegate onWriteToSocket, BackgroundConnectionPolicy.WorkLease workLease) {
+        requestCallbacks.put(requestToken, new RequestCallbacks(onComplete, onQuickAck, onWriteToSocket, workLease));
 //        FileLog.d("{rc} listen(" + currentAccount + ", " + requestToken + "): " + requestCallbacks.size() + " requests' callbacks");
     }
 
@@ -546,28 +637,25 @@ public class ConnectionsManager extends BaseController {
     public static void onRequestClear(int currentAccount, int requestToken, boolean cancelled) {
         ConnectionsManager connectionsManager = getInstance(currentAccount);
         if (connectionsManager == null) return;
-        RequestCallbacks callbacks = connectionsManager.requestCallbacks.get(requestToken);
-        if (cancelled) {
-            if (callbacks != null) {
-                if (callbacks.onCancelled != null) {
-                    callbacks.onCancelled.run();
-                }
-                connectionsManager.requestCallbacks.remove(requestToken);
-//                FileLog.d("{rc} onRequestClear(" + currentAccount + ", " + requestToken + ", " + cancelled + "): request to cancel is found " + connectionsManager.requestCallbacks.size() + " requests' callbacks");
-            } else {
-//                FileLog.d("{rc} onRequestClear(" + currentAccount + ", " + requestToken + ", " + cancelled + "): request to cancel is not found " + connectionsManager.requestCallbacks.size() + " requests' callbacks");
+        RequestCallbacks callbacks = connectionsManager.requestCallbacks.remove(requestToken);
+        if (callbacks == null) {
+            return;
+        }
+        try {
+            if (cancelled && callbacks.onCancelled != null) {
+                callbacks.onCancelled.run();
             }
-        } else if (callbacks != null) {
-            connectionsManager.requestCallbacks.remove(requestToken);
-//            FileLog.d("{rc} onRequestClear(" + currentAccount + ", " + requestToken + ", " + cancelled + "): " + connectionsManager.requestCallbacks.size() + " requests' callbacks");
+        } finally {
+            if (callbacks.workLease != null) {
+                callbacks.workLease.close();
+            }
         }
     }
 
     public static void onRequestComplete(int currentAccount, int requestToken, long response, int errorCode, String errorText, int networkType, long timestamp, long requestMsgId, int dcId) {
         ConnectionsManager connectionsManager = getInstance(currentAccount);
         if (connectionsManager == null) return;
-        RequestCallbacks callbacks = connectionsManager.requestCallbacks.get(requestToken);
-        connectionsManager.requestCallbacks.remove(requestToken);
+        RequestCallbacks callbacks = connectionsManager.requestCallbacks.remove(requestToken);
         if (callbacks != null) {
             if (callbacks.onComplete != null) {
                 callbacks.onComplete.run(response, errorCode, errorText, networkType, timestamp, requestMsgId, dcId);
@@ -662,8 +750,21 @@ public class ConnectionsManager extends BaseController {
         native_setNetworkAvailable(currentAccount, ApplicationLoader.isNetworkOnline(), ApplicationLoader.getCurrentNetworkType(), ApplicationLoader.isConnectionSlow());
     }
 
-    public void setPushConnectionEnabled(boolean value) {
+    public synchronized void setPushConnectionEnabled(boolean value) {
+        if (appliedPushConnectionEnabled == value) {
+            return;
+        }
         native_setPushConnectionEnabled(currentAccount, value);
+        appliedPushConnectionEnabled = value;
+    }
+
+    public synchronized void updateBackgroundConnectionAllowance() {
+        boolean value = BackgroundConnectionPolicy.allowsNetwork(currentAccount);
+        if (backgroundConnectionAllowed == value) {
+            return;
+        }
+        backgroundConnectionAllowed = value;
+        native_setBackgroundConnectionAllowed(currentAccount, value);
     }
 
     public void init(int version, int layer, int apiId, String deviceModel, String systemVersion, String appVersion, String langCode, String systemLangCode, String configPath, String logPath, String regId, String cFingerprint, int timezoneOffset, long userId, boolean userPremium, boolean enablePushConnection) {
@@ -712,7 +813,9 @@ public class ConnectionsManager extends BaseController {
         // Server config: the account's sessions run on the Rust MTProto engine (jni/tgnet/EngineHost.h).
         // Read at each account's first init, so a change takes effect after a restart.
         native_setRustEngine(currentAccount, isMtprotoEngineEnabled(currentAccount));
-        native_init(currentAccount, version, layer, apiId, deviceModel, systemVersion, appVersion, langCode, systemLangCode, configPath, logPath, regId, cFingerprint, installer, packageId, timezoneOffset, userId, userPremium, enablePushConnection, ApplicationLoader.isNetworkOnline(), ApplicationLoader.getCurrentNetworkType(), SharedConfig.measureDevicePerformanceClass());
+        backgroundConnectionAllowed = BackgroundConnectionPolicy.allowsNetwork(currentAccount);
+        native_init(currentAccount, version, layer, apiId, deviceModel, systemVersion, appVersion, langCode, systemLangCode, configPath, logPath, regId, cFingerprint, installer, packageId, timezoneOffset, userId, userPremium, enablePushConnection, ApplicationLoader.isNetworkOnline(), ApplicationLoader.getCurrentNetworkType(), SharedConfig.measureDevicePerformanceClass(), backgroundConnectionAllowed);
+        appliedPushConnectionEnabled = enablePushConnection;
         checkConnection();
     }
 
@@ -723,11 +826,13 @@ public class ConnectionsManager extends BaseController {
     public static void setLangCode(String langCode) {
         langCode = langCode.replace('_', '-').toLowerCase();
         for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
-            native_setLangCode(a, langCode);
+            if (getInstanceIfCreated(a) != null) {
+                native_setLangCode(a, langCode);
+            }
         }
     }
 
-    public static void setRegId(String regId, @PushListenerController.PushType int type, String status) {
+    public static synchronized void setRegId(String regId, @PushListenerController.PushType int type, String status) {
         String pushString = regId;
         if (!TextUtils.isEmpty(pushString) && type == PushListenerController.PUSH_TYPE_HUAWEI) {
             pushString = "huawei://" + pushString;
@@ -737,17 +842,28 @@ public class ConnectionsManager extends BaseController {
         }
         if (TextUtils.isEmpty(pushString)) {
             String tag = type == PushListenerController.PUSH_TYPE_FIREBASE ? "FIREBASE" : "HUAWEI";
-            pushString = SharedConfig.pushStringStatus = "__" + tag + "_GENERATING_SINCE_" + getInstance(0).getCurrentTime() + "__";
+            int selected = UserConfig.selectedAccount;
+            ConnectionsManager clock = selected >= 0 && selected < Instance.length ? Instance[selected] : null;
+            long time = clock == null ? System.currentTimeMillis() / 1000L : clock.getCurrentTime();
+            pushString = SharedConfig.pushStringStatus = "__" + tag + "_GENERATING_SINCE_" + time + "__";
         }
+        // A status can supersede a saved token before SharedConfig is updated. A new
+        // manager must start with the same native ID as already initialized managers.
+        if (TextUtils.equals(nativePushRegistrationId, pushString)) return;
+        nativePushRegistrationId = pushString;
         for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
-            native_setRegId(a, pushString);
+            if (Instance[a] != null) {
+                native_setRegId(a, pushString);
+            }
         }
     }
 
     public static void setSystemLangCode(String langCode) {
         langCode = langCode.replace('_', '-').toLowerCase();
         for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
-            native_setSystemLangCode(a, langCode);
+            if (getInstanceIfCreated(a) != null) {
+                native_setSystemLangCode(a, langCode);
+            }
         }
     }
 
@@ -761,8 +877,66 @@ public class ConnectionsManager extends BaseController {
         return native_isTestBackend(currentAccount) != 0;
     }
 
+    private enum StoredBackend {
+        ABSENT, MALFORMED, UNVERIFIED, PRODUCTION, TEST
+    }
+
+    /** Confirms the backend without starting another account session. */
+    @Nullable
+    public static Boolean getAccountTestBackend(int account) {
+        if (account < 0 || account >= Instance.length) {
+            return null;
+        }
+        File accountDir = ApplicationLoader.getFilesDirFixed();
+        if (account > 0) {
+            accountDir = new File(accountDir, "account" + account);
+        }
+        // Keep the same preference as native Config. A newer or unreadable backup remains unverified.
+        StoredBackend stored = readTestBackend(new File(accountDir, "tgnet.dat.bak"));
+        if (stored == StoredBackend.ABSENT || stored == StoredBackend.MALFORMED) {
+            stored = readTestBackend(new File(accountDir, "tgnet.dat"));
+        }
+        if (stored != StoredBackend.PRODUCTION && stored != StoredBackend.TEST) {
+            return null;
+        }
+        boolean test = stored == StoredBackend.TEST;
+        ConnectionsManager connection = getInstanceIfCreated(account);
+        return connection == null || connection.isTestBackend() == test ? test : null;
+    }
+
+    private static StoredBackend readTestBackend(File config) {
+        if (!config.exists()) {
+            return StoredBackend.ABSENT;
+        }
+        try (FileInputStream file = new FileInputStream(config); DataInputStream stream = new DataInputStream(file)) {
+            // Keep the header check in sync with tgnet Config and ConnectionsManager::loadConfig.
+            long size = Integer.toUnsignedLong(Integer.reverseBytes(stream.readInt()));
+            if (size < 8 || size + 4 > file.getChannel().size()) {
+                return StoredBackend.MALFORMED;
+            }
+            long version = Integer.toUnsignedLong(Integer.reverseBytes(stream.readInt()));
+            if (version > 5) {
+                return StoredBackend.UNVERIFIED;
+            }
+            int tlBoolean = Integer.reverseBytes(stream.readInt());
+            if (tlBoolean == 0x997275b5) {
+                return StoredBackend.TEST;
+            }
+            if (tlBoolean == 0xbc799737) {
+                return StoredBackend.PRODUCTION;
+            }
+            return StoredBackend.MALFORMED;
+        } catch (java.io.EOFException ignored) {
+            return StoredBackend.MALFORMED;
+        } catch (java.io.IOException ignored) {
+            return StoredBackend.UNVERIFIED;
+        }
+    }
+
     public void resumeNetworkMaybe() {
-        native_resumeNetwork(currentAccount, true);
+        if (backgroundConnectionAllowed) {
+            native_resumeNetwork(currentAccount, true);
+        }
     }
 
     public void updateDcSettings() {
@@ -906,6 +1080,10 @@ public class ConnectionsManager extends BaseController {
         Utilities.globalQueue.postRunnable(() -> {
             boolean networkOnline = ApplicationLoader.isNetworkOnline();
             Utilities.stageQueue.postRunnable(() -> {
+                ConnectionsManager connection = getInstanceIfCreated(currentAccount);
+                if (connection == null || !connection.backgroundConnectionAllowed) {
+                    return;
+                }
                 FileLog.d("13. currentTask == " + currentTask);
                 if (currentTask != null || second == 0 && Math.abs(lastDnsRequestTime - System.currentTimeMillis()) < 10000 || !networkOnline) {
                     if (BuildVars.LOGS_ENABLED) {
@@ -1015,13 +1193,17 @@ public class ConnectionsManager extends BaseController {
         }
 
         for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
+            ConnectionsManager connection = getInstanceIfCreated(a);
+            if (connection == null) {
+                continue;
+            }
             if (enabled && settings != null && settings.isValid()) {
                 native_setProxySettings(a, address, port, username, password, secret);
             } else {
                 native_setProxySettings(a, "", 1080, "", "", "");
             }
             AccountInstance accountInstance = AccountInstance.getInstance(a);
-            if (accountInstance.getUserConfig().isClientActivated()) {
+            if (connection.backgroundConnectionAllowed && accountInstance.getUserConfig().isClientActivated()) {
                 accountInstance.getMessagesController().checkPromoInfo(true);
             }
         }
@@ -1049,7 +1231,8 @@ public class ConnectionsManager extends BaseController {
     public static native void native_applyDatacenterAddress(int currentAccount, int datacenterId, String ipAddress, int port);
     public static native int native_getConnectionState(int currentAccount);
     public static native void native_setUserId(int currentAccount, long id);
-    public static native void native_init(int currentAccount, int version, int layer, int apiId, String deviceModel, String systemVersion, String appVersion, String langCode, String systemLangCode, String configPath, String logPath, String regId, String cFingerprint, String installer, String packageId, int timezoneOffset, long userId, boolean userPremium, boolean enablePushConnection, boolean hasNetwork, int networkType, int performanceClass);
+    public static native void native_init(int currentAccount, int version, int layer, int apiId, String deviceModel, String systemVersion, String appVersion, String langCode, String systemLangCode, String configPath, String logPath, String regId, String cFingerprint, String installer, String packageId, int timezoneOffset, long userId, boolean userPremium, boolean enablePushConnection, boolean hasNetwork, int networkType, int performanceClass, boolean backgroundConnectionAllowed);
+    private static native void native_setBackgroundConnectionAllowed(int currentAccount, boolean allowed);
     public static native void native_setProxySettings(int currentAccount, String address, int port, String username, String password, String secret);
     public static native void native_setLangCode(int currentAccount, String langCode);
     public static native void native_setRegId(int currentAccount, String regId);

@@ -2583,7 +2583,8 @@ public class LimitReachedBottomSheet extends BottomSheetWithRecyclerListView imp
             if (type != TYPE_BOOSTS_FOR_USERS || ChatObject.hasAdminRights(getChat())) {
                 topPadding = .24f;
                 linkRow = rowCount++;
-                if (MessagesController.getInstance(currentAccount).config.giveawayGiftsPurchaseAvailable.get()) {
+                if (org.telegram.messenger.BuildVars.canPurchaseInApp() &&
+                        MessagesController.getInstance(currentAccount).config.giveawayGiftsPurchaseAvailable.get()) {
                     bottomRow = rowCount++;
                 }
             }

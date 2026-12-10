@@ -23,17 +23,27 @@ $manifest = Get-Content -Raw -LiteralPath (Join-Path $repo 'WEGRAM_SOURCE_MANIFE
 
 ## 2. 发布前门禁
 
+先在候选源码运行转发业务回归，使用 JDK 21 和 Python 3。
+
+```powershell
+python -B Tools/tests/run_forwarding_regressions.py --jdk $env:JAVA_HOME
+```
+
+回归套件核对原生发送入口、进程恢复和去重的调用契约、回执状态、目标组持久化与旧失败记录清理。使用候选 APK 在测试账号和受控接收端覆盖断网重连、发送中终止进程、重启恢复和服务端响应超时。按目标会话核对实际送达和重复条数，并记录候选版本、提交、设备及结果。主机回归用于检查代码契约，实际送达由设备验收记录确认。
+
+获得正式发布授权后，先将 GitHub `main` 快进到构建所用的锁定提交。若分支保护要求合并后生成新提交，则以合并提交重新锁定并构建。禁止强推和移动旧标签。此前公开包仍可通过各自标签核对。
+
 在已锁定的源码工作树执行下列一键命令。`$bundle` 指向构建生成的候选目录。默认从 `PATH` 查找 Python 和 Git，从 `ANDROID_HOME` 查找 Build Tools 36.0.0。需要指定时，附加 `-Python`、`-Git`、`-BuildTools`、`-Java` 和 `-SourceRoot`。
 
 ```powershell
 & ./Tools/release/Invoke-WegramReleaseGate.ps1 -Stage preflight -Bundle $bundle
 ```
 
-只有校验结果为 `PASS` 才进入人工批准和上传阶段。人工核对清单、生成的 GitHub 说明和目标提交，不得覆盖同版本附件、移动旧标签或用普通下载入口暴露测试包。
+门禁会复跑转发业务回归并核对 GitHub `main`、源码清单和构建提交。取得 `PASS` 和设备验收记录后，从同一提交创建发行标签，上传附件并核对草稿中的文件大小和摘要。更新说明继续从源码清单生成。历史附件及标签保持原样。
 
 ## 3. 公开回读与官网输出
 
-经人工批准并上传 GitHub 后，用相同候选目录校验实际公开附件。随后把 GitHub 观测到的发布时间写入一个新的清单文件。用已填发布时间的清单再跑一次 `public-github`，为官网绑定最终文件的校验结果。
+经人工批准并上传 GitHub 后，用相同候选目录校验实际公开附件，并再次核对 `main`、发行标签与源码清单。随后把 GitHub 观测到的发布时间写入一个新的清单文件。用已填发布时间的清单再跑一次 `public-github`，为官网绑定最终文件的校验结果。
 
 ```powershell
 & ./Tools/release/Invoke-WegramReleaseGate.ps1 -Stage public-github -Bundle $bundle

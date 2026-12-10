@@ -156,6 +156,9 @@ public final class DeletionGateTest {
     static final class WegramLocal {
         /* PREF_CLEANUP */
     }
+    static final class LegacyForwardErrors {
+        static void cleanup(Context context) {}
+    }
     static final class SharedPreferences {
         final Map<String,Object> data = new HashMap<>(), disk = new HashMap<>();
         int failWrites;
@@ -221,6 +224,9 @@ public final class DeletionGateTest {
         static final String FOLDERS = "contact_folders";
         static final class DatabaseHolder { static final SQLiteDatabase INSTANCE = new SQLiteDatabase(); }
         static String decimal(long owner) { return Long.toString(owner); }
+        static void clearDeletedOwnerAsync(long owner, Utilities.Callback<Boolean> completion) {
+            Utilities.globalQueue.postRunnable(() -> completion.run(clearDeletedOwner(owner)));
+        }
         /* FOLDER_CLEANUP */
     }
     static final class SerializedData {
@@ -234,8 +240,7 @@ public final class DeletionGateTest {
     }
     static final class QuickReplyStore {
         static void clearDeletedOwner(long owner, Utilities.Callback<Boolean> callback) {
-            SharedPreferences replies = WegramLocal.settings("quick_replies", owner);
-            callback.run(WegramLocal.commitDeletion(replies, replies.edit().clear()));
+            callback.run(WegramLocal.deleteOwnerSettings("quick_replies", owner));
         }
     }
     static final class MessagesController {
@@ -256,8 +261,18 @@ public final class DeletionGateTest {
     static final class Context {
         static final int MODE_PRIVATE = 0;
         final Map<String,SharedPreferences> files = new HashMap<>();
+        boolean failDelete;
         SharedPreferences getSharedPreferences(String name,int mode) { return files.computeIfAbsent(name, key -> new SharedPreferences()); }
+        boolean deleteSharedPreferences(String name) {
+            if (failDelete) return false;
+            files.remove(name);
+            return true;
+        }
         void restart() { files.values().forEach(SharedPreferences::restart); }
+    }
+    static final class Build {
+        static final class VERSION { static int SDK_INT = 23; }
+        static final class VERSION_CODES { static final int N = 24; }
     }
     static final class Toast {
         static final int LENGTH_LONG = 1;
@@ -447,6 +462,17 @@ public final class DeletionGateTest {
         }
         check(WegramLocal.settings("download", 0).data.equals(Map.of("user_222", 7, "migrated", true)));
         check(WegramLocal.settings("notification_scope", 0).data.equals(Map.of("all", false)));
+
+        Build.VERSION.SDK_INT = 24;
+        var context = ApplicationLoader.applicationContext;
+        var file = WegramLocal.settings("notes", 777);
+        file.edit().putString("private", "owner note").commit();
+        context.failDelete = true;
+        check(!WegramLocal.deleteOwnerSettings("notes", 777) && !file.disk.containsKey("private"));
+        context.failDelete = false;
+        check(WegramLocal.deleteOwnerSettings("notes", 777) && !context.files.containsKey("wegram_notes_777"));
+        check(context.files.containsKey("wegram_notes_222"));
+        Build.VERSION.SDK_INT = 23;
 
         // A crash before the initial local logout is recovered only for the captured session.
         original.uid = 111;

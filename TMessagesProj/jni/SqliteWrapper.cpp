@@ -34,13 +34,19 @@ JNIEXPORT jint Java_org_telegram_SQLite_SQLitePreparedStatement_step(JNIEnv *env
 
     int errcode = sqlite3_step(handle);
     if (errcode == SQLITE_BUSY) {
-        // Only possible while a background index build holds the write lock on its own connection. SQLite's busy
+        sqlite3 *db = sqlite3_db_handle(handle);
+        if (sqlite3_db_readonly(db, "main") == 1) {
+            // Read-only snapshots have a native busy timeout. Do not trigger the
+            // Java cursor's additional retries when that timeout is exhausted.
+            throw_sqlite3_exception(env, db, errcode);
+            return 0;
+        }
+        // A background index build may hold the write lock on its own connection. SQLite's busy
         // handler is not called when this connection already reads inside a transaction, so that case is handled
         // here: stop the build and run the statement again (a statement that failed is restarted by the next step).
         // In WAL mode plain SQLITE_BUSY means exactly "another connection is writing", and once that writer has
         // rolled back the statement can go ahead. SQLITE_BUSY_SNAPSHOT (the other writer committed, this
         // transaction's view is stale) cannot be retried and is not. Ends at once when the build is over.
-        sqlite3 *db = sqlite3_db_handle(handle);
         for (int i = 0; i < 2000 && errcode == SQLITE_BUSY && sqlite3_extended_errcode(db) == SQLITE_BUSY && interrupt_build_for(db); i++) {
             sqlite3_sleep(5);
             errcode = sqlite3_step(handle);
@@ -241,6 +247,25 @@ JNIEXPORT jlong Java_org_telegram_SQLite_SQLiteDatabase_opendb(JNIEnv *env, jobj
     }
     if (tempDirStr != 0) {
         env->ReleaseStringUTFChars(tempDir, tempDirStr);
+    }
+    return (jlong) handle;
+}
+
+JNIEXPORT jlong Java_org_telegram_SQLite_SQLiteDatabase_openReadOnlyDatabase(JNIEnv *env, jclass, jstring fileName) {
+    const char *path = env->GetStringUTFChars(fileName, nullptr);
+    if (path == nullptr) {
+        return 0;
+    }
+    sqlite3 *handle = nullptr;
+    int error = sqlite3_open_v2(path, &handle, SQLITE_OPEN_READONLY, nullptr);
+    env->ReleaseStringUTFChars(fileName, path);
+    if (error == SQLITE_OK) {
+        error = sqlite3_busy_timeout(handle, 2000);
+    }
+    if (error != SQLITE_OK) {
+        throw_sqlite3_exception(env, handle, error);
+        sqlite3_close(handle);
+        return 0;
     }
     return (jlong) handle;
 }

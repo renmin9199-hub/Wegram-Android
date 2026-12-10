@@ -2166,10 +2166,6 @@ public class ChatAttachAlert extends AttachSheetDialog implements NotificationCe
             }
 
             @Override
-            public void drawBlurRect(Canvas canvas, float y, Rect rectTmp, Paint blurScrimPaint, boolean top) {
-            }
-
-            @Override
             public void setTranslationY(float translationY) {
                 if (currentSheetAnimationType == 0) {
                     initialTranslationY = translationY;
@@ -2242,7 +2238,6 @@ public class ChatAttachAlert extends AttachSheetDialog implements NotificationCe
         ThemeBind.actionBarItemsBackgroundColor(actionBar, Theme.key_dialogButtonSelector, resourcesProvider, false);
         ThemeBind.actionBarTitleColor(actionBar, Theme.key_dialogTextBlack, resourcesProvider);
         actionBar.setOccupyStatusBar(true);
-        // actionBar.setDrawBlurBackground(sizeNotifierFrameLayout);
         actionBar.setActionBarMenuOnItemClick(new ActionBar.ActionBarMenuOnItemClick() {
             @Override
             public void onItemClick(int id) {
@@ -2711,6 +2706,7 @@ public class ChatAttachAlert extends AttachSheetDialog implements NotificationCe
                     }
                     showLayout(photoLayout);
                 } else if (num == LAYOUT_TYPE_MONEY) {
+                    if (!BuildVars.allowNativeWallet()) return;
                     if (gramLayout == null && baseFragment instanceof ChatActivity) {
                         final TLRPC.User recipient = ((ChatActivity) baseFragment).getCurrentUser();
                         if (isMoneyTabRecipient(recipient)) {
@@ -3041,7 +3037,7 @@ public class ChatAttachAlert extends AttachSheetDialog implements NotificationCe
         aiButton.setContentDescription(getString(R.string.AIEditor));
         ScaleStateListAnimator.apply(aiButton);
         aiButton.setOnClickListener(v -> {
-            if (commentTextView == null) return;
+            if (!AIEditorAlert.isGenerationEnabled() || commentTextView == null) return;
             MessagesController.getGlobalMainSettings().edit().putInt("aihintshown", 3).apply();
             new AIEditorAlert(getContext(), resourcesProvider)
                 .setText(commentTextView.getText())
@@ -3485,7 +3481,7 @@ public class ChatAttachAlert extends AttachSheetDialog implements NotificationCe
         topAiButton.setContentDescription(getString(R.string.AIEditor));
         ScaleStateListAnimator.apply(topAiButton);
         topAiButton.setOnClickListener(v -> {
-            if (topCommentTextView == null) return;
+            if (!AIEditorAlert.isGenerationEnabled() || topCommentTextView == null) return;
             MessagesController.getGlobalMainSettings().edit().putInt("aihintshown", 3).apply();
             new AIEditorAlert(getContext(), resourcesProvider)
                 .setText(topCommentTextView.getText())
@@ -8244,7 +8240,8 @@ public class ChatAttachAlert extends AttachSheetDialog implements NotificationCe
 
     private boolean shownAiButton;
     private void showAiButton(boolean show_) {
-        final boolean show = show_ && (baseFragment instanceof ChatActivity && !((ChatActivity) baseFragment).isSecretChat());
+        final boolean show = AIEditorAlert.isGenerationEnabled() && show_
+            && baseFragment instanceof ChatActivity && !((ChatActivity) baseFragment).isSecretChat();
 
         if (shownAiButton == show) return;
         if (show) {
@@ -8620,7 +8617,7 @@ public class ChatAttachAlert extends AttachSheetDialog implements NotificationCe
                 final boolean paidUser = user != null && ((ChatActivity) baseFragment).getMessagesController().getSendPaidMessagesStars(user.id) > 0;
                 galleryButton = buttonsCount++;
                 documentButton = buttonsCount++;
-                if (MessagesController.getInstance(currentAccount).config.walletAvailable.get() && ((ChatActivity) baseFragment).getChatMode() == ChatActivity.MODE_DEFAULT && isMoneyTabRecipient(user)) {
+                if (MessagesController.getInstance(currentAccount).config.isWalletAvailable() && ((ChatActivity) baseFragment).getChatMode() == ChatActivity.MODE_DEFAULT && isMoneyTabRecipient(user)) {
                     moneyButton = buttonsCount++;
                 }
 

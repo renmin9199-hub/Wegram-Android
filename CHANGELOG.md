@@ -1,5 +1,156 @@
 # Changelog
 
+<!-- wegram-release:74289 -->
+## 13.4.6 (74289)
+
+### English
+
+- Updated to Telegram Android 13.4.6 and retained its original News and media features.
+- Added support for up to 30 signed-in accounts and up to 10 background connections, with a separate Sleeping Accounts page.
+- Fixed push completion tracking and skipped routine push processing for sleeping accounts when appropriate.
+- Improved forwarding recovery and target selection, and fixed Bot Box service rows that appeared as switches.
+
+### 中文
+
+- 同步 Telegram Android 13.4.6，保留原生新闻和媒体功能。
+- 支持最多登录 30 个账号、开启 10 个后台连接，并新增独立的休眠账号页面。
+- 修复连续推送的处理完成信号，减少普通推送唤醒休眠账号的情况。
+- 改进转发恢复和目标选择，修复机器人盒子服务入口误显示为开关的问题。
+
+<!-- wegram-release:74279 -->
+## 13.4.6 (74279)
+
+### English
+
+- Restore the Direct edition’s native News and Contacts navigation after removing the Wegram channel video module.
+- Make Sleeping Accounts cards fill the list width, place the connection switch at the trailing edge, and give Move to sleep a rounded button in Settings and the account switcher.
+- Restore Bot Box service descriptions and action rows in signed builds.
+
+### 中文
+
+- 移除 Wegram 自研频道视频模块，恢复官网版原生新闻和联系人导航。
+- 休眠账号卡片铺满列表宽度，开关靠右。设置页和账号切换器中的「移入休眠」统一使用圆角按钮。
+- 修复签名包中机器人盒子的服务入口被显示成开关、服务说明缺失的问题。
+
+<!-- wegram-release:74249 -->
+## 13.4.6 (74249)
+
+### English
+
+- Add a Move to sleep action to account rows in the account switcher and settings, with a confirmation before disabling the account's background connection.
+
+### 中文
+
+- 在账号切换器和设置里的账号行新增「移入休眠」，经确认后关闭该账号的后台连接。
+
+<!-- wegram-release:74239 -->
+## 13.4.6 (74239)
+
+### English
+
+- Use the native list-item factory when opening Sleeping Accounts so the row type is registered before binding.
+
+### 中文
+
+- 调整休眠账号页面的列表行创建方式，在绑定前完成原生列表工厂注册，修复页面打开时崩溃。
+
+<!-- wegram-release:74229 -->
+## 13.4.6 (74229)
+
+### English
+
+- Support up to 30 signed-in accounts with a maximum of 10 opted into background connections. Add the Sleeping Accounts screen and retain in-progress sends, transfers and calls when switching accounts.
+
+### 中文
+
+- 支持登录最多 30 个账号，其中最多 10 个可开启后台连接。新增休眠账号页面，切号时保留正在进行的消息发送、媒体传输和通话。
+
+<!-- wegram-release:74219 -->
+## 13.4.6 (74219)
+
+### English
+
+- Sync Telegram Android 13.4.6, including the native chat-list rendering and blur pipeline. Preserve Wegram features and the existing release identity.
+
+### 中文
+
+- 同步 Telegram Android 13.4.6 及原生聊天列表绘制和模糊链路，保留 Wegram 功能与现有发行身份。
+
+<!-- wegram-release:74179 -->
+## 13.4.4 (74179)
+
+### English
+
+- Add a themed Bot Box backed by the signed Chelp service directory. Verify Bot IDs before native chat and Mini App navigation. Use the verified directory for the channel, group and clone shortcuts.
+
+### 中文
+
+- 新增由 Chelp 签名目录驱动的 Bot Box，沿用当前主题。在原生聊天及 Mini App 跳转前核对 Bot ID，并为频道、群组和客服克隆快捷入口统一读取已验签目录。
+
+<!-- wegram-release:74169 -->
+## 13.4.4 (74169)
+
+### English
+
+- Use verified Google services, the current FCM token and each account's registration result to decide the native background fallback. Restore ordinary behavior after registration recovers.
+- Coalesce keepalive service starts and native connection updates. Reconcile again if fallback becomes necessary while the old service is intentionally stopping.
+- Avoid initializing unused account slots for push token broadcasts.
+- Eliminate a duplicate chat list refresh on mention count changes while preserving unread-first ordering and native rendering.
+
+### 中文
+
+- 按实际 Google 服务、FCM Token 和各账号的服务端注册结果启用后台连接降级，注册恢复后撤销自动降级。
+- 合并重复保活启动及原生连接状态更新，修复保活停止过程中恢复需求时可能漏启动的问题。
+- 避免空闲账号因推送状态广播初始化。
+- 合并提及更新触发的重复聊天列表刷新，保留未读优先及原生绘制行为。
+
+<!-- wegram-release:74159 -->
+## 13.4.4 (74159)
+
+### English
+
+- Use verified Google services, the current FCM token and each account's registration result to decide the native background fallback. Restore ordinary behavior after registration recovers.
+- Coalesce keepalive service starts and native connection updates. Avoid initializing unused account slots for push token broadcasts.
+- Eliminate a duplicate chat list refresh on mention count changes while preserving unread-first ordering and native rendering.
+
+### 中文
+
+- 按实际 Google 服务、FCM Token 和各账号的服务端注册结果启用后台连接降级，注册恢复后撤销自动降级。
+- 合并重复保活启动及原生连接状态更新，避免空闲账号因推送状态广播初始化。
+- 合并提及更新触发的重复聊天列表刷新，保留未读优先及原生绘制行为。
+
+<!-- wegram-release:74149 -->
+## 13.4.4 (74149)
+
+### English
+
+- Keep interrupted or timed-out forwards on the native Telegram recovery path and mark unknown outcomes as pending.
+Keep forwarding group selections consistent for overlapping groups and late results, preserving native topic rules and manual changes.
+Save forwarding groups in the background with rollback and limits, and retire the old local forward error records.
+Defer unused account slots and improve local data migration, account cleanup and developer update handling.
+
+### 中文
+
+- 转发中断或超时时沿用 Telegram 原生恢复路径，未确认结果保留待确认状态。
+统一普通转发和分享面板的目标组处理，保留原生话题规则和手动选择。
+转发目标组改为后台保存，支持失败回滚和容量限制，清理旧转发失败记录。
+延迟初始化未使用的账号槽，完善本地数据迁移、账号清理和开发版更新处理。
+
+<!-- wegram-release:74139 -->
+## 13.4.4 (74139)
+
+### English
+
+- Keep interrupted or timed-out forwards on the native Telegram recovery path. Show uncertain outcomes as pending until confirmed.
+- Save forwarding groups in the background with rollback and capacity limits. Retire old local forward error data.
+- Defer unused account slots, add a non-destructive contact folder migration, and improve local data cleanup and developer update handling.
+
+### 中文
+
+- 转发中断或超时时沿用 Telegram 原生恢复路径，收到确认前保留待确认状态。
+- 转发目标组改为后台保存，支持失败回滚和容量限制，清理旧转发失败记录。
+- 延迟初始化未使用的账号槽，补充联系人分组无损迁移，完善本地数据清理和开发版更新处理。
+
 <!-- wegram-release:74129 -->
 ## 13.4.4 (74129)
 

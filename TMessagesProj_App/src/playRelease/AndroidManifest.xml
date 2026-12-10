@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" tools:node="remove" />
+    <uses-permission android:name="android.permission.READ_CALL_LOG" tools:node="remove" />
+    <uses-permission android:name="android.permission.CALL_PHONE" tools:node="remove" />
+    <uses-permission android:name="android.permission.READ_PHONE_NUMBERS" tools:node="remove" />
+    <uses-permission android:name="android.permission.READ_PROFILE" tools:node="remove" />
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" tools:node="remove" />
+    <uses-permission android:name="android.permission.READ_CLIPBOARD" tools:node="remove" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" tools:node="remove" />
+
+    <queries>
+        <intent tools:node="remove">
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="ton" />
+        </intent>
+    </queries>
+
+    <application
+        android:largeHeap="false"
+        android:networkSecurityConfig="@xml/wegram_play_network_security_config"
+        android:usesCleartextTraffic="false"
+        tools:replace="android:largeHeap,android:usesCleartextTraffic">
+        <service android:name="org.telegram.messenger.NotificationsService" tools:node="remove" />
+        <meta-data android:name="com.google.android.maps.v2.API_KEY"
+            android:value="${wegramMapsKey}" tools:replace="android:value" />
+    </application>
+</manifest>

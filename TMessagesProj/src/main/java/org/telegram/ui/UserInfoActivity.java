@@ -6,7 +6,6 @@ import static org.telegram.messenger.AndroidUtilities.replaceSingleTag;
 import static org.telegram.messenger.LocaleController.formatString;
 import static org.telegram.messenger.LocaleController.getString;
 import static org.telegram.ui.Cells.TextCell.applyNewSpan;
-import static org.telegram.ui.Components.Premium.LimitReachedBottomSheet.TYPE_ACCOUNTS;
 
 import android.content.Context;
 import android.graphics.PorterDuff;
@@ -52,7 +51,6 @@ import org.telegram.ui.Components.AlertsCreator;
 import org.telegram.ui.Components.BulletinFactory;
 import org.telegram.ui.Components.IconBackgroundColors;
 import org.telegram.ui.Components.LayoutHelper;
-import org.telegram.ui.Components.Premium.LimitReachedBottomSheet;
 import org.telegram.ui.Components.RecyclerListView;
 import org.telegram.ui.Components.UItem;
 import org.telegram.ui.Components.UniversalAdapter;
@@ -61,7 +59,6 @@ import org.telegram.ui.Components.UniversalRecyclerView;
 
 import java.util.ArrayList;
 import java.util.Calendar;
-import java.util.Collections;
 import java.util.Objects;
 
 public class UserInfoActivity extends UniversalFragment implements NotificationCenter.NotificationCenterDelegate {
@@ -98,6 +95,7 @@ public class UserInfoActivity extends UniversalFragment implements NotificationC
         getNotificationCenter().addWeakObserver(this, NotificationCenter.updatedChatbot);
         NotificationCenter.getGlobalInstance().addWeakObserver(this, NotificationCenter.reloadInterface);
         NotificationCenter.getGlobalInstance().addWeakObserver(this, NotificationCenter.wegramUserIdDisplayChanged);
+        NotificationCenter.getGlobalInstance().addWeakObserver(this, NotificationCenter.backgroundConnectionPolicyChanged);
         getContactsController().loadPrivacySettings();
         BusinessChatbotController.getInstance(currentAccount).load(null);
         return super.onFragmentCreate();
@@ -112,6 +110,7 @@ public class UserInfoActivity extends UniversalFragment implements NotificationC
         getNotificationCenter().removeObserver(this, NotificationCenter.updatedChatbot);
         NotificationCenter.getGlobalInstance().removeObserver(this, NotificationCenter.reloadInterface);
         NotificationCenter.getGlobalInstance().removeObserver(this, NotificationCenter.wegramUserIdDisplayChanged);
+        NotificationCenter.getGlobalInstance().removeObserver(this, NotificationCenter.backgroundConnectionPolicyChanged);
         super.onFragmentDestroy();
         if (!wasSaved) {
             processDone(false);
@@ -308,27 +307,8 @@ public class UserInfoActivity extends UniversalFragment implements NotificationC
     private static final int BUTTON_LOGOUT = 11;
     private static final int BUTTON_CLONE_SUPPORT = 12;
     private static final int BUTTON_DELETE_ACCOUNT = 13;
+    private static final int BUTTON_SLEEPING_ACCOUNTS = 15;
     private static final int INFO_USER_ID = 14;
-
-    private final ArrayList<Integer> accountNumbers = new ArrayList<>();
-    private void updateAccounts() {
-        accountNumbers.clear();
-        for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
-            if (UserConfig.getInstance(a).isClientActivated() && currentAccount != a) {
-                accountNumbers.add(a);
-            }
-        }
-        Collections.sort(accountNumbers, (o1, o2) -> {
-            long l1 = UserConfig.getInstance(o1).loginTime;
-            long l2 = UserConfig.getInstance(o2).loginTime;
-            if (l1 > l2) {
-                return 1;
-            } else if (l1 < l2) {
-                return -1;
-            }
-            return 0;
-        });
-    }
 
     @Keep
     public int firstNameRow;
@@ -353,7 +333,6 @@ public class UserInfoActivity extends UniversalFragment implements NotificationC
     protected void fillItems(ArrayList<UItem> items, UniversalAdapter adapter) {
         addAccountRow = -1;
         numberRow = -1;
-        updateAccounts();
 
         items.add(UItem.asHeader(getString(R.string.EditProfileName)));
         firstNameRow = items.size();
@@ -443,18 +422,16 @@ public class UserInfoActivity extends UniversalFragment implements NotificationC
                     WegramUi.text(getContext(), R.string.WgCloneSupportInfo), 0));
             items.add(UItem.asShadow(-6, null));
         }
-        final boolean hasAddAccount = UserConfig.getActivatedAccountsCount() < UserConfig.MAX_ACCOUNT_COUNT;
-        if (hasAddAccount) {
+        final ArrayList<Integer> enabledAccounts = SleepingAccountsActivity.getAccounts(true, currentAccount);
+        if (UserConfig.isAccountActivated(currentAccount)) {
+            items.add(UItem.asHeader(getString(R.string.SettingsAccounts)));
+            for (int account : enabledAccounts) {
+                items.add(SettingsActivity.AccountCell.Factory.of(account, this));
+            }
+            items.add(InfoCell.Factory.of(BUTTON_SLEEPING_ACCOUNTS, R.drawable.menu_night_mode_24,
+                    SleepingAccountsActivity.getSleepingEntryTitle(getContext()), null, 0));
             addAccountRow = items.size();
             items.add(InfoCell.Factory.of(BUTTON_ADD_ACCOUNT, R.drawable.outline_add_account, getString(R.string.AddAccount), null, 0).accent());
-        }
-        if (!accountNumbers.isEmpty()) {
-            if (!hasAddAccount) {
-                items.add(UItem.asHeader(getString(R.string.SettingsAccounts)));
-            }
-            for (int i = 0; i < accountNumbers.size(); ++i) {
-                items.add(SettingsActivity.AccountCell.Factory.of(i, accountNumbers.get(i)));
-            }
             items.add(UItem.asShadow(null));
         }
         logoutRow = items.size();
@@ -488,32 +465,17 @@ public class UserInfoActivity extends UniversalFragment implements NotificationC
 
     @Override
     protected void onClick(UItem item, View view, int position, float x, float y) {
-        if (item.id == BUTTON_CLONE_SUPPORT) {
-            ChelpEntry.open(this, ChelpEntry.BotTarget.CLONE_SUPPORT);
-        } else if (item.id == BUTTON_ADD_ACCOUNT) {
-            int freeAccounts = 0;
-            Integer availableAccount = null;
-            for (int a = UserConfig.MAX_ACCOUNT_COUNT - 1; a >= 0; a--) {
-                if (!UserConfig.getInstance(a).isClientActivated()) {
-                    freeAccounts++;
-                    if (availableAccount == null) {
-                        availableAccount = a;
-                    }
-                }
-            }
-            if (!UserConfig.hasPremiumOnAccounts()) {
-                freeAccounts -= (UserConfig.MAX_ACCOUNT_COUNT - UserConfig.MAX_ACCOUNT_DEFAULT_COUNT);
-            }
-            if (freeAccounts > 0 && availableAccount != null) {
-                presentFragment(new LoginActivity(availableAccount));
-            } else if (!UserConfig.hasPremiumOnAccounts()) {
-                showDialog(new LimitReachedBottomSheet(this, getContext(), TYPE_ACCOUNTS, currentAccount, null));
-            }
-        } else if (item.instanceOf(SettingsActivity.AccountCell.Factory.class)) {
+        if (item.instanceOf(SettingsActivity.AccountCell.Factory.class)) {
             final int account = item.intValue;
             if (LaunchActivity.instance != null) {
                 LaunchActivity.instance.switchToAccount(account, true);
             }
+        } else if (item.id == BUTTON_CLONE_SUPPORT) {
+            ChelpEntry.open(this, ChelpEntry.BotTarget.CLONE_SUPPORT);
+        } else if (item.instanceOf(InfoCell.Factory.class) && item.id == BUTTON_SLEEPING_ACCOUNTS) {
+            presentFragment(new SleepingAccountsActivity(currentAccount));
+        } else if (item.id == BUTTON_ADD_ACCOUNT) {
+            SleepingAccountsActivity.addAccount(this);
         } else if (item.id == BUTTON_BIRTHDAY || item.id == INFO_BIRTHDAY) {
             showDialog(AlertsCreator.createBirthdayPickerDialog(
                 getContext(),
@@ -598,7 +560,8 @@ public class UserInfoActivity extends UniversalFragment implements NotificationC
             }
         } else if (id == NotificationCenter.userInfoDidLoad) {
             setValue();
-        } else if (id == NotificationCenter.updateInterfaces || id == NotificationCenter.wegramUserIdDisplayChanged) {
+        } else if (id == NotificationCenter.updateInterfaces || id == NotificationCenter.wegramUserIdDisplayChanged
+                || id == NotificationCenter.backgroundConnectionPolicyChanged) {
             if (listView != null) {
                 listView.adapter.update(true);
             }

@@ -20,6 +20,7 @@ import android.widget.TextView;
 import androidx.recyclerview.widget.DefaultItemAnimator;
 
 import org.telegram.messenger.AndroidUtilities;
+import org.telegram.messenger.BuildConfig;
 import org.telegram.messenger.LocaleController;
 import org.telegram.messenger.MessagesController;
 import org.telegram.messenger.R;
@@ -138,6 +139,7 @@ public class RichAIComposeSheet extends BottomSheetWithRecyclerListView {
 
     @Override
     public void show() {
+        if (BuildConfig.WEGRAM_PLAY_RELEASE) return;
         super.show();
         AndroidUtilities.runOnUIThread(() -> {
             AndroidUtilities.showKeyboard(promptCell.editText);
@@ -171,7 +173,7 @@ public class RichAIComposeSheet extends BottomSheetWithRecyclerListView {
     }
 
     private void onButtonClick() {
-        if (loading) return;
+        if (BuildConfig.WEGRAM_PLAY_RELEASE || loading) return;
         if (result != null) {
             if (onAddToPage != null) onAddToPage.run(result);
             dismiss();

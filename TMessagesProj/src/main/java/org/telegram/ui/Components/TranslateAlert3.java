@@ -203,7 +203,7 @@ public class TranslateAlert3 extends BottomSheetWithRecyclerListView {
     public TranslateAlert3 setMessage(long dialogId, int messageId, boolean summarized) {
         this.dialogId = dialogId;
         this.messageId = messageId;
-        this.summarized = summarized;
+        this.summarized = AIEditorAlert.isGenerationEnabled() && summarized;
         return this;
     }
     public TranslateAlert3 setOnUse(Utilities.Callback<CharSequence> onUse) {
@@ -385,7 +385,7 @@ public class TranslateAlert3 extends BottomSheetWithRecyclerListView {
         translated = loadingText;
         translatedLoading = true;
 
-        if (summarized && dialogId != 0 && messageId != 0) {
+        if (AIEditorAlert.isGenerationEnabled() && summarized && dialogId != 0 && messageId != 0) {
             final TLRPC.TL_messages_summarizeText req = new TLRPC.TL_messages_summarizeText();
 
             req.flags |= TLObject.FLAG_0;

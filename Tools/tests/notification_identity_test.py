@@ -38,6 +38,7 @@ class Preferences {
  static final Map<Integer,Map<String,String>> accounts=new HashMap<>();
  final Map<String,String> values; Preferences(int a){values=accounts.computeIfAbsent(a,k->new HashMap<>());}
  String getString(String k,String d){return values.getOrDefault(k,d);}
+ boolean contains(String k){return values.containsKey(k);}
  int getInt(String k,int d){return values.containsKey(k)?Integer.parseInt(values.get(k)):d;}
  Preferences putInt(String k,int v){values.put(k,Integer.toString(v));return this;}
  Preferences edit(){return this;} Preferences clear(){values.clear();return this;}
@@ -46,13 +47,16 @@ class Preferences {
 class UserConfig {
  final Object sync=new Object(); String notificationSessionId; final Preferences prefs;
  long localDataSession=1; Object currentUser; long clientUserId;
+ boolean wasActivated,accountStartupPending;
  static final int MAX_ACCOUNT_COUNT=10; static int selectedAccount;
  static final UserConfig[] instances=new UserConfig[10];
  static UserConfig getInstance(int a){if(instances[a]==null)instances[a]=new UserConfig(a);return instances[a];}
- void loadConfig(){selectedAccount=getPreferences().getInt("selectedAccount",0);}
+ void loadConfig(boolean startAccount){selectedAccount=getPreferences().getInt("selectedAccount",0);}
+ void markActivated(boolean active){}
  UserConfig(int a){prefs=new Preferences(a);} Preferences getPreferences(){return prefs;}
 ''' + getter + '\n' + selector + '\npublic void clearConfig(){' + invalidation + '''}
 }
+class BackgroundConnectionPolicy { static void onSelectedAccountChanged(){} }
 public class SessionPersistenceHarness {
  public static void main(String[] args){
   String[] identities=new String[10];Set<String> unique=new HashSet<>();int checks=0;
@@ -115,6 +119,8 @@ class UserConfig {
  boolean active=true; long userId; String session;
  UserConfig(int a){userId=10000L+a;session="session-"+a;}
  static UserConfig getInstance(int a){return accounts[a];}
+ static UserConfig getAccountForDisplay(int a){return accounts[a];}
+ static int[] getActivatedAccounts(){return java.util.stream.IntStream.range(0,accounts.length).filter(a->accounts[a].active).toArray();}
  static boolean isValidAccount(int a){return a>=0&&a<10&&accounts[a].active;}
  boolean isClientActivated(){return active;} long getClientUserId(){return userId;} String getNotificationSessionId(){return session;}
 }

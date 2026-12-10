@@ -2,6 +2,7 @@ package org.telegram.messenger;
 
 import static org.telegram.messenger.LocaleController.getString;
 
+import android.os.Handler;
 import android.os.SystemClock;
 import android.text.TextUtils;
 import android.util.Base64;
@@ -26,10 +27,11 @@ import org.telegram.tgnet.tl.TL_update;
 
 import java.lang.annotation.Retention;
 import java.lang.annotation.RetentionPolicy;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.Locale;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 
 @Keep
 public class PushListenerController {
@@ -44,53 +46,159 @@ public class PushListenerController {
     public @interface PushType {}
 
     public static final int NOTIFICATION_ID = 1;
-    private static CountDownLatch countDownLatch = new CountDownLatch(1);
+    private static final FirebasePushState firebaseState = new FirebasePushState(UserConfig.MAX_ACCOUNT_COUNT);
+
+    static boolean allowsPushRegistration(int account) {
+        // Foreground use does not subscribe a sleeping account to device notifications.
+        return BackgroundConnectionPolicy.isConnectionEnabled(account) && UserConfig.isAccountActivated(account);
+    }
+
+    private static boolean shouldProcessAuthenticatedPush(int account, String key) {
+        if (BackgroundConnectionPolicy.allowsAutomaticNetwork(account)) {
+            return true;
+        }
+        // A previously registered sleeping account can still receive a push. Keep
+        // account security, infrastructure and pending user-initiated location work.
+        switch (key) {
+            case "SESSION_REVOKE":
+            case "MESSAGE_ANNOUNCEMENT":
+            case "AUTH_UNKNOWN":
+            case "AUTH_REGION":
+            case "OAUTH_REQUEST":
+            case "DC_UPDATE":
+            case "GEO_LIVE_PENDING":
+                return true;
+            case "MESSAGE_WALLET_TONCONNECT_REQUEST":
+            case "MESSAGE_WALLET_TONCONNECT_REQUEST_DAPP":
+            case "CONF_CALL_REQUEST":
+            case "CONF_VIDEOCALL_REQUEST":
+            case "CONF_CALL_MISSED":
+            case "SMSJOB":
+                // Keep the Direct edition's authorization, call and pending task updates.
+                return !BuildConfig.WEGRAM_PLAY_RELEASE;
+            default:
+                return false;
+        }
+    }
+
+    static boolean isFirebaseReady(int account) {
+        if (!BuildConfig.WEGRAM_FIREBASE_ENABLED || !allowsPushRegistration(account)) return false;
+        UserConfig config = UserConfig.getInstance(account);
+        long owner = config.getClientUserId();
+        return firebaseState.isReady(account, owner, config.getLocalDataSession(owner));
+    }
+
+    static long firebaseRegistrationGeneration(String token) {
+        return BuildConfig.WEGRAM_FIREBASE_ENABLED ? firebaseState.generationFor(token) : 0;
+    }
+
+    static void onFirebaseRegistrationResult(int account, long owner, long session, long generation, boolean success) {
+        // Sleeping is a local preference: an acknowledged, unchanged token remains registered on the server.
+        if (firebaseState.recordRegistration(account, owner, session, generation, success)
+                && allowsPushRegistration(account)) {
+            ApplicationLoader.startPushService();
+        }
+    }
+
+    static void onAccountLoggedOut(int account) {
+        firebaseState.clearAccount(account);
+    }
+
+    static void onFirebaseRecoveryOpportunity() {
+        if (!BuildConfig.WEGRAM_FIREBASE_ENABLED) return;
+        IPushListenerServiceProvider provider = ApplicationLoader.getPushProvider();
+        if (provider instanceof GooglePushListenerServiceProvider) {
+            provider.onRequestPushToken();
+        }
+    }
+
+    static void registerEnabledAccounts() {
+        if (TextUtils.isEmpty(SharedConfig.pushString)) {
+            return;
+        }
+        for (int account : UserConfig.getActivatedAccounts()) {
+            if (allowsPushRegistration(account)) {
+                MessagesController.getInstance(account).registerForPush(SharedConfig.pushType, SharedConfig.pushString);
+            }
+        }
+    }
+
+    static void registerForegroundAccount() {
+        int account = UserConfig.selectedAccount;
+        if (!TextUtils.isEmpty(SharedConfig.pushString)
+                && UserConfig.isAccountActivated(account)
+                && allowsPushRegistration(account)) {
+            MessagesController.getInstance(account).registerForPush(SharedConfig.pushType, SharedConfig.pushString);
+        }
+    }
+
+    private static void wakeConnectionForPush(int account) {
+        if (BackgroundConnectionPolicy.allowsAutomaticNetwork(account)) {
+            ConnectionsManager.onInternalPushReceived(account);
+            ConnectionsManager.getInstance(account).resumeNetworkMaybe();
+        }
+    }
 
     public static void sendRegistrationToServer(@PushType int pushType, String token) {
-        Utilities.stageQueue.postRunnable(() -> {
-            ConnectionsManager.setRegId(token, pushType, SharedConfig.pushStringStatus);
-            if (token == null) {
-                return;
-            }
-            boolean sendStat = false;
-            if (SharedConfig.pushStringGetTimeStart != 0 && SharedConfig.pushStringGetTimeEnd != 0 && (!SharedConfig.pushStatSent || !TextUtils.equals(SharedConfig.pushString, token))) {
-                sendStat = true;
-                SharedConfig.pushStatSent = false;
+        AndroidUtilities.runOnUIThread(() -> publishRegistration(pushType, token));
+    }
+
+    private static void publishRegistration(@PushType int pushType, String token) {
+        if (TextUtils.isEmpty(token)) {
+            if (pushType == PUSH_TYPE_FIREBASE) firebaseState.setToken(null);
+            ConnectionsManager.setRegId(null, pushType, SharedConfig.pushStringStatus);
+            ApplicationLoader.startPushService();
+            return;
+        }
+        if (pushType == PUSH_TYPE_FIREBASE && firebaseRegistrationGeneration(token) == 0) return;
+
+        boolean changed = SharedConfig.pushType != pushType || !TextUtils.equals(SharedConfig.pushString, token);
+        boolean sendStat = SharedConfig.pushStringGetTimeStart != 0 && SharedConfig.pushStringGetTimeEnd != 0
+                && (!SharedConfig.pushStatSent || changed);
+        if (changed) {
+            for (int account : UserConfig.getActivatedAccounts()) {
+                UserConfig config = UserConfig.getAccountForDisplay(account);
+                if (config.isClientActivated() && config.registeredForPush) {
+                    config.registeredForPush = false;
+                    config.saveConfig(false);
+                }
             }
             SharedConfig.pushString = token;
             SharedConfig.pushType = pushType;
-            for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
-                UserConfig userConfig = UserConfig.getInstance(a);
-                userConfig.registeredForPush = false;
-                userConfig.saveConfig(false);
-                if (userConfig.getClientUserId() != 0) {
-                    final int currentAccount = a;
-                    if (sendStat) {
-                        String tag = pushType == PUSH_TYPE_FIREBASE ? "fcm" : "hcm";
-                        TLRPC.TL_help_saveAppLog req = new TLRPC.TL_help_saveAppLog();
-                        TLRPC.TL_inputAppEvent event = new TLRPC.TL_inputAppEvent();
-                        event.time = SharedConfig.pushStringGetTimeStart;
-                        event.type = tag + "_token_request";
-                        event.peer = 0;
-                        event.data = new TLRPC.TL_jsonNull();
-                        req.events.add(event);
-
-                        event = new TLRPC.TL_inputAppEvent();
-                        event.time = SharedConfig.pushStringGetTimeEnd;
-                        event.type = tag + "_token_response";
-                        event.peer = SharedConfig.pushStringGetTimeEnd - SharedConfig.pushStringGetTimeStart;
-                        event.data = new TLRPC.TL_jsonNull();
-                        req.events.add(event);
-
-                        sendStat = false;
-                        SharedConfig.pushStatSent = true;
-                        SharedConfig.saveConfig();
-                        ConnectionsManager.getInstance(currentAccount).sendRequest(req, null);
-                    }
-                    AndroidUtilities.runOnUIThread(() -> MessagesController.getInstance(currentAccount).registerForPush(pushType, token));
-                }
+            SharedConfig.pushStatSent = false;
+            SharedConfig.saveConfig();
+        }
+        ConnectionsManager.setRegId(token, pushType, SharedConfig.pushStringStatus);
+        for (int account : UserConfig.getActivatedAccounts()) {
+            if (!allowsPushRegistration(account)) continue;
+            if (sendStat) {
+                sendTokenStat(account, pushType);
+                sendStat = false;
             }
-        });
+            MessagesController.getInstance(account).registerForPush(pushType, token);
+        }
+        ApplicationLoader.startPushService();
+    }
+
+    private static void sendTokenStat(int account, @PushType int pushType) {
+        String tag = pushType == PUSH_TYPE_FIREBASE ? "fcm" : "hcm";
+        TLRPC.TL_help_saveAppLog req = new TLRPC.TL_help_saveAppLog();
+        TLRPC.TL_inputAppEvent event = new TLRPC.TL_inputAppEvent();
+        event.time = SharedConfig.pushStringGetTimeStart;
+        event.type = tag + "_token_request";
+        event.data = new TLRPC.TL_jsonNull();
+        req.events.add(event);
+
+        event = new TLRPC.TL_inputAppEvent();
+        event.time = SharedConfig.pushStringGetTimeEnd;
+        event.type = tag + "_token_response";
+        event.peer = SharedConfig.pushStringGetTimeEnd - SharedConfig.pushStringGetTimeStart;
+        event.data = new TLRPC.TL_jsonNull();
+        req.events.add(event);
+
+        SharedConfig.pushStatSent = true;
+        SharedConfig.saveConfig();
+        ConnectionsManager.getInstance(account).sendRequest(req, null);
     }
 
     public static void processRemoteMessage(@PushType int pushType, String data, long time) {
@@ -99,6 +207,109 @@ public class PushListenerController {
             FileLog.d(tag + " PRE START PROCESSING");
         }
         long receiveTime = SystemClock.elapsedRealtime();
+        CountDownLatch countDownLatch = new CountDownLatch(1);
+        Handler handler = ApplicationLoader.applicationHandler;
+        if (handler == null || !handler.post(() -> {
+            // JNI is loaded in Application.onCreate. A routine push for a sleeping
+            // account can be identified from preferences before initializing the app.
+            try {
+                SharedConfig.loadConfig();
+            } catch (RuntimeException error) {
+                FileLog.e("Unable to load preferences for the push prefilter", error);
+                initializeAndProcessRemoteMessage(tag, () -> decodeRemoteMessage(data), time, countDownLatch);
+                return;
+            }
+            if (!Utilities.stageQueue.postRunnable(() -> filterAndProcessPush(tag, data, time, countDownLatch))) {
+                countDownLatch.countDown();
+            }
+        })) {
+            countDownLatch.countDown();
+        }
+        try {
+            if (!countDownLatch.await(15, TimeUnit.SECONDS) && BuildVars.LOGS_ENABLED) {
+                FileLog.w(tag + " push processing timed out");
+            }
+        } catch (InterruptedException ignored) {
+            Thread.currentThread().interrupt();
+        }
+        if (BuildVars.DEBUG_VERSION) {
+            FileLog.d("finished " + tag + " service, time = " + (SystemClock.elapsedRealtime() - receiveTime));
+        }
+    }
+
+    private static void filterAndProcessPush(String tag, String data, long time, CountDownLatch countDownLatch) {
+        final JSONObject json;
+        try {
+            json = decodeRemoteMessage(data);
+        } catch (Throwable error) {
+            // Leave malformed ciphertext to the existing eligible-account wake path.
+            initializeAndProcessRemoteMessage(tag, () -> { throw error; }, time, countDownLatch);
+            return;
+        }
+        try {
+            int account = PushAccountRouter.findAccount(json.opt("user_id"));
+            // Match normal routing's default for a missing key, while deferring invalid field types.
+            Object key = json.has("loc_key") ? json.opt("loc_key") : "";
+            if (account >= 0 && json.opt("custom") instanceof JSONObject && key instanceof String
+                    && !shouldProcessAuthenticatedPush(account, (String) key)) {
+                countDownLatch.countDown();
+                return;
+            }
+        } catch (RuntimeException error) {
+            // The cold probe is optional. Keep the authenticated payload for normal routing.
+            FileLog.e("Unable to classify authenticated push before app initialization", error);
+        }
+        initializeAndProcessRemoteMessage(tag, () -> json, time, countDownLatch);
+    }
+
+    private interface PushPayload {
+        JSONObject read() throws Throwable;
+    }
+
+    private static JSONObject decodeRemoteMessage(String data) throws Exception {
+        byte[] bytes = Base64.decode(data, Base64.URL_SAFE);
+        if (bytes.length < 40 || (bytes.length - 24) % 16 != 0) {
+            throw new IllegalArgumentException("Invalid push ciphertext length");
+        }
+        byte[] authKey = SharedConfig.pushAuthKey;
+        if (authKey == null || authKey.length != 256) {
+            throw new IllegalStateException("No push authentication key");
+        }
+        NativeByteBuffer buffer = new NativeByteBuffer(bytes.length);
+        try {
+            buffer.writeBytes(bytes);
+            buffer.position(0);
+            if (SharedConfig.pushAuthKeyId == null) {
+                SharedConfig.pushAuthKeyId = new byte[8];
+                byte[] authKeyHash = Utilities.computeSHA1(authKey);
+                System.arraycopy(authKeyHash, authKeyHash.length - 8, SharedConfig.pushAuthKeyId, 0, 8);
+            }
+            byte[] receivedKeyId = new byte[8];
+            buffer.readBytes(receivedKeyId, true);
+            if (!Arrays.equals(SharedConfig.pushAuthKeyId, receivedKeyId)) {
+                throw new IllegalArgumentException("Unexpected push authentication key ID");
+            }
+            byte[] messageKey = new byte[16];
+            buffer.readBytes(messageKey, true);
+            MessageKeyData keys = MessageKeyData.generateMessageKeyData(authKey, messageKey, true, 2);
+            Utilities.aesIgeEncryption(buffer.buffer, keys.aesKey, keys.aesIv, false, false, 24, bytes.length - 24);
+            byte[] expectedMessageKey = Utilities.computeSHA256(authKey, 88 + 8, 32, buffer.buffer, 24, buffer.buffer.limit());
+            if (!Utilities.arraysEquals(messageKey, 0, expectedMessageKey, 8)) {
+                throw new IllegalArgumentException("Invalid push message key");
+            }
+            int length = buffer.readInt32(true);
+            if (length <= 0 || length > buffer.remaining()) {
+                throw new IllegalArgumentException("Invalid push payload length");
+            }
+            byte[] payload = new byte[length];
+            buffer.readBytes(payload, true);
+            return new JSONObject(new String(payload, StandardCharsets.UTF_8));
+        } finally {
+            buffer.reuse();
+        }
+    }
+
+    private static void initializeAndProcessRemoteMessage(String tag, PushPayload payload, long time, CountDownLatch countDownLatch) {
         AndroidUtilities.runOnUIThread(() -> {
             if (BuildVars.LOGS_ENABLED) {
                 FileLog.d(tag + " PRE INIT APP");
@@ -113,48 +324,8 @@ public class PushListenerController {
                 }
                 int currentAccount = -1;
                 String loc_key = null;
-                String jsonString = null;
                 try {
-                    byte[] bytes = Base64.decode(data, Base64.URL_SAFE);
-                    NativeByteBuffer buffer = new NativeByteBuffer(bytes.length);
-                    buffer.writeBytes(bytes);
-                    buffer.position(0);
-
-                    if (SharedConfig.pushAuthKeyId == null) {
-                        SharedConfig.pushAuthKeyId = new byte[8];
-                        byte[] authKeyHash = Utilities.computeSHA1(SharedConfig.pushAuthKey);
-                        System.arraycopy(authKeyHash, authKeyHash.length - 8, SharedConfig.pushAuthKeyId, 0, 8);
-                    }
-                    byte[] inAuthKeyId = new byte[8];
-                    buffer.readBytes(inAuthKeyId, true);
-                    if (!Arrays.equals(SharedConfig.pushAuthKeyId, inAuthKeyId)) {
-                        onDecryptError();
-                        if (BuildVars.LOGS_ENABLED) {
-                            FileLog.d(String.format(Locale.US, tag + " DECRYPT ERROR 2 k1=%s k2=%s, key=%s", Utilities.bytesToHex(SharedConfig.pushAuthKeyId), Utilities.bytesToHex(inAuthKeyId), Utilities.bytesToHex(SharedConfig.pushAuthKey)));
-                        }
-                        return;
-                    }
-
-                    byte[] messageKey = new byte[16];
-                    buffer.readBytes(messageKey, true);
-
-                    MessageKeyData messageKeyData = MessageKeyData.generateMessageKeyData(SharedConfig.pushAuthKey, messageKey, true, 2);
-                    Utilities.aesIgeEncryption(buffer.buffer, messageKeyData.aesKey, messageKeyData.aesIv, false, false, 24, bytes.length - 24);
-
-                    byte[] messageKeyFull = Utilities.computeSHA256(SharedConfig.pushAuthKey, 88 + 8, 32, buffer.buffer, 24, buffer.buffer.limit());
-                    if (!Utilities.arraysEquals(messageKey, 0, messageKeyFull, 8)) {
-                        onDecryptError();
-                        if (BuildVars.LOGS_ENABLED) {
-                            FileLog.d(String.format(tag + " DECRYPT ERROR 3, key = %s", Utilities.bytesToHex(SharedConfig.pushAuthKey)));
-                        }
-                        return;
-                    }
-
-                    int len = buffer.readInt32(true);
-                    byte[] strBytes = new byte[len];
-                    buffer.readBytes(strBytes, true);
-                    jsonString = new String(strBytes);
-                    JSONObject json = new JSONObject(jsonString);
+                    JSONObject json = payload.read();
 
                     if (ApplicationLoader.applicationLoaderInstance != null && ApplicationLoader.applicationLoaderInstance.consumePush(currentAccount, json)) {
                         countDownLatch.countDown();
@@ -185,8 +356,8 @@ public class PushListenerController {
                         // DC_UPDATE is an infrastructure hint: retain legacy support for every
                         // activated connection, but only when the owner field is genuinely absent.
                         if ((userIdObject == null || userIdObject == JSONObject.NULL) && "DC_UPDATE".equals(loc_key)) {
-                            for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
-                                if (UserConfig.getInstance(a).isClientActivated()) {
+                            for (int a : UserConfig.getActivatedAccounts()) {
+                                if (BackgroundConnectionPolicy.allowsAutomaticNetwork(a)) {
                                     applyDatacenterUpdate(custom, a);
                                 }
                             }
@@ -194,10 +365,14 @@ public class PushListenerController {
                         if (BuildVars.LOGS_ENABLED) {
                             FileLog.d(tag + " NO UNAMBIGUOUS ACCOUNT; waking active connections");
                         }
-                        onDecryptError();
+                        onDecryptError(countDownLatch);
                         return;
                     }
                     final int accountFinal = currentAccount = account;
+                    if (!shouldProcessAuthenticatedPush(currentAccount, loc_key)) {
+                        countDownLatch.countDown();
+                        return;
+                    }
                     final long accountUserId = PushAccountRouter.parseUserId(userIdObject);
                     final String accountSessionId = UserConfig.getInstance(currentAccount).getNotificationSessionId();
                     if (!PushAccountRouter.isCurrent(currentAccount, accountUserId, accountSessionId)) {
@@ -217,14 +392,15 @@ public class PushListenerController {
                             String dapp = "MESSAGE_WALLET_TONCONNECT_REQUEST_DAPP".equals(loc_key) && args != null
                                     ? args.optString(1, null) : null;
                             NotificationsController.getInstance(currentAccount).showTonConnectNotification(dapp, time);
-                            ConnectionsManager.onInternalPushReceived(currentAccount);
-                            ConnectionsManager.getInstance(currentAccount).resumeNetworkMaybe();
+                            wakeConnectionForPush(currentAccount);
                             countDownLatch.countDown();
                             return;
                         }
                         case "DC_UPDATE": {
                             applyDatacenterUpdate(custom, currentAccount);
-                            ConnectionsManager.getInstance(currentAccount).resumeNetworkMaybe();
+                            if (BackgroundConnectionPolicy.allowsAutomaticNetwork(currentAccount)) {
+                                ConnectionsManager.getInstance(currentAccount).resumeNetworkMaybe();
+                            }
                             countDownLatch.countDown();
                             return;
                         }
@@ -243,7 +419,9 @@ public class PushListenerController {
                                     MessagesController.getInstance(accountFinal).processUpdates(updates, false);
                                 }
                             });
-                            ConnectionsManager.getInstance(currentAccount).resumeNetworkMaybe();
+                            if (BackgroundConnectionPolicy.allowsAutomaticNetwork(currentAccount)) {
+                                ConnectionsManager.getInstance(currentAccount).resumeNetworkMaybe();
+                            }
                             countDownLatch.countDown();
                             return;
                         }
@@ -267,23 +445,15 @@ public class PushListenerController {
                             return;
                         }
                         case "OAUTH_REQUEST": {
-                            String[] args;
-                            if (json.has("loc_args")) {
-                                JSONArray loc_args = json.getJSONArray("loc_args");
-                                args = new String[loc_args.length()];
-                                for (int a = 0; a < args.length; a++) {
-                                    args[a] = loc_args.getString(a);
-                                }
-                            } else {
+                            JSONArray args = json.optJSONArray("loc_args");
+                            final String data_url = custom.optString("url");
+                            if (args == null || args.length() < 2 || TextUtils.isEmpty(data_url)) {
+                                countDownLatch.countDown();
                                 return;
                             }
-                            if (args.length < 2) return;
-
-                            final String data_url = custom.optString("url");
-                            if (TextUtils.isEmpty(data_url)) return;
 
                             final long dialogId = UserObject.OAUTH; // UserConfig.getInstance(currentAccount).getClientUserId();
-                            final String messageText = LocaleController.formatString(R.string.BotAuthNotification, args[0], args[1]);
+                            final String messageText = LocaleController.formatString(R.string.BotAuthNotification, args.getString(0), args.getString(1));
 
                             final TLRPC.TL_message messageOwner = new TLRPC.TL_message();
                             messageOwner.id = Integer.MAX_VALUE - 10;
@@ -1505,31 +1675,21 @@ public class PushListenerController {
                         countDownLatch.countDown();
                     }
 
-                    ConnectionsManager.onInternalPushReceived(currentAccount);
-                    ConnectionsManager.getInstance(currentAccount).resumeNetworkMaybe();
+                    wakeConnectionForPush(currentAccount);
                 } catch (Throwable e) {
                     if (currentAccount != -1) {
-                        ConnectionsManager.onInternalPushReceived(currentAccount);
-                        ConnectionsManager.getInstance(currentAccount).resumeNetworkMaybe();
+                        wakeConnectionForPush(currentAccount);
                         countDownLatch.countDown();
                     } else {
-                        onDecryptError();
+                        onDecryptError(countDownLatch);
                     }
                     if (BuildVars.LOGS_ENABLED) {
-                        FileLog.e("error in loc_key = " + loc_key + " json " + jsonString);
+                        FileLog.e("error in loc_key = " + loc_key);
                     }
                     FileLog.e(e);
                 }
             });
         });
-        try {
-            countDownLatch.await();
-        } catch (Throwable ignore) {
-
-        }
-        if (BuildVars.DEBUG_VERSION) {
-            FileLog.d("finished " + tag + " service, time = " + (SystemClock.elapsedRealtime() - receiveTime));
-        }
     }
 
     private static String getReactedText(String loc_key, Object[] args) {
@@ -1759,12 +1919,9 @@ public class PushListenerController {
         ConnectionsManager.getInstance(account).applyDatacenterAddress(dc, ip, port);
     }
 
-    private static void onDecryptError() {
-        for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
-            if (UserConfig.getInstance(a).isClientActivated()) {
-                ConnectionsManager.onInternalPushReceived(a);
-                ConnectionsManager.getInstance(a).resumeNetworkMaybe();
-            }
+    private static void onDecryptError(CountDownLatch countDownLatch) {
+        for (int a : UserConfig.getActivatedAccounts()) {
+            wakeConnectionForPush(a);
         }
         countDownLatch.countDown();
     }
@@ -1781,7 +1938,11 @@ public class PushListenerController {
     public final static class GooglePushListenerServiceProvider implements IPushListenerServiceProvider {
         public final static GooglePushListenerServiceProvider INSTANCE = new GooglePushListenerServiceProvider();
 
-        private Boolean hasServices;
+        private static final long PROBE_INTERVAL_MS = 60_000;
+        private static final long PENDING_PROBE_INTERVAL_MS = 120_000;
+        private long lastProbeAt = -PENDING_PROBE_INTERVAL_MS;
+        private int probeGeneration;
+        private boolean probePending;
 
         private GooglePushListenerServiceProvider() {}
 
@@ -1797,40 +1958,60 @@ public class PushListenerController {
 
         @Override
         public void onRequestPushToken() {
-            String currentPushString = SharedConfig.pushString;
-            if (!TextUtils.isEmpty(currentPushString)) {
-                if (BuildVars.DEBUG_PRIVATE_VERSION && BuildVars.LOGS_ENABLED) {
-                    FileLog.d("FCM regId = " + currentPushString);
-                }
-            } else {
-                if (BuildVars.LOGS_ENABLED) {
-                    FileLog.d("FCM Registration not found.");
-                }
+            AndroidUtilities.runOnUIThread(() -> probe(null));
+        }
+
+        void onTokenRefreshed(String token) {
+            if (!TextUtils.isEmpty(token)) AndroidUtilities.runOnUIThread(() -> probe(token));
+        }
+
+        private void probe(String announcedToken) {
+            if (!BuildConfig.WEGRAM_FIREBASE_ENABLED) return;
+            long now = SystemClock.elapsedRealtime();
+            if (announcedToken == null && now - lastProbeAt < (probePending ? PENDING_PROBE_INTERVAL_MS : PROBE_INTERVAL_MS)) {
+                return;
             }
+            lastProbeAt = now;
+            probePending = true;
+            int generation = ++probeGeneration;
+            // A successful SDK token stays current until onNewToken or provider loss.
+            String knownToken = announcedToken != null ? announcedToken
+                    : firebaseRegistrationGeneration(SharedConfig.pushString) != 0 ? SharedConfig.pushString : null;
             Utilities.globalQueue.postRunnable(() -> {
+                boolean available = hasServices();
+                if (!available || knownToken != null) {
+                    AndroidUtilities.runOnUIThread(() -> finishProbe(generation, available, knownToken, 0));
+                    return;
+                }
+                long started = SystemClock.elapsedRealtime();
                 try {
-                    SharedConfig.pushStringGetTimeStart = SystemClock.elapsedRealtime();
                     FirebaseApp.initializeApp(ApplicationLoader.applicationContext);
-                    FirebaseMessaging.getInstance().getToken()
-                            .addOnCompleteListener(task -> {
-                                SharedConfig.pushStringGetTimeEnd = SystemClock.elapsedRealtime();
-                                if (!task.isSuccessful()) {
-                                    if (BuildVars.LOGS_ENABLED) {
-                                        FileLog.d("Failed to get regid");
-                                    }
-                                    SharedConfig.pushStringStatus = "__FIREBASE_FAILED__";
-                                    PushListenerController.sendRegistrationToServer(getPushType(), null);
-                                    return;
-                                }
-                                String token = task.getResult();
-                                if (!TextUtils.isEmpty(token)) {
-                                    PushListenerController.sendRegistrationToServer(getPushType(), token);
-                                }
-                            });
-                } catch (Throwable e) {
-                    FileLog.e(e);
+                    FirebaseMessaging.getInstance().getToken().addOnCompleteListener(task -> {
+                        String token = task.isSuccessful() ? task.getResult() : null;
+                        AndroidUtilities.runOnUIThread(() -> finishProbe(generation, true, token, started));
+                    });
+                } catch (RuntimeException | LinkageError error) {
+                    FileLog.e("Unable to request an FCM token", error);
+                    AndroidUtilities.runOnUIThread(() -> finishProbe(generation, true, null, started));
                 }
             });
+        }
+
+        private void finishProbe(int generation, boolean servicesAvailable, String token, long started) {
+            if (generation != probeGeneration) return;
+            probePending = false;
+            firebaseState.setServicesAvailable(servicesAvailable);
+            if (firebaseState.setToken(token) == 0) {
+                SharedConfig.pushStringStatus = servicesAvailable ? "__FIREBASE_FAILED__" : "__NO_GOOGLE_PLAY_SERVICES__";
+                publishRegistration(getPushType(), null);
+                return;
+            }
+            if (started > 0) {
+                SharedConfig.pushStringGetTimeStart = started;
+                SharedConfig.pushStringGetTimeEnd = SystemClock.elapsedRealtime();
+            }
+            SharedConfig.pushStringStatus = "";
+            publishRegistration(getPushType(), token);
         }
 
         @Override
@@ -1838,16 +2019,13 @@ public class PushListenerController {
             if (!BuildConfig.WEGRAM_FIREBASE_ENABLED) {
                 return false;
             }
-            if (hasServices == null) {
-                try {
-                    int resultCode = GoogleApiAvailability.getInstance().isGooglePlayServicesAvailable(ApplicationLoader.applicationContext);
-                    hasServices = resultCode == ConnectionResult.SUCCESS;
-                } catch (Exception e) {
-                    FileLog.e(e);
-                    hasServices = false;
-                }
+            try {
+                return GoogleApiAvailability.getInstance().isGooglePlayServicesAvailable(ApplicationLoader.applicationContext)
+                        == ConnectionResult.SUCCESS;
+            } catch (RuntimeException | LinkageError error) {
+                FileLog.e("Unable to check Google Play Services", error);
+                return false;
             }
-            return hasServices;
         }
     }
 }

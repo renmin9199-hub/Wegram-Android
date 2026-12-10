@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="WgBotBox">Bot Box</string>
+    <string name="WgServiceDirectoryUnavailable">The service directory could not be loaded.</string>
+    <string name="WgServiceDirectoryEmpty">No services are currently available.</string>
+    <string name="WgServiceUnavailable">This service is currently unavailable.</string>
+</resources>

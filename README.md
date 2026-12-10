@@ -12,7 +12,7 @@ The public Beta targets **arm64-v8a** and **Android 6.0 or later**. The [officia
 
 ## Source and licenses
 
-The release source snapshot includes the relevant vendor source, build scripts and notices. The upstream baseline is [Telegram Android 21f7d10](https://github.com/TelegramMessenger/Telegram-Android/tree/21f7d109da6ab3506c9e9577f98c6a38771ab335). See [build instructions](docs/BUILD.md), the [release gate](docs/WEGRAM_RELEASE_GATE.md), the [changelog](CHANGELOG.md), [GNU GPL version 2](LICENSE), and [third-party notices](THIRD_PARTY_NOTICES.md).
+The release source snapshot includes the relevant vendor source, build scripts and notices. The upstream baseline is [Telegram Android 13.4.4 (7407)](https://github.com/TelegramMessenger/Telegram-Android/tree/7606ec2c479e52973bb7f6bee76ce30dfa925370). See [build instructions](docs/BUILD.md), the [release gate](docs/WEGRAM_RELEASE_GATE.md), the [changelog](CHANGELOG.md), [GNU GPL version 2](LICENSE), and [third-party notices](THIRD_PARTY_NOTICES.md).
 
 ## Privacy and support
 

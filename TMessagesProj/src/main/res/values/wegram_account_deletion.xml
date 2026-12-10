@@ -11,7 +11,8 @@
     <string name="WgDeleteAccountChanged">The account or session changed. Open Account settings for the intended account and start again.</string>
     <string name="WgDeletePassword">Two-Step Verification password</string>
     <string name="WgDeletePasswordRequired">Enter the account’s current Two-Step Verification password to confirm permanent deletion.</string>
-    <string name="WgDeleteUnsupportedPassword">The password verification could not be prepared. Try again in an up-to-date Telegram client.</string>
+    <string name="WgDeleteUnsupportedPassword">The password verification could not be prepared. You can request deletion on Telegram’s website.</string>
+    <string name="WgDeleteOpenWebPage">Open Telegram deletion page</string>
     <string name="WgDeleteInProgress">A deletion request for this account is already awaiting a response.</string>
     <string name="WgDeleteOffline">You’re offline. Check your connection and try again.</string>
     <string name="WgDeletePasswordInvalid">The Two-Step Verification password is incorrect. Start again to retry.</string>

@@ -11,7 +11,7 @@ public final class WegramDeveloperTools {
     }
 
     public static boolean isEnabled(Context context) {
-        if (!BuildConfig.WEGRAM_DEVELOPER_FEATURES || context == null) {
+        if (BuildConfig.WEGRAM_PLAY_RELEASE || !BuildConfig.WEGRAM_DEVELOPER_FEATURES || context == null) {
             return false;
         }
         String packageName = context.getPackageName();

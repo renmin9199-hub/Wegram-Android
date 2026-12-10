@@ -47,6 +47,7 @@ public class NotificationPermissionDialog extends BottomSheet implements Notific
     private CounterView counterView;
     private RLottieImageView rLottieImageView;
     private Utilities.Callback<Boolean> whenGranted;
+    private final int[] observedAccounts;
 
     public NotificationPermissionDialog(Context context, boolean settings, Utilities.Callback<Boolean> whenGranted) {
         super(context, false);
@@ -112,10 +113,9 @@ public class NotificationPermissionDialog extends BottomSheet implements Notific
         });
         linearLayout.addView(textView, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 48, 14, 14, 14, 10));
 
-        for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; ++a) {
-            try {
-                NotificationCenter.getInstance(a).addWeakObserver(this, NotificationCenter.updateInterfaces);
-            } catch (Exception ignore) {}
+        observedAccounts = UserConfig.getActivatedAccounts();
+        for (int account : observedAccounts) {
+            NotificationCenter.getInstance(account).addWeakObserver(this, NotificationCenter.updateInterfaces);
         }
     }
 
@@ -123,7 +123,7 @@ public class NotificationPermissionDialog extends BottomSheet implements Notific
     public void didReceivedNotification(int id, int account, Object... args) {
         if (id == NotificationCenter.updateInterfaces) {
             int flags = (int) args[0];
-            if ((flags & MessagesController.UPDATE_MASK_READ_DIALOG_MESSAGE) >= 0) {
+            if ((flags & MessagesController.UPDATE_MASK_READ_DIALOG_MESSAGE) != 0) {
                 updateCounter();
             }
         }
@@ -131,8 +131,9 @@ public class NotificationPermissionDialog extends BottomSheet implements Notific
 
     public void updateCounter() {
         int counter = 0;
-        for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; ++a) {
-            MessagesStorage messagesStorage = MessagesStorage.getInstance(a);
+        // This illustration may include a sleeping account's loaded count without opening its database.
+        for (int account : UserConfig.getActivatedAccounts()) {
+            MessagesStorage messagesStorage = MessagesStorage.getInstanceIfCreated(account);
             if (messagesStorage != null) {
                 counter += messagesStorage.getMainUnreadCount();
             }
@@ -151,6 +152,7 @@ public class NotificationPermissionDialog extends BottomSheet implements Notific
     public void show() {
         super.show();
         showTime = System.currentTimeMillis();
+        updateCounter();
     }
 
     @Override
@@ -161,10 +163,8 @@ public class NotificationPermissionDialog extends BottomSheet implements Notific
             whenGranted = null;
             askLater();
         }
-        for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; ++a) {
-            try {
-                NotificationCenter.getInstance(a).removeObserver(this, NotificationCenter.updateInterfaces);
-            } catch (Exception ignore) {}
+        for (int account : observedAccounts) {
+            NotificationCenter.getInstance(account).removeObserver(this, NotificationCenter.updateInterfaces);
         }
     }
 

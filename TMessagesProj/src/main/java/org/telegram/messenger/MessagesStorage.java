@@ -78,6 +78,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.concurrent.atomic.AtomicReferenceArray;
 import java.util.function.Consumer;
 
 import me.vkryl.core.BitwiseUtils;
@@ -108,7 +109,7 @@ public class MessagesStorage extends BaseController {
     private final ArrayList<MessagesController.DialogFilter> dialogFilters = new ArrayList<>();
     private final SparseArray<MessagesController.DialogFilter> dialogFiltersMap = new SparseArray<>();
     private final LongSparseArray<Boolean> unknownDialogsIds = new LongSparseArray<>();
-    private int mainUnreadCount;
+    private volatile int mainUnreadCount;
     private int archiveUnreadCount;
     private volatile int pendingMainUnreadCount;
     private volatile int pendingArchiveUnreadCount;
@@ -116,7 +117,7 @@ public class MessagesStorage extends BaseController {
 
     private final CountDownLatch openSync = new CountDownLatch(1);
 
-    private static volatile MessagesStorage[] Instance = new MessagesStorage[UserConfig.MAX_ACCOUNT_COUNT];
+    private static final AtomicReferenceArray<MessagesStorage> Instance = new AtomicReferenceArray<>(UserConfig.MAX_ACCOUNT_COUNT);
     private static final Object[] lockObjects = new Object[UserConfig.MAX_ACCOUNT_COUNT];
     static {
         for (int i = 0; i < UserConfig.MAX_ACCOUNT_COUNT; i++) {
@@ -137,16 +138,21 @@ public class MessagesStorage extends BaseController {
 
 
     public static MessagesStorage getInstance(int num) {
-        MessagesStorage localInstance = Instance[num];
+        MessagesStorage localInstance = Instance.get(num);
         if (localInstance == null) {
             synchronized (lockObjects[num]) {
-                localInstance = Instance[num];
+                localInstance = Instance.get(num);
                 if (localInstance == null) {
-                    Instance[num] = localInstance = new MessagesStorage(num);
+                    localInstance = new MessagesStorage(num);
+                    Instance.set(num, localInstance);
                 }
             }
         }
         return localInstance;
+    }
+
+    public static MessagesStorage getInstanceIfCreated(int account) {
+        return Instance.get(account);
     }
 
     private void ensureOpened() {

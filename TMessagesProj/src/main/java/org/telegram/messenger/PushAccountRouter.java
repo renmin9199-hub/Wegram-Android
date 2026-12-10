@@ -37,8 +37,8 @@ public final class PushAccountRouter {
         if (userId == 0) {
             return -1;
         }
-        for (int account = 0; account < UserConfig.MAX_ACCOUNT_COUNT; account++) {
-            UserConfig config = UserConfig.getInstance(account);
+        for (int account : UserConfig.getActivatedAccounts()) {
+            UserConfig config = UserConfig.getAccountForDisplay(account);
             if (config.isClientActivated() && config.getClientUserId() == userId) {
                 return account;
             }

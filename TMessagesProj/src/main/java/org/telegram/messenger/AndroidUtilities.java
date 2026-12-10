@@ -3019,13 +3019,7 @@ public class AndroidUtilities {
     }
 
     public static int getAccountInProduction() {
-        if (UserConfig.getInstance(UserConfig.selectedAccount).isClientActivated() && !ConnectionsManager.getInstance(UserConfig.selectedAccount).isTestBackend())
-            return UserConfig.selectedAccount;
-        for (int i = 0; i < UserConfig.MAX_ACCOUNT_COUNT; ++i) {
-            if (UserConfig.getInstance(i).isClientActivated() && !ConnectionsManager.getInstance(i).isTestBackend())
-                return i;
-        }
-        return UserConfig.selectedAccount;
+        return UserConfig.getProductionAccount();
     }
 
     public static float getPixelsInCM(float cm, boolean isX) {
@@ -4298,6 +4292,9 @@ public class AndroidUtilities {
         if (document == null) {
             return;
         }
+        if (restrictPlayPackageInstall(activity, message.getDocumentName(), document.mime_type, false)) {
+            return;
+        }
         File f = null;
         String fileName = message.messageOwner.media != null ? FileLoader.getAttachFileName(document) : "";
         if (message.messageOwner.attachPath != null && message.messageOwner.attachPath.length() != 0) {
@@ -4382,6 +4379,9 @@ public class AndroidUtilities {
 
     public static boolean openForView(File f, String fileName, String mimeType, final Activity activity, Theme.ResourcesProvider resourcesProvider, boolean restrict) {
         if (f != null && f.exists()) {
+            if (restrictPlayPackageInstall(activity, fileName != null ? fileName : f.getName(), mimeType, restrict)) {
+                return true;
+            }
             String realMimeType = null;
             Intent intent = new Intent(Intent.ACTION_VIEW);
             intent.setFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
@@ -4429,6 +4429,18 @@ public class AndroidUtilities {
             return true;
         }
         return false;
+    }
+
+    private static boolean restrictPlayPackageInstall(Activity activity, String fileName, String mimeType, boolean silent) {
+        if (!BuildConfig.WEGRAM_PLAY_RELEASE || !((fileName != null && fileName.toLowerCase(Locale.ROOT).endsWith(".apk"))
+                || WegramTestUpdatePackage.APK_MIME.equalsIgnoreCase(mimeType))) {
+            return false;
+        }
+        if (!silent && activity != null && !activity.isFinishing()) {
+            new AlertDialog.Builder(activity).setMessage(getString(R.string.WgPlayApkUnavailable))
+                    .setPositiveButton(getString(R.string.OK), null).show();
+        }
+        return true;
     }
 
     public static boolean openForView(MessageObject message, Activity activity, Theme.ResourcesProvider resourcesProvider, boolean restrict) {

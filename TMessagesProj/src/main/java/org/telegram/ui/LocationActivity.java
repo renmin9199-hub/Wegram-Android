@@ -69,6 +69,7 @@ import androidx.recyclerview.widget.RecyclerView;
 
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.ApplicationLoader;
+import org.telegram.messenger.BuildConfig;
 import org.telegram.messenger.BuildVars;
 import org.telegram.messenger.ChatObject;
 import org.telegram.messenger.DialogObject;
@@ -111,6 +112,7 @@ import org.telegram.ui.Cells.SendLocationCell;
 import org.telegram.ui.Cells.ShadowSectionCell;
 import org.telegram.ui.Cells.SharingLiveLocationCell;
 import org.telegram.ui.Components.AlertsCreator;
+import org.telegram.ui.Components.WegramPlayPrivacy;
 import org.telegram.ui.Components.AvatarDrawable;
 import org.telegram.ui.Components.BackupImageView;
 import org.telegram.ui.Components.ChatAttachAlertLocationLayout;
@@ -1809,7 +1811,7 @@ public class LocationActivity extends BaseFragment implements NotificationCenter
             if (info == null) {
                 AlertDialog.Builder builder = new AlertDialog.Builder(getParentActivity());
                 builder.setTitle(getString(R.string.ShareLocationAlertTitle));
-                builder.setMessage(getString(R.string.ShareLocationAlertText));
+                builder.setMessage(WegramPlayPrivacy.withLiveLocationDisclosure(getParentActivity(), getString(R.string.ShareLocationAlertText)));
                 builder.setPositiveButton(getString(R.string.ShareLocationAlertButton), (dialog, id) -> shareLiveLocation(user, 900, radius));
                 builder.setNegativeButton(getString(R.string.Cancel), null);
                 showDialog(builder.create());
@@ -3003,7 +3005,19 @@ public class LocationActivity extends BaseFragment implements NotificationCenter
             if (activity != null) {
                 checkPermission = false;
                 if (activity.checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
-                    activity.requestPermissions(new String[]{Manifest.permission.ACCESS_COARSE_LOCATION, Manifest.permission.ACCESS_FINE_LOCATION}, 2);
+                    String[] permissions = {Manifest.permission.ACCESS_COARSE_LOCATION, Manifest.permission.ACCESS_FINE_LOCATION};
+                    if (!BuildConfig.WEGRAM_PLAY_RELEASE) {
+                        activity.requestPermissions(permissions, BasePermissionsActivity.REQUEST_CODE_GEOLOCATION);
+                    } else {
+                        Runnable requestLocation = () -> {
+                            if (getParentActivity() == activity && !isFinished && !isPaused()) {
+                                activity.requestPermissions(permissions, BasePermissionsActivity.REQUEST_CODE_GEOLOCATION);
+                            }
+                        };
+                        if (showDialog(WegramPlayPrivacy.locationDisclosure(activity, getResourceProvider(), false, requestLocation), true, null) == null) {
+                            checkPermission = true;
+                        }
+                    }
                 }
             }
         }

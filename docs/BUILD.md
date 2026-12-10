@@ -1,11 +1,20 @@
-# Build Wegram Public Beta
+# Build Wegram for the website and Google Play
 
 Check out the intended Wegram release tag or unpack that tag’s source archive. The reviewed vendor trees are present as regular tracked paths. The upstream submodule revisions are in [UPSTREAM.md](../UPSTREAM.md). Keep the licenses and build scripts with this source.
 
+| Edition | Gradle task | Application ID | Signing and channels |
+| --- | --- | --- | --- |
+| Website and GitHub | `:TMessagesProj_App:assembleAfatRelease -PwegramPublicBeta=true` | `app.wegram.android.beta` | Existing distribution signing key. Publish the same checked APK and SHA-256 on both channels. |
+| Google Play | `:TMessagesProj_App:bundleAfatRelease -PwegramPlayRelease=true` | `app.wegram.android` | Dedicated upload key. Play App Signing supplies the distribution certificates. |
+
+The website and GitHub APK retains the current Telegram client features and the existing upgrade path. The Play edition disables the native TON and Gram wallet, TON Connect, external revenue payouts, external checkout and purchase entry points that have no provisioned Play Billing catalog. Existing entitlements and supported balance flows remain available. The legacy card checkout and SafetyNet adapters are dependencies of direct distribution only. A local Play test without Firebase or Maps uses an isolated QA configuration and a separate signing key.
+
+Maintain routine updates through the website and GitHub edition. In the days before a planned Play submission, use the latest reviewed website source as the baseline, rerun the Play build with its own channel settings and production inputs, and verify the actual signed bundle and Play-distributed splits.
+
 ## Toolchain
 
-- JDK 21 for Gradle and Java 8 language compatibility for the app source.
-- Gradle wrapper 8.13 and Android Gradle Plugin 8.13.2.
+- JDK 21 for Gradle. The app compiles with Java 17 language compatibility.
+- Gradle wrapper 9.9.2 and Android Gradle Plugin 9.5.2.
 - Android SDK platform 36, Build-Tools 36.0.0, NDK 27.2.12479018 and CMake 3.22.1.
 - Git, Python 3 and the native tools documented under `TMessagesProj/jni/prebuild/` for rebuilding shipped prebuilt dependencies.
 
@@ -26,3 +35,15 @@ On Windows use `gradlew.bat` with those same arguments. This checkout builds `TM
 Use Android SDK `aapt2` or `apkanalyzer` to inspect the final Manifest, `apksigner verify --verbose --print-certs` to check the signer, and `zipalign -c -P 16 -v 4` to check the package. Confirm package, version, debug flags, split requirements and `arm64-v8a` contents before attempting a normal install and a same-signer upgrade.
 
 The Public Beta build uses the Android client path without the optional GSA verification AAR from other variants. Keep the source manifest, local toolchain versions, build arguments and the actual package certificate when recording release provenance.
+
+## Build the Google Play app bundle
+
+The Google Play package is `app.wegram.android`. The website Public Beta uses `app.wegram.android.beta`. They install separately and keep their own Android app data. Sign in again on the Play installation. Set the first Play `versionCode` above the highest code already used under the Play package, if any.
+
+In your ignored local configuration, supply the Wegram Telegram API settings, `WEGRAM_PLAY_UPLOAD_STORE_FILE`, `WEGRAM_PLAY_UPLOAD_STORE_PASSWORD`, `WEGRAM_PLAY_UPLOAD_KEY_ALIAS`, `WEGRAM_PLAY_UPLOAD_KEY_PASSWORD`, and `WEGRAM_PLAY_MAPS_KEY`. Enable `WEGRAM_FIREBASE_ENABLED` and supply a `TMessagesProj_App/google-services.json` with a Firebase Android client for `app.wegram.android`. If both packages use Firebase in one checkout, the configuration must contain both clients or be provisioned separately per build. Restrict the Maps key to the Play app ID and the production app signing certificate. Google Play uses the upload key for the AAB and the app signing key for Play-distributed APKs. [Android app signing](https://developer.android.com/studio/publish/app-signing)
+
+```powershell
+.\gradlew.bat :TMessagesProj_App:bundleAfatRelease -PwegramPlayRelease=true
+```
+
+Run `Tools/release/verify_aab.py` with `--expected-package app.wegram.android`, the real version, and the explicit AAB upload and local split signer SHA-256 fingerprints. Supply the AAB and the four locally generated APK sets. The verifier checks identities, signature, Manifest and 16 KiB alignment. Before production, validate the Play-distributed signing certificate from Play Console, run on a 16 KiB Android device or emulator with compatibility disabled, and verify sign-in, billing or unavailable-product handling, Maps, data deletion and background push. [Android 16 KiB page sizes](https://developer.android.com/guide/practices/page-sizes)

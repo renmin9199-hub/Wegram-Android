@@ -240,7 +240,7 @@ public class PremiumPreviewBottomSheet extends BottomSheetWithRecyclerListView i
         buttonDivider.getLayoutParams().height = 1;
         AndroidUtilities.updateViewVisibilityAnimated(buttonDivider, true, 1f, false);
 
-        if (!UserConfig.getInstance(currentAccount).isPremium() && needDefaultPremiumBtn()) {
+        if (org.telegram.messenger.BuildVars.canPurchaseInApp() && !UserConfig.getInstance(currentAccount).isPremium() && needDefaultPremiumBtn()) {
             buttonContainer.addView(premiumButtonView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 48, Gravity.CENTER_VERTICAL, 16, 0, 16, 0));
             ThemeBind.backgroundColor(buttonContainer, Theme.key_dialogBackground, resourcesProvider);
             containerView.addView(buttonContainer, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 68, Gravity.BOTTOM));

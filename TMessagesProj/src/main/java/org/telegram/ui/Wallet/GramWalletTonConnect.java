@@ -1159,6 +1159,10 @@ public class GramWalletTonConnect {
     private static BottomSheet showConnectSheet(Context context, int currentAccount, ConnectRequest connection,
             TLRPC.TL_urlAuthResultRequest auth, Theme.ResourcesProvider resourcesProvider,
             Utilities.Callback<TL_wallet.inputTonConnectOauthSession> onApproved, Runnable onComplete) {
+        if (!BuildVars.allowNativeWallet()) {
+            if (onComplete != null) onComplete.run();
+            return null;
+        }
         final GramWallet wallet = GramWallet.getInstance(currentAccount);
         final boolean oauth = auth != null;
         final TL_wallet.tonConnectSession session = oauth ? null : connection.session;
@@ -1349,6 +1353,7 @@ public class GramWalletTonConnect {
 
     public static void openTransactionRequest(Context context, int currentAccount, long sessionId, int messageId,
             Theme.ResourcesProvider resourcesProvider, Runnable onDismiss) {
+        if (!BuildVars.allowNativeWallet()) return;
         GramWallet wallet = GramWallet.getInstance(currentAccount);
         wallet.tonConnect.load(sessionId, messageId, (request, error) -> {
             if (request != null) {

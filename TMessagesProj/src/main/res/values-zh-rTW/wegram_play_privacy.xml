@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="WgPlayContactSyncTitle">同步裝置聯絡人</string>
+    <string name="WgPlayContactSyncDisclosure">繼續後，Wegram 可以讀取此裝置通訊錄中的姓名與電話號碼，並傳送給 Telegram，以尋找聯絡人及在背景維持同步。Wegram 也可能將你的 Telegram 聯絡人儲存至此裝置。你可以繼續聊天，無須開啟同步，也可以在「隱私與安全」中關閉同步。</string>
+    <string name="WgPlayLocationTitle">允許存取位置</string>
+    <string name="WgPlayLocationDisclosure">Wegram 會使用裝置位置置中顯示地圖，並透過 Telegram 尋找附近地點。你選擇傳送的位置會透過 Telegram 分享至該聊天。開啟即時位置分享後，即使應用程式關閉或未在使用，Wegram 仍會在背景更新位置，直到所選時長結束或你停止分享。</string>
+    <string name="WgPlayLocationAndPhotoDisclosure">Wegram 會使用裝置位置置中顯示地圖，並透過 Telegram 尋找附近地點。你選擇傳送的位置會透過 Telegram 分享至該聊天。即時位置會在背景持續更新，直到所選時長結束或你停止分享。Wegram 也可以讀取所選相片中的位置資料，為限時動態建議地點。</string>
+    <string name="WgPlayPhotoLocationDisclosure">Wegram 可以讀取所選相片中的位置資料，為限時動態建議地點。只有你選擇加入地點並發佈限時動態時，才會透過 Telegram 分享該地點。</string>
+    <string name="WgPlayThemeLocationDisclosure">Wegram 使用你的位置計算日出與日落時間，以自動切換深色模式。Android 可能查詢附近城市並在此設定頁顯示。你也可以手動設定時間。</string>
+    <string name="WgPlayLiveLocationDisclosure">即使應用程式關閉或未在使用，Wegram 也會在背景透過 Telegram 將位置更新傳送至該聊天。所選時長結束或你停止分享時，分享會結束。</string>
+</resources>

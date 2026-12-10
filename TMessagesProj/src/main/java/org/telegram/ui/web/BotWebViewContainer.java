@@ -4288,6 +4288,18 @@ public abstract class BotWebViewContainer extends FrameLayout implements Notific
                 }
 
                 @Override
+                public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+                    final Uri uri = request.getUrl();
+                    if (!bot && request.isForMainFrame() && !request.isRedirect() && request.hasGesture()
+                            && "GET".equals(request.getMethod())
+                            && Browser.shouldUseExternalBrowserForCleartext(uri) && !Browser.isInternalUri(uri, null)) {
+                        Browser.openUrl(context, uri);
+                        return true;
+                    }
+                    return shouldOverrideUrlLoading(view, uri.toString());
+                }
+
+                @Override
                 public boolean shouldOverrideUrlLoading(WebView view, String url) {
                     if (url == null) return false;
                     if (url.trim().startsWith("sms:")) {

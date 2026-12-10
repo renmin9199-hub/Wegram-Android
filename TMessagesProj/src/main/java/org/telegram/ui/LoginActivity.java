@@ -8,6 +8,7 @@
 
 package org.telegram.ui;
 
+import org.telegram.messenger.simbinding.SimBindController;
 import static org.telegram.messenger.AndroidUtilities.dp;
 import static org.telegram.messenger.AndroidUtilities.replaceArrows;
 import static org.telegram.messenger.AndroidUtilities.replaceSingleTag;
@@ -109,7 +110,6 @@ import com.google.android.gms.auth.api.signin.GoogleSignInAccount;
 import com.google.android.gms.auth.api.signin.GoogleSignInClient;
 import com.google.android.gms.auth.api.signin.GoogleSignInOptions;
 import com.google.android.gms.common.api.ApiException;
-import com.google.android.gms.safetynet.SafetyNet;
 import com.google.android.gms.tasks.CancellationTokenSource;
 import com.google.android.gms.tasks.Task;
 import com.google.android.play.core.integrity.IntegrityManager;
@@ -148,6 +148,7 @@ import org.telegram.messenger.SRPHelper;
 import org.telegram.messenger.SharedConfig;
 import org.telegram.messenger.UserConfig;
 import org.telegram.messenger.Utilities;
+import org.telegram.messenger.WegramLegacyAttestation;
 import org.telegram.tgnet.ConnectionsManager;
 import org.telegram.tgnet.RequestDelegate;
 import org.telegram.tgnet.SerializedData;
@@ -165,6 +166,7 @@ import org.telegram.ui.ActionBar.ThemeBind;
 import org.telegram.ui.ActionBar.ThemeDescription;
 import org.telegram.ui.Cells.CheckBoxCell;
 import org.telegram.ui.Components.AlertsCreator;
+import org.telegram.ui.Components.WegramPlayPrivacy;
 import org.telegram.ui.Components.AnimatedPhoneNumberEditText;
 import org.telegram.ui.Components.AvatarDrawable;
 import org.telegram.ui.Components.ForegroundColorSpanThemable;
@@ -343,7 +345,8 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
     private boolean checkPermissions = true;
     private boolean checkShowPermissions = true;
     private boolean newAccount;
-    private boolean syncContacts = true;
+    private boolean loginAccountActive;
+    private boolean syncContacts = !BuildConfig.WEGRAM_PLAY_RELEASE;
     private boolean testBackend = false;
 
     @ActivityMode
@@ -533,6 +536,7 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
 
     @Override
     public void onFragmentDestroy() {
+        setLoginAccountActive(false);
         super.onFragmentDestroy();
         for (int a = 0; a < views.length; a++) {
             if (views[a] != null) {
@@ -554,6 +558,9 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
 
     @Override
     public boolean onFragmentCreate() {
+        if (currentAccount < 0 || currentAccount >= UserConfig.MAX_ACCOUNT_COUNT) {
+            return false;
+        }
         getNotificationCenter().addWeakObserver(this, NotificationCenter.didUpdateConnectionState);
         getNotificationCenter().addWeakObserver(this, NotificationCenter.newSuggestionsAvailable);
         return super.onFragmentCreate();
@@ -729,7 +736,7 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
         }
         if (savedInstanceState != null) {
             currentViewNum = savedInstanceState.getInt("currentViewNum", 0);
-            syncContacts = savedInstanceState.getInt("syncContacts", 1) == 1;
+            syncContacts = savedInstanceState.getInt("syncContacts", BuildConfig.WEGRAM_PLAY_RELEASE ? 0 : 1) == 1;
             if (currentViewNum >= VIEW_CODE_MESSAGE && currentViewNum <= VIEW_CODE_CALL) {
                 int time = savedInstanceState.getInt("open");
                 if (time != 0 && Math.abs(System.currentTimeMillis() / 1000 - time) >= 24 * 60 * 60) {
@@ -946,6 +953,7 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
         if (newAccount) {
             ConnectionsManager.getInstance(currentAccount).setAppPaused(true, false);
         }
+        setLoginAccountActive(false);
         AndroidUtilities.removeAltFocusable(getParentActivity(), classGuid);
     }
 
@@ -953,6 +961,7 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
     public void onResume() {
         super.onResume();
         if (newAccount) {
+            setLoginAccountActive(true);
             ConnectionsManager.getInstance(currentAccount).setAppPaused(false, false);
         }
         AndroidUtilities.requestAdjustResize(getParentActivity(), classGuid);
@@ -984,6 +993,13 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
 
         if (currentViewNum >= 0 && currentViewNum < views.length) {
             views[currentViewNum].onResume();
+        }
+    }
+
+    private void setLoginAccountActive(boolean active) {
+        if (loginAccountActive != active) {
+            loginAccountActive = active;
+            BackgroundConnectionPolicy.setLoginAccountActive(currentAccount, active);
         }
     }
 
@@ -1534,6 +1550,10 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
     }
 
     public void setPage(@ViewNumber int page, boolean animated, Bundle params, boolean back) {
+        if (page == VIEW_PAY && BuildConfig.WEGRAM_PLAY_RELEASE) {
+            needShowAlert(getString(R.string.AppName), WegramUi.text(getContext(), R.string.WgPlayPurchaseUnavailable));
+            return;
+        }
         boolean needFloatingButton = page == VIEW_PHONE_INPUT || page == VIEW_REGISTER || page == VIEW_PASSWORD ||
                 page == VIEW_NEW_PASSWORD_STAGE_1 || page == VIEW_NEW_PASSWORD_STAGE_2 || page == VIEW_ADD_EMAIL || page == VIEW_CODE_PHRASE || page == VIEW_CODE_WORD;
         if (page == currentViewNum) {
@@ -1677,6 +1697,31 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
         onAuthSuccess(res);
     }
 
+    private static final int NO_DUPLICATE_LOGIN = -1;
+    private static final int UNVERIFIED_LOGIN_BACKEND = -2;
+
+    private static int findDuplicateLoginAccount(String phone, long userId, boolean testBackend) {
+        int result = NO_DUPLICATE_LOGIN;
+        for (int account : UserConfig.getActivatedAccounts()) {
+            TLRPC.User user = UserConfig.getAccountForDisplay(account).getCurrentUser();
+            if (user == null || (userId != 0 ? user.id != userId : !PhoneNumberUtils.compare(phone, user.phone))) {
+                continue;
+            }
+            Boolean storedBackend = ConnectionsManager.getAccountTestBackend(account);
+            if (storedBackend == null) {
+                result = UNVERIFIED_LOGIN_BACKEND;
+            } else if (storedBackend == testBackend) {
+                return account;
+            }
+        }
+        return result;
+    }
+
+    private void showUnverifiedLoginBackend() {
+        needShowAlert(getString(R.string.AppName), WegramUi.text(getContext(), R.string.WgLoginBackendUnverified));
+        needHideProgress(false);
+    }
+
     private void onAuthSuccess(TLRPC.TL_auth_authorization res) {
         onAuthSuccess(res, false);
     }
@@ -1693,7 +1738,7 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
         UserConfig.getInstance(currentAccount).setCurrentUser(res.user);
         UserConfig.getInstance(currentAccount).saveConfig(true);
         ConnectionsManager.getInstance(currentAccount).setPushConnectionEnabled(
-                BackgroundConnectionPolicy.isConnectionEnabled(currentAccount));
+                BackgroundConnectionPolicy.shouldUseNativePushConnection(currentAccount));
         // Start the configured background receiver as soon as the first login completes.
         ApplicationLoader.startPushService();
         MessagesStorage.getInstance(currentAccount).cleanup(true);
@@ -1705,6 +1750,7 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
         ContactsController.getInstance(currentAccount).checkAppAccount();
         MessagesController.getInstance(currentAccount).checkPromoInfo(true);
         ConnectionsManager.getInstance(currentAccount).updateDcSettings();
+        SimBindController.getInstance(currentAccount).onLogin();
         MessagesController.getInstance(currentAccount).loadAppConfig();
         MessagesController.getInstance(currentAccount).loadWebBrowserConfig();
         MessagesController.getInstance(currentAccount).checkPeerColors(false);
@@ -1857,11 +1903,12 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
                             FileLog.e("{"+reason+"} Resend firebase sms because integrity threw error", e);
                             resendCodeFromSafetyNet(params, res, reason);
                         });
+                } else if (BuildConfig.WEGRAM_PLAY_RELEASE) {
+                    // This legacy challenge requires a SafetyNet token. Only the server
+                    // can choose a supported replacement challenge or login method.
+                    resendCodeFromSafetyNet(params, res, "SAFETYNET_RETIRED");
                 } else {
-                    SafetyNet.getClient(ApplicationLoader.applicationContext).attest(res.type.nonce, BuildVars.SAFETYNET_KEY)
-                    .addOnSuccessListener(attestationResponse -> {
-                        String jws = attestationResponse.getJwsResult();
-
+                    WegramLegacyAttestation.request(res.type.nonce, jws -> {
                         if (jws != null) {
                             TLRPC.TL_auth_requestFirebaseSms req = new TLRPC.TL_auth_requestFirebaseSms();
                             req.phone_number = phone;
@@ -1913,8 +1960,7 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
                             FileLog.d("{SAFETYNET_NULL_JWS} Resend firebase sms because JWS = null");
                             resendCodeFromSafetyNet(params, res, "SAFETYNET_NULL_JWS");
                         }
-                    })
-                    .addOnFailureListener(e -> {
+                    }, e -> {
                         FileLog.e(e);
 
                         final String reason = "SAFETYNET_EXCEPTION_" + errorString(e);
@@ -2505,7 +2551,7 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
             });
 
             int bottomMargin = 72;
-            if (newAccount && activityMode == MODE_LOGIN) {
+            if ((newAccount || BuildConfig.WEGRAM_PLAY_RELEASE) && activityMode == MODE_LOGIN) {
                 syncContactsBox = new CheckBoxCell(context, 2);
                 syncContactsBox.setText(getString("SyncContacts", R.string.SyncContacts), "", syncContacts, false);
                 addView(syncContactsBox, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.MATCH_PARENT, Gravity.LEFT | Gravity.TOP, 16, 0, 16 + (LocaleController.isRTL && AndroidUtilities.isSmallScreen() ? 56 : 0), 0));
@@ -2515,13 +2561,25 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
                         return;
                     }
                     CheckBoxCell cell = (CheckBoxCell) v;
-                    syncContacts = !syncContacts;
-                    cell.setChecked(syncContacts, true);
-                    if (syncContacts) {
-                        BulletinFactory.of(slideViewsContainer, null).createSimpleBulletin(R.raw.contacts_sync_on, getString("SyncContactsOn", R.string.SyncContactsOn)).show();
-                    } else {
-                        BulletinFactory.of(slideViewsContainer, null).createSimpleBulletin(R.raw.contacts_sync_off, getString("SyncContactsOff", R.string.SyncContactsOff)).show();
+                    Runnable toggleContacts = () -> {
+                        syncContacts = !syncContacts;
+                        cell.setChecked(syncContacts, true);
+                        if (syncContacts) {
+                            BulletinFactory.of(slideViewsContainer, null).createSimpleBulletin(R.raw.contacts_sync_on, getString("SyncContactsOn", R.string.SyncContactsOn)).show();
+                        } else {
+                            BulletinFactory.of(slideViewsContainer, null).createSimpleBulletin(R.raw.contacts_sync_off, getString("SyncContactsOff", R.string.SyncContactsOff)).show();
+                        }
+                    };
+                    if (BuildConfig.WEGRAM_PLAY_RELEASE && !syncContacts) {
+                        Activity activity = getParentActivity();
+                        LoginActivity.this.showDialog(WegramPlayPrivacy.contactSyncDisclosure(activity, getResourceProvider(), () -> {
+                            if (!isFinished && activity == getParentActivity()) {
+                                toggleContacts.run();
+                            }
+                        }));
+                        return;
                     }
+                    toggleContacts.run();
                 });
             }
 
@@ -2961,7 +3019,7 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
                         currentDoneType = DONE_TYPE_FLOATING;
                         needShowProgress(0, false);
 
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && AndroidUtilities.isSimAvailable()) {
+                        if (!BuildConfig.WEGRAM_PLAY_RELEASE && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && AndroidUtilities.isSimAvailable()) {
                             boolean allowCall = getParentActivity().checkSelfPermission(Manifest.permission.READ_PHONE_STATE) == PackageManager.PERMISSION_GRANTED;
                             boolean allowCancelCall = getParentActivity().checkSelfPermission(Manifest.permission.CALL_PHONE) == PackageManager.PERMISSION_GRANTED;
                             boolean allowReadCallLog = Build.VERSION.SDK_INT < Build.VERSION_CODES.P || getParentActivity().checkSelfPermission(Manifest.permission.READ_CALL_LOG) == PackageManager.PERMISSION_GRANTED;
@@ -3042,7 +3100,7 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
             boolean allowReadCallLog = true;
             boolean allowReadPhoneNumbers = true;
 
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && simcardAvailable) {
+            if (!BuildConfig.WEGRAM_PLAY_RELEASE && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && simcardAvailable) {
                 allowCall = getParentActivity().checkSelfPermission(Manifest.permission.READ_PHONE_STATE) == PackageManager.PERMISSION_GRANTED;
                 allowCancelCall = getParentActivity().checkSelfPermission(Manifest.permission.CALL_PHONE) == PackageManager.PERMISSION_GRANTED;
                 allowReadCallLog = Build.VERSION.SDK_INT < Build.VERSION_CODES.P || getParentActivity().checkSelfPermission(Manifest.permission.READ_CALL_LOG) == PackageManager.PERMISSION_GRANTED;
@@ -3106,37 +3164,32 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
                 return;
             }
             String phone = PhoneFormat.stripExceptNumbers("" + codeField.getText() + phoneField.getText());
-            if (activityMode == MODE_LOGIN) {
-                if (getParentActivity() instanceof LaunchActivity) {
-                    for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
-                        UserConfig userConfig = UserConfig.getInstance(a);
-                        if (!userConfig.isClientActivated()) {
-                            continue;
+            if (activityMode == MODE_LOGIN && getParentActivity() instanceof LaunchActivity) {
+                int existingAccount = findDuplicateLoginAccount(phone, 0, testBackend);
+                if (existingAccount == UNVERIFIED_LOGIN_BACKEND) {
+                    showUnverifiedLoginBackend();
+                    return;
+                }
+                if (existingAccount >= 0) {
+                    AlertDialog.Builder builder = new AlertDialog.Builder(getParentActivity());
+                    builder.setTitle(getString(R.string.AppName));
+                    builder.setMessage(getString("AccountAlreadyLoggedIn", R.string.AccountAlreadyLoggedIn));
+                    builder.setPositiveButton(getString("AccountSwitch", R.string.AccountSwitch), (dialog, which) -> {
+                        if (UserConfig.selectedAccount != existingAccount) {
+                            ((LaunchActivity) getParentActivity()).switchToAccount(existingAccount, true);
                         }
-                        String userPhone = userConfig.getCurrentUser().phone;
-                        if (PhoneNumberUtils.compare(phone, userPhone) && ConnectionsManager.getInstance(a).isTestBackend() == testBackend) {
-                            final int num = a;
-                            AlertDialog.Builder builder = new AlertDialog.Builder(getParentActivity());
-                            builder.setTitle(getString(R.string.AppName));
-                            builder.setMessage(getString("AccountAlreadyLoggedIn", R.string.AccountAlreadyLoggedIn));
-                            builder.setPositiveButton(getString("AccountSwitch", R.string.AccountSwitch), (dialog, which) -> {
-                                if (UserConfig.selectedAccount != num) {
-                                    ((LaunchActivity) getParentActivity()).switchToAccount(num, true);
-                                }
-                                finishFragment();
-                            });
-                            builder.setNegativeButton(getString("OK", R.string.OK), null);
-                            showDialog(builder.create());
-                            needHideProgress(false);
-                            return;
-                        }
-                    }
+                        finishFragment();
+                    });
+                    builder.setNegativeButton(getString("OK", R.string.OK), null);
+                    showDialog(builder.create());
+                    needHideProgress(false);
+                    return;
                 }
             }
 
             TLRPC.TL_codeSettings settings = new TLRPC.TL_codeSettings();
-            settings.allow_flashcall = simcardAvailable && allowCall && allowCancelCall && allowReadCallLog;
-            settings.allow_missed_call = simcardAvailable && allowCall;
+            settings.allow_flashcall = !BuildConfig.WEGRAM_PLAY_RELEASE && simcardAvailable && allowCall && allowCancelCall && allowReadCallLog;
+            settings.allow_missed_call = !BuildConfig.WEGRAM_PLAY_RELEASE && simcardAvailable && allowCall;
             settings.allow_firebase = PushListenerController.GooglePushListenerServiceProvider.INSTANCE.hasServices();
             settings.allow_app_hash = settings.allow_firebase && !TextUtils.isEmpty(BuildVars.getSmsHash());
             if (forceDisableSafetyNet || TextUtils.isEmpty(BuildVars.SAFETYNET_KEY)) {
@@ -3305,7 +3358,7 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
 
         private boolean numberFilled;
         public void fillNumber() {
-            if (numberFilled || activityMode != MODE_LOGIN) {
+            if (BuildConfig.WEGRAM_PLAY_RELEASE || numberFilled || activityMode != MODE_LOGIN) {
                 return;
             }
             try {
@@ -3643,9 +3696,16 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
 
             requestingPasskey = true;
             requestedPasskey = true;
-            cancelRequestingPasskey = PasskeysController.login(getContext(), currentAccount, clickedButton, (userId, authObject, err) -> {
+            final boolean requestedTestBackend = testBackend;
+            cancelRequestingPasskey = PasskeysController.login(getContext(), currentAccount, clickedButton, userId ->
+                    userId == 0 || !(getParentActivity() instanceof LaunchActivity)
+                            || findDuplicateLoginAccount(null, userId, requestedTestBackend) != UNVERIFIED_LOGIN_BACKEND, (userId, authObject, err) -> {
                 cancelRequestingPasskey = null;
                 requestingPasskey = false;
+                if (PasskeysController.LOGIN_BACKEND_UNVERIFIED.equals(err)) {
+                    showUnverifiedLoginBackend();
+                    return;
+                }
                 if (err != null && ("EMPTY".equals(err) || "CANCELLED".equals(err))) {
                     if (subtitleView != null && "CANCELLED".equals(err)) {
                         subtitleView.setText(AndroidUtilities.replaceArrows(AndroidUtilities.replaceSingleTag(getString(R.string.StartTextPasskey), () -> {
@@ -3655,19 +3715,18 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
                     return;
                 }
                 if (userId != 0 && getParentActivity() instanceof LaunchActivity) {
-                    for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
-                        UserConfig userConfig = UserConfig.getInstance(a);
-                        if (!userConfig.isClientActivated()) {
-                            continue;
+                    int existingAccount = findDuplicateLoginAccount(null, userId, requestedTestBackend);
+                    if (existingAccount == UNVERIFIED_LOGIN_BACKEND) {
+                        showUnverifiedLoginBackend();
+                        return;
+                    }
+                    if (existingAccount >= 0) {
+                        if (UserConfig.selectedAccount != existingAccount) {
+                            ((LaunchActivity) getParentActivity()).switchToAccount(existingAccount, true);
                         }
-                        if (userConfig.getClientUserId() == userId && ConnectionsManager.getInstance(a).isTestBackend() == testBackend) {
-                            if (UserConfig.selectedAccount != a) {
-                                ((LaunchActivity) getParentActivity()).switchToAccount(a, true);
-                            }
-                            finishFragment();
-                            needHideProgress(false);
-                            return;
-                        }
+                        finishFragment();
+                        needHideProgress(false);
+                        return;
                     }
                 }
                 if (err != null && err.contains("SESSION_PASSWORD_NEEDED")) {

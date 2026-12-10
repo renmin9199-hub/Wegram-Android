@@ -1074,7 +1074,7 @@ public final class WidgetMedia {
 
     /** Gram Wallet for this user where the widget may ask its bot (docs/sdk-v1.md §5.13): `context.wallet`. */
     private static boolean walletAvailable(Entry entry) {
-        return entry.canQuery && !entry.preview && MessagesController.getInstance(entry.account).config.walletAvailable.get();
+        return entry.canQuery && !entry.preview && MessagesController.getInstance(entry.account).config.isWalletAvailable();
     }
 
     /**

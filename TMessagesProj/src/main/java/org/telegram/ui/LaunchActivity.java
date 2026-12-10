@@ -92,9 +92,6 @@ import androidx.core.view.ViewCompat;
 
 import com.google.android.gms.common.api.Status;
 import com.google.common.primitives.Longs;
-import com.google.firebase.appindexing.Action;
-import com.google.firebase.appindexing.FirebaseUserActions;
-import com.google.firebase.appindexing.builders.AssistActionBuilder;
 
 import org.telegram.PhoneFormat.PhoneFormat;
 import org.telegram.messenger.AccountInstance;
@@ -102,6 +99,7 @@ import org.telegram.messenger.AccountNotificationScope;
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.AnimationNotificationsLocker;
 import org.telegram.messenger.ApplicationLoader;
+import org.telegram.messenger.BackgroundConnectionPolicy;
 import org.telegram.messenger.AutoDeleteMediaTask;
 import org.telegram.messenger.BackupAgent;
 import org.telegram.messenger.BetaUpdate;
@@ -133,6 +131,7 @@ import org.telegram.messenger.NotificationCenter;
 import org.telegram.messenger.NotificationAccountIdentity;
 import org.telegram.messenger.NotificationsController;
 import org.telegram.messenger.OpenAttachedMenuBotReceiver;
+import org.telegram.messenger.PushAccountRouter;
 import org.telegram.messenger.PushListenerController;
 import org.telegram.messenger.R;
 import org.telegram.messenger.SendMessagesHelper;
@@ -1235,6 +1234,7 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
         }
         switchingAccount = true;
 
+        final boolean keepSplitScreenConnection = splitScreenNetworkAccount == currentAccount;
         ConnectionsManager.getInstance(currentAccount).setAppPaused(true, false);
         UserConfig.setSelectedAccount(account);
         if (!AccountNotificationScope.isAllAccounts()) {
@@ -1266,8 +1266,11 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
             layersActionBarLayout.rebuildFragments(INavigationLayout.REBUILD_FLAG_REBUILD_LAST);
             rightActionBarLayout.rebuildFragments(INavigationLayout.REBUILD_FLAG_REBUILD_LAST);
         }
-        if (!ApplicationLoader.mainInterfacePaused) {
+        if (!ApplicationLoader.mainInterfacePaused || keepSplitScreenConnection) {
             ConnectionsManager.getInstance(currentAccount).setAppPaused(false, false);
+        }
+        if (keepSplitScreenConnection) {
+            splitScreenNetworkAccount = currentAccount;
         }
         if (UserConfig.getInstance(account).unacceptedTermsOfService != null) {
             showTosActivity(account, UserConfig.getInstance(account).unacceptedTermsOfService);
@@ -1278,28 +1281,23 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
     }
 
     private void switchToAvailableAccountOrLogout() {
-        int account = -1;
-        for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
-            if (UserConfig.getInstance(a).isClientActivated()) {
-                account = a;
-                break;
-            }
-        }
         if (termsOfServiceView != null) {
             termsOfServiceView.setVisibility(View.GONE);
         }
-        if (account != -1) {
-            switchToAccount(account, true);
-        } else {
-            RestrictedLanguagesSelectActivity.checkRestrictedLanguages(true);
-            clearFragments();
-            actionBarLayout.rebuildLogout();
-            if (AndroidUtilities.isTablet()) {
-                layersActionBarLayout.rebuildLogout();
-                rightActionBarLayout.rebuildLogout();
+        for (int account : UserConfig.getActivatedAccounts()) {
+            if (UserConfig.isValidAccount(account)) {
+                switchToAccount(account, true);
+                return;
             }
-            presentFragment(new IntroActivity().setOnLogout());
         }
+        RestrictedLanguagesSelectActivity.checkRestrictedLanguages(true);
+        clearFragments();
+        actionBarLayout.rebuildLogout();
+        if (AndroidUtilities.isTablet()) {
+            layersActionBarLayout.rebuildLogout();
+            rightActionBarLayout.rebuildLogout();
+        }
+        presentFragment(new IntroActivity().setOnLogout());
     }
 
     public void clearFragments() {
@@ -1943,15 +1941,6 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
 
                     final LinkManager linkManager = new LinkManager(this, intentAccount[0], progress, openedTelegram);
                     if (linkManager.handle(data)) {
-                        if (intent.hasExtra(EXTRA_ACTION_TOKEN)) {
-                            final boolean success = true;
-                            final Action assistAction = new AssistActionBuilder()
-                                .setActionToken(intent.getStringExtra(EXTRA_ACTION_TOKEN))
-                                .setActionStatus(success ? Action.Builder.STATUS_TYPE_COMPLETED : Action.Builder.STATUS_TYPE_FAILED)
-                                .build();
-                            FirebaseUserActions.getInstance(this).end(assistAction);
-                            intent.removeExtra(EXTRA_ACTION_TOKEN);
-                        }
                         return true;
                     }
 
@@ -2627,17 +2616,14 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
                                             } catch (NumberFormatException ignore) {}
                                         }
                                         if (accountUserID != null) {
-                                            try {
-                                                long wantUserId = Long.parseLong(accountUserID);
-                                                for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
-                                                    UserConfig cfg = UserConfig.getInstance(a);
-                                                    if (cfg.isClientActivated() && cfg.getClientUserId() == wantUserId) {
-                                                        intentAccount[0] = a;
-                                                        switchToAccount(a, true);
-                                                        break;
-                                                    }
-                                                }
-                                            } catch (NumberFormatException ignore) {}
+                                            int account = PushAccountRouter.findAccount(accountUserID);
+                                            if (account >= 0) {
+                                                intentAccount[0] = account;
+                                                switchToAccount(account, true);
+                                            } else {
+                                                push_user_id = push_chat_id = 0;
+                                                push_msg_id = 0;
+                                            }
                                         }
                                     } else if (url.startsWith("tg:passport") || url.startsWith("tg://passport") || url.startsWith("tg:secureid")) {
                                         url = url.replace("tg:passport", "tg://telegram.org").replace("tg://passport", "tg://telegram.org").replace("tg:secureid", "tg://telegram.org");
@@ -2780,7 +2766,7 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
                                             progress.end();
                                         }
                                         // the built-in wallet, as the settings' Money row; without it the Gram Earnings
-                                        if (MessagesController.getInstance(intentAccount[0]).config.walletAvailable.get()) {
+                                        if (MessagesController.getInstance(intentAccount[0]).config.isWalletAvailable()) {
                                             presentFragment(new org.telegram.ui.Wallet.WalletActivity());
                                         } else {
                                             presentFragment(new TONIntroActivity());
@@ -2868,15 +2854,6 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
                                 }
                             }
                         }
-                        if (intent.hasExtra(EXTRA_ACTION_TOKEN)) {
-                            final boolean success = UserConfig.getInstance(currentAccount).isClientActivated() && "tg".equals(scheme) && unsupportedUrl == null;
-                            final Action assistAction = new AssistActionBuilder()
-                                    .setActionToken(intent.getStringExtra(EXTRA_ACTION_TOKEN))
-                                    .setActionStatus(success ? Action.Builder.STATUS_TYPE_COMPLETED : Action.Builder.STATUS_TYPE_FAILED)
-                                    .build();
-                            FirebaseUserActions.getInstance(this).end(assistAction);
-                            intent.removeExtra(EXTRA_ACTION_TOKEN);
-                        }
                         if (code != null || UserConfig.getInstance(currentAccount).isClientActivated()) {
                             if (phone != null || phoneHash != null) {
                                 AlertDialog cancelDeleteProgressDialog = new AlertDialog(LaunchActivity.this, AlertDialog.ALERT_TYPE_SPINNER);
@@ -2924,22 +2901,21 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
                                     if (cursor != null) {
                                         if (cursor.moveToFirst()) {
                                             long userId = cursor.getLong(cursor.getColumnIndex(ContactsContract.Data.DATA4));
-                                            int accountId = Utilities.parseInt(cursor.getString(cursor.getColumnIndex(ContactsContract.RawContacts.ACCOUNT_NAME)));
-                                            for (int a = -1; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
-                                                int i = a == -1 ? intentAccount[0] : a;
-                                                if ((a == -1 && MessagesStorage.getInstance(i).containsLocalDialog(userId)) || UserConfig.getInstance(i).getClientUserId() == accountId) {
-                                                    intentAccount[0] = i;
-                                                    switchToAccount(intentAccount[0], true);
-                                                    break;
+                                            String owner = cursor.getString(cursor.getColumnIndex(ContactsContract.RawContacts.ACCOUNT_NAME));
+                                            int account = PushAccountRouter.findAccount(owner);
+                                            if (account >= 0 || TextUtils.isEmpty(owner)) {
+                                                if (account >= 0) {
+                                                    intentAccount[0] = account;
+                                                    switchToAccount(account, true);
                                                 }
-                                            }
-                                            NotificationCenter.getInstance(intentAccount[0]).postNotificationName(NotificationCenter.closeChats);
-                                            push_user_id = userId;
-                                            String mimeType = cursor.getString(cursor.getColumnIndex(ContactsContract.Data.MIMETYPE));
-                                            if (TextUtils.equals(mimeType, ContactsController.getContactMimeType("call"))) {
-                                                audioCallUser = true;
-                                            } else if (TextUtils.equals(mimeType, ContactsController.getContactMimeType("call.video"))) {
-                                                videoCallUser = true;
+                                                NotificationCenter.getInstance(intentAccount[0]).postNotificationName(NotificationCenter.closeChats);
+                                                push_user_id = userId;
+                                                String mimeType = cursor.getString(cursor.getColumnIndex(ContactsContract.Data.MIMETYPE));
+                                                if (TextUtils.equals(mimeType, ContactsController.getContactMimeType("call"))) {
+                                                    audioCallUser = true;
+                                                } else if (TextUtils.equals(mimeType, ContactsController.getContactMimeType("call.video"))) {
+                                                    videoCallUser = true;
+                                                }
                                             }
                                         }
                                     }
@@ -6148,6 +6124,12 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
     private boolean wegramCompatibilityNoticeShown;
     private long wegramUpdateCheckGeneration;
     public void checkAppUpdate(boolean force, Browser.Progress progress) {
+        if (BuildConfig.WEGRAM_PLAY_RELEASE) {
+            if (progress != null) {
+                progress.end();
+            }
+            return;
+        }
         final boolean wegramBuild = BuildVars.isWegramBuild();
         if (!wegramBuild && !ApplicationLoader.isStandaloneBuild() && !ApplicationLoader.isBetaBuild()) {
             return;
@@ -6971,7 +6953,14 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
         WidgetMedia.onAppPaused(true);
         PipCoordinator.getInstance().onActivityPause(this);
         NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.stopAllHeavyOperations, 4096);
+        final boolean keepSplitScreenConnection = keepsSplitScreenConnection();
+        if (keepSplitScreenConnection) {
+            // Retain the already-resumed connection until this window actually stops being visible.
+            splitScreenNetworkAccount = currentAccount;
+        }
+        ApplicationLoader.mainInterfaceVisibleInSplitScreen = keepSplitScreenConnection;
         ApplicationLoader.mainInterfacePaused = true;
+        BackgroundConnectionPolicy.onForegroundStateChanged();
         int account = currentAccount;
         Utilities.stageQueue.postRunnable(() -> {
             ApplicationLoader.mainInterfacePausedStageQueue = true;
@@ -7000,7 +6989,9 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
         if (ApplicationLoader.applicationLoaderInstance != null) {
             doNotPause = ApplicationLoader.applicationLoaderInstance.onPause();
         }
-        ConnectionsManager.getInstance(currentAccount).setAppPaused(!doNotPause, false);
+        if (!keepSplitScreenConnection) {
+            ConnectionsManager.getInstance(currentAccount).setAppPaused(!doNotPause, false);
+        }
         if (PhotoViewer.hasInstance() && PhotoViewer.getInstance().isVisible()) {
             PhotoViewer.getInstance().onPause();
         }
@@ -7020,6 +7011,34 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
     }
 
     private boolean isStarted;
+    private int splitScreenNetworkAccount = -1;
+
+    private boolean keepsSplitScreenConnection() {
+        return isStarted && Build.VERSION.SDK_INT >= 24 && isInMultiWindowMode()
+                && (Build.VERSION.SDK_INT < 26 || !isInPictureInPictureMode());
+    }
+
+    private void updatePausedSplitScreenConnection() {
+        if (!ApplicationLoader.mainInterfacePaused) {
+            return;
+        }
+        final boolean visible = keepsSplitScreenConnection();
+        if (visible == (splitScreenNetworkAccount >= 0)) {
+            return;
+        }
+        if (visible) {
+            splitScreenNetworkAccount = currentAccount;
+            ApplicationLoader.mainInterfaceVisibleInSplitScreen = true;
+            BackgroundConnectionPolicy.onForegroundStateChanged();
+            ConnectionsManager.getInstance(currentAccount).setAppPaused(false, false);
+        } else {
+            int account = splitScreenNetworkAccount;
+            splitScreenNetworkAccount = -1;
+            ApplicationLoader.mainInterfaceVisibleInSplitScreen = false;
+            ConnectionsManager.getInstance(account).setAppPaused(true, false);
+            BackgroundConnectionPolicy.onForegroundStateChanged();
+        }
+    }
 
     @Override
     protected void onStart() {
@@ -7028,6 +7047,7 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
         PipCoordinator.getInstance().onActivityStart(this);
         Browser.bindCustomTabsService(this);
         ApplicationLoader.mainInterfaceStopped = false;
+        updatePausedSplitScreenConnection();
         GroupCallPip.updateVisibility(this);
         if (GroupCallActivity.groupCallInstance != null) {
             GroupCallActivity.groupCallInstance.onResume();
@@ -7048,6 +7068,7 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
         }
         Browser.unbindCustomTabsService(this);
         ApplicationLoader.mainInterfaceStopped = true;
+        updatePausedSplitScreenConnection();
         GroupCallPip.updateVisibility(this);
         if (GroupCallActivity.groupCallInstance != null) {
             GroupCallActivity.groupCallInstance.onPause();
@@ -7073,6 +7094,7 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
     @Override
     public void onPictureInPictureModeChanged(boolean isInPictureInPictureMode, @NonNull Configuration newConfig) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig);
+        updatePausedSplitScreenConnection();
         PipCoordinator.getInstance().onPictureInPictureModeChanged(isInPictureInPictureMode);
 
         if (!isInPictureInPictureMode && !isStarted) {
@@ -7299,7 +7321,11 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
         //FileLog.d("UI resume time = " + (SystemClock.elapsedRealtime() - ApplicationLoader.startTime));
         NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.startAllHeavyOperations, 4096);
         MediaController.getInstance().setFeedbackView(feedbackView = actionBarLayout.getView(), true);
+        final boolean connectionAlreadyResumed = splitScreenNetworkAccount == currentAccount;
+        splitScreenNetworkAccount = -1;
+        ApplicationLoader.mainInterfaceVisibleInSplitScreen = false;
         ApplicationLoader.mainInterfacePaused = false;
+        BackgroundConnectionPolicy.onForegroundStateChanged();
         MessagesController.getInstance(currentAccount).sortDialogs(null);
         showLanguageAlert();
         Utilities.stageQueue.postRunnable(() -> {
@@ -7335,7 +7361,9 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
                 overlay.onResume();
             }
         }
-        ConnectionsManager.getInstance(currentAccount).setAppPaused(false, false);
+        if (!connectionAlreadyResumed) {
+            ConnectionsManager.getInstance(currentAccount).setAppPaused(false, false);
+        }
         updateCurrentConnectionState(currentAccount);
         if (PhotoViewer.hasInstance() && PhotoViewer.getInstance().isVisible()) {
             PhotoViewer.getInstance().onResume();
@@ -7483,6 +7511,7 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
         orientationController.update();
         checkLayout();
         super.onMultiWindowModeChanged(isInMultiWindowMode);
+        updatePausedSplitScreenConnection();
     }
 
     @Override
@@ -8959,15 +8988,7 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
             } else if (layersActionBarLayout != null && layout != layersActionBarLayout) {
                 layersActionBarLayout.getView().setVisibility(View.VISIBLE);
 
-                int account = -1;
-                for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
-                    if (UserConfig.getInstance(a).isClientActivated()) {
-                        account = a;
-                        break;
-                    }
-                }
-
-                if (fragment instanceof LoginActivity && account == -1) {
+                if (fragment instanceof LoginActivity && UserConfig.getActivatedAccountsCount() == 0) {
                     backgroundTablet.setVisibility(View.VISIBLE);
                     shadowTablet.setBackgroundColor(0x00000000);
                 } else {
@@ -9032,15 +9053,7 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
             } else if (layout != layersActionBarLayout) {
                 layersActionBarLayout.getView().setVisibility(View.VISIBLE);
 
-                int account = -1;
-                for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
-                    if (UserConfig.getInstance(a).isClientActivated()) {
-                        account = a;
-                        break;
-                    }
-                }
-
-                if (fragment instanceof LoginActivity && account == -1) {
+                if (fragment instanceof LoginActivity && UserConfig.getActivatedAccountsCount() == 0) {
                     backgroundTablet.setVisibility(View.VISIBLE);
                     shadowTablet.setBackgroundColor(0x00000000);
                 } else {

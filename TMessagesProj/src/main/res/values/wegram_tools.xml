@@ -1,4 +1,5 @@
 <resources>
+    <string name="WgLoginBackendUnverified">Wegram couldn’t verify which server the matching account uses. Check that account before trying again.</string>
     <string name="WgManaged">Managed by me</string>
     <string name="WgOwner">Created by me</string>
     <string name="WgAdmin">Administered by me</string>
@@ -78,6 +79,7 @@
     <string name="WgTargetGroupRemoveConfirm">Remove “%1$s” from this target group?</string>
     <string name="WgTargetGroupSaved">Target group saved</string>
     <string name="WgTargetGroupSaveError">Could not save this target group.</string>
+    <string name="WgTargetGroupCapacityLimit">You can save up to 100 target groups and 250 destinations per group.</string>
     <string name="WgTargetGroupDeleted">Target group deleted</string>
     <string name="WgTargetGroupDeleteError">Could not delete this target group.</string>
 </resources>

@@ -27,6 +27,14 @@
 -keepclasseswithmembers,includedescriptorclasses class org.telegram.messenger.* {
     native <methods>;
 }
+# Chelp service-directory Ed25519 verification is resolved by its static JNI name.
+-keepclasseswithmembers class org.telegram.ui.WegramServiceDirectory {
+    private static native boolean verifyEd25519(byte[], byte[], byte[]);
+}
+# UItem registers these row factories by Class. Merging them can make action rows use switch views.
+-keep,allowobfuscation class org.telegram.ui.WegramSettingsRows$* extends org.telegram.ui.Components.UItem$UItemFactory {
+    <init>();
+}
 # gifvideo.cpp: FindClass + GetMethodID, called from the native reader.
 -keep class org.telegram.messenger.AnimatedFileDrawableStream {
     int read(int, int);

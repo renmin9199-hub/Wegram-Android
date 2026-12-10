@@ -82,18 +82,34 @@ public class CacheByChatsController {
     }
 
     public ArrayList<KeepMediaException> getKeepMediaExceptions(int type) {
+        return readKeepMediaExceptions(currentAccount, type, false);
+    }
+
+    private static ArrayList<KeepMediaException> readKeepMediaExceptions(int account, int type, boolean requireComplete) {
         ArrayList<KeepMediaException> exceptions = new ArrayList<>();
         HashSet<Long> idsSet = new HashSet<>();
-        String exceptionsHash = UserConfig.getInstance(currentAccount).getPreferences().getString("keep_media_exceptions_" + type, "");
+        String exceptionsHash = UserConfig.getInstance(account).getPreferences().getString("keep_media_exceptions_" + type, "");
         if (TextUtils.isEmpty(exceptionsHash)) {
             return exceptions;
         } else {
+            if (requireComplete) {
+                for (int i = 0; i < exceptionsHash.length(); i++) {
+                    if (Character.digit(exceptionsHash.charAt(i), 16) < 0) {
+                        throw new IllegalStateException("Invalid media retention exception encoding");
+                    }
+                }
+                if ((exceptionsHash.length() & 1) != 0 || exceptionsHash.length() < 8) {
+                    throw new IllegalStateException("Incomplete media retention exception encoding");
+                }
+            }
             ByteBuffer byteBuffer = ByteBuffer.wrap(Utilities.hexToBytes(exceptionsHash));
             int n = byteBuffer.getInt();
+            if (requireComplete && (n < 0 || n * 12L != byteBuffer.remaining())) {
+                throw new IllegalStateException("Incomplete media retention exception record");
+            }
             for (int i = 0; i < n; i++) {
                 KeepMediaException exception = new KeepMediaException(byteBuffer.getLong(), byteBuffer.getInt());
-                if (!idsSet.contains(exception.dialogId)) {
-                    idsSet.add(exception.dialogId);
+                if (requireComplete || idsSet.add(exception.dialogId)) {
                     exceptions.add(exception);
                 }
             }
@@ -143,52 +159,29 @@ public class CacheByChatsController {
         SharedConfig.getPreferences().edit().putInt("keep_media_type_" + type, keepMedia).apply();
     }
 
-    public void lookupFiles(ArrayList<? extends KeepMediaFile> keepMediaFiles) {
-        LongSparseArray<ArrayList<KeepMediaFile>> filesByDialogId = FileLoader.getInstance(currentAccount).getFileDatabase().lookupFiles(keepMediaFiles);
-        LongSparseArray<KeepMediaException> exceptionsByType = getKeepMediaExceptionsByDialogs();
-        for (int i = 0; i < filesByDialogId.size(); i++) {
-            long dialogId = filesByDialogId.keyAt(i);
-            ArrayList<? extends KeepMediaFile> files = filesByDialogId.valueAt(i);
-            int type;
-            if (dialogId >= 0) {
-                type = KEEP_MEDIA_TYPE_USER;
-            } else {
-                TLRPC.Chat chat = MessagesController.getInstance(currentAccount).getChat(-dialogId);
-                if (chat == null) {
-                    chat = MessagesStorage.getInstance(currentAccount).getChatSync(-dialogId);
-                }
-                if (chat == null) {
-                    type = -1;
-                } else if (ChatObject.isChannel(chat)) {
-                    type = KEEP_MEDIA_TYPE_CHANNEL;
-                } else {
-                    type = KEEP_MEDIA_TYPE_GROUP;
-                }
-            }
-            KeepMediaException exception = exceptionsByType.get(dialogId);
-            for (int k = 0; k < files.size(); k++) {
-                KeepMediaFile file = files.get(k);
-                if (type >= 0) {
-                    file.dialogType = type;
-                }
-                if (exception != null) {
-                    file.keepMedia = exception.keepMedia;
-                }
-            }
-        }
-    }
-
-    public LongSparseArray<KeepMediaException> getKeepMediaExceptionsByDialogs() {
+    static LongSparseArray<KeepMediaException> readKeepMediaExceptionsByDialog(int account) {
         LongSparseArray<KeepMediaException> sparseArray = new LongSparseArray<>();
         for (int i = 0; i < 3; i++) {
-            ArrayList<KeepMediaException> exceptions = getKeepMediaExceptions(i);
-            if (exceptions != null) {
-                for (int k = 0; k < exceptions.size(); k++) {
-                    sparseArray.put(exceptions.get(k).dialogId, exceptions.get(k));
+            for (KeepMediaException exception : readKeepMediaExceptions(account, i, true)) {
+                KeepMediaException previous = sparseArray.get(exception.dialogId);
+                if (previous == null || getDaysInSeconds(previous.keepMedia) < getDaysInSeconds(exception.keepMedia)) {
+                    sparseArray.put(exception.dialogId, exception);
                 }
             }
         }
         return sparseArray;
+    }
+
+    static long defaultRetentionSeconds(MessagesController messages, long dialogId, boolean story, long[] durations) {
+        if (story) {
+            return durations[KEEP_MEDIA_TYPE_STORIES];
+        }
+        if (dialogId > 0) {
+            return durations[KEEP_MEDIA_TYPE_USER];
+        }
+        TLRPC.Chat chat = messages == null ? null : messages.getChat(-dialogId);
+        return chat == null ? Math.max(durations[KEEP_MEDIA_TYPE_CHANNEL], durations[KEEP_MEDIA_TYPE_GROUP])
+                : durations[ChatObject.isChannel(chat) ? KEEP_MEDIA_TYPE_CHANNEL : KEEP_MEDIA_TYPE_GROUP];
     }
 
     public static class KeepMediaException {
@@ -201,14 +194,23 @@ public class CacheByChatsController {
         }
     }
 
-    public static class KeepMediaFile {
+    static class KeepMediaFile {
         final File file;
-        int keepMedia = -1;
-        int dialogType = KEEP_MEDIA_TYPE_CHANNEL;
-        boolean isStory;
+        long retentionSeconds;
+        long exceptionSeconds;
 
-        public KeepMediaFile(File file) {
+        KeepMediaFile(File file) {
             this.file = file;
+        }
+
+        void addOwner(long defaultSeconds, KeepMediaException exception) {
+            if (exception != null) {
+                long seconds = getDaysInSeconds(exception.keepMedia);
+                exceptionSeconds = Math.max(exceptionSeconds, seconds);
+                retentionSeconds = Math.max(retentionSeconds, seconds);
+            } else {
+                retentionSeconds = Math.max(retentionSeconds, defaultSeconds);
+            }
         }
     }
 }

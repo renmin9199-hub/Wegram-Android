@@ -808,6 +808,7 @@ public class ChatActivityEnterView extends FrameLayout implements
     private boolean hasBotCommands;
     private boolean hasQuickReplies;
 
+    private static final long RECORDING_SCREEN_LOCK_TIMEOUT_MS = 10 * 60 * 1000L;
     private PowerManager.WakeLock wakeLock;
     private AnimatorSet runningAnimation;
     private AnimatorSet runningAnimation2;
@@ -7270,14 +7271,12 @@ public class ChatActivityEnterView extends FrameLayout implements
         return result;
     }
 
-    public boolean allowBlur = true;
     public boolean shouldDrawBackground = true;
     public boolean shouldDrawRecordedAudioPanelInParent;
     public boolean isStories;
 
     Paint backgroundPaint = new Paint();
     private float composeShadowAlpha = 1f;
-    private Rect blurBounds = new Rect();
     @Override
     protected void onDraw(Canvas canvas) {
         drawBackground(canvas, true);
@@ -7300,17 +7299,8 @@ public class ChatActivityEnterView extends FrameLayout implements
             Theme.chat_composeShadowDrawable.draw(canvas);
         }
 
-        if (allowBlur) {
-            backgroundPaint.setColor(getThemedColor(Theme.key_chat_messagePanelBackground));
-            if (SharedConfig.chatBlurEnabled() && sizeNotifierLayout != null) {
-                blurBounds.set(0, bottom, getWidth(), getHeight());
-                sizeNotifierLayout.drawBlurRect(canvas, getTop(), blurBounds, backgroundPaint, false);
-            } else {
-                canvas.drawRect(0, bottom, getWidth(), getHeight(), backgroundPaint);
-            }
-        } else {
-            canvas.drawRect(0, bottom, getWidth(), getHeight(), getThemedPaint(Theme.key_paint_chatComposeBackground));
-        }
+        backgroundPaint.setColor(getThemedColor(Theme.key_chat_messagePanelBackground));
+        canvas.drawRect(0, bottom, getWidth(), getHeight(), backgroundPaint);
     }
 
     public float getVisualHeight() {
@@ -8745,7 +8735,7 @@ public class ChatActivityEnterView extends FrameLayout implements
 
     // [AI-SEND-MENU] shared by the AI button (3+ lines) and the send long-press menu (any length)
     private boolean canOpenAiEditor() {
-        if (parentFragment == null || parentFragment.isSecretChat() || isStories) return false;
+        if (!AIEditorAlert.isGenerationEnabled() || parentFragment == null || parentFragment.isSecretChat() || isStories) return false;
         if (dictation != null && dictation.isActive()) return false;
         if (richDraftActive) return richDraftMessage != null;
         if (audioToSend != null || messageEditText == null) return false;
@@ -8754,6 +8744,7 @@ public class ChatActivityEnterView extends FrameLayout implements
     }
 
     private void openAiEditor() {
+        if (!AIEditorAlert.isGenerationEnabled()) return;
         MessagesController.getGlobalMainSettings().edit().putInt("aihintshown", 3).apply();
         MessagesController.getInstance(currentAccount).getTonesController().load();
         final long dialogId = parentFragment != null ? parentFragment.getDialogId() : dialog_id;
@@ -8788,7 +8779,7 @@ public class ChatActivityEnterView extends FrameLayout implements
     /** [AI-INLINE] the full AI editor on a plain text: Use → {@code onUse}; Send and "Always use in this chat" as from the
      *  AI button (also for All Styles on the Enhance island, which used to get a sheet without Send / Always) */
     private void openAiEditorFor(CharSequence src, Utilities.Callback<CharSequence> onUse) {
-        if (messageEditText == null) return;
+        if (!AIEditorAlert.isGenerationEnabled() || messageEditText == null) return;
         final long dialogId = parentFragment != null ? parentFragment.getDialogId() : dialog_id;
         final boolean wasAuto = AiAlways.get(currentAccount, aiDialogId()) != null; // [AI-REWRITE-MENU]
         final AIEditorAlert sheet = new AIEditorAlert(getContext(), resourcesProvider);
@@ -8834,7 +8825,8 @@ public class ChatActivityEnterView extends FrameLayout implements
 
     private boolean shownAiButton;
     private void showAiButton(boolean show_) {
-        final boolean show = (show_ || richDraftActive) && parentFragment != null && !parentFragment.isSecretChat() && (dictation == null || !dictation.isActive()); // [DICTATION] the styles island replaces it
+        final boolean show = AIEditorAlert.isGenerationEnabled() && (show_ || richDraftActive)
+            && parentFragment != null && !parentFragment.isSecretChat() && (dictation == null || !dictation.isActive());
 
         if (shownAiButton == show) return;
         if (show) {
@@ -9160,7 +9152,8 @@ public class ChatActivityEnterView extends FrameLayout implements
 
     // [AI-REWRITE-MENU] where the per-chat Auto-Rewrite exists at all (AIEditorAlert offers "Always use" only there)
     private boolean canAutoRewrite() {
-        return parentFragment != null && !parentFragment.isSecretChat() && !isStories && aiDialogId() != 0;
+        return AIEditorAlert.isGenerationEnabled() && parentFragment != null
+            && !parentFragment.isSecretChat() && !isStories && aiDialogId() != 0;
     }
 
     // [AI-REWRITE-MENU] the two-line tooltip over the send button (bold state, regular how-to), its tail on the button
@@ -9776,7 +9769,7 @@ public class ChatActivityEnterView extends FrameLayout implements
                 }
                 @Override public float getFieldTextSize() { return messageEditText != null ? messageEditText.getTextSize() : AndroidUtilities.dp(18); }
                 @Override public void showAiStylesMenu(org.telegram.ui.VoiceLive.VoiceLiveOverlay ov, org.telegram.messenger.Utilities.Callback<Object> onPick) { // [VOICE-LIVE-AI]
-                    if (!(parentFragment instanceof ChatActivity)) return;
+                    if (!AIEditorAlert.isGenerationEnabled() || !(parentFragment instanceof ChatActivity)) return;
                     // the pill's content as a view laid exactly over the pill (invisible itself: the menu draws it)
                     final android.graphics.RectF r = new android.graphics.RectF();
                     ov.getEditPillRect(r);
@@ -10060,7 +10053,7 @@ public class ChatActivityEnterView extends FrameLayout implements
                     return style instanceof org.telegram.ui.Dictation.DictationAi.Style ? ((org.telegram.ui.Dictation.DictationAi.Style) style).title() : null;
                 }
                 @Override public void runAiStyle(Object style, String src, org.telegram.messenger.Utilities.Callback<String> done) {
-                    if (!(style instanceof org.telegram.ui.Dictation.DictationAi.Style)) { done.run(null); return; }
+                    if (!AIEditorAlert.isGenerationEnabled() || !(style instanceof org.telegram.ui.Dictation.DictationAi.Style)) { done.run(null); return; }
                     ensureDictation().runStyle((org.telegram.ui.Dictation.DictationAi.Style) style, src, done);
                 }
                 // ---- [VOICE-FIELD]
@@ -10161,7 +10154,7 @@ public class ChatActivityEnterView extends FrameLayout implements
                     });
                 }
                 @Override public boolean enhanceAllowed() {
-                    return parentFragment == null || !parentFragment.isSecretChat();
+                    return AIEditorAlert.isGenerationEnabled() && (parentFragment == null || !parentFragment.isSecretChat());
                 }
                 @Override public Object enhanceStyle() {
                     final java.util.ArrayList<org.telegram.ui.Dictation.DictationAi.Style> l = ensureDictation().styleList();
@@ -10954,14 +10947,7 @@ public class ChatActivityEnterView extends FrameLayout implements
             AndroidUtilities.cancelRunOnUIThread(updateSlowModeRunnable);
             updateSlowModeRunnable = null;
         }
-        if (wakeLock != null) {
-            try {
-                wakeLock.release();
-                wakeLock = null;
-            } catch (Exception e) {
-                FileLog.e(e);
-            }
-        }
+        releaseRecordingScreenLock();
         if (recordInterfaceState != 0 && !isInVideoMode()) {
             // the voice recording UI took the orientation lock and won't get to release it
             final Activity activity = parentActivity;
@@ -13419,6 +13405,20 @@ public class ChatActivityEnterView extends FrameLayout implements
     }
 
     private int lastRecordState;
+    private void releaseRecordingScreenLock() {
+        PowerManager.WakeLock previous = wakeLock;
+        wakeLock = null;
+        if (previous != null) {
+            try {
+                if (previous.isHeld()) {
+                    previous.release();
+                }
+            } catch (RuntimeException error) {
+                FileLog.e(error);
+            }
+        }
+    }
+
     protected void updateRecordInterface(int recordState, boolean animated) {
         sendAppearSuppressUntil = SystemClock.uptimeMillis() + 1500; // [DICTATION]
         voiceLiveOnRecordState(recordState); // [VOICE-LIVE]
@@ -13453,8 +13453,10 @@ public class ChatActivityEnterView extends FrameLayout implements
             try {
                 if (wakeLock == null) {
                     PowerManager pm = (PowerManager) ApplicationLoader.applicationContext.getSystemService(Context.POWER_SERVICE);
-                    wakeLock = pm.newWakeLock(PowerManager.SCREEN_DIM_WAKE_LOCK | PowerManager.ON_AFTER_RELEASE, "telegram:audio_record_lock");
-                    wakeLock.acquire();
+                    PowerManager.WakeLock recordingLock = pm.newWakeLock(
+                            PowerManager.SCREEN_DIM_WAKE_LOCK | PowerManager.ON_AFTER_RELEASE, "telegram:audio_record_lock");
+                    recordingLock.acquire(RECORDING_SCREEN_LOCK_TIMEOUT_MS);
+                    wakeLock = recordingLock;
                 }
             } catch (Exception e) {
                 FileLog.e(e);
@@ -13640,14 +13642,7 @@ public class ChatActivityEnterView extends FrameLayout implements
             if (recordIsCanceled && recordState == RECORD_STATE_PREPARING) {
                 return;
             }
-            if (wakeLock != null) {
-                try {
-                    wakeLock.release();
-                    wakeLock = null;
-                } catch (Exception e) {
-                    FileLog.e(e);
-                }
-            }
+            releaseRecordingScreenLock();
             AndroidUtilities.unlockOrientation(parentActivity);
             wasSendTyping = false;
             if (recordInterfaceState == 0) {

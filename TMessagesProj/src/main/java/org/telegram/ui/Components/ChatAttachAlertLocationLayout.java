@@ -52,6 +52,7 @@ import androidx.recyclerview.widget.LinearSmoothScroller;
 import androidx.recyclerview.widget.RecyclerView;
 
 import org.telegram.messenger.AndroidUtilities;
+import org.telegram.messenger.BuildConfig;
 import org.telegram.messenger.ApplicationLoader;
 import org.telegram.messenger.DialogObject;
 import org.telegram.messenger.FileLog;
@@ -1839,17 +1840,9 @@ public class ChatAttachAlertLocationLayout extends ChatAttachAlert.AttachAlertLa
                         String[] permissions = parentAlert.isStoryLocationPicker && parentAlert.storyLocationPickerPhotoFile != null && Build.VERSION.SDK_INT >= 29 ?
                             new String[]{Manifest.permission.ACCESS_COARSE_LOCATION, Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_MEDIA_LOCATION} :
                             new String[]{Manifest.permission.ACCESS_COARSE_LOCATION, Manifest.permission.ACCESS_FINE_LOCATION};
-                        askedForLocation = true;
-                        if (adapter != null) {
-                            adapter.setMyLocationDenied(locationDenied, askedForLocation);
-                        }
-                        activity.requestPermissions(permissions, BasePermissionsActivity.REQUEST_CODE_GEOLOCATION);
+                        requestDeviceLocationPermission(activity, permissions, BasePermissionsActivity.REQUEST_CODE_GEOLOCATION);
                     } else if (Build.VERSION.SDK_INT >= 29 && parentAlert.isStoryLocationPicker && parentAlert.storyLocationPickerPhotoFile != null && activity.checkSelfPermission(Manifest.permission.ACCESS_MEDIA_LOCATION) != PackageManager.PERMISSION_GRANTED) {
-                        askedForLocation = true;
-                        if (adapter != null) {
-                            adapter.setMyLocationDenied(locationDenied, askedForLocation);
-                        }
-                        activity.requestPermissions(new String[]{Manifest.permission.ACCESS_MEDIA_LOCATION}, BasePermissionsActivity.REQUEST_CODE_MEDIA_GEO);
+                        requestDeviceLocationPermission(activity, new String[]{Manifest.permission.ACCESS_MEDIA_LOCATION}, BasePermissionsActivity.REQUEST_CODE_MEDIA_GEO);
                     }
                 }
             }
@@ -1858,6 +1851,28 @@ public class ChatAttachAlertLocationLayout extends ChatAttachAlert.AttachAlertLa
         layoutManager.scrollToPositionWithOffset(0, 0);
 
         updateClipView();
+    }
+
+    private void requestDeviceLocationPermission(Activity activity, String[] permissions, int requestCode) {
+        Runnable request = () -> {
+            if (BuildConfig.WEGRAM_PLAY_RELEASE && (getParentActivity() != activity || !parentAlert.isShowing())) {
+                return;
+            }
+            askedForLocation = true;
+            if (adapter != null) {
+                adapter.setMyLocationDenied(locationDenied, askedForLocation);
+            }
+            activity.requestPermissions(permissions, requestCode);
+        };
+        if (!BuildConfig.WEGRAM_PLAY_RELEASE) {
+            request.run();
+        } else if (parentAlert.isShowing()) {
+            if (requestCode == BasePermissionsActivity.REQUEST_CODE_MEDIA_GEO) {
+                WegramPlayPrivacy.disclosure(activity, resourcesProvider, R.string.WgPlayLocationTitle, R.string.WgPlayPhotoLocationDisclosure, request).show();
+            } else {
+                WegramPlayPrivacy.locationDisclosure(activity, resourcesProvider, permissions.length == 3, request).show();
+            }
+        }
     }
 
     public void setDelegate(LocationActivityDelegate delegate) {

@@ -1119,11 +1119,12 @@ public class VoiceLiveOverlay extends View {
         final float editW = labelPaint.measureText(pillLabel()), sendW = labelPaint.measureText(sendLabel);
         // user 11-13: the Enhance pill's metrics — label, 12, divider 1 × 18, 8, ⌃ 14, 10
         final float left = columnLeft(w) - dp(2), menuW = dp(1) + dp(8) + dp(14) + dp(10) + (styleIcon != null ? dp(4) : 0); // user 11-13: a couple of px left; a style's icon gets a bit more room on its right
+        final boolean hasStyleMenu = org.telegram.ui.Components.AIEditorAlert.isGenerationEnabled();
         // user 11-13: the pill's width glides ("Edit" → "Viking ⟳" → "Viking"): the ⌃ and the divider used to jump = a blink
         final float editMainW = dp(14) + editW + dp(12);
         editMainWAnim = editMainWAnim <= 0 ? editMainW : ease(editMainWAnim, dt, editMainW, 110);
         editMainRect.set(left, islandTop, left + editMainWAnim, islandTop + islandH);
-        menuRect.set(editMainRect.right, islandTop, editMainRect.right + menuW, islandTop + islandH);
+        menuRect.set(editMainRect.right, islandTop, editMainRect.right + (hasStyleMenu ? menuW : 0), islandTop + islandH);
         editRect.set(editMainRect.left, islandTop, menuRect.right, islandTop + islandH);
         // user 11-13: once a style is applied, a round ↶ (back to the text before it) comes in between, as on voice-to-text
         final float rvW = islandH * revertK;
@@ -1402,6 +1403,7 @@ public class VoiceLiveOverlay extends View {
     /** "Edit" + divider + ⌃ inside {@code r} (the Enhance pill's metrics) */
     private void drawEditContent(Canvas canvas, RectF r, int fg, float a) {
         drawLabel(canvas, pillLabel(), r.left + dp(14), r.centerY(), fg, a);
+        if (!org.telegram.ui.Components.AIEditorAlert.isGenerationEnabled()) return;
         if (false) {
             final float sx = 0, sy = 0, sr = 0;
             spinnerPaint.setStyle(Paint.Style.STROKE);
@@ -1649,6 +1651,7 @@ public class VoiceLiveOverlay extends View {
         for (int i = 0; i < 4; i++) {
             if (i == 3 && revertK < .7f) continue;
             final RectF r = rs[i];
+            if (r.isEmpty()) continue;
             final float l = island.left + (r.left - island.left) * islandScale, rr = island.left + (r.right - island.left) * islandScale;
             final float t = island.centerY() + (r.top - island.centerY()) * islandScale, b = island.centerY() + (r.bottom - island.centerY()) * islandScale;
             if (x >= l - (i == 2 ? 0 : slop) && x <= rr + (i == 0 ? 0 : slop) && y >= t - slop && y <= b + slop) return i;

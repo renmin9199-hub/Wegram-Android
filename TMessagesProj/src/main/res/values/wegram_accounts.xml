@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="WgSleepingAccounts">Sleeping Accounts</string>
+    <string name="WgMoveAccountToSleep">Move to sleep</string>
+    <string name="WgSleepingAccountsCount">Sleeping Accounts (%1$d)</string>
+    <string name="WgSleepingAccountsHint">Sleeping accounts have background connections disabled. Message syncing and notifications may be delayed. Switching to an account restores its connection automatically.</string>
+    <string name="WgAccountSlotLimit">You can sign in to up to 30 accounts.</string>
+    <string name="WgSleepingAccountsEmpty">All accounts have background connections enabled.</string>
+    <string name="WgBackgroundConnectionLimit">Up to 10 accounts can have background connections enabled. Please disable the background connection for another account first.</string>
+    <string name="WgBackgroundConnectionSaveError">Could not save the background connection setting. Please try again.</string>
+</resources>

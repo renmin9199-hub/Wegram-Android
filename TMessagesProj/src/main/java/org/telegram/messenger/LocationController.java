@@ -12,6 +12,7 @@ import android.Manifest;
 import android.annotation.SuppressLint;
 import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.location.Address;
 import android.location.Geocoder;
 import android.location.Location;
@@ -22,6 +23,7 @@ import android.os.Bundle;
 import android.os.SystemClock;
 import android.text.TextUtils;
 import android.util.SparseIntArray;
+import android.widget.Toast;
 
 import androidx.collection.LongSparseArray;
 
@@ -36,8 +38,12 @@ import org.telegram.ui.Components.PermissionRequest;
 
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.Iterator;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+import java.util.concurrent.atomic.AtomicReferenceArray;
 
 @SuppressLint("MissingPermission")
 public class LocationController extends BaseController implements NotificationCenter.NotificationCenterDelegate, ILocationServiceProvider.IAPIConnectionCallbacks, ILocationServiceProvider.IAPIOnConnectionFailedListener {
@@ -63,6 +69,10 @@ public class LocationController extends BaseController implements NotificationCe
 
     public ArrayList<SharingLocationInfo> sharingLocationsUI = new ArrayList<>();
     private LongSparseArray<SharingLocationInfo> sharingLocationsMapUI = new LongSparseArray<>();
+    private volatile int sharingLocationsGeneration;
+    // Set on the stage queue, after the native storage has finished loading.
+    private boolean sharingLocationsLoaded;
+    private volatile SharingSession pendingStop;
 
     private Boolean servicesAvailable;
     private boolean wasConnectedToPlayServices;
@@ -77,19 +87,76 @@ public class LocationController extends BaseController implements NotificationCe
 
     private ILocationServiceProvider.ILocationRequest locationRequest;
 
-    private static volatile LocationController[] Instance = new LocationController[UserConfig.MAX_ACCOUNT_COUNT];
+    private static final AtomicReferenceArray<LocationController> Instance = new AtomicReferenceArray<>(UserConfig.MAX_ACCOUNT_COUNT);
+    private static final Object SHARING_MARKER_LOCK = new Object();
+    private static boolean checkedStoredSharingLocations;
+
+    private static final class SharingSession {
+        final UserConfig config;
+        final long owner;
+        final String token;
+
+        private SharingSession(UserConfig config, long owner, String token) {
+            this.config = config;
+            this.owner = owner;
+            this.token = token;
+        }
+
+        static SharingSession forAccount(int account) {
+            if (!UserConfig.isAccountActivated(account)) {
+                return null;
+            }
+            final UserConfig config = UserConfig.getAccountForDisplay(account);
+            final long owner = config.getClientUserId();
+            return owner == 0 ? null : new SharingSession(config, owner, config.getNotificationSessionId());
+        }
+
+        boolean isCurrent() {
+            return config.matchesLoginSession(owner, token);
+        }
+    }
+
+    private static SharedPreferences sharingMarkers() {
+        return ApplicationLoader.applicationContext.getSharedPreferences("wegram_live_location", Context.MODE_PRIVATE);
+    }
+
+    private static String sharingMarkerKey(int account) {
+        return "account_" + account;
+    }
+
+    private static LiveLocationMarker readMarker(int account, SharingSession session) {
+        return LiveLocationMarker.forSession(sharingMarkers().getString(sharingMarkerKey(account), null), session.token);
+    }
+
+    private static boolean writeMarker(int account, LiveLocationMarker marker) {
+        final SharedPreferences preferences = sharingMarkers();
+        final String key = sharingMarkerKey(account);
+        final String value = marker.encode();
+        final String previous = preferences.getString(key, null);
+        if (value.equals(previous) || preferences.edit().putString(key, value).commit()) {
+            return true;
+        }
+        // A failed commit still changed the in-process map. Restore it so the next update retries.
+        preferences.edit().putString(key, previous).apply();
+        return false;
+    }
 
     public static LocationController getInstance(int num) {
-        LocationController localInstance = Instance[num];
+        LocationController localInstance = Instance.get(num);
         if (localInstance == null) {
             synchronized (LocationController.class) {
-                localInstance = Instance[num];
+                localInstance = Instance.get(num);
                 if (localInstance == null) {
-                    Instance[num] = localInstance = new LocationController(num);
+                    localInstance = new LocationController(num);
+                    Instance.set(num, localInstance);
                 }
             }
         }
         return localInstance;
+    }
+
+    public static LocationController getInstanceIfCreated(int account) {
+        return Instance.get(account);
     }
 
     public static class SharingLocationInfo {
@@ -307,6 +374,9 @@ public class LocationController extends BaseController implements NotificationCe
 
     public void startFusedLocationRequest(boolean permissionsGranted) {
         Utilities.stageQueue.postRunnable(() -> {
+            if (pendingStop != null) {
+                return;
+            }
             if (!permissionsGranted) {
                 servicesAvailable = false;
             }
@@ -350,7 +420,7 @@ public class LocationController extends BaseController implements NotificationCe
     }
 
     private void broadcastLastKnownLocation(boolean cancelCurrent) {
-        if (lastKnownLocation == null) {
+        if (pendingStop != null || lastKnownLocation == null) {
             return;
         }
         if (requests.size() != 0) {
@@ -456,6 +526,9 @@ public class LocationController extends BaseController implements NotificationCe
     }
 
     protected void update() {
+        if (stopIfRequested() || pendingStop != null) {
+            return;
+        }
         UserConfig userConfig = getUserConfig();
         if (!sharingLocations.isEmpty()) {
             boolean expired = false;
@@ -512,6 +585,14 @@ public class LocationController extends BaseController implements NotificationCe
     }
 
     public void cleanup() {
+        synchronized (SHARING_MARKER_LOCK) {
+            sharingLocationsGeneration++;
+            final SharedPreferences preferences = sharingMarkers();
+            final String key = sharingMarkerKey(currentAccount);
+            if (preferences.contains(key) && !preferences.edit().remove(key).commit()) {
+                FileLog.e("Could not clear the retired live location marker");
+            }
+        }
         sharingLocationsUI.clear();
         sharingLocationsMapUI.clear();
         locationsCache.clear();
@@ -519,6 +600,8 @@ public class LocationController extends BaseController implements NotificationCe
         lastReadLocationTime.clear();
         stopService();
         Utilities.stageQueue.postRunnable(() -> {
+            pendingStop = null;
+            sharingLocationsLoaded = true;
             locationEndWatchTime = 0;
             requests.clear();
             sharingLocationsMap.clear();
@@ -539,6 +622,7 @@ public class LocationController extends BaseController implements NotificationCe
     }
 
     protected void addSharingLocation(TLRPC.Message message) {
+        stopIfRequested();
         final SharingLocationInfo info = new SharingLocationInfo();
         info.did = message.dialog_id;
         info.mid = message.id;
@@ -614,14 +698,22 @@ public class LocationController extends BaseController implements NotificationCe
     }
 
     private void loadSharingLocations() {
+        final int generation = sharingLocationsGeneration;
+        final SharingSession session = SharingSession.forAccount(currentAccount);
+        if (session == null) {
+            sharingLocationsLoaded = true;
+            return;
+        }
         getMessagesStorage().getStorageQueue().postRunnable(() -> {
             final ArrayList<SharingLocationInfo> result = new ArrayList<>();
             final ArrayList<TLRPC.User> users = new ArrayList<>();
             final ArrayList<TLRPC.Chat> chats = new ArrayList<>();
+            boolean readAllRows = false;
+            SQLiteCursor cursor = null;
             try {
                 ArrayList<Long> usersToLoad = new ArrayList<>();
                 ArrayList<Long> chatsToLoad = new ArrayList<>();
-                SQLiteCursor cursor = getMessagesStorage().getDatabase().queryFinalized("SELECT uid, mid, date, period, message, proximity FROM sharing_locations WHERE 1");
+                cursor = getMessagesStorage().getDatabase().queryFinalized("SELECT uid, mid, date, period, message, proximity FROM sharing_locations WHERE 1");
                 while (cursor.next()) {
                     SharingLocationInfo info = new SharingLocationInfo();
                     info.did = cursor.longValue(0);
@@ -647,41 +739,101 @@ public class LocationController extends BaseController implements NotificationCe
                         }
                     }
                 }
-                cursor.dispose();
+                readAllRows = true;
                 if (!chatsToLoad.isEmpty()) {
                     getMessagesStorage().getChatsInternal(TextUtils.join(",", chatsToLoad), chats);
                 }
                 getMessagesStorage().getUsersInternal(usersToLoad, users);
             } catch (Exception e) {
                 FileLog.e(e);
+            } finally {
+                if (cursor != null) {
+                    cursor.dispose();
+                }
             }
-            if (!result.isEmpty()) {
-                AndroidUtilities.runOnUIThread(() -> {
+            if (!readAllRows) {
+                return;
+            }
+            final LiveLocationMarker marker = recordStoredRows(session, generation, !result.isEmpty());
+            if (marker == null) {
+                return;
+            }
+            AndroidUtilities.runOnUIThread(() -> {
+                if (!isSharingSessionCurrent(session, generation)) {
+                    return;
+                }
+                if (!result.isEmpty()) {
                     getMessagesController().putUsers(users, true);
                     getMessagesController().putChats(chats, true);
-                    Utilities.stageQueue.postRunnable(() -> {
-                        sharingLocations.addAll(result);
-                        for (int a = 0; a < sharingLocations.size(); a++) {
-                            SharingLocationInfo info = sharingLocations.get(a);
+                }
+                Utilities.stageQueue.postRunnable(() -> {
+                    if (!isSharingSessionCurrent(session, generation)) {
+                        return;
+                    }
+                    sharingLocationsLoaded = true;
+                    final ArrayList<SharingLocationInfo> restored = new ArrayList<>();
+                    for (SharingLocationInfo info : result) {
+                        if (sharingLocationsMap.indexOfKey(info.did) < 0) {
+                            sharingLocations.add(info);
                             sharingLocationsMap.put(info.did, info);
+                            restored.add(info);
                         }
-                        AndroidUtilities.runOnUIThread(() -> {
-                            sharingLocationsUI.addAll(result);
-                            for (int a = 0; a < result.size(); a++) {
-                                SharingLocationInfo info = result.get(a);
+                    }
+                    if (marker.stopRequested()) {
+                        deferStop(session);
+                    }
+                    if (stopIfRequested() || restored.isEmpty()) {
+                        return;
+                    }
+                    AndroidUtilities.runOnUIThread(() -> {
+                        if (!isSharingSessionCurrent(session, generation)) {
+                            return;
+                        }
+                        for (SharingLocationInfo info : restored) {
+                            if (sharingLocationsMapUI.indexOfKey(info.did) < 0) {
+                                sharingLocationsUI.add(info);
                                 sharingLocationsMapUI.put(info.did, info);
                             }
-                            startService();
-                            NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.liveLocationsChanged);
-                        });
+                        }
+                        startService();
+                        NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.liveLocationsChanged);
                     });
                 });
-            }
+            });
         });
     }
 
+    private boolean isSharingSessionCurrent(SharingSession session, int generation) {
+        return generation == sharingLocationsGeneration && session.isCurrent();
+    }
+
+    private LiveLocationMarker recordStoredRows(SharingSession session, int generation, boolean present) {
+        synchronized (SHARING_MARKER_LOCK) {
+            if (!isSharingSessionCurrent(session, generation)) {
+                return null;
+            }
+            final LiveLocationMarker marker = readMarker(currentAccount, session).withRows(present);
+            if (!writeMarker(currentAccount, marker)) {
+                FileLog.e("Could not store the live location marker");
+            }
+            return marker;
+        }
+    }
+
     private void saveSharingLocation(final SharingLocationInfo info, final int remove) {
+        final int generation = sharingLocationsGeneration;
+        final SharingSession session = SharingSession.forAccount(currentAccount);
+        if (session == null) {
+            return;
+        }
+        saveSharingLocation(info, remove, session, generation);
+    }
+
+    private void saveSharingLocation(final SharingLocationInfo info, final int remove, SharingSession session, int generation) {
         getMessagesStorage().getStorageQueue().postRunnable(() -> {
+            if (!isSharingSessionCurrent(session, generation)) {
+                return;
+            }
             try {
                 if (remove == 2) {
                     getMessagesStorage().getDatabase().executeFast("DELETE FROM sharing_locations WHERE 1").stepThis().dispose();
@@ -692,6 +844,10 @@ public class LocationController extends BaseController implements NotificationCe
                     getMessagesStorage().getDatabase().executeFast("DELETE FROM sharing_locations WHERE uid = " + info.did).stepThis().dispose();
                 } else {
                     if (info == null) {
+                        return;
+                    }
+                    // A crash after the SQLite write must leave a positive restart hint.
+                    if (recordStoredRows(session, generation, true) == null) {
                         return;
                     }
                     SQLitePreparedStatement state = getMessagesStorage().getDatabase().executeFast("REPLACE INTO sharing_locations VALUES(?, ?, ?, ?, ?, ?)");
@@ -710,6 +866,15 @@ public class LocationController extends BaseController implements NotificationCe
                     state.step();
                     state.dispose();
                     data.reuse();
+                    // Retry the positive hint if its first synchronous write failed.
+                    recordStoredRows(session, generation, true);
+                }
+                if (remove == 2) {
+                    recordStoredRows(session, generation, false);
+                } else if (remove == 1) {
+                    final boolean hasRows = getMessagesStorage().getDatabase()
+                            .executeInt("SELECT 1 FROM sharing_locations LIMIT 1") != null;
+                    recordStoredRows(session, generation, hasRows);
                 }
             } catch (Exception e) {
                 FileLog.e(e);
@@ -778,47 +943,174 @@ public class LocationController extends BaseController implements NotificationCe
     // startService fails silently in background (after a process restart or a service timeout), so the sharing
     // would stay in UI without updates and expiration checks; restart the service once the app is visible
     public static void onAppResumed() {
+        if (!checkedStoredSharingLocations) {
+            checkedStoredSharingLocations = true;
+            Utilities.globalQueue.postRunnable(LocationController::restoreStoredSharingLocations);
+        }
         for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
-            if (!UserConfig.getInstance(a).isClientActivated()) {
-                continue;
-            }
-            final LocationController controller = getInstance(a);
-            if (!controller.sharingLocationsUI.isEmpty()) {
+            final LocationController controller = getInstanceIfCreated(a);
+            if (controller != null && !controller.sharingLocationsUI.isEmpty()) {
                 controller.startService();
                 return;
             }
         }
     }
 
-    public void removeAllLocationSharings() {
-        Utilities.stageQueue.postRunnable(() -> {
-            for (int a = 0; a < sharingLocations.size(); a++) {
-                SharingLocationInfo info = sharingLocations.get(a);
-                TLRPC.TL_messages_editMessage req = new TLRPC.TL_messages_editMessage();
-                req.peer = getMessagesController().getInputPeer(info.did);
-                req.id = info.mid;
-                req.flags |= 16384;
-                req.media = new TLRPC.TL_inputMediaGeoLive();
-                req.media.stopped = true;
-                req.media.geo_point = new TLRPC.TL_inputGeoPointEmpty();
-                getConnectionsManager().sendRequest(req, (response, error) -> {
-                    if (error != null) {
-                        return;
+    private static void restoreStoredSharingLocations() {
+        for (int account : UserConfig.getActivatedAccounts()) {
+            if (getInstanceIfCreated(account) != null) {
+                continue;
+            }
+            final LiveLocationMarker marker = LiveLocationMarker.decode(sharingMarkers().getString(sharingMarkerKey(account), null));
+            if (marker != null && marker.mayHaveRows()) {
+                final SharingSession session = SharingSession.forAccount(account);
+                if (session == null || !session.token.equals(marker.session)) {
+                    continue;
+                }
+                AndroidUtilities.runOnUIThread(() -> {
+                    if (session.isCurrent() && readMarker(account, session).mayHaveRows()) {
+                        getInstance(account);
                     }
-                    getMessagesController().processUpdates((TLRPC.Updates) response, false);
                 });
             }
-            sharingLocations.clear();
-            sharingLocationsMap.clear();
-            saveSharingLocation(null, 2);
+        }
+    }
+
+    public static void stopAllLocationSharings(Context context) {
+        boolean deferred = false;
+        final LinkedHashMap<Integer, SharingSession> sessions = new LinkedHashMap<>();
+        for (int account : UserConfig.getActivatedAccounts()) {
+            final SharingSession session = SharingSession.forAccount(account);
+            if (session != null) {
+                sessions.put(account, session);
+            }
+        }
+        final HashMap<String, String> previous = new HashMap<>();
+        final boolean saveFailed;
+        synchronized (SHARING_MARKER_LOCK) {
+            final SharedPreferences preferences = sharingMarkers();
+            final SharedPreferences.Editor editor = preferences.edit();
+            final Iterator<Map.Entry<Integer, SharingSession>> entryIterator = sessions.entrySet().iterator();
+            while (entryIterator.hasNext()) {
+                final Map.Entry<Integer, SharingSession> entry = entryIterator.next();
+                final int account = entry.getKey();
+                final SharingSession session = entry.getValue();
+                if (!session.isCurrent()) {
+                    entryIterator.remove();
+                    continue;
+                }
+                final String key = sharingMarkerKey(account);
+                final String current = preferences.getString(key, null);
+                final LiveLocationMarker marker = LiveLocationMarker.forSession(current, session.token);
+                final LocationController controller = getInstanceIfCreated(account);
+                if (marker.isKnownEmpty() && (controller == null || controller.sharingLocationsUI.isEmpty())) {
+                    entryIterator.remove();
+                    continue;
+                }
+                deferred |= !marker.mayHaveRows() && !marker.isKnownEmpty();
+                if (!marker.stopRequested()) {
+                    previous.put(key, current);
+                    editor.putString(key, marker.requestStop().encode());
+                }
+            }
+            saveFailed = !previous.isEmpty() && !editor.commit();
+            if (saveFailed) {
+                final SharedPreferences.Editor rollback = preferences.edit();
+                for (Map.Entry<String, String> entry : previous.entrySet()) {
+                    rollback.putString(entry.getKey(), entry.getValue());
+                }
+                rollback.apply();
+            }
+        }
+        for (Map.Entry<Integer, SharingSession> entry : sessions.entrySet()) {
+            final int account = entry.getKey();
+            final SharingSession session = entry.getValue();
+            if (!session.isCurrent()) {
+                continue;
+            }
+            LocationController controller = getInstanceIfCreated(account);
+            final boolean canConnect = canSendStop(account);
+            if (controller == null && readMarker(account, session).mayHaveRows() && canConnect) {
+                controller = getInstance(account);
+            }
+            if (controller == null || !canConnect) {
+                deferred = true;
+            }
+            if (controller != null) {
+                controller.scheduleStop(session);
+            }
+        }
+        if (saveFailed || deferred) {
+            final int message = saveFailed ? R.string.WgLiveLocationStopSaveError : R.string.WgLiveLocationStopDeferred;
+            Toast.makeText(context, LocaleController.getString(message), Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private void scheduleStop(SharingSession session) {
+        Utilities.stageQueue.postRunnable(() -> {
+            if (session.isCurrent()) {
+                deferStop(session);
+                stopIfRequested();
+            }
+        });
+    }
+
+    private static boolean canSendStop(int account) {
+        return BackgroundConnectionPolicy.allowsNetwork(account) && ApplicationLoader.isNetworkOnline();
+    }
+
+    private void deferStop(SharingSession session) {
+        pendingStop = session;
+        for (int i = 0; i < requests.size(); i++) {
+            getConnectionsManager().cancelRequest(requests.keyAt(i), false);
+        }
+        requests.clear();
+        if (started) {
             stop(true);
-            AndroidUtilities.runOnUIThread(() -> {
+        }
+    }
+
+    private boolean stopIfRequested() {
+        final SharingSession session = pendingStop;
+        if (session == null) {
+            return false;
+        }
+        if (!session.isCurrent()) {
+            pendingStop = null;
+            return false;
+        }
+        if (!sharingLocationsLoaded || !sharingLocations.isEmpty() && !canSendStop(currentAccount)) {
+            return false;
+        }
+        pendingStop = null;
+        final int generation = sharingLocationsGeneration;
+        for (SharingLocationInfo info : sharingLocations) {
+            TLRPC.TL_messages_editMessage req = new TLRPC.TL_messages_editMessage();
+            req.peer = getMessagesController().getInputPeer(info.did);
+            req.id = info.mid;
+            req.flags |= 16384;
+            req.media = new TLRPC.TL_inputMediaGeoLive();
+            req.media.stopped = true;
+            req.media.geo_point = new TLRPC.TL_inputGeoPointEmpty();
+            getConnectionsManager().sendRequest(req, (response, error) -> {
+                if (error == null && isSharingSessionCurrent(session, generation)) {
+                    getMessagesController().processUpdates((TLRPC.Updates) response, false);
+                }
+            });
+        }
+        sharingLocations.clear();
+        sharingLocationsMap.clear();
+        saveSharingLocation(null, 2, session, generation);
+        stop(true);
+        AndroidUtilities.runOnUIThread(() -> {
+            if (isSharingSessionCurrent(session, generation)) {
                 sharingLocationsUI.clear();
                 sharingLocationsMapUI.clear();
                 stopService();
                 NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.liveLocationsChanged);
-            });
+            }
         });
+        return true;
     }
 
     public void setMapLocation(Location location, boolean first) {
@@ -837,7 +1129,7 @@ public class LocationController extends BaseController implements NotificationCe
     }
 
     private void start() {
-        if (started) {
+        if (started || pendingStop != null) {
             return;
         }
         lastLocationStartTime = SystemClock.elapsedRealtime();
@@ -971,9 +1263,23 @@ public class LocationController extends BaseController implements NotificationCe
     public static int getLocationsCount() {
         int count = 0;
         for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
-            count += LocationController.getInstance(a).sharingLocationsUI.size();
+            LocationController controller = getInstanceIfCreated(a);
+            if (controller != null) {
+                count += controller.sharingLocationsUI.size();
+            }
         }
         return count;
+    }
+
+    public static ArrayList<SharingLocationInfo> getAllSharingLocations() {
+        final ArrayList<SharingLocationInfo> result = new ArrayList<>();
+        for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
+            final LocationController controller = getInstanceIfCreated(a);
+            if (controller != null) {
+                result.addAll(controller.sharingLocationsUI);
+            }
+        }
+        return result;
     }
 
     public interface LocationFetchCallback {

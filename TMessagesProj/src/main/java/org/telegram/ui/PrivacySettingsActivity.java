@@ -12,8 +12,11 @@ import static org.telegram.messenger.AndroidUtilities.dp;
 import static org.telegram.messenger.LocaleController.formatPluralString;
 import static org.telegram.messenger.LocaleController.getString;
 
+import android.Manifest;
+import android.app.Activity;
 import android.content.Context;
 import android.content.DialogInterface;
+import android.content.pm.PackageManager;
 import android.graphics.PorterDuff;
 import android.graphics.PorterDuffColorFilter;
 import android.graphics.drawable.Drawable;
@@ -40,6 +43,7 @@ import androidx.recyclerview.widget.RecyclerView;
 
 import org.telegram.messenger.AccountInstance;
 import org.telegram.messenger.AndroidUtilities;
+import org.telegram.messenger.BuildConfig;
 import org.telegram.messenger.BuildVars;
 import org.telegram.messenger.ContactsController;
 import org.telegram.messenger.FileLog;
@@ -74,6 +78,7 @@ import org.telegram.ui.Components.LayoutHelper;
 import org.telegram.ui.Components.Premium.PremiumGradient;
 import org.telegram.ui.Components.RecyclerListView;
 import org.telegram.ui.Components.TextStyleSpan;
+import org.telegram.ui.Components.WegramPlayPrivacy;
 import org.telegram.ui.Components.blur3.BlurredBackgroundWithFadeDrawable;
 import org.telegram.ui.Components.blur3.drawable.color.impl.BlurredBackgroundProviderImpl;
 import org.telegram.ui.bots.BotBiometry;
@@ -83,6 +88,9 @@ import java.util.ArrayList;
 import java.util.HashSet;
 
 public class PrivacySettingsActivity extends BaseFragment implements NotificationCenter.NotificationCenterDelegate {
+
+    private static final int REQUEST_PLAY_CONTACT_SYNC = 212;
+    private boolean awaitingPlayContactPermission;
 
     private ListAdapter listAdapter;
     private RecyclerListView listView;
@@ -229,6 +237,25 @@ public class PrivacySettingsActivity extends BaseFragment implements Notificatio
         webSessionsActivityPreload.loadSessions(false);
 
         return true;
+    }
+
+    private void enableDisclosedContactSync() {
+        newSync = true;
+        if (listAdapter != null && contactsSyncRow >= 0) {
+            listAdapter.notifyItemChanged(contactsSyncRow);
+        }
+    }
+
+    @Override
+    public void onRequestPermissionsResultFragment(int requestCode, String[] permissions, int[] grantResults) {
+        if (!BuildConfig.WEGRAM_PLAY_RELEASE || requestCode != REQUEST_PLAY_CONTACT_SYNC || !awaitingPlayContactPermission) {
+            return;
+        }
+        awaitingPlayContactPermission = false;
+        if (!isFinished && permissions.length > 0 && Manifest.permission.READ_CONTACTS.equals(permissions[0])
+                && grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
+            enableDisclosedContactSync();
+        }
     }
 
     @Override
@@ -573,6 +600,25 @@ public class PrivacySettingsActivity extends BaseFragment implements Notificatio
                 archiveChats = !archiveChats;
                 cell.setChecked(archiveChats);
             } else if (position == contactsSyncRow) {
+                if (BuildConfig.WEGRAM_PLAY_RELEASE && !newSync) {
+                    Activity activity = getParentActivity();
+                    if (activity != null) {
+                        showDialog(WegramPlayPrivacy.contactSyncDisclosure(activity, getResourceProvider(), () -> {
+                            if (getParentActivity() != activity || isFinished) {
+                                return;
+                            }
+                            if (ContactsController.hasContactsPermission()) {
+                                enableDisclosedContactSync();
+                            } else {
+                                awaitingPlayContactPermission = true;
+                                activity.requestPermissions(new String[] {
+                                        Manifest.permission.READ_CONTACTS, Manifest.permission.WRITE_CONTACTS, Manifest.permission.GET_ACCOUNTS
+                                }, REQUEST_PLAY_CONTACT_SYNC);
+                            }
+                        }));
+                    }
+                    return;
+                }
                 newSync = !newSync;
                 if (view instanceof TextCheckCell) {
                     ((TextCheckCell) view).setChecked(newSync);

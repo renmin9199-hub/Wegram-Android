@@ -19,11 +19,15 @@ public:
 
     NativeByteBuffer *readConfig();
     void writeConfig(NativeByteBuffer *buffer);
+    bool hasUnverifiedAccountBackend() const { return unverifiedAccountBackend; }
 
 private:
     int32_t instanceNum;
     std::string configPath;
     std::string backupPath;
+    bool unverifiedAccountBackend = false;
+    bool readAccountBackupInPlace = false;
+    bool discardMalformedAccountBackupOnWrite = false;
 };
 
 #endif

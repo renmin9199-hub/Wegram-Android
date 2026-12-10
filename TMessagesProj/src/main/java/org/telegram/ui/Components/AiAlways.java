@@ -73,7 +73,7 @@ public class AiAlways {
     }
 
     public static Setting get(int account, long dialogId) {
-        if (dialogId == 0) return null;
+        if (!AIEditorAlert.isGenerationEnabled() || dialogId == 0) return null;
         if (!localOnly(dialogId)) {
             final TL_aicompose.inputAiComposeStyle style = MediaDataController.getInstance(account).getAiChatStyle(dialogId);
             if (style != null) return fromStyle(account, style);
@@ -111,7 +111,7 @@ public class AiAlways {
     }
 
     public static void set(int account, long dialogId, Setting s) {
-        if (dialogId == 0) return;
+        if (!AIEditorAlert.isGenerationEnabled() || dialogId == 0) return;
         final boolean local = s != null && (s.proofread || localOnly(dialogId));
         setLocal(account, dialogId, local ? s : null);
         if (!localOnly(dialogId)) {
@@ -205,6 +205,10 @@ public class AiAlways {
 
     /** Rewrites {@code text} with the stored setting. {@code done(result, error)} on the UI thread; returns the request id. */
     public static int request(int account, CharSequence text, Setting s, Utilities.Callback2<CharSequence, TLRPC.TL_error> done) {
+        if (!AIEditorAlert.isGenerationEnabled()) {
+            AndroidUtilities.runOnUIThread(() -> done.run(null, new TLRPC.TL_error()));
+            return 0;
+        }
         final TLRPC.TL_textWithEntities from = new TLRPC.TL_textWithEntities();
         final CharSequence[] message = new CharSequence[]{text};
         from.entities = MediaDataController.getInstance(account).getEntities(message, true);

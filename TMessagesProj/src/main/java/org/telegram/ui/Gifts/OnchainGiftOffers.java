@@ -8,6 +8,7 @@ import android.text.SpannableStringBuilder;
 import android.text.TextUtils;
 
 import org.telegram.messenger.AndroidUtilities;
+import org.telegram.messenger.BuildConfig;
 import org.telegram.messenger.LocaleController;
 import org.telegram.messenger.MessagesController;
 import org.telegram.messenger.NotificationCenter;
@@ -74,12 +75,15 @@ public class OnchainGiftOffers {
      * A gift in Telegram takes only the off-chain offer ({@link #canOfferOffchain}), even when it has a gift_address.
      */
     public static boolean canOffer(int currentAccount, TL_stars.TL_starGiftUnique gift, boolean inMyWallet) {
+        if (BuildConfig.WEGRAM_PLAY_RELEASE) {
+            return false;
+        }
         if (gift == null || TextUtils.isEmpty(gift.gift_address) || TextUtils.isEmpty(gift.owner_address) || TextUtils.isEmpty(gift.slug) || inMyWallet) return false;
         if (gift.offer_min_amount <= 0) return false;
         // onchain_sale only says which market methods the gift takes (layer 234): a gift on sale takes no offers
         if (gift.resell_amount != null && !gift.resell_amount.isEmpty()) return false;
         final MessagesController controller = MessagesController.getInstance(currentAccount);
-        if (!controller.config.walletAvailable.get()) return false;
+        if (!controller.config.isWalletAvailable()) return false;
         final long ownerId = org.telegram.messenger.DialogObject.getPeerDialogId(gift.owner_id);
         if (ownerId != 0 && ownerId == org.telegram.messenger.UserConfig.getInstance(currentAccount).getClientUserId()) return false;
         if (!TextUtils.isEmpty(gift.owner_address)) {
@@ -355,6 +359,10 @@ public class OnchainGiftOffers {
      */
     public static void send(Context context, int currentAccount, TL_stars.TL_starGiftUnique gift, long ownerDialogId, long amount, int duration, long randomId,
                             Theme.ResourcesProvider resourcesProvider, Utilities.Callback<Boolean> setLoading, BulletinFactory bulletins, Runnable onSent, Runnable onBroadcast) {
+        if (BuildConfig.WEGRAM_PLAY_RELEASE) {
+            OnchainGiftSale.showAlert(context, resourcesProvider, getString(R.string.WgPlayPurchaseUnavailable));
+            return;
+        }
         final TL_stars.sendStarGiftOnchainOffer req = new TL_stars.sendStarGiftOnchainOffer();
         req.slug = gift.slug;
         req.amount = amount;

@@ -482,6 +482,17 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
                 }
 
                 @Override
+                public boolean selected(TopicKey target) {
+                    return target.equals(selectedTarget(target.dialogId));
+                }
+
+                @Override
+                public boolean supportsMultipleTopics() {
+                    // The native share sheet represents one topic for each selected dialog.
+                    return false;
+                }
+
+                @Override
                 public int error(TopicKey target) {
                     TopicKey selected = selectedTarget(target.dialogId);
                     if (selected != null && !selected.equals(target)) {
@@ -690,33 +701,6 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
                         return !commentTextView.isPopupVisible();
                     }
                 };
-            }
-
-            @Override
-            protected void drawList(Canvas blurCanvas, boolean top, ArrayList<IViewWithInvalidateCallback> views) {
-                if (gridView.getVisibility() == View.VISIBLE && gridView.getAlpha() >= 0.0f) {
-                    blurCanvas.save();
-                    blurCanvas.translate(gridView.getX(), gridView.getY());
-                    gridView.draw(blurCanvas);
-                    blurCanvas.restore();
-                }
-                if (topicsGridView.getVisibility() == View.VISIBLE && topicsGridView.getAlpha() >= 0.0f) {
-                    blurCanvas.save();
-                    blurCanvas.translate(topicsGridView.getX(), topicsGridView.getY());
-                    topicsGridView.draw(blurCanvas);
-                    blurCanvas.restore();
-                }
-                if (searchGridView.getVisibility() == View.VISIBLE && searchGridView.getAlpha() >= 0.0f) {
-                    blurCanvas.save();
-                    blurCanvas.translate(searchGridView.getX(), searchGridView.getY());
-                    searchGridView.draw(blurCanvas);
-                    blurCanvas.restore();
-                }
-            }
-
-            @Override
-            protected Theme.ResourcesProvider getResourceProvider() {
-                return ShareAlert.this.resourcesProvider;
             }
 
             @Override
@@ -2151,6 +2135,11 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
     }
 
     private boolean recheckGroupSelection() {
+        if (targetGroupPicker != null && targetGroupPicker.isApplying()) {
+            BulletinFactory.of(bulletinContainer, resourcesProvider).createSimpleBulletin(R.raw.chats_infotip,
+                    LocaleController.getString(R.string.Loading)).show();
+            return false;
+        }
         if (groupAddedDialogs.isEmpty()) {
             return true;
         }
@@ -2225,7 +2214,7 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
     }
 
     private void saveTargetGroup() {
-        if (!canUseTargetGroups()) {
+        if (!canUseTargetGroups() || targetGroupStore.isWriting()) {
             return;
         }
         ArrayList<TopicKey> selection = currentGroupSelection();
@@ -2240,7 +2229,7 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
         name.setHintTextColor(getThemedColor(Theme.key_dialogTextHint));
         name.setHint(targetGroupText(R.string.WgGroupName));
         name.setSingleLine();
-        name.setFilters(new InputFilter[] {new InputFilter.LengthFilter(64)});
+        name.setFilters(new InputFilter[] {new InputFilter.LengthFilter(ForwardGroupStore.MAX_NAME_LENGTH)});
         fieldContainer.addView(name, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 48, Gravity.TOP, 24, 0, 24, 0));
         AlertDialog dialog = new AlertDialog.Builder(context, resourcesProvider)
                 .setTitle(targetGroupText(R.string.WgSaveGroup))
@@ -2249,9 +2238,13 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
                 .setPositiveButton(LocaleController.getString(R.string.Save), null)
                 .create();
         dialog.show();
-        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+        final View save = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
+        save.setOnClickListener(v -> {
             if (!canUseTargetGroups()) {
                 dialog.dismiss();
+                return;
+            }
+            if (targetGroupStore.isWriting()) {
                 return;
             }
             String value = name.getText().toString().trim();
@@ -2259,19 +2252,28 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
                 name.setError(targetGroupText(R.string.WgGroupName));
                 return;
             }
-            if (!targetGroupStore.save(UUID.randomUUID().toString(), value, selection)) {
-                boolean duplicate = false;
-                for (ForwardGroupStore.Group group : targetGroupStore.list()) {
-                    if (group.name.equalsIgnoreCase(value)) {
-                        duplicate = true;
-                        break;
-                    }
+            save.setEnabled(false);
+            name.setEnabled(false);
+            targetGroupStore.save(UUID.randomUUID().toString(), value, selection, result -> {
+                if (!dialog.isShowing()) {
+                    return;
                 }
-                name.setError(duplicate ? targetGroupText(R.string.WgDuplicate) : LocaleController.getString(R.string.ErrorOccurred));
-                return;
-            }
-            dialog.dismiss();
-            refreshGroupSelection();
+                if (!canUseTargetGroups() || result == ForwardGroupStore.WriteResult.STALE) {
+                    dialog.dismiss();
+                    return;
+                }
+                if (result == ForwardGroupStore.WriteResult.SAVED) {
+                    dialog.dismiss();
+                    refreshGroupSelection();
+                } else {
+                    save.setEnabled(true);
+                    name.setEnabled(true);
+                    int message = result == ForwardGroupStore.WriteResult.DUPLICATE ? R.string.WgDuplicate
+                            : result == ForwardGroupStore.WriteResult.CAPACITY_LIMIT ? R.string.WgTargetGroupCapacityLimit
+                            : R.string.WgTargetGroupSaveError;
+                    name.setError(targetGroupText(message));
+                }
+            });
         });
         name.requestFocus();
         AndroidUtilities.runOnUIThread(() -> {
@@ -2779,6 +2781,7 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
             return;
         }
         final int currentAccount = this.currentAccount;
+        final boolean groupedSelection = !groupAddedDialogs.isEmpty();
         final LongSparseArray<TLRPC.Dialog> selectedDialogs = this.selectedDialogs.clone();
         final Map<TLRPC.Dialog, TLRPC.TL_forumTopic> selectedDialogTopics = new HashMap<>(this.selectedDialogTopics);
         final ArrayList<MessageObject> sendingMessageObjects = this.sendingMessageObjects == null ? null : new ArrayList<>(this.sendingMessageObjects);
@@ -2888,6 +2891,10 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
         }
 
         AlertsCreator.ensurePaidMessagesMultiConfirmation(currentAccount, paidDialogIds, messagesCount, prices -> {
+            if (groupedSelection && forwardingSnapshot != null && (!canUseTargetGroups()
+                    || targetGroupPicker.isApplying() || !forwardingSnapshot.copyTargets().equals(currentGroupSelection()))) {
+                return;
+            }
             if (forwardingSnapshot != null && (!checkForwardingAllowed(forwardingSnapshot) || !forwardingSnapshot.beginSend())) return;
             boolean hadPaid = false;
             final boolean searchTextLinks = WegramChatPreferences.isLinkPreviewEnabled();

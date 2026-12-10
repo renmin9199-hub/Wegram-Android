@@ -16,12 +16,16 @@ import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.ActionBar.BottomSheet;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.Cells.HeaderCell;
+import org.telegram.ui.Components.AlertsCreator;
 import org.telegram.ui.Components.BottomSheetLayouted;
 import org.telegram.ui.Components.BulletinFactory;
 
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.IntConsumer;
 
 public final class ForwardGroups {
@@ -29,6 +33,7 @@ public final class ForwardGroups {
     private final int account;
     private final ForwardGroupStore store;
     private final ForwardGroupTargets application;
+    private final Set<TopicKey> groupAdded = new HashSet<>();
 
     ForwardGroups(DialogsActivity picker) {
         this.picker = picker;
@@ -36,9 +41,19 @@ public final class ForwardGroups {
         store = new ForwardGroupStore(account);
         application = new ForwardGroupTargets(new ForwardGroupTargets.Picker() {
             @Override public int account() { return account; }
-            @Override public boolean active() { return ForwardGroups.this.active() && picker.isLastFragment(); }
-            @Override public int error(TopicKey target) { return picker.groupTargetError(target); }
-            @Override public void select(TopicKey target) { picker.addGroupTarget(target); }
+            @Override public boolean active() { return ForwardGroups.this.active(); }
+            @Override public boolean selected(TopicKey target) { return picker.isGroupTargetSelected(target); }
+            @Override public int error(TopicKey target) {
+                if (target.topicId == 0 ? picker.hasSelectedGroupTopics(target.dialogId)
+                        : picker.isGroupTargetSelected(TopicKey.of(target.dialogId, 0))) {
+                    return R.string.WgTargetGroupTopicConflict;
+                }
+                return picker.groupTargetError(target);
+            }
+            @Override public void select(TopicKey target) {
+                picker.addGroupTarget(target);
+                groupAdded.add(target);
+            }
             @Override public void refresh() { picker.refreshGroupSelection(); }
             @Override public void report(List<String> errors) { ForwardGroups.this.report(errors); }
             @Override public String label(int res) { return reason(res); }
@@ -108,7 +123,7 @@ public final class ForwardGroups {
         if (receipt != null) {
             rows.add(str(R.string.WgReceipt));
             icons.add(R.drawable.msg_folders_read);
-            actions.add(() -> receipt.sync(() -> { if (active()) showReceipt(receipt); }));
+            actions.add(() -> showReceipt(receipt));
         }
         int[] rowIcons = new int[icons.size()];
         for (int i = 0; i < icons.size(); i++) {
@@ -135,13 +150,28 @@ public final class ForwardGroups {
         rows.setOrientation(LinearLayout.VERTICAL);
         scroll.addView(rows);
         AlertDialog dialog = new AlertDialog.Builder(picker.getContext(), picker.getResourceProvider())
-            .setTitle(str(R.string.WgReceipt)).setView(scroll).setPositiveButton(s(R.string.OK), null)
-            .setNeutralButton(str(R.string.WgSync), (d,i) -> receipt.sync(() -> showReceipt(receipt))).create();
+            .setTitle(str(R.string.WgReceipt)).setView(scroll).setPositiveButton(s(R.string.OK), (d, i) -> d.dismiss())
+            .setNeutralButton(str(R.string.WgSync), (d, i) -> receipt.sync()).create();
+        dialog.setDismissDialogByButtons(false);
+        Runnable updateRows = () -> {
+            if (active() && dialog.isShowing() && ForwardReceipt.latest(account) == receipt) {
+                fillReceiptRows(receipt, rows, dialog);
+            }
+        };
+        fillReceiptRows(receipt, rows, dialog);
+        if (picker.showDialog(dialog, dismissed -> receipt.removeListener(updateRows)) != null) {
+            receipt.setListener(updateRows);
+            receipt.sync();
+        }
+    }
+
+    private void fillReceiptRows(ForwardReceipt receipt, LinearLayout rows, AlertDialog dialog) {
+        rows.removeAllViews();
         for (Map.Entry<TopicKey,List<ForwardReceipt.Entry>> result : receipt.targets.entrySet()) {
             int sent = 0, failed = 0;
             for (ForwardReceipt.Entry e : result.getValue()) {
                 if (e.sent()) sent++;
-                else if (e.canRetry()) failed++;
+                else if (e.rejection() != null) failed++;
             }
             TextView label = WegramUi.button(picker, R.string.WgReceipt);
             int pending = Math.max(receipt.expected, result.getValue().size()) - sent - failed;
@@ -153,20 +183,16 @@ public final class ForwardGroups {
                 index++;
                 if (!e.canRetry()) continue;
                 TextView retry = WegramUi.button(picker, R.string.WgRetry);
-                retry.setText(str(R.string.WgRetry) + " #" + index + " · " + e.rejection);
+                retry.setText(str(R.string.WgRetry) + " #" + index + " · " + e.rejection());
                 rows.addView(retry,-1,AndroidUtilities.dp(48));
                 retry.setOnClickListener(v -> {
-                    retry.setEnabled(false);
-                    receipt.sync(() -> {
-                        if (!active() || !dialog.isShowing()) return;
-                        receipt.retry(e);
-                        dialog.dismiss();
-                        showReceipt(receipt);
+                    if (!active() || !dialog.isShowing() || !e.canRetry()) return;
+                    AlertsCreator.ensurePaidMessageConfirmation(account, result.getKey().dialogId, 1, payStars -> {
+                        if (active() && dialog.isShowing()) receipt.retry(e, payStars);
                     });
                 });
             }
         }
-        picker.showDialog(dialog);
     }
     void editorTargets() {
         if (!active()) return;
@@ -180,6 +206,7 @@ public final class ForwardGroups {
             rows.addView(row,-1,AndroidUtilities.dp(48));
             row.setOnClickListener(v -> {
                 if (!active()) return;
+                manualChange(t);
                 if (picker.groupSelection().contains(t)) { picker.removeGroupTarget(t); row.setText("☐  " + title(t)); }
                 else { picker.addGroupTarget(t); picker.refreshGroupSelection(); row.setText("☑  " + title(t)); }
             });
@@ -191,27 +218,27 @@ public final class ForwardGroups {
         return ForwardGroupStore.title(account, target);
     }
 
-    private boolean used;
-
     private void apply(String id) {
         if (!active()) {
             return;
         }
         ForwardGroupStore.Group group = store.get(id);
         if (group != null) {
-            used = true;
             application.apply(group.targets);
         }
     }
 
     ForwardingOptions.Snapshot checkTargets(ForwardingOptions.Snapshot input) {
-        if (!used || input == null || !active() || !input.isSessionValid()) {
+        if (input == null || !active() || !input.isSessionValid()) {
             return input;
         }
+        if (!readyToSend()) return input.withTargets(Collections.emptyList());
+        if (groupAdded.isEmpty()) return input;
         ArrayList<TopicKey> allowed = new ArrayList<>();
         ArrayList<String> errors = new ArrayList<>();
         for (TopicKey target : input.copyTargets()) {
-            int error = picker.groupTargetError(target, !TextUtils.isEmpty(input.comment), input.hideSource);
+            int error = groupAdded.contains(target)
+                    ? picker.groupTargetError(target, !TextUtils.isEmpty(input.comment), input.hideSource) : 0;
             if (error == 0) {
                 allowed.add(target);
             } else {
@@ -229,12 +256,28 @@ public final class ForwardGroups {
         return input.withTargets(allowed);
     }
 
+    boolean readyToSend() {
+        if (!application.isApplying()) return true;
+        BulletinFactory.of(picker).createSimpleBulletin(R.raw.chats_infotip, s(R.string.Loading)).show();
+        return false;
+    }
+
     void manualChange(long dialogId) {
+        groupAdded.removeIf(target -> target.dialogId == dialogId);
         application.manualChange(dialogId);
     }
 
+    void manualChange(TopicKey target) {
+        if (target.topicId == 0) {
+            manualChange(target.dialogId);
+        } else {
+            groupAdded.remove(target);
+            application.manualChange(target);
+        }
+    }
+
     private void report(List<String> errors) {
-        if (!errors.isEmpty() && active()) {
+        if (!errors.isEmpty() && active() && picker.isLastFragment()) {
             picker.showDialog(new AlertDialog.Builder(picker.getContext(), picker.getResourceProvider())
                     .setTitle(str(R.string.WgMyTargetGroups)).setMessage(TextUtils.join("\n", errors))
                     .setPositiveButton(s(R.string.OK), null).create());

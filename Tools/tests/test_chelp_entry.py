@@ -124,12 +124,16 @@ STUBS = {
     "org/telegram/messenger/R.java": """
         package org.telegram.messenger;
         public class R { public static class string {
-            public static final int ChelpTitle = 1, ChelpDescription = 2, ChelpOpenError = 3, HuweiTitle = 4, HuweiOpenError = 5, WgCloneSupport = 6, WgCloneUnavailable = 7, WgCloneSupportInfo = 8, WgEnhanced = 9;
+            public static final int ChelpTitle = 1, ChelpDescription = 2, ChelpOpenError = 3, HuweiTitle = 4, HuweiOpenError = 5, WgCloneSupport = 6, WgCloneUnavailable = 7, WgCloneSupportInfo = 8, WgEnhanced = 9, ErrorOccurred = 10, WgServiceUnavailable = 11;
         } }
     """,
     "org/telegram/messenger/Utilities.java": """
         package org.telegram.messenger;
         public class Utilities { public static final java.util.Random random = new java.util.Random(17); }
+    """,
+    "org/telegram/messenger/browser/Browser.java": """
+        package org.telegram.messenger.browser;
+        public class Browser { public static class Progress {} }
     """,
     "org/telegram/messenger/MessagesController.java": """
         package org.telegram.messenger;
@@ -140,17 +144,27 @@ STUBS = {
             static { for (int i = 0; i < 10; ++i) INSTANCES[i] = new MessagesController(i); }
             final int account;
             MessagesController(int account) { this.account = account; }
-            TLRPC.User getInputUser(TLRPC.User user) { return user; }
+            public TLRPC.User getInputUser(TLRPC.User user) { return user; }
             long getInputPeer(long peer) { return peer; }
             org.telegram.tgnet.ConnectionsManager getConnectionsManager() { return org.telegram.tgnet.ConnectionsManager.getInstance(account); }
             void processUpdates(TLRPC.Updates updates, boolean fromQueue) {}
             // PRODUCTION_START_REQUEST
             public boolean allowed = true;
-            public int stores;
+            public int stores, miniAppOpens;
+            public BaseFragment miniAppOrigin;
+            public long miniAppBot;
+            public String miniAppStartParam;
             public static MessagesController getInstance(int a) { return INSTANCES[a]; }
             public void putUsers(java.util.ArrayList<TLRPC.User> users, boolean fromCache) { ++stores; }
             public void putChats(java.util.ArrayList<TLRPC.Chat> chats, boolean fromCache) {}
             public boolean checkCanOpenChat(android.os.Bundle b, BaseFragment f) { return allowed; }
+            public void openApp(BaseFragment origin, TLRPC.User bot, String startParam, int classGuid,
+                                org.telegram.messenger.browser.Browser.Progress progress) {
+                miniAppOpens++;
+                miniAppOrigin = origin;
+                miniAppBot = bot.id;
+                miniAppStartParam = startParam;
+            }
         }
     """,
     "org/telegram/messenger/MessagesStorage.java": """
@@ -160,6 +174,13 @@ STUBS = {
             private static final MessagesStorage INSTANCE = new MessagesStorage();
             public static MessagesStorage getInstance(int a) { return INSTANCE; }
             public void putUsersAndChats(java.util.ArrayList<TLRPC.User> u, java.util.ArrayList<TLRPC.Chat> c, boolean a, boolean b) {}
+        }
+    """,
+    "org/telegram/messenger/SharedPrefsHelper.java": """
+        package org.telegram.messenger;
+        public class SharedPrefsHelper {
+            public static int lastAccount = -1;
+            public static void setWebViewConfirmShown(int account, long botId, boolean shown) { lastAccount = account; }
         }
     """,
     "org/telegram/messenger/ChatObject.java": """
@@ -185,9 +206,17 @@ STUBS = {
                 public java.util.ArrayList<User> users = new java.util.ArrayList<>();
                 public java.util.ArrayList<Chat> chats = new java.util.ArrayList<>();
             }
+            public static class TL_inputBotAppShortName { public User bot_id; public String short_name; }
+            public static class TL_messages_getBotApp extends TLObject { public TL_inputBotAppShortName app; }
+            public static class BotApp { public long id; public String short_name; }
+            public static class TL_botApp extends BotApp {}
+            public static class TL_messages_botApp extends TLObject {
+                public BotApp app;
+                public boolean inactive, request_write_access;
+            }
             public static class Peer { public long user_id; }
             public static class TL_peerUser extends Peer {}
-            public static class User { public long id; public boolean bot, deleted; }
+            public static class User { public long id; public boolean bot, deleted, bot_has_main_app; }
             public static class Chat { public boolean megagroup, forum; }
             public static class TL_chat extends Chat {}
             public static class TL_channel extends Chat {}
@@ -255,6 +284,7 @@ STUBS = {
             public View getFragmentView() { return view; }
             public Activity getParentActivity() { return activity; }
             public Context getContext() { return new Context(); }
+            public Object getResourceProvider() { return null; }
             public boolean presentFragment(INavigationLayout.NavigationParams nav) {
                 if (!nav.reuseStackEntry || !layout.stack.contains(nav.fragment)) return false;
                 if (!presentFragment(nav.fragment)) return false;
@@ -263,6 +293,137 @@ STUBS = {
             public boolean presentFragment(BaseFragment chat) {
                 if (acceptsNavigation) { ++presented; lastPresented = chat; } return acceptsNavigation;
             }
+        }
+    """,
+    "org/telegram/ui/WegramServiceDirectory.java": """
+        package org.telegram.ui;
+        import java.util.HashMap;
+        import java.util.Map;
+        final class WegramServiceDirectory {
+            static final class Snapshot {
+                boolean fresh = true;
+                final Map<String, Service> services = new HashMap<>();
+                Snapshot(Service... entries) { for (Service item : entries) services.put(item.id, item); }
+                Service getService(String id) { return services.get(id); }
+            }
+            static final class Service {
+                final String id, botUsername, startParam, miniAppShortName;
+                final long botId;
+                final boolean mainApp, enabled;
+                Service(String id, String username, long botId, String start, boolean mainApp, String shortName, boolean enabled) {
+                    this.id = id; this.botUsername = username; this.botId = botId; this.startParam = start;
+                    this.mainApp = mainApp; this.miniAppShortName = shortName; this.enabled = enabled;
+                }
+            }
+        }
+    """,
+    "org/telegram/ui/WegramServiceDirectoryStore.java": """
+        package org.telegram.ui;
+        import org.telegram.ui.WegramServiceDirectory.Snapshot;
+        import org.telegram.ui.WegramServiceDirectory.Service;
+        final class WegramServiceDirectoryStore {
+            interface Callback { void onResult(Snapshot catalog); }
+            static final class Request {
+                boolean canceled;
+                final Callback callback;
+                Request(Callback callback) { this.callback = callback; }
+                void cancel() { canceled = true; }
+                void deliver() { callback.onResult(current); }
+            }
+            static final Snapshot DEFAULT = new Snapshot(
+                    new Service("console", "chelp", 501, null, false, null, true),
+                    new Service("guard", "huwei", 501, null, false, null, true),
+                    new Service("support", "sixinbot", 501, null, false, null, true));
+            static Snapshot current = DEFAULT;
+            static boolean deferred;
+            static Request lastRequest;
+            static int loads;
+            static Request load(Callback callback) {
+                Request request = lastRequest = new Request(callback);
+                loads++;
+                if (!deferred) request.deliver();
+                return request;
+            }
+            static boolean isCurrent(Snapshot catalog, Service service) {
+                return catalog != null && catalog == current && catalog.fresh
+                        && service != null && service.enabled && catalog.getService(service.id) == service;
+            }
+        }
+    """,
+    "org/telegram/ui/ActionBar/BottomSheetTabs.java": """
+        package org.telegram.ui.ActionBar;
+        import org.telegram.ui.bots.WebViewRequestProps;
+        public class BottomSheetTabs { public Object tryReopenTab(WebViewRequestProps props) { return null; } }
+    """,
+    "org/telegram/ui/LaunchActivity.java": """
+        package org.telegram.ui;
+        public class LaunchActivity extends android.app.Activity {
+            public org.telegram.ui.ActionBar.BottomSheetTabs getBottomSheetTabs() { return null; }
+        }
+    """,
+    "org/telegram/ui/Components/AlertsCreator.java": """
+        package org.telegram.ui.Components;
+        import java.util.concurrent.atomic.AtomicBoolean;
+        import org.telegram.tgnet.TLRPC;
+        import org.telegram.ui.ActionBar.BaseFragment;
+        public class AlertsCreator {
+            public static Runnable confirm, dismiss;
+            public static void createBotLaunchAlert(BaseFragment origin, AtomicBoolean allowWrite,
+                                                     TLRPC.User bot, Runnable run, Runnable canceled) {
+                allowWrite.set(true);
+                confirm = run;
+                dismiss = canceled;
+            }
+        }
+    """,
+    "org/telegram/ui/WebAppDisclaimerAlert.java": """
+        package org.telegram.ui;
+        public class WebAppDisclaimerAlert {
+            public static Runnable confirm, dismiss;
+            static void showForFragment(org.telegram.ui.ActionBar.BaseFragment fragment,
+                                        java.util.function.Consumer<Boolean> run, Runnable canceled) {
+                confirm = () -> run.accept(true);
+                dismiss = canceled;
+            }
+        }
+    """,
+    "org/telegram/ui/bots/BotWebViewAttachedSheet.java": """
+        package org.telegram.ui.bots;
+        public class BotWebViewAttachedSheet { public static final int TYPE_WEB_VIEW_BOT_APP = 3; }
+    """,
+    "org/telegram/ui/bots/WebViewRequestProps.java": """
+        package org.telegram.ui.bots;
+        import org.telegram.tgnet.TLRPC;
+        public class WebViewRequestProps {
+            public int account, type;
+            public long botId;
+            public boolean allowWrite;
+            public String startParam;
+            public TLRPC.BotApp app;
+            public static WebViewRequestProps of(int account, long peer, long botId, String text, String url,
+                    int type, int reply, long topic, boolean silent, TLRPC.BotApp app, boolean allowWrite,
+                    String startParam, TLRPC.User bot, int flags, boolean compact, boolean fullscreen) {
+                WebViewRequestProps p = new WebViewRequestProps();
+                p.account = account; p.type = type; p.botId = botId; p.allowWrite = allowWrite;
+                p.app = app; p.startParam = startParam;
+                return p;
+            }
+        }
+    """,
+    "org/telegram/ui/bots/BotWebViewSheet.java": """
+        package org.telegram.ui.bots;
+        import android.app.Activity;
+        import org.telegram.ui.ActionBar.BaseFragment;
+        public class BotWebViewSheet {
+            public static int shown;
+            public static BaseFragment origin;
+            public static WebViewRequestProps props;
+            public BotWebViewSheet(Activity activity, Object resourcesProvider) {}
+            public void setDefaultFullsize(boolean value) {}
+            public void setNeedsContext(boolean value) {}
+            public void setParentActivity(Activity activity) {}
+            public void requestWebView(BaseFragment page, WebViewRequestProps requested) { origin = page; props = requested; }
+            public void show() { shown++; }
         }
     """,
     "org/telegram/ui/ViewPagerActivity.java": """
@@ -320,6 +481,10 @@ import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.Components.BulletinFactory;
 import org.telegram.messenger.*;
 import org.telegram.tgnet.*;
+import org.telegram.ui.WegramServiceDirectory.Service;
+import org.telegram.ui.WegramServiceDirectory.Snapshot;
+import org.telegram.ui.Components.AlertsCreator;
+import org.telegram.ui.bots.BotWebViewSheet;
 import java.util.Locale;
 
 public class ChelpEntryHarness {
@@ -333,14 +498,189 @@ public class ChelpEntryHarness {
         BaseFragment page = new BaseFragment(); page.account = account; return page;
     }
     static TLRPC.TL_contacts_resolvedPeer bot() {
+        return bot(501);
+    }
+    static TLRPC.TL_contacts_resolvedPeer bot(long id) {
         TLRPC.TL_contacts_resolvedPeer result = new TLRPC.TL_contacts_resolvedPeer();
-        result.peer = new TLRPC.TL_peerUser(); result.peer.user_id = 501;
-        TLRPC.User user = new TLRPC.User(); user.id = 501; user.bot = true;
+        result.peer = new TLRPC.TL_peerUser(); result.peer.user_id = id;
+        TLRPC.User user = new TLRPC.User(); user.id = id; user.bot = true;
         result.users.add(user); return result;
     }
     static void complete(BaseFragment p) {
         ConnectionsManager c = ConnectionsManager.getInstance(p.account);
         c.complete(c.sent, bot(), null);
+    }
+    static void verifiedServices() {
+        int a = 0, b = 9;
+        ConnectionsManager firstNetwork = ConnectionsManager.getInstance(a);
+        ConnectionsManager secondNetwork = ConnectionsManager.getInstance(b);
+        MessagesController first = MessagesController.getInstance(a);
+        MessagesController second = MessagesController.getInstance(b);
+        BaseFragment firstPage = page(a);
+        int before = firstNetwork.sent, stored = first.stores, errors = BulletinFactory.errors;
+        Service chat = new Service("chat", "catalog_bot", 501, null, false, null, true);
+        Service wrongId = new Service("wrong_id", "catalog_bot", 502, null, false, null, true);
+        Service app = new Service("panel", "catalog_bot", 501, "panel", true, null, true);
+        Service disabled = new Service("disabled", "catalog_bot", 501, null, false, null, false);
+        Snapshot catalog = new Snapshot(chat, app, wrongId, disabled);
+        WegramServiceDirectoryStore.current = catalog;
+        ChelpEntry.openService(firstPage, catalog, disabled);
+        ChelpEntry.openService(firstPage, new Snapshot(chat), chat);
+        ChelpEntry.openService(firstPage, catalog, new Service("chat", "catalog_bot", 501, null, false, null, true));
+        catalog.fresh = false;
+        ChelpEntry.openService(firstPage, catalog, chat);
+        catalog.fresh = true;
+        require(firstNetwork.sent == before && BulletinFactory.errors == errors + 4, "disabled, missing, foreign and expired entries never resolve");
+
+        ChelpEntry.openService(firstPage, catalog, wrongId);
+        ChelpEntry.openService(firstPage, catalog, wrongId);
+        require(firstNetwork.sent == before + 1, "same verified service resolves once");
+        complete(firstPage);
+        require(firstPage.presented == 0 && first.stores == stored && BulletinFactory.errors == errors + 5,
+                "username resolving to a different bot never opens or writes peer data");
+
+        ChelpEntry.openService(firstPage, catalog, chat);
+        WegramServiceDirectoryStore.current = new Snapshot();
+        complete(firstPage);
+        require(firstPage.presented == 0 && first.stores == stored,
+                "new catalog revision invalidates an obsolete bot result before storage and navigation");
+        WegramServiceDirectoryStore.current = catalog;
+        ChelpEntry.openService(firstPage, catalog, chat);
+        complete(firstPage);
+        require(firstPage.presented == 1 && firstPage.lastPresented.account == a
+                && ((ChatActivity) firstPage.lastPresented).getDialogId() == 501, "verified ID opens the matching native chat");
+        ChelpEntry.cancel(firstPage);
+
+        ChelpEntry.openService(firstPage, catalog, app);
+        int old = firstNetwork.sent;
+        TLRPC.TL_contacts_resolvedPeer mainApp = bot();
+        mainApp.users.get(0).bot_has_main_app = true;
+        BaseFragment secondPage = page(b);
+        ChelpEntry.openService(secondPage, catalog, app);
+        firstNetwork.complete(old, mainApp, null);
+        require(first.miniAppOpens == 0, "stale account cannot open a Mini App");
+
+        secondNetwork.complete(secondNetwork.sent, mainApp, null);
+        require(second.miniAppOpens == 1 && second.miniAppOrigin == secondPage && second.miniAppBot == 501
+                && "panel".equals(second.miniAppStartParam), "verified Mini App opens through the second account controller");
+        before = secondNetwork.sent;
+        ChelpEntry.openService(secondPage, catalog, app);
+        require(secondNetwork.sent == before && second.miniAppOpens == 1, "Mini App transition suppresses duplicate tap");
+        AndroidUtilities.expire();
+        ChelpEntry.openService(secondPage, catalog, app);
+        complete(secondPage);
+        require(secondNetwork.sent == before + 1 && second.miniAppOpens == 1 && secondPage.presented == 0,
+                "retry permitted but a bot without a Main Mini App never falls back to chat");
+
+        ChelpEntry.openService(secondPage, catalog, app);
+        old = secondNetwork.sent;
+        AndroidUtilities.expire();
+        secondNetwork.complete(old, mainApp, null);
+        require(secondNetwork.canceled.contains(old) && second.miniAppOpens == 1 && AndroidUtilities.timers.isEmpty(),
+                "verified destination times out and discards a late response");
+        WegramServiceDirectoryStore.current = WegramServiceDirectoryStore.DEFAULT;
+    }
+    static TLRPC.TL_messages_botApp namedApp(String shortName, boolean inactive, boolean writeAccess) {
+        TLRPC.TL_messages_botApp result = new TLRPC.TL_messages_botApp();
+        result.app = new TLRPC.TL_botApp();
+        result.app.id = 123;
+        result.app.short_name = shortName;
+        result.inactive = inactive;
+        result.request_write_access = writeAccess;
+        return result;
+    }
+    static void namedMiniApp() {
+        Service app = new Service("panel", "catalog_bot", 501, "payload", false, "panel", true);
+        Snapshot catalog = new Snapshot(app);
+        WegramServiceDirectoryStore.current = catalog;
+        BaseFragment first = page(0);
+        BaseFragment second = page(9);
+        ConnectionsManager a = ConnectionsManager.getInstance(0), b = ConnectionsManager.getInstance(9);
+        UserConfig.selectedAccount = 0;
+        ChelpEntry.openService(first, catalog, app);
+        complete(first);
+        TLRPC.TL_messages_getBotApp query = (TLRPC.TL_messages_getBotApp)a.lastRequest;
+        require(query.app.bot_id.id == 501 && "panel".equals(query.app.short_name) && a.bound == a.sent,
+                "named Mini App is requested by verified Bot ID and bound to the originating fragment");
+        UserConfig.selectedAccount = 9;
+        ChelpEntry.openService(second, catalog, app);
+        complete(second);
+        a.complete(a.sent, namedApp("panel", true, true), null);
+        require(WebAppDisclaimerAlert.confirm == null, "named response cannot prompt an inactive account");
+        b.complete(b.sent, namedApp("substitute", false, false), null);
+        require(BotWebViewSheet.shown == 0, "mismatched Mini App short name is rejected");
+
+        ChelpEntry.openService(second, catalog, app);
+        complete(second);
+        b.complete(b.sent, namedApp("panel", true, true), null);
+        require(WebAppDisclaimerAlert.confirm != null && AlertsCreator.confirm == null && BotWebViewSheet.shown == 0,
+                "native disclaimer waits for user acceptance");
+        WebAppDisclaimerAlert.confirm.run();
+        require(AlertsCreator.confirm != null && BotWebViewSheet.shown == 0, "native write permission awaits confirmation");
+        AlertsCreator.dismiss.run();
+        int previous = b.sent;
+        ChelpEntry.openService(second, catalog, app);
+        require(b.sent == previous + 1, "declining permission releases the click guard");
+        complete(second);
+        b.complete(b.sent, namedApp("panel", false, true), null);
+        catalog.fresh = false;
+        AlertsCreator.confirm.run();
+        require(BotWebViewSheet.shown == 0, "expired catalog is rechecked after permission confirmation");
+        catalog.fresh = true;
+
+        ChelpEntry.openService(second, catalog, app);
+        complete(second);
+        b.complete(b.sent, namedApp("panel", false, true), null);
+        AlertsCreator.confirm.run();
+        AlertsCreator.dismiss.run();
+        require(BotWebViewSheet.shown == 1 && BotWebViewSheet.origin == second
+                && BotWebViewSheet.props.account == 9 && BotWebViewSheet.props.botId == 501
+                && BotWebViewSheet.props.allowWrite && "payload".equals(BotWebViewSheet.props.startParam)
+                && SharedPrefsHelper.lastAccount == 9, "native named Mini App uses verified account and optional write permission");
+        AndroidUtilities.expire();
+        ChelpEntry.openService(second, catalog, app);
+        complete(second);
+        int late = b.sent;
+        AndroidUtilities.expire();
+        b.complete(late, namedApp("panel", false, false), null);
+        require(b.canceled.contains(late) && BotWebViewSheet.shown == 1 && AndroidUtilities.timers.isEmpty(),
+                "named Mini App request shares the timeout and ignores late completion");
+        WegramServiceDirectoryStore.current = WegramServiceDirectoryStore.DEFAULT;
+    }
+    static void verifiedShortcuts() {
+        BaseFragment origin = page(0);
+        ConnectionsManager connection = ConnectionsManager.getInstance(0);
+        int sent = connection.sent, loads = WegramServiceDirectoryStore.loads;
+        WegramServiceDirectoryStore.deferred = true;
+        Service console = new Service("console", "new_console_bot", 633, "console", false, null, true);
+        WegramServiceDirectoryStore.current = new Snapshot(console);
+        ChelpEntry.open(origin, ChelpEntry.BotTarget.CHELP);
+        ChelpEntry.open(origin, ChelpEntry.BotTarget.CHELP);
+        require(WegramServiceDirectoryStore.loads == loads + 1 && connection.sent == sent, "shortcut coalesces directory requests");
+        WegramServiceDirectoryStore.Request old = WegramServiceDirectoryStore.lastRequest;
+        AndroidUtilities.expire();
+        old.deliver();
+        require(old.canceled && connection.sent == sent && origin.presented == 0, "expired shortcut cancels catalog request and ignores late callback");
+
+        ChelpEntry.open(origin, ChelpEntry.BotTarget.CHELP);
+        old = WegramServiceDirectoryStore.lastRequest;
+        UserConfig.selectedAccount = 9;
+        old.deliver();
+        require(old.canceled && connection.sent == sent, "catalog callback cannot resolve after account switch");
+        UserConfig.selectedAccount = 0;
+
+        ChelpEntry.open(origin, ChelpEntry.BotTarget.HUWEI);
+        WegramServiceDirectoryStore.lastRequest.deliver();
+        require(connection.sent == sent && BulletinFactory.lastError.endsWith("#11"), "missing guard service refuses hardcoded fallback");
+        ChelpEntry.open(origin, ChelpEntry.BotTarget.CHELP);
+        WegramServiceDirectoryStore.lastRequest.deliver();
+        require("new_console_bot".equals(((TLRPC.TL_contacts_resolveUsername)connection.lastRequest).username), "shortcut uses signed username");
+        connection.complete(connection.sent, bot(633), null);
+        ChatActivity chat = (ChatActivity) origin.lastPresented;
+        require(chat.getDialogId() == 633 && "console".equals(chat.args.getString("botUser")), "shortcut uses signed Bot ID and start parameter");
+        ChelpEntry.cancel(origin);
+        WegramServiceDirectoryStore.deferred = false;
+        WegramServiceDirectoryStore.current = WegramServiceDirectoryStore.DEFAULT;
     }
     static void locale(String pack, String base, Locale current, String expected) {
         locale(pack, base, current, expected, false);
@@ -563,6 +903,9 @@ public class ChelpEntryHarness {
             ChelpEntry.open(settings, clone); complete(settings);
             require(settings.presented == 1, "clone failure permits retry"); ChelpEntry.cancel(settings);
         }
+        verifiedServices();
+        namedMiniApp();
+        verifiedShortcuts();
         locale("zh_hant", "", Locale.CHINESE, "zh-TW");
         locale("zh-hant-raw", "", Locale.CHINESE, "zh-TW");
         locale("zh_tw", "", Locale.CHINESE, "zh-TW");

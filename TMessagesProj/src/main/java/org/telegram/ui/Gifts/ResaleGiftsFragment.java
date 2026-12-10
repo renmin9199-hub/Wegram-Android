@@ -1639,7 +1639,7 @@ public class ResaleGiftsFragment extends BaseFragment implements FactorAnimator.
          */
         public boolean canFilterTon() {
             final AppGlobalConfig config = MessagesController.getInstance(account).config;
-            return config.walletAvailable.get() && !AppGlobalConfig.RESALE_FILTER_HIDDEN.equals(AppGlobalConfig.resaleFilterMode(config.stargiftsTonResale));
+            return config.isWalletAvailable() && !AppGlobalConfig.RESALE_FILTER_HIDDEN.equals(AppGlobalConfig.resaleFilterMode(config.stargiftsTonResale));
         }
 
         /**
@@ -1648,7 +1648,7 @@ public class ResaleGiftsFragment extends BaseFragment implements FactorAnimator.
          */
         public boolean canFilterFragment() {
             // nor without the built-in wallet: a Fragment lot is paid for from it; nor in the merged search
-            return !for_craft && !forOther && !isMerged() && fragmentListingsEnabled() && MessagesController.getInstance(account).config.walletAvailable.get();
+            return !for_craft && !forOther && !isMerged() && fragmentListingsEnabled() && MessagesController.getInstance(account).config.isWalletAvailable();
         }
 
         private boolean forOther;

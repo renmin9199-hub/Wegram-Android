@@ -52,6 +52,7 @@ import androidx.recyclerview.widget.RecyclerView;
 
 import org.telegram.messenger.AiTonesController;
 import org.telegram.messenger.AndroidUtilities;
+import org.telegram.messenger.BuildConfig;
 import org.telegram.utils.code.highlight.CodeHighlighting;
 import org.telegram.messenger.Emoji;
 import org.telegram.messenger.FileLoader;
@@ -1437,8 +1438,13 @@ public class AIEditorAlert extends BottomSheetWithRecyclerListView implements No
         }
     }
 
+    public static boolean isGenerationEnabled() {
+        return !BuildConfig.WEGRAM_PLAY_RELEASE;
+    }
+
     @Override
     public void show() {
+        if (!isGenerationEnabled()) return;
         super.show();
         if (actionBar != null) {
             actionBar.setTitle(getTitle());
@@ -1731,6 +1737,7 @@ public class AIEditorAlert extends BottomSheetWithRecyclerListView implements No
     private TLRPC.TL_messages_composeMessageWithAI[] lastRequest = new TLRPC.TL_messages_composeMessageWithAI[3];
     private TLRPC.TL_messages_composeRichMessageWithAI[] lastRequestRich = new TLRPC.TL_messages_composeRichMessageWithAI[3];
     private void request() {
+        if (!isGenerationEnabled()) return;
         updateAlways(); // [AI-ALWAYS] the subtitle follows the current mode / style / language
         if (isRich()) {
             requestRich();
@@ -1842,6 +1849,7 @@ public class AIEditorAlert extends BottomSheetWithRecyclerListView implements No
         adapter.update(true);
     }
     private void requestRich() {
+        if (!isGenerationEnabled()) return;
         final int tab = tabs.getSelectedTab();
 
         final TLRPC.TL_messages_composeRichMessageWithAI req = new TLRPC.TL_messages_composeRichMessageWithAI();
@@ -2304,20 +2312,17 @@ public class AIEditorAlert extends BottomSheetWithRecyclerListView implements No
                 imageView.setImageDrawable(Emoji.getEmojiDrawable(emoji));
                 textView.setText(text);
 
-                int accountForEmoji = currentAccount;
-                if (ConnectionsManager.getInstance(accountForEmoji).isTestBackend()) {
-                    for (int i = 0; i < UserConfig.MAX_ACCOUNT_COUNT; ++i) {
-                        if (UserConfig.getInstance(i).isClientActivated() && !ConnectionsManager.getInstance(i).isTestBackend()) {
-                            accountForEmoji = i;
-                            break;
-                        }
-                    }
-                }
-
                 if (documentId != null) {
                     final AnimatedEmojiDrawable icon = new AnimatedEmojiDrawable(AnimatedEmojiDrawable.CACHE_TYPE_ALERT_EMOJI_STATUS, currentAccount, documentId);
                     imageView.setAnimatedEmojiDrawable(icon);
                 } else if (!TextUtils.isEmpty(emoji)) {
+                    int accountForEmoji = currentAccount;
+                    if (Boolean.TRUE.equals(ConnectionsManager.getAccountTestBackend(currentAccount))) {
+                        int production = UserConfig.findProductionAccount(currentAccount);
+                        if (production >= 0) {
+                            accountForEmoji = production;
+                        }
+                    }
                     final TLRPC.TL_inputStickerSetShortName inputStickerSetShortName = new TLRPC.TL_inputStickerSetShortName();
                     inputStickerSetShortName.short_name = "RestrictedEmoji";
                     MediaDataController.getInstance(accountForEmoji).getStickerSet(inputStickerSetShortName, null, false, set -> {
@@ -2983,6 +2988,7 @@ public class AIEditorAlert extends BottomSheetWithRecyclerListView implements No
 
         @Override
         public void show() {
+            if (!isGenerationEnabled()) return;
             super.show();
             NotificationCenter.getInstance(currentAccount).addWeakObserver(this, NotificationCenter.loadedAiComposeTones);
         }
@@ -3036,6 +3042,7 @@ public class AIEditorAlert extends BottomSheetWithRecyclerListView implements No
         private TL_aicompose.aiComposeToneExample[] examples;
 
         private void onAnotherExample(View button) {
+            if (!isGenerationEnabled()) return;
             if (!(tone instanceof TL_aicompose.TL_aiComposeTone)) return;
 
             exampleIndex++;

@@ -41,7 +41,7 @@ public class BoostPagerBottomSheet extends BottomSheet {
     }
 
     public static void show(BaseFragment fragment, Theme.ResourcesProvider resourcesProvider, long dialogId, TL_stories.PrepaidGiveaway prepaidGiveaway) {
-        if (instance != null) {
+        if (instance != null || prepaidGiveaway == null && !org.telegram.messenger.BuildVars.canPurchaseInApp()) {
             return;
         }
         boolean forceDark = resourcesProvider instanceof DarkThemeResourceProvider;

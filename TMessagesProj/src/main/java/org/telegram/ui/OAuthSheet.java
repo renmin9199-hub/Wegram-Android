@@ -29,7 +29,9 @@ import androidx.annotation.Nullable;
 
 import org.telegram.PhoneFormat.PhoneFormat;
 import org.telegram.messenger.AndroidUtilities;
+import org.telegram.messenger.BuildVars;
 import org.telegram.messenger.ApplicationLoader;
+import org.telegram.messenger.BackgroundConnectionPolicy;
 import org.telegram.messenger.Emoji;
 import org.telegram.messenger.FileLoader;
 import org.telegram.messenger.ImageLocation;
@@ -138,6 +140,12 @@ public class OAuthSheet {
         if (!(result instanceof TLRPC.TL_urlAuthResultRequest))
             return;
         final TLRPC.TL_urlAuthResultRequest r = (TLRPC.TL_urlAuthResultRequest) result;
+        if (r.request_wallet && !BuildVars.allowNativeWallet()) {
+            if (webView != null) {
+                webView.notifyEvent("oauth_result_failed", obj());
+            }
+            return;
+        }
 
         final BaseFragment fragment = LaunchActivity.getSafeLastFragment();
         if (fragment == null) return;
@@ -151,10 +159,10 @@ public class OAuthSheet {
         b.setCustomView(container);
 
         final ArrayList<Integer> accountNumbers = new ArrayList<>();
-        final boolean testBackend = ConnectionsManager.getInstance(currentAccount).isTestBackend();
-        accountNumbers.clear();
-        for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
-            if (UserConfig.getInstance(a).isClientActivated() && ConnectionsManager.getInstance(a).isTestBackend() == testBackend) {
+        final Boolean testBackend = ConnectionsManager.getAccountTestBackend(currentAccount);
+        for (int a : UserConfig.getActivatedAccounts()) {
+            if (testBackend != null && testBackend.equals(ConnectionsManager.getAccountTestBackend(a))
+                    && UserConfig.getAccountForDisplay(a).isClientActivated()) {
                 accountNumbers.add(a);
             }
         }
@@ -181,9 +189,17 @@ public class OAuthSheet {
         final AvatarDrawable accountAvatarDrawable = new AvatarDrawable();
 
         final int[] selectedAccount = new int[] { currentAccount };
-        final TLRPC.User self = UserConfig.getInstance(selectedAccount[0]).getCurrentUser();
+        final UserConfig selectedConfig = UserConfig.getAccountForDisplay(selectedAccount[0]);
+        final TLRPC.User self = selectedConfig.getCurrentUser();
+        final long selectedOwner = self == null ? 0 : self.id;
+        final String selectedSession = selectedConfig.getNotificationSessionId();
         accountAvatarDrawable.setInfo(self);
-        accountImageView.setForUserOrChat(self, accountAvatarDrawable);
+        accountImageView.getImageReceiver().setCurrentAccount(selectedAccount[0]);
+        if (selectedAccount[0] == UserConfig.selectedAccount || BackgroundConnectionPolicy.isConnectionEnabled(selectedAccount[0])) {
+            accountImageView.setForUserOrChat(self, accountAvatarDrawable);
+        } else {
+            SleepingAccountsActivity.bindLocalAvatar(accountImageView, accountAvatarDrawable, self);
+        }
 
         accountSelectorInnerLayout.addView(accountImageView, LayoutHelper.createFrame(28, 28, Gravity.LEFT | Gravity.FILL_VERTICAL));
         final ImageView accountSelectorIconView = new ImageView(context);
@@ -336,14 +352,21 @@ public class OAuthSheet {
         sheet.setBackgroundColorKey(Theme.key_windowBackgroundGray);
 
         final String[] selectedMatchCode = new String[] { matchCode };
+        final int[] acceptRequest = {0};
         final Utilities.Callback<Integer> switchAccount = account -> {
             if (selectedAccount[0] == account || login.isLoading() || cancel.isLoading()) return;
+            UserConfig candidate = UserConfig.getAccountForDisplay(account);
+            long owner = candidate.getClientUserId();
+            String session = candidate.getNotificationSessionId();
 
             final AlertDialog progressDialog = new AlertDialog(ApplicationLoader.applicationContext, AlertDialog.ALERT_TYPE_SPINNER);
             progressDialog.showDelayed(200);
 
-            ConnectionsManager.getInstance(account).sendRequestTyped(request, AndroidUtilities::runOnUIThread, (res, err) -> {
+            int requestId = ConnectionsManager.sendForegroundUrlAuthRequest(account, owner, session, request, (res, err) -> {
                 progressDialog.dismiss();
+                if (candidate.getClientUserId() != owner || !session.equals(candidate.getNotificationSessionId())) {
+                    return;
+                }
                 if (res != null) {
                     sheet.dismiss();
                     handle(external, account, request, res, originUrl, prevResult, selectedMatchCode[0], sentPhoneNumber, webView);
@@ -359,10 +382,18 @@ public class OAuthSheet {
                     }
                 }
             });
+            if (requestId == 0) {
+                progressDialog.dismiss();
+                BulletinFactory.of(sheet.topBulletinContainer, sheet.getResourcesProvider())
+                        .createSimpleBulletin(R.raw.error, getString(R.string.ErrorOccurred)).show();
+            } else {
+                progressDialog.setOnCancelListener(d -> ConnectionsManager.getInstance(account).cancelRequest(requestId, true));
+            }
         };
-        if (r.user_id_hint != 0 && UserConfig.getInstance(currentAccount).getClientUserId() != r.user_id_hint) {
+        if (r.user_id_hint != 0 && selectedOwner != r.user_id_hint) {
             for (int account : accountNumbers) {
-                if (UserConfig.getInstance(account).getClientUserId() == r.user_id_hint) {
+                if (UserConfig.getAccountForDisplay(account).getClientUserId() == r.user_id_hint
+                        && BackgroundConnectionPolicy.isConnectionEnabled(account)) {
                     switchAccount.run(account);
                     break;
                 }
@@ -371,9 +402,14 @@ public class OAuthSheet {
         accountSelectorLayout.setOnClickListener(v -> {
             ItemOptions i = ItemOptions.makeOptions(sheet.container, sheet.getResourcesProvider(), accountSelectorInnerLayout);
             for (int account : accountNumbers) {
-                final TLRPC.User user = UserConfig.getInstance(account).getCurrentUser();
+                final UserConfig candidate = UserConfig.getAccountForDisplay(account);
+                final TLRPC.User user = candidate.getCurrentUser();
                 if (user == null) continue;
-                i.addAccount(account, selectedAccount[0] == account, () -> switchAccount.run(account));
+                i.addAccount(account, selectedAccount[0] == account, () -> {
+                    if (candidate.getClientUserId() == user.id) {
+                        switchAccount.run(account);
+                    }
+                });
             }
             i
                 .setDrawScrim(false)
@@ -442,10 +478,15 @@ public class OAuthSheet {
                     }
                     return;
                 }
-                ConnectionsManager.getInstance(selectedAccount[0]).sendRequestTyped(req, AndroidUtilities::runOnUIThread, (res, err) -> {
+                acceptRequest[0] = ConnectionsManager.sendForegroundUrlAuthRequest(selectedAccount[0], selectedOwner, selectedSession, req, (res, err) -> {
+                    acceptRequest[0] = 0;
                     login.setLoading(false);
                     if (req.tonconnect_session != null) {
                         java.util.Arrays.fill(req.tonconnect_session.challenge_answer, (byte) 0);
+                    }
+                    if (dismissed[0] || selectedConfig.getClientUserId() != selectedOwner
+                            || !selectedSession.equals(selectedConfig.getNotificationSessionId())) {
+                        return;
                     }
                     processed[0] = true;
                     sheet.dismiss();
@@ -461,6 +502,13 @@ public class OAuthSheet {
                         handle(external, selectedAccount[0], request, res, originUrl, r, null, req.share_phone_number, webView);
                     }
                 });
+                if (acceptRequest[0] == 0) {
+                    login.setLoading(false);
+                    if (req.tonconnect_session != null) {
+                        java.util.Arrays.fill(req.tonconnect_session.challenge_answer, (byte) 0);
+                    }
+                    getBulletinFactory().createSimpleBulletin(R.raw.error, getString(R.string.ErrorOccurred)).show();
+                }
             };
             submit.run();
         };
@@ -497,6 +545,10 @@ public class OAuthSheet {
         });
         sheet.setOnDismissListener(d -> {
             dismissed[0] = true;
+            if (acceptRequest[0] != 0) {
+                ConnectionsManager.getInstance(selectedAccount[0]).cancelRequest(acceptRequest[0], true);
+                acceptRequest[0] = 0;
+            }
             if (walletGrant[0] != null) {
                 java.util.Arrays.fill(walletGrant[0].challenge_answer, (byte) 0);
                 walletGrant[0] = null;
@@ -621,9 +673,10 @@ public class OAuthSheet {
         layout.addView(buttonsLayout, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.CENTER_HORIZONTAL, 0, 0, 0, 0));
 
         int accountForEmoji = currentAccount;
-        if (ConnectionsManager.getInstance(accountForEmoji).isTestBackend()) {
-            for (int i = 0; i < UserConfig.MAX_ACCOUNT_COUNT; ++i) {
-                if (UserConfig.getInstance(i).isClientActivated() && !ConnectionsManager.getInstance(i).isTestBackend()) {
+        if (Boolean.TRUE.equals(ConnectionsManager.getAccountTestBackend(accountForEmoji))) {
+            for (int i : UserConfig.getActivatedAccounts()) {
+                if ((i == UserConfig.selectedAccount || BackgroundConnectionPolicy.isConnectionEnabled(i))
+                        && Boolean.FALSE.equals(ConnectionsManager.getAccountTestBackend(i))) {
                     accountForEmoji = i;
                     break;
                 }

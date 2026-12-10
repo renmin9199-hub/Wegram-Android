@@ -1452,7 +1452,7 @@ public class LinkManager {
     }
 
     private boolean handleAiStyle(String slug) {
-        if (TextUtils.isEmpty(slug)) return false;
+        if (!AIEditorAlert.isGenerationEnabled() || TextUtils.isEmpty(slug)) return false;
         final TL_aicompose.getTone req = new TL_aicompose.getTone();
         final TL_aicompose.inputAiComposeToneSlug input = new TL_aicompose.inputAiComposeToneSlug();
         input.slug = slug;
@@ -1486,7 +1486,7 @@ public class LinkManager {
     }
 
     private boolean handleSendGrams(Uri uri) {
-        if (!getMessagesController().config.walletAvailable.get()) return false;
+        if (!getMessagesController().config.isWalletAvailable()) return false;
         final Uri tonConnectUri = parseTonConnectStartApp(uri.getQueryParameter("startapp"));
         if (tonConnectUri != null) {
             handleTc(tonConnectUri);
@@ -1564,7 +1564,7 @@ public class LinkManager {
     }
 
     private boolean handleTon(Uri uri) {
-        if (!getMessagesController().config.walletAvailable.get()) return false;
+        if (!getMessagesController().config.isWalletAvailable()) return false;
         uri = normalizeTgUri(uri);
 
         final List<String> _segments = uri.getPathSegments();

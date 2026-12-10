@@ -24,15 +24,17 @@ import java.util.Arrays;
 
 public class UserConfig extends BaseController {
 
-    public static int selectedAccount;
+    public static volatile int selectedAccount;
     // Client-side account slots; this does not change server-side Premium features.
-    public final static int MAX_ACCOUNT_COUNT = 10;
+    public final static int MAX_ACCOUNT_COUNT = 30;
     public final static int MAX_ACCOUNT_DEFAULT_COUNT = MAX_ACCOUNT_COUNT;
 
     private final Object sync = new Object();
+    private final Object localSettingsLock = new Object();
     private String notificationSessionId;
     private long localDataSession = 1;
     private volatile boolean configLoaded;
+    private boolean accountStartupPending;
     private TLRPC.User currentUser;
     public boolean registeredForPush;
     public int lastSendMessageId = -210000;
@@ -63,7 +65,7 @@ public class UserConfig extends BaseController {
 
     public boolean notificationsSettingsLoaded;
     public boolean notificationsSignUpSettingsLoaded;
-    public boolean syncContacts = true;
+    public boolean syncContacts = !BuildConfig.WEGRAM_PLAY_RELEASE;
     public boolean suggestContacts = true;
     public boolean showCallsTab;
     public boolean hasSecureData;
@@ -89,6 +91,8 @@ public class UserConfig extends BaseController {
 
 
     private static volatile UserConfig[] Instance = new UserConfig[UserConfig.MAX_ACCOUNT_COUNT];
+    private static final Object activatedAccountsLock = new Object();
+    private static volatile int activatedAccountsMask = -1;
     public static UserConfig getInstance(int num) {
         UserConfig localInstance = Instance[num];
         if (localInstance == null) {
@@ -103,13 +107,67 @@ public class UserConfig extends BaseController {
     }
 
     public static int getActivatedAccountsCount() {
-        int count = 0;
-        for (int a = 0; a < MAX_ACCOUNT_COUNT; a++) {
-            if (AccountInstance.getInstance(a).getUserConfig().isClientActivated()) {
-                count++;
+        return Integer.bitCount(getActivatedAccountMask());
+    }
+
+    public static boolean isAccountActivated(int account) {
+        return account >= 0 && account < MAX_ACCOUNT_COUNT
+                && (getActivatedAccountMask() & (1 << account)) != 0;
+    }
+
+    static int getActivatedAccountMask() {
+        if (ApplicationLoader.applicationContext == null) {
+            return 0;
+        }
+        int mask = activatedAccountsMask;
+        if (mask != -1) {
+            return mask;
+        }
+        synchronized (activatedAccountsLock) {
+            if (activatedAccountsMask == -1) {
+                mask = 0;
+                for (int account = 0; account < MAX_ACCOUNT_COUNT; account++) {
+                    if (getPreferences(account).contains("user")) {
+                        mask |= 1 << account;
+                    }
+                }
+                activatedAccountsMask = mask;
+            }
+            return activatedAccountsMask;
+        }
+    }
+
+    private void markActivated(boolean active) {
+        synchronized (activatedAccountsLock) {
+            int mask = getActivatedAccountMask();
+            int slot = 1 << currentAccount;
+            activatedAccountsMask = active ? mask | slot : mask & ~slot;
+        }
+    }
+
+    public static int[] getActivatedAccounts() {
+        int mask = getActivatedAccountMask();
+        int[] slots = new int[Integer.bitCount(mask)];
+        for (int i = 0; mask != 0; i++) {
+            slots[i] = Integer.numberOfTrailingZeros(mask);
+            mask &= mask - 1;
+        }
+        return slots;
+    }
+
+    public static int getFirstAvailableAccount() {
+        for (int account = 0; account < MAX_ACCOUNT_COUNT; account++) {
+            if (!isAccountActivated(account)) {
+                return account;
             }
         }
-        return count;
+        return -1;
+    }
+
+    public static UserConfig getAccountForDisplay(int account) {
+        UserConfig config = getInstance(account);
+        config.loadConfig(false);
+        return config;
     }
 
     public UserConfig(int instance) {
@@ -117,8 +175,8 @@ public class UserConfig extends BaseController {
     }
 
     public static boolean hasPremiumOnAccounts() {
-        for (int a = 0; a < MAX_ACCOUNT_COUNT; a++) {
-            if (AccountInstance.getInstance(a).getUserConfig().isClientActivated() && AccountInstance.getInstance(a).getUserConfig().getUserConfig().isPremium()) {
+        for (int account : getActivatedAccounts()) {
+            if (getAccountForDisplay(account).isPremium()) {
                 return true;
             }
         }
@@ -134,12 +192,13 @@ public class UserConfig extends BaseController {
             throw new IllegalArgumentException("Invalid account slot: " + account);
         }
         UserConfig primary = getInstance(0);
-        primary.loadConfig();
+        primary.loadConfig(false);
         synchronized (primary.sync) {
             selectedAccount = account;
             // Do not defer the selected slot behind NotificationCenter animation callbacks.
             primary.getPreferences().edit().putInt("selectedAccount", account).commit();
         }
+        BackgroundConnectionPolicy.onSelectedAccountChanged();
     }
 
     public int getNewMessageId() {
@@ -248,7 +307,7 @@ public class UserConfig extends BaseController {
     }
 
     public static boolean isValidAccount(int num) {
-         return num >= 0 && num < UserConfig.MAX_ACCOUNT_COUNT && getInstance(num).isClientActivated();
+        return isAccountActivated(num) && getAccountForDisplay(num).isClientActivated();
     }
 
     public boolean isClientActivated() {
@@ -269,6 +328,15 @@ public class UserConfig extends BaseController {
         }
     }
 
+    BackgroundConnectionPolicy.ChangeResult setBackgroundConnectionForSession(long owner, long session, boolean enabled) {
+        synchronized (localSettingsLock) {
+            if (session == 0 || getLocalDataSession(owner) != session) {
+                return null;
+            }
+            return BackgroundConnectionPolicy.setConnectionEnabled(currentAccount, enabled);
+        }
+    }
+
     public String getClientPhone() {
         synchronized (sync) {
             return currentUser != null && currentUser.phone != null ? currentUser.phone : "";
@@ -282,14 +350,29 @@ public class UserConfig extends BaseController {
     }
 
     public void setCurrentUser(TLRPC.User user) {
-        synchronized (sync) {
-            TLRPC.User oldUser = currentUser;
-            if (oldUser == null || oldUser.id != user.id) {
-                localDataSession++;
+        boolean identityChanged;
+        boolean replaced;
+        synchronized (localSettingsLock) {
+            synchronized (sync) {
+                TLRPC.User oldUser = currentUser;
+                identityChanged = oldUser == null || oldUser.id != user.id;
+                replaced = oldUser != null && identityChanged;
+                if (identityChanged) {
+                    localDataSession++;
+                }
+                currentUser = user;
+                clientUserId = user.id;
+                markActivated(true);
+                checkPremiumSelf(accountStartupPending ? null : oldUser, user);
+                accountStartupPending = false;
             }
-            currentUser = user;
-            clientUserId = user.id;
-            checkPremiumSelf(oldUser, user);
+        }
+        if (identityChanged) {
+            ApplicationLoader.resetAccountInitialization(currentAccount);
+            if (replaced) {
+                BackgroundConnectionPolicy.onAccountRetired(currentAccount);
+            }
+            AndroidUtilities.runOnUIThread(BackgroundConnectionPolicy::onAccountStateChanged);
         }
     }
 
@@ -313,15 +396,22 @@ public class UserConfig extends BaseController {
         }
     }
 
-    public void
-    loadConfig() {
+    public void loadConfig() {
+        loadConfig(true);
+    }
+
+    private void loadConfig(boolean startAccount) {
         synchronized (sync) {
             if (configLoaded) {
+                if (startAccount) {
+                    startAccountIfPending();
+                }
                 return;
             }
             SharedPreferences preferences = getPreferences();
             if (currentAccount == 0) {
-                selectedAccount = preferences.getInt("selectedAccount", 0);
+                int stored = preferences.getInt("selectedAccount", 0);
+                selectedAccount = stored >= 0 && stored < MAX_ACCOUNT_COUNT ? stored : 0;
             }
             registeredForPush = preferences.getBoolean("registeredForPush", false);
             lastSendMessageId = preferences.getInt("lastSendMessageId", -210000);
@@ -337,7 +427,7 @@ public class UserConfig extends BaseController {
             botGuestRatingLoadTime = preferences.getInt("botGuestRatingLoadTime", 0);
             webappRatingLoadTime = preferences.getInt("webappRatingLoadTime", 0);
             loginTime = preferences.getInt("loginTime", currentAccount);
-            syncContacts = preferences.getBoolean("syncContacts", true);
+            syncContacts = preferences.getBoolean("syncContacts", !BuildConfig.WEGRAM_PLAY_RELEASE);
             showCallsTab = preferences.getBoolean("showCallsTab", false);
             suggestContacts = preferences.getBoolean("suggestContacts", true);
             hasSecureData = preferences.getBoolean("hasSecureData", false);
@@ -398,10 +488,21 @@ public class UserConfig extends BaseController {
                 }
             }
             if (currentUser != null) {
-                checkPremiumSelf(null, currentUser);
                 clientUserId = currentUser.id;
+                accountStartupPending = true;
             }
+            markActivated(currentUser != null);
             configLoaded = true;
+            if (startAccount) {
+                startAccountIfPending();
+            }
+        }
+    }
+
+    private void startAccountIfPending() {
+        if (accountStartupPending) {
+            accountStartupPending = false;
+            checkPremiumSelf(null, currentUser);
         }
     }
 
@@ -435,11 +536,12 @@ public class UserConfig extends BaseController {
     }
 
     public SharedPreferences getPreferences() {
-        if (currentAccount == 0) {
-            return ApplicationLoader.applicationContext.getSharedPreferences("userconfing", Context.MODE_PRIVATE);
-        } else {
-            return ApplicationLoader.applicationContext.getSharedPreferences("userconfig" + currentAccount, Context.MODE_PRIVATE);
-        }
+        return getPreferences(currentAccount);
+    }
+
+    private static SharedPreferences getPreferences(int account) {
+        return ApplicationLoader.applicationContext.getSharedPreferences(
+                account == 0 ? "userconfing" : "userconfig" + account, Context.MODE_PRIVATE);
     }
 
     public LongSparseArray<SaveToGallerySettingsHelper.DialogException> getSaveGalleryExceptions(int type) {
@@ -498,17 +600,34 @@ public class UserConfig extends BaseController {
         }
     }
 
+    public boolean matchesLoginSession(long owner, String session) {
+        synchronized (sync) {
+            return currentUser != null && currentUser.id == owner && session != null
+                    && session.equals(getNotificationSessionId());
+        }
+    }
+
     public void clearConfig() {
         clearConfig(true);
     }
 
     void clearConfig(boolean clearSharedConfigWhenLast) {
-        synchronized (sync) {
-            notificationSessionId = null;
-            getPreferences().edit().clear().apply();
-            localDataSession++;
-            currentUser = null;
-            clientUserId = 0;
+        boolean wasActivated;
+        synchronized (localSettingsLock) {
+            synchronized (sync) {
+                wasActivated = currentUser != null || getPreferences().contains("user");
+                notificationSessionId = null;
+                getPreferences().edit().clear().apply();
+                localDataSession++;
+                currentUser = null;
+                clientUserId = 0;
+                accountStartupPending = false;
+                markActivated(false);
+            }
+        }
+        if (wasActivated) {
+            ApplicationLoader.resetAccountInitialization(currentAccount);
+            BackgroundConnectionPolicy.onAccountRetired(currentAccount);
         }
 
         sharingMyLocationUntil = 0;
@@ -531,7 +650,7 @@ public class UserConfig extends BaseController {
         webappRatingLoadTime = 0;
         draftsLoaded = false;
         contactsReimported = true;
-        syncContacts = true;
+        syncContacts = !BuildConfig.WEGRAM_PLAY_RELEASE;
         showCallsTab = false;
         suggestContacts = true;
         unreadDialogsLoaded = true;
@@ -543,17 +662,13 @@ public class UserConfig extends BaseController {
         lastContactsSyncTime = (int) (System.currentTimeMillis() / 1000) - 23 * 60 * 60;
         lastHintsSyncTime = (int) (System.currentTimeMillis() / 1000) - 25 * 60 * 60;
         resetSavedPassword();
-        boolean hasActivated = false;
-        for (int a = 0; a < MAX_ACCOUNT_COUNT; a++) {
-            if (AccountInstance.getInstance(a).getUserConfig().isClientActivated()) {
-                hasActivated = true;
-                break;
-            }
-        }
-        if (!hasActivated && clearSharedConfigWhenLast) {
+        if (clearSharedConfigWhenLast && getActivatedAccountsCount() == 0) {
             SharedConfig.clearConfig();
         }
         saveConfig(true);
+        if (wasActivated) {
+            AndroidUtilities.runOnUIThread(BackgroundConnectionPolicy::onAccountStateChanged);
+        }
     }
 
     public boolean isPinnedDialogsLoaded(int folderId) {
@@ -633,10 +748,10 @@ public class UserConfig extends BaseController {
 
     public static ArrayList<Long> getLoggedInAccountIds() {
         ArrayList<Long> ids = new ArrayList<>();
-        for (int account = 0; account < UserConfig.MAX_ACCOUNT_COUNT; account++) {
-            UserConfig config = UserConfig.getInstance(account);
-            if (config.isClientActivated()) {
-                ids.add(config.getClientUserId());
+        for (int account : getActivatedAccounts()) {
+            long userId = getAccountForDisplay(account).getClientUserId();
+            if (userId != 0) {
+                ids.add(userId);
             }
         }
         return ids;
@@ -678,11 +793,25 @@ public class UserConfig extends BaseController {
     }
 
     public static int getProductionAccount() {
-        for (int i = -1; i < MAX_ACCOUNT_COUNT; ++i) {
-            final int account = i < 0 ? selectedAccount : i;
-            if (getInstance(account).isClientActivated() && !ConnectionsManager.getInstance(account).isTestBackend())
-                return account;
+        int current = selectedAccount;
+        int production = findProductionAccount(current);
+        return production >= 0 ? production : current;
+    }
+
+    public static int findProductionAccount(int preferredAccount) {
+        if (isAccountActivated(preferredAccount) && isKnownProductionAccount(preferredAccount)) {
+            return preferredAccount;
         }
-        return selectedAccount;
+        for (int account : getActivatedAccounts()) {
+            if (account != preferredAccount && isKnownProductionAccount(account)) {
+                return account;
+            }
+        }
+        return -1;
+    }
+
+    private static boolean isKnownProductionAccount(int account) {
+        return Boolean.FALSE.equals(ConnectionsManager.getAccountTestBackend(account))
+                && getAccountForDisplay(account).isClientActivated();
     }
 }

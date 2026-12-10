@@ -5,6 +5,15 @@ on:
     paths:
       - '.github/workflows/release-verification.yml'
       - 'Tools/release/**'
+      - 'Tools/tests/**'
+      - 'TMessagesProj/src/main/java/org/telegram/messenger/**'
+      - 'TMessagesProj/src/main/java/org/telegram/ui/Forward*.java'
+      - 'TMessagesProj/src/main/java/org/telegram/ui/ChatActivity.java'
+      - 'TMessagesProj/src/main/java/org/telegram/ui/DialogsActivity.java'
+      - 'TMessagesProj/src/main/java/org/telegram/ui/Components/ShareAlert.java'
+      - 'TMessagesProj/src/main/java/org/telegram/ui/Components/SearchViewPager.java'
+      - 'TMessagesProj/src/main/java/org/telegram/ui/Components/SharedMediaLayout.java'
+      - 'TMessagesProj/src/main/res/values*/wegram_forwarding.xml'
       - 'WEGRAM_SOURCE_MANIFEST.json'
       - 'gradle.properties'
   workflow_dispatch:
@@ -38,6 +47,8 @@ jobs:
           persist-credentials: false
       - name: Run offline release guard tests
         run: python3 -B -m unittest discover -s Tools/release -p 'test_*.py' -v
+      - name: Run forwarding business regressions
+        run: python3 -B Tools/tests/run_forwarding_regressions.py --jdk "$JAVA_HOME_21_X64"
 
   release-gate:
     if: github.event_name == 'workflow_dispatch'

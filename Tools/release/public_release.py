@@ -186,6 +186,10 @@ def release_urls(manifest, config):
 
 def verify_github_source(manifest, repository, api, transport):
     sha = manifest["gitCommit"]
+    main = read_json(transport, f"{api}/git/ref/heads/main")
+    require(main.get("ref") == "refs/heads/main" and main.get("object", {}).get("type") == "commit"
+            and main["object"].get("sha") == sha,
+            "GitHub main does not point to the exact locked build commit")
     commit = read_json(transport, f"{api}/git/commits/{sha}")
     require(commit.get("sha") == sha and commit.get("tree", {}).get("sha") == manifest["gitTree"],
             "GitHub source commit or Git tree does not match the build")
@@ -209,7 +213,8 @@ def verify_preflight(manifest, *, config, transport=None):
     url = f"{api}/releases/tags/{quote(manifest['releaseTag'], safe='')}"
     require(read_json(transport, url, missing_ok=True) is None, "Refusing to replace a published release")
     verify_github_source(manifest, repository, api, transport)
-    return {"priorPublicVersionCode": latest, "targetTagAvailable": True, "githubSourceVerified": True}
+    return {"priorPublicVersionCode": latest, "targetTagAvailable": True, "githubSourceVerified": True,
+            "githubMainCommit": manifest["gitCommit"]}
 
 
 def download_apk(url, manifest, inspect_apk, transport, *, github=False):
@@ -260,6 +265,7 @@ def verify_github(manifest, *, config, inspect_apk, transport=None):
             and app.get("browser_download_url") == manifest["downloadUrl"] and app.get("size") == manifest["apkSize"]
             and app.get("digest") == "sha256:" + manifest["apkSha256"], "GitHub APK asset identity, size or digest mismatch")
     return {"publishedAt": when, "releaseUrl": release_web, "githubTagCommit": manifest["gitCommit"],
+            "githubMainCommit": manifest["gitCommit"],
             "githubApk": download_apk(app["browser_download_url"], manifest, inspect_apk, transport, github=True)}
 
 

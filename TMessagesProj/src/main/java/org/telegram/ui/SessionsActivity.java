@@ -53,7 +53,6 @@ import org.telegram.messenger.MediaDataController;
 import org.telegram.messenger.MessagesController;
 import org.telegram.messenger.NotificationCenter;
 import org.telegram.messenger.R;
-import org.telegram.messenger.SharedConfig;
 import org.telegram.messenger.SvgHelper;
 import org.telegram.messenger.UserConfig;
 import org.telegram.messenger.UserObject;
@@ -362,28 +361,7 @@ public class SessionsActivity extends BaseFragment implements NotificationCenter
                                     });
                                 });
                             }
-                            ConnectionsManager.getInstance(currentAccount).sendRequest(new TLRPC.TL_auth_resetAuthorizations(), (response, error) -> {
-                                AndroidUtilities.runOnUIThread(() -> {
-                                    if (getParentActivity() == null) {
-                                        return;
-                                    }
-                                    if (error == null && response instanceof TLRPC.TL_boolTrue) {
-                                        BulletinFactory.of(SessionsActivity.this).createSimpleBulletin(R.raw.contact_check, getString(R.string.AllSessionsTerminated)).show();
-                                        loadSessions(false);
-                                    }
-                                });
-
-                                for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
-                                    UserConfig userConfig = UserConfig.getInstance(a);
-                                    if (!userConfig.isClientActivated()) {
-                                        continue;
-                                    }
-                                    userConfig.registeredForPush = false;
-                                    userConfig.saveConfig(false);
-                                    MessagesController.getInstance(a).registerForPush(SharedConfig.pushType, SharedConfig.pushString);
-                                    ConnectionsManager.getInstance(a).setUserId(userConfig.getClientUserId());
-                                }
-                            });
+                            terminateOtherSessions();
                         },
                         resourceProvider
                     );
@@ -402,28 +380,7 @@ public class SessionsActivity extends BaseFragment implements NotificationCenter
                 }
                 builder.setPositiveButton(buttonText, (dialogInterface, i) -> {
                     if (currentType == 0) {
-                        ConnectionsManager.getInstance(currentAccount).sendRequest(new TLRPC.TL_auth_resetAuthorizations(), (response, error) -> {
-                            AndroidUtilities.runOnUIThread(() -> {
-                                if (getParentActivity() == null) {
-                                    return;
-                                }
-                                if (error == null && response instanceof TLRPC.TL_boolTrue) {
-                                    BulletinFactory.of(SessionsActivity.this).createSimpleBulletin(R.raw.contact_check, getString(R.string.AllSessionsTerminated)).show();
-                                    loadSessions(false);
-                                }
-                            });
-
-                            for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
-                                UserConfig userConfig = UserConfig.getInstance(a);
-                                if (!userConfig.isClientActivated()) {
-                                    continue;
-                                }
-                                userConfig.registeredForPush = false;
-                                userConfig.saveConfig(false);
-                                MessagesController.getInstance(a).registerForPush(SharedConfig.pushType, SharedConfig.pushString);
-                                ConnectionsManager.getInstance(a).setUserId(userConfig.getClientUserId());
-                            }
-                        });
+                        terminateOtherSessions();
                     } else {
                         TL_account.resetWebAuthorizations req = new TL_account.resetWebAuthorizations();
                         ConnectionsManager.getInstance(currentAccount).sendRequest(req, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
@@ -669,6 +626,26 @@ public class SessionsActivity extends BaseFragment implements NotificationCenter
         if (id == NotificationCenter.newSessionReceived) {
             loadSessions(true);
         }
+    }
+
+    private void terminateOtherSessions() {
+        final UserConfig config = getUserConfig();
+        final long owner = config.getClientUserId();
+        if (owner == 0) {
+            return;
+        }
+        final String session = config.getNotificationSessionId();
+        getConnectionsManager().sendRequest(new TLRPC.TL_auth_resetAuthorizations(), (response, error) ->
+                AndroidUtilities.runOnUIThread(() -> {
+                    if (error != null || !(response instanceof TLRPC.TL_boolTrue) || !config.matchesLoginSession(owner, session)) {
+                        return;
+                    }
+                    getMessagesController().refreshPushRegistration();
+                    if (getParentActivity() != null) {
+                        BulletinFactory.of(this).createSimpleBulletin(R.raw.contact_check, getString(R.string.AllSessionsTerminated)).show();
+                        loadSessions(false);
+                    }
+                }));
     }
 
     public void loadSessions(boolean silent) {

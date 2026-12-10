@@ -155,7 +155,7 @@ public class GramWallet implements GramWalletStreaming.IGramWalletStreamingSubsc
     }
 
     public static void ensureLocalWalletBalances(int currentAccount, Runnable whenDone) {
-        if (!MessagesController.getInstance(currentAccount).config.walletAvailable.get()) {
+        if (!MessagesController.getInstance(currentAccount).config.isWalletAvailable()) {
             whenDone.run();
             return;
         }

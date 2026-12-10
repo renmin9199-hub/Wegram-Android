@@ -747,6 +747,10 @@ public class SendGiftSheet extends BottomSheetWithRecyclerListView implements No
     }
 
     private void buyPremiumTier() {
+        if (!BuildVars.canPurchaseInApp() && (!useStars || !premiumTier.isStarsPaymentAvailable())) {
+            button.setLoading(false);
+            return;
+        }
         final TLRPC.User user = MessagesController.getInstance(currentAccount).getUser(dialogId);
         if (user == null) {
             button.setLoading(false);
@@ -813,6 +817,9 @@ public class SendGiftSheet extends BottomSheetWithRecyclerListView implements No
                         .putBoolean(Calendar.getInstance().get(Calendar.YEAR) + "show_gift_for_" + dialogId, true)
                         .apply();
                 }, error -> {
+                    if (!BuildVars.allowExternalDigitalPayments()) {
+                        button.setLoading(false);
+                    }
                     BoostDialogs.showToastError(getContext(), error);
                 });
             }
@@ -854,6 +861,12 @@ public class SendGiftSheet extends BottomSheetWithRecyclerListView implements No
                     TLRPC.TL_inputStorePaymentGiftPremium giftPremium = new TLRPC.TL_inputStorePaymentGiftPremium();
                     giftPremium.user_id = MessagesController.getInstance(currentAccount).getInputUser(user);
                     ProductDetails.OneTimePurchaseOfferDetails offerDetails = premiumTier.googlePlayProductDetails.getOneTimePurchaseOfferDetails();
+                    if (!BuildVars.allowExternalDigitalPayments() && offerDetails == null) {
+                        button.setLoading(false);
+                        BulletinFactory.of(topBulletinContainer, resourcesProvider)
+                                .createErrorBulletin(getString(R.string.WgPlayPurchaseUnavailable)).show();
+                        return;
+                    }
                     giftPremium.currency = offerDetails.getPriceCurrencyCode();
                     giftPremium.amount = (long) ((offerDetails.getPriceAmountMicros() / Math.pow(10, 6)) * Math.pow(10, BillingController.getInstance().getCurrencyExp(giftPremium.currency)));
 
@@ -874,6 +887,10 @@ public class SendGiftSheet extends BottomSheetWithRecyclerListView implements No
                             AlertsCreator.processError(currentAccount, error, getBaseFragment(), req);
                         }
                     }));
+                } else if (!BuildVars.allowExternalDigitalPayments()) {
+                    button.setLoading(false);
+                    BulletinFactory.of(topBulletinContainer, resourcesProvider)
+                            .createErrorBulletin(getString(R.string.WgPlayPurchaseUnavailable)).show();
                 }
             }
         }

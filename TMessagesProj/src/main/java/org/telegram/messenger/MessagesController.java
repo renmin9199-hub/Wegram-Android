@@ -8,6 +8,7 @@
 
 package org.telegram.messenger;
 
+import org.telegram.messenger.simbinding.SimBindController;
 import static org.telegram.messenger.AndroidUtilities.dp;
 import static org.telegram.messenger.LocaleController.getString;
 import static org.telegram.messenger.NotificationsController.TYPE_CHANNEL;
@@ -359,8 +360,13 @@ public class MessagesController extends BaseController implements NotificationCe
     private boolean getDifferenceFirstSync = true;
     public boolean updatingState;
     public boolean firstGettingTask;
-    public boolean registeringForPush;
-    private long lastPushRegisterSendTime;
+    private boolean registeringForPush;
+    private long pushRegistrationSerial;
+    private long lastPushRegistrationGeneration;
+    private String lastPushRegistrationToken;
+    private long nextPushRegistrationAttempt;
+    private long pushRegistrationFloodUntil;
+    private volatile long lastPushRegisterSendTime;
     private boolean resetingDialogs;
     private TLRPC.TL_messages_peerDialogs resetDialogsPinned;
     private TLRPC.messages_Dialogs resetDialogsAll;
@@ -1550,6 +1556,12 @@ public class MessagesController extends BaseController implements NotificationCe
     };
 
     private static volatile MessagesController[] Instance = new MessagesController[UserConfig.MAX_ACCOUNT_COUNT];
+
+    public static MessagesController getInstanceIfCreated(int account) {
+        synchronized (lockObjects[account]) {
+            return Instance[account];
+        }
+    }
     private static final Object[] lockObjects = new Object[UserConfig.MAX_ACCOUNT_COUNT];
     static {
         for (int i = 0; i < UserConfig.MAX_ACCOUNT_COUNT; i++) {
@@ -1579,7 +1591,7 @@ public class MessagesController extends BaseController implements NotificationCe
     }
 
     public static SharedPreferences getGlobalNotificationsSettings() {
-        return getInstance(0).notificationsPreferences;
+        return ApplicationLoader.applicationContext.getSharedPreferences("Notifications", Context.MODE_PRIVATE);
     }
 
     public static SharedPreferences getMainSettings(int account) {
@@ -1587,7 +1599,7 @@ public class MessagesController extends BaseController implements NotificationCe
     }
 
     public static SharedPreferences getGlobalMainSettings() {
-        return getInstance(0).mainPreferences;
+        return ApplicationLoader.applicationContext.getSharedPreferences("mainconfig", Context.MODE_PRIVATE);
     }
 
     public static SharedPreferences getEmojiSettings(int account) {
@@ -1595,7 +1607,7 @@ public class MessagesController extends BaseController implements NotificationCe
     }
 
     public static SharedPreferences getGlobalEmojiSettings() {
-        return getInstance(0).emojiPreferences;
+        return ApplicationLoader.applicationContext.getSharedPreferences("emoji", Context.MODE_PRIVATE);
     }
 
     public MessagesController(int num) {
@@ -1670,7 +1682,6 @@ public class MessagesController extends BaseController implements NotificationCe
         dismissedSuggestions = mainPreferences.getStringSet("dismissedSuggestions", null);
         transcribeButtonPressed = mainPreferences.getInt("transcribeButtonPressed", 0);
         telegramAntispamUserId = mainPreferences.getLong("telegramAntispamUserId", -1);
-        boolean isTest = ConnectionsManager.native_isTestBackend(currentAccount) != 0;
         whitelistedBots = mainPreferences.getStringSet("whitelistedBots", new HashSet<>()).stream().map(s -> tryParseLong(s, 0)).collect(Collectors.toCollection(HashSet::new));
         starsGroupcallMessageLimits = parseTiersString(mainPreferences.getString("starsGroupcallMessageLimits", null));
         storiesPosting = mainPreferences.getString("storiesPosting", "enabled");
@@ -1700,11 +1711,7 @@ public class MessagesController extends BaseController implements NotificationCe
             LocaleController.getInstance().checkPatchLangpack(currentAccount);
         });
         // Reads both keys from the saved preferences: runs once per config, after it is saved.
-        final Runnable pushServiceSettingsChanged = () -> {
-            ApplicationLoader.startPushService();
-            ConnectionsManager connectionsManager = getConnectionsManager();
-            connectionsManager.setPushConnectionEnabled(connectionsManager.isPushConnectionEnabled());
-        };
+        final Runnable pushServiceSettingsChanged = ApplicationLoader::startPushService;
         config.keepAliveService.addListener(pushServiceSettingsChanged);
         config.backgroundConnection.addListener(pushServiceSettingsChanged);
         config.directPaymentsCurrency.addListener(() ->
@@ -1726,6 +1733,8 @@ public class MessagesController extends BaseController implements NotificationCe
         }
         scheduleTranscriptionUpdate();
         BuildVars.GOOGLE_AUTH_CLIENT_ID = mainPreferences.getString("googleAuthClientId", BuildVars.GOOGLE_AUTH_CLIENT_ID);
+        final boolean isTest = (!mainPreferences.contains("dcDomainName2") || !mainPreferences.contains("webFileDatacenterId"))
+                && Boolean.TRUE.equals(ConnectionsManager.getAccountTestBackend(currentAccount));
         if (mainPreferences.contains("dcDomainName2")) {
             dcDomainName = mainPreferences.getString("dcDomainName2", "apv3.stel.com");
         } else {
@@ -2429,7 +2438,15 @@ public class MessagesController extends BaseController implements NotificationCe
     }
 
     public void updateEmojiStatus(long dialogId, TLRPC.EmojiStatus newStatus, TL_stars.StarGift gift) {
+        updateEmojiStatus(dialogId, newStatus, gift, null);
+    }
+
+    /** @param onDone on the UI thread once the server answered the request, whatever the answer */
+    public void updateEmojiStatus(long dialogId, TLRPC.EmojiStatus newStatus, TL_stars.StarGift gift, Runnable onDone) {
         final boolean myself = dialogId == 0 || dialogId == getUserConfig().getClientUserId();
+        if (myself) {
+            beginSelfEdit();
+        }
         TLRPC.EmojiStatus new_emoji_status = newStatus;
         if (new_emoji_status instanceof TLRPC.TL_inputEmojiStatusCollectible && gift instanceof TL_stars.TL_starGiftUnique) {
             new_emoji_status = emojiStatusCollectibleFromGift((TL_stars.TL_starGiftUnique) gift);
@@ -2461,7 +2478,58 @@ public class MessagesController extends BaseController implements NotificationCe
         }
         getMessagesController().updateEmojiStatusUntilUpdate(dialogId, new_emoji_status);
         getNotificationCenter().postNotificationName(NotificationCenter.updateInterfaces, MessagesController.UPDATE_MASK_EMOJI_STATUS);
-        getConnectionsManager().sendRequest(r, null);
+        getConnectionsManager().sendRequest(r, (res, err) -> AndroidUtilities.runOnUIThread(() -> {
+            if (myself) {
+                endSelfEdit();
+            }
+            if (onDone != null) {
+                onDone.run();
+            }
+        }));
+    }
+
+    private int selfEditsPending, selfEditsVersion;
+
+    /**
+     * An own change of the user (its colours, its status) is on its way to the server: until it is answered, the server
+     * may answer other requests with the user as it was. UI thread, paired with {@link #endSelfEdit()}.
+     */
+    public void beginSelfEdit() {
+        selfEditsPending++;
+        selfEditsVersion++;
+    }
+
+    public void endSelfEdit() {
+        selfEditsPending = Math.max(0, selfEditsPending - 1);
+        selfEditsVersion++;
+    }
+
+    /** Taken when a request is sent, for {@link #putUsers(ArrayList, boolean, int)} with its answer; UI thread. */
+    public int getSelfStateVersion() {
+        return selfEditsPending > 0 ? -1 : selfEditsVersion;
+    }
+
+    /**
+     * The users of an answer to a request sent at selfStateVersion: the own user in it is left out when an own change
+     * was on its way meanwhile, it may be the user as it was before the change.
+     */
+    public void putUsers(ArrayList<TLRPC.User> users, boolean fromCache, int selfStateVersion) {
+        if (users != null && (selfStateVersion == -1 || selfStateVersion != selfEditsVersion)) {
+            final long selfId = getUserConfig().getClientUserId();
+            ArrayList<TLRPC.User> others = null;
+            for (int i = 0; i < users.size(); ++i) {
+                final TLRPC.User user = users.get(i);
+                if (user != null && user.id == selfId) {
+                    others = new ArrayList<>(users);
+                    others.remove(i);
+                    break;
+                }
+            }
+            if (others != null) {
+                users = others;
+            }
+        }
+        putUsers(users, fromCache);
     }
 
     public void removeFilter(DialogFilter filter) {
@@ -2490,6 +2558,7 @@ public class MessagesController extends BaseController implements NotificationCe
         appConfigFetcher.fetch(currentAccount, 0, config -> AndroidUtilities.runOnUIThread(() -> {
             if (config != null && config.config instanceof TLRPC.TL_jsonObject) {
                 applyAppConfig((TLRPC.TL_jsonObject) config.config);
+                SimBindController.getInstance(currentAccount).onAppConfig();
             }
             AndroidUtilities.cancelRunOnUIThread(loadAppConfigRunnable);
             AndroidUtilities.runOnUIThread(loadAppConfigRunnable, 4 * 60 * 1000 + 10);
@@ -4336,6 +4405,7 @@ public class MessagesController extends BaseController implements NotificationCe
         if (unconfirmedAuthController != null) {
             unconfirmedAuthController.cleanup();
         }
+        SimBindController.getInstance(currentAccount).cleanup();
 
         showFiltersTooltip = false;
 
@@ -4537,6 +4607,10 @@ public class MessagesController extends BaseController implements NotificationCe
         lastStatusUpdateTime = 0;
         offlineSent = false;
         registeringForPush = false;
+        pushRegistrationSerial++;
+        lastPushRegistrationToken = null;
+        pushRegistrationFloodUntil = 0;
+        lastPushRegisterSendTime = 0;
         getDifferenceFirstSync = true;
         uploadingAvatar = null;
         uploadingWallpaper = null;
@@ -8583,6 +8657,7 @@ public class MessagesController extends BaseController implements NotificationCe
 
         checkDeletingTask(false);
         checkReadTasks();
+        SimBindController.getInstance(currentAccount).onTimerTick();
 
         if (getUserConfig().isClientActivated()) {
             if (!ignoreSetOnline && getConnectionsManager().getPauseTime() == 0 && ApplicationLoader.isScreenOn && !ApplicationLoader.mainInterfacePausedStageQueue) {
@@ -8884,8 +8959,10 @@ public class MessagesController extends BaseController implements NotificationCe
             AndroidUtilities.runOnUIThread(passwordCheckRunnable);
             lastPasswordCheckTime = currentTime;
         }
-        if (lastPushRegisterSendTime != 0 && Math.abs(SystemClock.elapsedRealtime() - lastPushRegisterSendTime) >= 3 * 60 * 60 * 1000) {
-            PushListenerController.sendRegistrationToServer(SharedConfig.pushType, SharedConfig.pushString);
+        long now = SystemClock.elapsedRealtime();
+        if (lastPushRegisterSendTime != 0 && now - lastPushRegisterSendTime >= 3 * 60 * 60 * 1000L) {
+            lastPushRegisterSendTime = now;
+            AndroidUtilities.runOnUIThread(() -> registerForPush(SharedConfig.pushType, SharedConfig.pushString, true));
         }
         getLocationController().update();
         checkPromoInfoInternal(false);
@@ -14241,16 +14318,11 @@ public class MessagesController extends BaseController implements NotificationCe
     }
 
     public void unregistedPush() {
-        if (getUserConfig().registeredForPush && SharedConfig.pushString.length() == 0) {
+        if (getUserConfig().registeredForPush && !TextUtils.isEmpty(SharedConfig.pushString)) {
             TL_account.unregisterDevice req = new TL_account.unregisterDevice();
             req.token = SharedConfig.pushString;
             req.token_type = SharedConfig.pushType;
-            for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
-                UserConfig userConfig = UserConfig.getInstance(a);
-                if (a != currentAccount && userConfig.isClientActivated()) {
-                    req.other_uids.add(userConfig.getClientUserId());
-                }
-            }
+            addOtherPushAccounts(req.other_uids);
             getConnectionsManager().sendRequest(req, (response, error) -> {
 
             });
@@ -14288,8 +14360,10 @@ public class MessagesController extends BaseController implements NotificationCe
             GramWalletStorage.wipeForUser(ApplicationLoader.applicationContext, currentAccount, getUserConfig().getClientUserId());
             unregistedPush();
             TLRPC.TL_auth_logOut req = new TLRPC.TL_auth_logOut();
-            getConnectionsManager().sendRequest(req, (response, error) -> {
-                getConnectionsManager().cleanup(false);
+            final ConnectionsManager connectionsManager = getConnectionsManager();
+            // the SIM binding diagnostics get one bounded upload while the session is still valid
+            SimBindController.getInstance(currentAccount).beforeLogout(() -> connectionsManager.sendRequest(req, (response, error) -> {
+                connectionsManager.cleanup(false);
                 AndroidUtilities.runOnUIThread(() -> {
                     if (response instanceof TLRPC.TL_auth_loggedOut) {
                         if (((TLRPC.TL_auth_loggedOut) response).future_auth_token != null) {
@@ -14297,11 +14371,12 @@ public class MessagesController extends BaseController implements NotificationCe
                         }
                     }
                 });
-            });
+            }));
         } else {
             getConnectionsManager().cleanup(type == 2);
         }
         getUserConfig().clearConfig(clearSharedConfigWhenLast);
+        PushListenerController.onAccountLoggedOut(currentAccount);
         FeedReports.loggedOut(currentAccount);
         SharedPrefsHelper.cleanupAccount(currentAccount);
 
@@ -14317,15 +14392,9 @@ public class MessagesController extends BaseController implements NotificationCe
         }
         if (shouldHandle) {
             if (UserConfig.selectedAccount == currentAccount) {
-                int account = -1;
-                for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
-                    if (UserConfig.getInstance(a).isClientActivated()) {
-                        account = a;
-                        break;
-                    }
-                }
-                if (account != -1) {
-                    UserConfig.setSelectedAccount(account);
+                int[] accounts = UserConfig.getActivatedAccounts();
+                if (accounts.length != 0) {
+                    UserConfig.setSelectedAccount(accounts[0]);
                     if (LaunchActivity.instance != null) {
                         LaunchActivity.instance.clearFragments();
                     }
@@ -14341,14 +14410,49 @@ public class MessagesController extends BaseController implements NotificationCe
     }
 
     public void registerForPush(@PushListenerController.PushType int pushType, String regid) {
-        if (TextUtils.isEmpty(regid) || registeringForPush || getUserConfig().getClientUserId() == 0) {
+        if (TextUtils.isEmpty(regid) || !PushListenerController.allowsPushRegistration(currentAccount)) return;
+        if (pushType == PushListenerController.PUSH_TYPE_FIREBASE
+                && (PushListenerController.firebaseRegistrationGeneration(regid) == 0 || PushListenerController.isFirebaseReady(currentAccount))) {
             return;
         }
-        if (getUserConfig().registeredForPush && regid.equals(SharedConfig.pushString)) {
+        UserConfig config = getUserConfig();
+        long owner = config.getClientUserId();
+        long session = config.getLocalDataSession(owner);
+        if (session == 0) return;
+        AndroidUtilities.runOnUIThread(() -> {
+            if (config.getLocalDataSession(owner) == session) registerForPush(pushType, regid, false);
+        });
+    }
+
+    public void refreshPushRegistration() {
+        registerForPush(SharedConfig.pushType, SharedConfig.pushString, true);
+    }
+
+    private void registerForPush(@PushListenerController.PushType int pushType, String regid, boolean refresh) {
+        if (TextUtils.isEmpty(regid) || registeringForPush || pushType != SharedConfig.pushType
+                || !PushListenerController.allowsPushRegistration(currentAccount)
+                || !regid.equals(SharedConfig.pushString)) return;
+        UserConfig config = getUserConfig();
+        long owner = config.getClientUserId();
+        long session = config.getLocalDataSession(owner);
+        if (session == 0) return;
+        boolean firebase = pushType == PushListenerController.PUSH_TYPE_FIREBASE;
+        long generation = firebase ? PushListenerController.firebaseRegistrationGeneration(regid) : 0;
+        if (firebase && generation == 0) {
+            if (refresh) PushListenerController.onFirebaseRecoveryOpportunity();
             return;
         }
+        if (!refresh && (firebase ? PushListenerController.isFirebaseReady(currentAccount) : config.registeredForPush)) return;
+        long now = SystemClock.elapsedRealtime();
+        if (now < pushRegistrationFloodUntil || (generation == lastPushRegistrationGeneration
+                && regid.equals(lastPushRegistrationToken) && now < nextPushRegistrationAttempt)) return;
+
         registeringForPush = true;
-        lastPushRegisterSendTime = SystemClock.elapsedRealtime();
+        long requestSerial = ++pushRegistrationSerial;
+        lastPushRegisterSendTime = now;
+        lastPushRegistrationGeneration = generation;
+        lastPushRegistrationToken = regid;
+        nextPushRegistrationAttempt = now + 60_000;
         if (SharedConfig.pushAuthKey == null) {
             SharedConfig.pushAuthKey = new byte[256];
             Utilities.random.nextBytes(SharedConfig.pushAuthKey);
@@ -14359,28 +14463,42 @@ public class MessagesController extends BaseController implements NotificationCe
         req.token = regid;
         req.no_muted = false;
         req.secret = SharedConfig.pushAuthKey;
-        for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
-            UserConfig userConfig = UserConfig.getInstance(a);
-            if (a != currentAccount && userConfig.isClientActivated()) {
-                long uid = userConfig.getClientUserId();
-                req.other_uids.add(uid);
-                if (BuildVars.LOGS_ENABLED) {
-                    FileLog.d("add other uid = " + uid + " for account " + currentAccount);
-                }
+        addOtherPushAccounts(req.other_uids);
+        getConnectionsManager().sendRequest(req, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
+            if (requestSerial != pushRegistrationSerial) return;
+            registeringForPush = false;
+            if (config.getLocalDataSession(owner) != session) return;
+            if (error != null && error.text != null && (error.text.startsWith("FLOOD_WAIT_")
+                    || error.text.startsWith("FLOOD_PREMIUM_WAIT_"))) {
+                pushRegistrationFloodUntil = SystemClock.elapsedRealtime() + Utilities.parseInt((CharSequence) error.text) * 1000L;
+            }
+            if (pushType != SharedConfig.pushType || !regid.equals(SharedConfig.pushString)
+                    || firebase && generation != PushListenerController.firebaseRegistrationGeneration(regid)) {
+                // Keep one native registration in flight per account, including across token rotation.
+                registerForPush(SharedConfig.pushType, SharedConfig.pushString, false);
+                return;
+            }
+            boolean success = response instanceof TLRPC.TL_boolTrue;
+            if (config.registeredForPush != success) {
+                config.registeredForPush = success;
+                config.saveConfig(false);
+            }
+            if (firebase) PushListenerController.onFirebaseRegistrationResult(currentAccount, owner, session, generation, success);
+        }));
+    }
+
+    private void addOtherPushAccounts(ArrayList<Long> otherUsers) {
+        for (int account : UserConfig.getActivatedAccounts()) {
+            if (account == currentAccount) {
+                continue;
+            }
+            UserConfig config = UserConfig.getAccountForDisplay(account);
+            // Standalone retains known registrations for sleeping users on the current token.
+            if ((!BuildConfig.WEGRAM_PLAY_RELEASE && config.registeredForPush)
+                    || BackgroundConnectionPolicy.isConnectionEnabled(account)) {
+                otherUsers.add(config.getClientUserId());
             }
         }
-        getConnectionsManager().sendRequest(req, (response, error) -> {
-            if (response instanceof TLRPC.TL_boolTrue) {
-                if (BuildVars.LOGS_ENABLED) {
-                    FileLog.d("account " + currentAccount + " registered for push, push type: " + pushType);
-                }
-                getUserConfig().registeredForPush = true;
-                SharedConfig.pushString = regid;
-                SharedConfig.pushType = pushType;
-                getUserConfig().saveConfig(false);
-            }
-            AndroidUtilities.runOnUIThread(() -> registeringForPush = false);
-        });
     }
 
     public void loadCurrentState() {
@@ -18459,6 +18577,8 @@ public class MessagesController extends BaseController implements NotificationCe
                             }
                             getMessagesStorage().updateMutedDialogsFiltersCounters();
                         }
+                    } else if (baseUpdate instanceof TL_account.updateSimBindState) {
+                        SimBindController.getInstance(currentAccount).processUpdate((TL_account.updateSimBindState) baseUpdate);
                     } else if (baseUpdate instanceof TL_update.TL_updateNewAuthorization) {
                         getUnconfirmedAuthController().processUpdate((TL_update.TL_updateNewAuthorization) baseUpdate);
                     } else if (baseUpdate instanceof TL_update.TL_updateNewBotConnection) {
@@ -18558,7 +18678,9 @@ public class MessagesController extends BaseController implements NotificationCe
                     } else if (baseUpdate instanceof TL_update.TL_updateWalletState) {
                         GramWallet.getInstance(currentAccount).onUpdate((TL_update.TL_updateWalletState) baseUpdate);
                     } else if (baseUpdate instanceof TL_update.TL_updateWalletTonConnectSession) {
-                        GramWallet.getInstance(currentAccount).tonConnect.onSessionUpdate(((TL_update.TL_updateWalletTonConnectSession) baseUpdate).session);
+                        if (BuildVars.allowNativeWallet()) {
+                            GramWallet.getInstance(currentAccount).tonConnect.onSessionUpdate(((TL_update.TL_updateWalletTonConnectSession) baseUpdate).session);
+                        }
                     } else if (baseUpdate instanceof TL_update.TL_updateFavedStickers) {
                         getMediaDataController().loadRecents(MediaDataController.TYPE_FAVE, false, false, true);
                     } else if (baseUpdate instanceof TL_update.TL_updateContactsReset) {
@@ -18990,6 +19112,11 @@ public class MessagesController extends BaseController implements NotificationCe
                             .putLong("paidReactionsDialogId", paidReactionsPrivacy = upd.privacy.getDialogId())
                             .apply();
                         loadingArePaidReactionsAnonymous = false;
+                    } else if (baseUpdate instanceof TL_update.TL_updateReadFeed) {
+                        // [NEWS] Added was read up to here (in another session, or this one's feed.readFeed)
+                        getNotificationCenter().postNotificationName(NotificationCenter.newsFeedRead, baseUpdate);
+                    } else if (baseUpdate instanceof TL_update.TL_updateForYouSettings) {
+                        org.telegram.ui.NewsSettings.apply(currentAccount, ((TL_update.TL_updateForYouSettings) baseUpdate).settings);
                     } else if (baseUpdate instanceof TL_update.TL_updateGroupCallChainBlocks) {
                         final VoIPService service = VoIPService.getSharedInstance();
                         if (service != null && service.conference != null) {
@@ -20904,6 +21031,12 @@ public class MessagesController extends BaseController implements NotificationCe
         }
         for (int a = 0, N = reasons.size(); a < N; a++) {
             TLRPC.RestrictionReason reason = reasons.get(a);
+            if (BuildConfig.WEGRAM_PLAY_RELEASE) {
+                if (isAndroidRestriction(reason.platform)) {
+                    return TextUtils.isEmpty(reason.text) ? getString(R.string.UnsupportedContent) : reason.text;
+                }
+                continue;
+            }
             if (ignoreRestrictionReasons != null && ignoreRestrictionReasons.contains(reason.reason)) continue;
             if ("sensitive".equals(reason.reason)) continue;
             if (
@@ -20917,12 +21050,23 @@ public class MessagesController extends BaseController implements NotificationCe
         return null;
     }
 
+    private static boolean isAndroidRestriction(String platform) {
+        return "all".equals(platform) || "android-all".equals(platform) || "android".equals(platform)
+                || "android-ios".equals(platform) || "ios-android".equals(platform);
+    }
+
     public boolean isSensitive(ArrayList<TLRPC.RestrictionReason> reasons) {
         if (reasons == null || reasons.isEmpty()) {
             return false;
         }
         for (int a = 0, N = reasons.size(); a < N; a++) {
             TLRPC.RestrictionReason reason = reasons.get(a);
+            if (BuildConfig.WEGRAM_PLAY_RELEASE) {
+                if ("sensitive".equals(reason.reason) && isAndroidRestriction(reason.platform)) {
+                    return true;
+                }
+                continue;
+            }
             if (ignoreRestrictionReasons != null && ignoreRestrictionReasons.contains(reason.reason)) continue;
             if (
                 "all".equals(reason.platform) ||
@@ -20943,6 +21087,19 @@ public class MessagesController extends BaseController implements NotificationCe
         } else if (did >= 0) {
             TLRPC.User user = getUser(did);
             reasons = user != null ? user.restriction_reason : null;
+        }
+        if (BuildConfig.WEGRAM_PLAY_RELEASE && reasons != null) {
+            final String restriction = getRestrictionReason(reasons);
+            if (restriction != null) {
+                if (fragment.getParentActivity() != null) {
+                    createCantOpenAlert(fragment, restriction).setOnDismissListener(dialog -> {
+                        if (canceled != null) canceled.run();
+                    }).show();
+                } else if (canceled != null) {
+                    canceled.run();
+                }
+                return;
+            }
         }
         if (!isSensitive(reasons) || sensitiveAgreed.contains(did)) {
             if (done != null) {
@@ -21046,6 +21203,10 @@ public class MessagesController extends BaseController implements NotificationCe
         if (fragment == null || fragment.getParentActivity() == null) {
             return;
         }
+        fragment.showDialog(createCantOpenAlert(fragment, reason).create());
+    }
+
+    private static AlertDialog.Builder createCantOpenAlert(BaseFragment fragment, String reason) {
         AlertDialog.Builder builder = new AlertDialog.Builder(fragment.getParentActivity(), fragment.getResourceProvider());
         builder.setTitle(LocaleController.getString(R.string.DialogNotAvailable));
         Map<String, Integer> colorsReplacement = new HashMap<>();
@@ -21055,7 +21216,7 @@ public class MessagesController extends BaseController implements NotificationCe
         builder.setTopAnimationIsNew(true);
         builder.setPositiveButton(LocaleController.getString(R.string.Close), null);
         builder.setMessage(reason);
-        fragment.showDialog(builder.create());
+        return builder;
     }
 
     public boolean checkCanOpenChat(Bundle bundle, BaseFragment fragment) {
@@ -23029,6 +23190,9 @@ public class MessagesController extends BaseController implements NotificationCe
     }
 
     public void setContentSettings(boolean showSensitiveContent) {
+        if (BuildConfig.WEGRAM_PLAY_RELEASE) {
+            return;
+        }
         if (contentSettings != null) {
             if (!contentSettings.sensitive_can_change) {
                 return;
@@ -23053,6 +23217,9 @@ public class MessagesController extends BaseController implements NotificationCe
     }
 
     public boolean showSensitiveContent() {
+        if (BuildConfig.WEGRAM_PLAY_RELEASE) {
+            return false;
+        }
         if (contentSettings != null && System.currentTimeMillis() - contentSettingsLoadedTime < 1000 * 60 * 60) {
             return contentSettings.sensitive_enabled;
         }

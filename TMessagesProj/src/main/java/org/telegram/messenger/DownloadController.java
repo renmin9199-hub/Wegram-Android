@@ -242,6 +242,12 @@ public class DownloadController extends BaseController implements NotificationCe
     
     private static volatile DownloadController[] Instance = new DownloadController[UserConfig.MAX_ACCOUNT_COUNT];
 
+    static DownloadController getInstanceIfCreated(int account) {
+        synchronized (DownloadController.class) {
+            return Instance[account];
+        }
+    }
+
     public static DownloadController getInstance(int num) {
         DownloadController localInstance = Instance[num];
         if (localInstance == null) {
@@ -352,26 +358,22 @@ public class DownloadController extends BaseController implements NotificationCe
         return (mobilePreset.enabled ? 1 : 0) | (wifiPreset.enabled ? 2 : 0) | (roamingPreset.enabled ? 4 : 0);
     }
 
-    static void migrateActiveAccounts() {
+    static void migrateAccount(int account) {
         SharedPreferences history = WegramLocal.settings("download", 0);
-        for (int i = 0; i < UserConfig.MAX_ACCOUNT_COUNT; i++) {
-            UserConfig cfg = UserConfig.getInstance(i);
-            cfg.loadConfig();
-            long userId = cfg.getClientUserId();
-            if (userId <= 0) {
-                continue;
-            }
-            String key = "user_" + userId;
-            if (history.contains(key)) {
-                continue;
-            }
-            // Read the same presets that will be used for this active account.
-            DownloadController controller = getInstance(i);
-            synchronized (history) {
-                if (cfg.getClientUserId() == userId && !history.contains(key)
-                        && !history.edit().putInt(key, controller.networkSwitches()).commit()) {
-                    FileLog.w("Could not save legacy automatic download settings");
-                }
+        UserConfig config = UserConfig.getInstance(account);
+        long userId = config.getClientUserId();
+        if (userId <= 0) {
+            return;
+        }
+        String key = "user_" + userId;
+        if (history.contains(key)) {
+            return;
+        }
+        DownloadController controller = getInstance(account);
+        synchronized (history) {
+            if (config.getClientUserId() == userId && !history.contains(key)
+                    && !history.edit().putInt(key, controller.networkSwitches()).commit()) {
+                FileLog.w("Could not save legacy automatic download settings");
             }
         }
     }

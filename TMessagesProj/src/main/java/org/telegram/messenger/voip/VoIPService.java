@@ -101,6 +101,7 @@ import org.json.JSONObject;
 import org.telegram.messenger.AccountInstance;
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.ApplicationLoader;
+import org.telegram.messenger.BackgroundConnectionPolicy;
 import org.telegram.messenger.BuildConfig;
 import org.telegram.messenger.BuildVars;
 import org.telegram.messenger.ChatObject;
@@ -4578,6 +4579,7 @@ public class VoIPService extends Service implements SensorEventListener, AudioMa
 			if (ChatObject.isChannel(chat)) {
 				MessagesController.getInstance(currentAccount).startShortPoll(chat, classGuid, true);
 			}
+			BackgroundConnectionPolicy.setCallAccountActive(currentAccount, false);
 		}
 	}
 
@@ -4921,6 +4923,7 @@ public class VoIPService extends Service implements SensorEventListener, AudioMa
 	}
 
 	private void initializeAccountRelatedThings() {
+		BackgroundConnectionPolicy.setCallAccountActive(currentAccount, true);
 		updateServerConfig();
 		NotificationCenter.getInstance(currentAccount).addObserver(this, NotificationCenter.appDidLogout);
 		ConnectionsManager.getInstance(currentAccount).setAppPaused(false, false);

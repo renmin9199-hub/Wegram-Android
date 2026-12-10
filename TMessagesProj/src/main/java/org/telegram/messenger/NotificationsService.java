@@ -20,7 +20,6 @@ import android.os.IBinder;
 
 import androidx.core.app.NotificationCompat;
 
-import org.telegram.tgnet.ConnectionsManager;
 import org.telegram.ui.LaunchActivity;
 
 public class NotificationsService extends Service {
@@ -42,13 +41,11 @@ public class NotificationsService extends Service {
                 startForeground(NOTIFICATION_ID, notification);
             }
             foregroundStarted = true;
+            ApplicationLoader.onNotificationServiceStarted(this);
         } catch (RuntimeException e) {
+            ApplicationLoader.onNotificationServiceStartFailed();
             FileLog.e("Unable to show background connection service", e);
             stopSelf();
-            return;
-        }
-        if (BackgroundConnectionPolicy.shouldRunService()) {
-            ApplicationLoader.postInitApplication();
         }
     }
 
@@ -92,18 +89,13 @@ public class NotificationsService extends Service {
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         if (!foregroundStarted || !BackgroundConnectionPolicy.shouldRunService()) {
+            if (foregroundStarted) ApplicationLoader.onNotificationServiceStoppingByPolicy(this);
             stopForegroundNotification();
             stopSelf();
             return START_NOT_STICKY;
         }
         // postInitApplication is guarded against re-entry, including system restarts.
         ApplicationLoader.postInitApplication();
-        for (int account = 0; account < UserConfig.MAX_ACCOUNT_COUNT; account++) {
-            if (UserConfig.getInstance(account).isClientActivated()) {
-                ConnectionsManager.getInstance(account).setPushConnectionEnabled(
-                        BackgroundConnectionPolicy.isConnectionEnabled(account));
-            }
-        }
         // Android may recreate the service; no broadcast/alarm restart loop is used.
         return START_STICKY;
     }
@@ -127,6 +119,7 @@ public class NotificationsService extends Service {
     @Override
     public void onDestroy() {
         stopForegroundNotification();
+        ApplicationLoader.onNotificationServiceDestroyed(this);
         // Connection preferences are independent of keeping this process foreground.
         super.onDestroy();
     }

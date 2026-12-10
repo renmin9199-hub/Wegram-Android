@@ -12,6 +12,7 @@
 #include <unistd.h>
 #include <chrono>
 #include <algorithm>
+#include <array>
 #include <fcntl.h>
 #include <memory.h>
 #include <openssl/rand.h>
@@ -19,6 +20,7 @@
 #include <memory>
 #include <string>
 #include <cinttypes>
+#include <utility>
 #include "ConnectionsManager.h"
 #include "EngineHost.h"
 #include "DownloadRequestBudget.h"
@@ -116,12 +118,6 @@ ConnectionsManager::ConnectionsManager(int32_t instance) {
     }
 
     sizeCalculator = new NativeByteBuffer(true);
-    networkBuffer = new NativeByteBuffer((uint32_t) READ_BUFFER_SIZE);
-    if (networkBuffer == nullptr) {
-        if (LOGS_ENABLED) DEBUG_E("unable to allocate read buffer");
-        exit(1);
-    }
-
     pthread_mutex_init(&mutex, nullptr);
 }
 
@@ -137,43 +133,34 @@ ConnectionsManager::~ConnectionsManager() {
     pthread_mutex_destroy(&mutex);
 }
 
-ConnectionsManager& ConnectionsManager::getInstance(int32_t instanceNum) {
-    static_assert(MAX_ACCOUNT_COUNT == 10, "Keep native account instances in sync with MAX_ACCOUNT_COUNT");
-    switch (instanceNum) {
-        case 0:
-            static ConnectionsManager instance0(0);
-            return instance0;
-        case 1:
-            static ConnectionsManager instance1(1);
-            return instance1;
-        case 2:
-            static ConnectionsManager instance2(2);
-            return instance2;
-        case 3:
-            static ConnectionsManager instance3(3);
-            return instance3;
-        case 4:
-            static ConnectionsManager instance4(4);
-            return instance4;
-        case 5:
-            static ConnectionsManager instance5(5);
-            return instance5;
-        case 6:
-            static ConnectionsManager instance6(6);
-            return instance6;
-        case 7:
-            static ConnectionsManager instance7(7);
-            return instance7;
-        case 8:
-            static ConnectionsManager instance8(8);
-            return instance8;
-        case 9:
-            static ConnectionsManager instance9(9);
-            return instance9;
-        default:
-            // Never route an invalid account slot to another user's connection.
-            std::abort();
+namespace {
+template <std::size_t Slot>
+ConnectionsManager &getAccountConnection() {
+    static ConnectionsManager manager(static_cast<int32_t>(Slot));
+    return manager;
+}
+
+template <std::size_t... Slots>
+constexpr auto makeAccountConnections(std::index_sequence<Slots...>) {
+    return std::array<ConnectionsManager &(*)(), sizeof...(Slots)>{&getAccountConnection<Slots>...};
+}
+}
+
+ConnectionsManager &ConnectionsManager::getInstance(int32_t instanceNum) {
+    if (instanceNum < 0 || instanceNum >= MAX_ACCOUNT_COUNT) {
+        // Never route an invalid account slot to another user's connection.
+        std::abort();
     }
+    static constexpr auto connections = makeAccountConnections(std::make_index_sequence<MAX_ACCOUNT_COUNT>{});
+    return connections[instanceNum]();
+}
+
+NativeByteBuffer *ConnectionsManager::getNetworkBuffer() {
+    // Only legacy socket I/O on this account's network thread uses this buffer.
+    if (networkBuffer == nullptr) {
+        networkBuffer = new NativeByteBuffer((uint32_t) READ_BUFFER_SIZE);
+    }
+    return networkBuffer;
 }
 
 int ConnectionsManager::callEvents(int64_t now) {
@@ -188,6 +175,10 @@ int ConnectionsManager::callEvents(int64_t now) {
                 return diff > 1000 || diff < 0 ? 1000 : diff;
             }
         }
+    }
+    if (!backgroundConnectionAllowed.load()) {
+        // With no scheduled events, only a local task (including a policy change) needs to wake this account.
+        return -1;
     }
     if (!networkPaused) {
         return 1000;
@@ -232,6 +223,9 @@ void ConnectionsManager::select() {
     for (int32_t a = 0; a < eventsCount; a++) {
         auto eventObject = (EventObject *) epollEvents[a].data.ptr;
         eventObject->onEvent(epollEvents[a].events);
+    }
+    if (!backgroundConnectionAllowed.load()) {
+        return;
     }
     activeConnectionsCopy.resize(activeConnections.size());
     std::copy(std::begin(activeConnections), std::end(activeConnections), std::begin(activeConnectionsCopy));
@@ -409,7 +403,7 @@ void *ConnectionsManager::ThreadProc(void *data) {
         mt_set_init_connection_flags(initFlags);
         if (LOGS_ENABLED) DEBUG_D("account%d: engine initConnection flags 0x%x", networkManager->instanceNum, initFlags);
     }
-    if (networkManager->currentUserId != 0 && networkManager->pushConnectionEnabled && !networkManager->engineMode) {
+    if (networkManager->backgroundConnectionAllowed.load() && networkManager->currentUserId != 0 && networkManager->pushConnectionEnabled && !networkManager->engineMode) {
         Datacenter *datacenter = networkManager->getDatacenterWithId(networkManager->currentDatacenterId);
         if (datacenter != nullptr) {
             datacenter->createPushConnection()->setSessionId(networkManager->pushSessionId);
@@ -425,6 +419,13 @@ void *ConnectionsManager::ThreadProc(void *data) {
 void ConnectionsManager::loadConfig() {
     if (config == nullptr) {
         config = new Config(instanceNum, "tgnet.dat");
+    }
+    if (config->hasUnverifiedAccountBackend()) {
+        // No supported authorization can be recovered without assuming an account's server.
+        backgroundConnectionAllowed.store(false);
+        networkPaused = true;
+        connectionState = ConnectionStateWaitingForNetwork;
+        return;
     }
     NativeByteBuffer *buffer = config->readConfig();
     if (buffer != nullptr) {
@@ -672,7 +673,7 @@ int64_t ConnectionsManager::generateMessageId() {
 }
 
 bool ConnectionsManager::isNetworkAvailable() {
-    return networkAvailable;
+    return networkAvailable && backgroundConnectionAllowed.load();
 }
 
 void ConnectionsManager::cleanUp(bool resetKeys, int32_t datacenterId) {
@@ -755,6 +756,7 @@ void ConnectionsManager::cleanUp(bool resetKeys, int32_t datacenterId) {
         }
         if (datacenterId == -1) {
             sessionsToDestroy.clear();
+            deferredAddressRefreshes.clear();
             currentUserId = 0;
             currentUserPremium = false;
             registeredForInternalPush = false;
@@ -804,7 +806,7 @@ void ConnectionsManager::onConnectionClosed(Connection *connection, int reason) 
                 }
             }
 
-            if (networkAvailable) {
+            if (isNetworkAvailable()) {
                 if (proxyAddress.empty()) {
                     if (connectionState != ConnectionStateConnecting) {
                         connectionState = ConnectionStateConnecting;
@@ -1404,8 +1406,10 @@ bool ConnectionsManager::processRequestResult(Request *request, std::unique_ptr<
                 allowInitConnection = false;
                 isError = true;
                 static std::string sessionPasswordNeeded = "SESSION_PASSWORD_NEEDED";
+                // A session frozen until its SIM is confirmed stays authorized: no logout, no re-export.
+                static std::string simBindRequired = "SIM_BIND_REQUIRED";
 
-                if (implicitError->text.find(sessionPasswordNeeded) != std::string::npos) {
+                if (implicitError->text.find(sessionPasswordNeeded) != std::string::npos || implicitError->text.find(simBindRequired) != std::string::npos) {
                     //ignore this error
                 } else if (datacenter->getDatacenterId() == currentDatacenterId || datacenter->getDatacenterId() == movingToDatacenterId) {
                     if (request->connectionType & ConnectionTypeGeneric && currentUserId) {
@@ -1863,8 +1867,8 @@ void ConnectionsManager::processServerResponse(TLObject *message, int64_t messag
 }
 
 void ConnectionsManager::sendPing(Datacenter *datacenter, bool usePushConnection) {
-    if (engineMode) {
-        // The engine pings its own sessions; tgnet's connections are never made in engine mode.
+    if (!backgroundConnectionAllowed.load() || engineMode) {
+        // The Rust engine pings its own sessions when this account can connect.
         return;
     }
     if (usePushConnection && (currentUserId == 0 || !usePushConnection)) {
@@ -1878,6 +1882,9 @@ void ConnectionsManager::sendPing(Datacenter *datacenter, bool usePushConnection
     }
     if (connection == nullptr || (!usePushConnection && connection->getConnectionToken() == 0)) {
         return;
+    }
+    if (usePushConnection) {
+        connection->setSessionId(pushSessionId);
     }
     auto request = new TL_ping_delay_disconnect();
     request->ping_id = ++lastPingId;
@@ -2587,6 +2594,9 @@ static uint32_t getDownloadSize(Request *request) {
 }
 
 void ConnectionsManager::processRequestQueue(uint32_t connectionTypes, uint32_t dc, Connection *connectedDownload) {
+    if (!backgroundConnectionAllowed.load()) {
+        return;
+    }
     if (engineMode) {
         processRequestQueueEngine();
         return;
@@ -3740,12 +3750,21 @@ void ConnectionsManager::applyDatacenterAddress(uint32_t datacenterId, std::stri
             datacenter->replaceAddresses(addresses, 0);
             datacenter->resetAddressAndPortNum();
             saveConfig();
-            if (datacenter->isHandshakingAny()) {
-                datacenter->beginHandshake(HandshakeTypeCurrent, true);
-            }
-            updateDcSettings(datacenterId, false, false);
+            refreshAfterAddressChange(datacenter, false);
         }
     });
+}
+
+void ConnectionsManager::refreshAfterAddressChange(Datacenter *datacenter, bool workaround) {
+    uint32_t datacenterId = datacenter->getDatacenterId();
+    if (!backgroundConnectionAllowed.load()) {
+        deferredAddressRefreshes[datacenterId] = workaround;
+        return;
+    }
+    if (datacenter->isHandshakingAny()) {
+        datacenter->beginHandshake(HandshakeTypeCurrent, true);
+    }
+    updateDcSettings(datacenterId, workaround, false);
 }
 
 ConnectionState ConnectionsManager::getConnectionState() {
@@ -3757,26 +3776,29 @@ void ConnectionsManager::setDelegate(ConnectiosManagerDelegate *connectiosManage
 }
 
 void ConnectionsManager::setPushConnectionEnabled(bool value) {
-    pushConnectionEnabled = value;
-    Datacenter *datacenter = getDatacenterWithId(currentDatacenterId);
-    if (engineMode) {
-        // The main session stands for the push connection in tgnet's sleep (engineSessionSleeps).
-        scheduleTask([&] {
+    scheduleTask([this, value] {
+        if (pushConnectionEnabled == value) {
+            return;
+        }
+        pushConnectionEnabled = value;
+        if (engineMode) {
+            // The main session stands for the push connection in tgnet's sleep (engineSessionSleeps).
+            if (engine->paused && !engineSessionSleeps(true)) {
+                getEngineSession(getDatacenterWithId(currentDatacenterId), ConnectionTypeGeneric);
+            }
             engineApplyPause();
-        });
-        return;
-    }
-    if (datacenter != nullptr) {
-        if (!pushConnectionEnabled) {
+            return;
+        }
+        if (value) {
+            // The network loop sends the initial ping after queued allowance and push updates are applied.
+            lastPushPingTime = 0;
+        } else if (Datacenter *datacenter = getDatacenterWithId(currentDatacenterId)) {
             Connection *connection = datacenter->getPushConnection(false);
             if (connection != nullptr) {
                 connection->suspendConnection();
             }
-        } else {
-            datacenter->createPushConnection()->setSessionId(pushSessionId);
-            sendPing(datacenter, true);
         }
-    }
+    });
 }
 
 inline bool checkPhoneByPrefixesRules(std::string phone, std::string rules) {
@@ -3840,10 +3862,7 @@ void ConnectionsManager::applyDnsConfig(NativeByteBuffer *buffer, std::string ph
                         if (connection != nullptr) {
                             connection->suspendConnection();
                         }
-                        if (datacenter->isHandshakingAny()) {
-                            datacenter->beginHandshake(HandshakeTypeCurrent, true);
-                        }
-                        updateDcSettings(rule->dc_id, true, false);
+                        refreshAfterAddressChange(datacenter, true);
                     }
                 } else {
                     if (LOGS_ENABLED) DEBUG_D("config datacenter %d not found", rule->dc_id);
@@ -3857,7 +3876,10 @@ void ConnectionsManager::applyDnsConfig(NativeByteBuffer *buffer, std::string ph
                 delete config;
                 if (LOGS_ENABLED) DEBUG_D("dns config not valid due to date or expire, current date = %d, config date = %d, config expired = %d", currentDate, config->date, config->expires);
             }
-            if (requestingSecondAddress == 1) {
+            if (!backgroundConnectionAllowed.load() || delegate == nullptr) {
+                requestingSecondAddress = 0;
+                requestingSecondAddressByTlsHashMismatch = false;
+            } else if (requestingSecondAddress == 1) {
                 requestingSecondAddress = 2;
                 delegate->onRequestNewServerIpAndPort(requestingSecondAddress, instanceNum);
             } else if (requestingSecondAddress == 0) {
@@ -3871,7 +3893,7 @@ void ConnectionsManager::applyDnsConfig(NativeByteBuffer *buffer, std::string ph
     });
 }
 
-void ConnectionsManager::init(uint32_t version, int32_t layer, int32_t apiId, std::string deviceModel, std::string systemVersion, std::string appVersion, std::string langCode, std::string systemLangCode, std::string configPath, std::string logPath, std::string regId, std::string cFingerpting, std::string installerId, std::string packageId, int32_t timezoneOffset, int64_t userId, bool userPremium, bool isPaused, bool enablePushConnection, bool hasNetwork, int32_t networkType, int32_t performanceClass) {
+void ConnectionsManager::init(uint32_t version, int32_t layer, int32_t apiId, std::string deviceModel, std::string systemVersion, std::string appVersion, std::string langCode, std::string systemLangCode, std::string configPath, std::string logPath, std::string regId, std::string cFingerpting, std::string installerId, std::string packageId, int32_t timezoneOffset, int64_t userId, bool userPremium, bool isPaused, bool enablePushConnection, bool hasNetwork, int32_t networkType, int32_t performanceClass, bool allowBackgroundConnection) {
     currentVersion = version;
     currentLayer = layer;
     currentApiId = apiId;
@@ -3892,6 +3914,11 @@ void ConnectionsManager::init(uint32_t version, int32_t layer, int32_t apiId, st
     pushConnectionEnabled = enablePushConnection;
     currentNetworkType = networkType;
     networkAvailable = hasNetwork;
+    backgroundConnectionAllowed.store(allowBackgroundConnection);
+    networkPaused = !allowBackgroundConnection;
+    if (!allowBackgroundConnection) {
+        connectionState = ConnectionStateWaitingForNetwork;
+    }
     currentPerformanceClass = performanceClass;
     if (isPaused) {
         lastPauseTime = getCurrentTimeMonotonicMillis();
@@ -3959,10 +3986,17 @@ void ConnectionsManager::setProxySettings(std::string address, uint16_t port, st
                 datacenter->resetInitVersion();
             }
         }
-        if (reconnect && engineMode) {
+        if (!reconnect) {
+            return;
+        }
+        if (!backgroundConnectionAllowed.load()) {
+            engineProxyUpdatePending |= engineMode;
+            return;
+        }
+        if (engineMode) {
             engineApplyProxy();
             processRequestQueue(0, 0);
-        } else if (reconnect) {
+        } else {
             for (auto & datacenter : datacenters) {
                 datacenter.second->suspendConnections(true);
             }
@@ -4026,63 +4060,105 @@ void ConnectionsManager::setSystemLangCode(std::string langCode) {
 }
 
 void ConnectionsManager::resumeNetwork(bool partial) {
-    scheduleTask([&, partial] {
-        if (lastMonotonicPauseTime != 0) {
-            int64_t diff = (getCurrentTimeMonotonicMillis() - lastMonotonicPauseTime) / 1000;
-            int64_t systemDiff = getCurrentTime() - lastSystemPauseTime;
-            if (systemDiff < 0 || abs(systemDiff - diff) > 2) {
-                timeDifference -= (systemDiff - diff);
-            }
-        }
-        if (partial) {
-            if (networkPaused) {
-                lastMonotonicPauseTime = lastPauseTime = getCurrentTimeMonotonicMillis();
-                lastSystemPauseTime = getCurrentTime();
-                networkPaused = false;
-                if (LOGS_ENABLED) DEBUG_D("wakeup network in background account%u", instanceNum);
-            } else if (lastPauseTime != 0) {
-                lastMonotonicPauseTime = lastPauseTime = getCurrentTimeMonotonicMillis();
-                lastSystemPauseTime = getCurrentTime();
-                networkPaused = false;
-                if (LOGS_ENABLED) DEBUG_D("reset sleep timeout account%u", instanceNum);
-            }
-        } else {
-            lastPauseTime = 0;
-            lastMonotonicPauseTime = 0;
-            lastSystemPauseTime = 0;
-            networkPaused = false;
-            if (LOGS_ENABLED) DEBUG_D("wakeup network account%u", instanceNum);
-        }
-        if (engineMode) {
-            engineSetOnline(lastPauseTime == 0);
-            if (!networkPaused) {
-                engineSetPaused(false);
-            }
-        }
-        if (!networkPaused) {
-            for (auto & datacenter : datacenters) {
-                if (datacenter.second->isHandshaking(false)) {
-                    datacenter.second->createGenericConnection()->connect();
-                } else if (datacenter.second->isHandshaking(true)) {
-                    datacenter.second->createGenericMediaConnection()->connect();
-                }
-            }
-        }
+    scheduleTask([this, partial] {
+        resumeNetworkInternal(partial);
     });
 }
 
-void ConnectionsManager::pauseNetwork() {
-    if (lastPauseTime != 0) {
+void ConnectionsManager::resumeNetworkInternal(bool partial) {
+    if (lastMonotonicPauseTime != 0) {
+        int64_t diff = (getCurrentTimeMonotonicMillis() - lastMonotonicPauseTime) / 1000;
+        int64_t systemDiff = getCurrentTime() - lastSystemPauseTime;
+        if (systemDiff < 0 || abs(systemDiff - diff) > 2) {
+            timeDifference -= (systemDiff - diff);
+        }
+    }
+    if (!partial) {
+        lastPauseTime = 0;
+        lastMonotonicPauseTime = 0;
+        lastSystemPauseTime = 0;
+        if (LOGS_ENABLED) DEBUG_D("wakeup network account%u", instanceNum);
+    } else if (lastPauseTime != 0) {
+        lastMonotonicPauseTime = lastPauseTime = getCurrentTimeMonotonicMillis();
+        lastSystemPauseTime = getCurrentTime();
+        if (LOGS_ENABLED) DEBUG_D("reset sleep timeout account%u", instanceNum);
+    }
+
+    networkPaused = !backgroundConnectionAllowed.load();
+    if (networkPaused) {
         return;
     }
-    lastMonotonicPauseTime = lastPauseTime = getCurrentTimeMonotonicMillis();
-    lastSystemPauseTime = getCurrentTime();
     if (engineMode) {
-        scheduleTask([&] {
-            engineSetOnline(false);
-        });
+        engineSetOnline(lastPauseTime == 0);
+        engineSetPaused(false);
     }
-    saveConfig();
+    for (auto &datacenter : datacenters) {
+        if (datacenter.second->isHandshaking(false)) {
+            datacenter.second->createGenericConnection()->connect();
+        } else if (datacenter.second->isHandshaking(true)) {
+            datacenter.second->createGenericMediaConnection()->connect();
+        }
+    }
+}
+
+void ConnectionsManager::pauseNetwork() {
+    scheduleTask([this] {
+        if (lastPauseTime != 0) {
+            return;
+        }
+        lastMonotonicPauseTime = lastPauseTime = getCurrentTimeMonotonicMillis();
+        lastSystemPauseTime = getCurrentTime();
+        if (engineMode) {
+            engineSetOnline(false);
+        }
+        saveConfig();
+    });
+}
+
+void ConnectionsManager::setBackgroundConnectionAllowed(bool allowed) {
+    scheduleTask([this, allowed] {
+        if (allowed && config != nullptr && config->hasUnverifiedAccountBackend()) {
+            return;
+        }
+        if (backgroundConnectionAllowed.exchange(allowed) == allowed) {
+            return;
+        }
+        if (allowed) {
+            lastPushPingTime = 0;
+            if (engineProxyUpdatePending) {
+                engineApplyProxy();
+                engineProxyUpdatePending = false;
+            }
+            for (const auto &[datacenterId, workaround] : deferredAddressRefreshes) {
+                if (auto *datacenter = getDatacenterWithId(datacenterId)) {
+                    refreshAfterAddressChange(datacenter, workaround);
+                }
+            }
+            deferredAddressRefreshes.clear();
+            resumeNetworkInternal(lastPauseTime != 0);
+            return;
+        }
+
+        networkPaused = true;
+        if (engineMode) {
+            engineSetOnline(false);
+            if (engine->paused) {
+                engineApplyPause();
+            } else {
+                engineSetPaused(true);
+            }
+        } else {
+            for (auto &datacenter : datacenters) {
+                datacenter.second->suspendConnections(true, true);
+            }
+        }
+        if (connectionState != ConnectionStateWaitingForNetwork) {
+            connectionState = ConnectionStateWaitingForNetwork;
+            if (delegate != nullptr) {
+                delegate->onConnectionStateChanged(connectionState, instanceNum);
+            }
+        }
+    });
 }
 
 void ConnectionsManager::setNetworkAvailable(bool value, int32_t type, bool slow) {
@@ -4093,7 +4169,7 @@ void ConnectionsManager::setNetworkAvailable(bool value, int32_t type, bool slow
         networkAvailable = value;
         currentNetworkType = type;
         networkSlow = slow;
-        if (!networkAvailable) {
+        if (!isNetworkAvailable()) {
             connectionState = ConnectionStateWaitingForNetwork;
         } else {
             for (auto & datacenter : datacenters) {
@@ -4145,6 +4221,11 @@ void ConnectionsManager::scheduleCheckProxyInternal(ProxyCheckInfo *proxyCheckIn
 }
 
 void ConnectionsManager::checkProxyInternal(ProxyCheckInfo *proxyCheckInfo) {
+    if (!backgroundConnectionAllowed.load()) {
+        std::unique_ptr<ProxyCheckInfo> info(proxyCheckInfo);
+        info->onRequestTime(-1);
+        return;
+    }
     if (engineMode) {
         engineCheckProxy(proxyCheckInfo);
         return;

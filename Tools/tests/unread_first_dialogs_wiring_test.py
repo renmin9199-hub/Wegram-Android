@@ -41,6 +41,9 @@ def main():
     assert "if (!frozen) queueUnreadFirstRefresh();" in dialogs
     assert "if (newState == RecyclerView.SCROLL_STATE_IDLE) {\n                        queueUnreadFirstRefresh();" in dialogs
     assert "if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {" in dialogs
+    mentions = between(dialogs, "} else if (id == NotificationCenter.updateMentionsCount) {",
+                       "} else if (id == NotificationCenter.dialogsNeedReload) {")
+    mentions_body = mentions[mentions.index("{") + 1:]
 
     helpers = (
         between(dialogs, "    private ViewPage[] viewPages;", "    public boolean isUnreadFirstListAtStart(")
@@ -90,6 +93,11 @@ public class Harness {
         if (!valid) throw new AssertionError("assertion " + assertions);
     }
 """ + helpers + """
+    int directRowUpdates;
+    void updateVisibleRows(int mask) { directRowUpdates++; }
+    void onMentionCount() {
+""" + mentions_body + """
+    }
     void verifyPreference() {
         check(UnreadFirstSettings.isEnabled());
         check(UnreadFirstSettings.isEnabled() && !WegramLocal.hasOverride());
@@ -125,12 +133,16 @@ public class Harness {
         ViewPage page = new ViewPage();
         viewPages = new ViewPage[]{page};
         check(!UnreadFirstSettings.isEnabled());
-        unreadStateChanged();
+        onMentionCount();
+        check(directRowUpdates == 0);
         check(AndroidUtilities.queue.isEmpty());
         UnreadFirstSettings.setEnabled(true);
         check(UnreadFirstSettings.isEnabled() && NotificationCenter.events == 1);
         UnreadFirstSettings.setEnabled(true);
         check(NotificationCenter.events == 1);
+        onMentionCount();
+        check(directRowUpdates == 0);
+        // The native read/interface event may follow in the same batch.
         unreadStateChanged();
         requestUnreadFirstRefresh();
         check(AndroidUtilities.queue.size() == 1);

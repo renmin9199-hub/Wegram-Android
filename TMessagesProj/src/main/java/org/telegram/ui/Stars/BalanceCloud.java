@@ -12,6 +12,7 @@ import android.widget.TextView;
 import androidx.core.graphics.ColorUtils;
 
 import org.telegram.messenger.AndroidUtilities;
+import org.telegram.messenger.BuildVars;
 import org.telegram.messenger.BillingController;
 import org.telegram.messenger.LocaleController;
 import org.telegram.messenger.MessagesController;
@@ -104,6 +105,9 @@ public class BalanceCloud extends LinearLayout implements NotificationCenter.Not
     }
 
     private void updateBalance(boolean animated) {
+        if (!BuildVars.canPurchaseInApp() && currency == AmountUtils.Currency.STARS) {
+            textView2.setVisibility(GONE);
+        }
         final AmountUtils.Amount balance = walletBalance || walletTon && currency == AmountUtils.Currency.TON ?
             AmountUtils.Amount.fromNano(org.telegram.ui.Wallet.GramWallet.getInstance(currentAccount).getBalance(), AmountUtils.Currency.TON) :
             StarsController.getInstance(currentAccount, currency).getBalanceAmount();

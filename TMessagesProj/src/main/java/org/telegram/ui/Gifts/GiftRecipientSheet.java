@@ -33,6 +33,7 @@ import androidx.recyclerview.widget.DefaultItemAnimator;
 import androidx.recyclerview.widget.RecyclerView;
 
 import org.telegram.messenger.AndroidUtilities;
+import org.telegram.messenger.BuildVars;
 import org.telegram.messenger.BirthdayController;
 import org.telegram.messenger.ChatObject;
 import org.telegram.messenger.ContactsController;
@@ -115,6 +116,7 @@ public class GiftRecipientSheet extends BottomSheetWithRecyclerListView implemen
     }
 
     public static GiftRecipientSheet openStars(BirthdayController.BirthdayState birthdays) {
+        if (!BuildVars.canPurchaseInApp()) return null;
         return open(true, birthdays);
     }
 
@@ -561,7 +563,7 @@ public class GiftRecipientSheet extends BottomSheetWithRecyclerListView implemen
         }
         if (transfer.tonOption) {
             final CharSequence locked = transfer.tonDays > 0 ? LocaleController.formatPluralString("Gift2ExportTONUnlocksIn", transfer.tonDays) : null;
-            if (MessagesController.getInstance(currentAccount).config.walletAvailable.get()) {
+            if (MessagesController.getInstance(currentAccount).config.isWalletAvailable()) {
                 if (myWalletIcon == null) {
                     myWalletIcon = createOptionIcon(R.drawable.filled_wallet_move, getThemedColor(Theme.key_featuredStickers_addButton));
                 }
@@ -831,6 +833,7 @@ public class GiftRecipientSheet extends BottomSheetWithRecyclerListView implemen
         return view -> ItemOptions.makeOptions(container, resourcesProvider, (View) view.getParent())
             .add(R.drawable.profile_discuss, getString(R.string.SendMessage), () -> openFragment(new ChatActivity(userArgs(user))))
             .add(R.drawable.msg_openprofile, getString(R.string.OpenProfile), () -> openFragment(new ProfileActivity(userArgs(user))))
+            .setScrimViewBackground(recyclerListView.getClipBackground((View) view.getParent()))
             .show();
     }
 

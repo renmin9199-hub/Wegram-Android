@@ -32,6 +32,20 @@ RELEASE_BLOCK_MARKERS = (*MARKERS, b'login token to check ', b'saveLogInToken ',
                          b'com.google.android.voicesearch.SEND_MESSAGE_TO_CONTACTS', b'Landroidx/test/runner/AndroidJUnitRunner;')
 REQUIRED_AUTHORITY_SUFFIXES = {'.provider', '.notification_image_provider', '.call_sound_provider'}
 FALSE_VALUES = {'false', '0', '0x0', '(type 0x12)0x0'}
+XML_RESOURCE = re.compile(r'@(?:0x)?[0-9a-fA-F]{8}|@(?:[\w.]+:)?xml/[\w.]+')
+# AOSP assigns the explicitly disabled application override the value 64.
+PAGE_COMPAT_DISABLED = {None, 'disabled', '64', '0x40', '0x00000040'}
+PLAY_PACKAGE = 'app.wegram.android'
+PLAY_BLOCKED_PERMISSIONS = {
+    'android.permission.REQUEST_INSTALL_PACKAGES',
+    'android.permission.READ_CALL_LOG',
+    'android.permission.CALL_PHONE',
+    'android.permission.READ_PHONE_NUMBERS',
+    'android.permission.READ_PROFILE',
+    'android.permission.SCHEDULE_EXACT_ALARM',
+    'android.permission.READ_CLIPBOARD',
+    'android.permission.FOREGROUND_SERVICE_SPECIAL_USE',
+}
 
 
 def tool_text(*args):
@@ -94,11 +108,42 @@ def confirm_component_isolation(root):
                                                   'com.google.android.voicesearch.SEND_MESSAGE_TO_CONTACTS',
                                                   'AndroidJUnitRunner', 'androidx.test.core.app.')),
                 f'Release contains blocked component: {name}')
+        if node.tag in {'property', 'meta-data'} and re.search(r'(?:^|[.:])(?:pageSizeCompat|PROPERTY_PAGE_SIZE_COMPAT_MODE)$', name, re.I):
+            value = node.get(ANDROID + 'value')
+            require(value is not None and value in PAGE_COMPAT_DISABLED | FALSE_VALUES,
+                    'Release opts in to page-size compatibility mode')
         if node.tag == 'application':
             for name in ('debuggable', 'jniDebuggable', 'testOnly'):
                 require(node.get(ANDROID + name, 'false') in FALSE_VALUES, f'Release has android:{name} enabled')
-            require(node.get(ANDROID + 'pageSizeCompat') in {None, 'disabled', '2'},
+            require(node.get(ANDROID + 'pageSizeCompat') in PAGE_COMPAT_DISABLED,
                     'Release opts in to page-size compatibility mode')
+
+
+def confirm_play_manifest(root, *, base):
+    if root.get('package') != PLAY_PACKAGE:
+        return
+    permissions = {node.get(ANDROID + 'name') for node in root if node.tag.startswith('uses-permission')}
+    forbidden = sorted(permissions & PLAY_BLOCKED_PERMISSIONS)
+    require(not forbidden, f'Google Play manifest declares excluded permissions: {", ".join(forbidden)}')
+    require(not any(node.get(ANDROID + 'scheme') == 'ton' for node in root.findall('./queries/intent/data')),
+            'Google Play manifest exposes TON wallet app discovery')
+    require(not any(node.get(ANDROID + 'name', '').endswith('.NotificationsService')
+                    for node in root.findall('./application/service')), 'Google Play manifest exposes the legacy push service')
+    for node in root.findall('./application/provider'):
+        require(not any(authority.startswith(PACKAGE + '.') for authority in node.get(ANDROID + 'authorities', '').split(';')),
+                'Google Play manifest uses a website Beta provider authority')
+    if base:
+        app = root.find('application')
+        require(app is not None, 'Google Play manifest lacks a base application')
+        for attribute in ('largeHeap', 'usesCleartextTraffic'):
+            require(app.get(ANDROID + attribute) in FALSE_VALUES, f'Google Play manifest must set android:{attribute}=false')
+        require(XML_RESOURCE.fullmatch(app.get(ANDROID + 'networkSecurityConfig', '')),
+                'Google Play manifest lacks a network security XML reference')
+        maps = [node for node in root.findall('./application/meta-data') if node.get(ANDROID + 'name') in
+                {'com.google.android.maps.v2.API_KEY', 'com.google.android.geo.API_KEY'}]
+        require(len(maps) == 1, 'Google Play manifest must contain one Maps API key entry')
+        value = maps[0].get(ANDROID + 'value', '').strip()
+        require(value and not value.startswith(('${', '@')), 'Google Play manifest lacks a resolved Maps API key')
 
 
 def app_protection(root, *, uncompressed):
@@ -110,7 +155,7 @@ def app_protection(root, *, uncompressed):
     for name in ('backupAgent', 'restoreAnyVersion'):
         require(ANDROID + name not in app.attrib, f'Release contains android:{name}')
     rules = app.get(ANDROID + 'dataExtractionRules', '')
-    require(re.fullmatch(r'@(?:0x)?[0-9a-fA-F]{8}|@(?:[\w.]+:)?xml/[\w.]+', rules), 'Release backup XML reference is absent or invalid')
+    require(XML_RESOURCE.fullmatch(rules), 'Release backup XML reference is absent or invalid')
     if uncompressed:
         require(app.get(ANDROID + 'extractNativeLibs') in FALSE_VALUES,
                 'Generated base APK must directly map aligned native libraries')
@@ -141,16 +186,20 @@ def resource_values(dump, key):
     return rows[1].splitlines() if rows else []
 
 
-def checked_backup_rules(aapt, apk, key, dump):
+def xml_resource_paths(key, dump, label):
     identifier = key.rsplit(':', 1)[-1].lstrip('@')
     if re.fullmatch(r'[0-9a-fA-F]{8}', identifier):
         identifier = '0x' + identifier
     values = resource_values(dump, identifier)
     # Validate every configuration of the actual referenced XML, including any SDK overlay.
-    require(values and any(row.strip().startswith('() ') for row in values), 'Missing default packaged backup XML')
+    require(values and any(row.strip().startswith('() ') for row in values), f'Missing default packaged {label} XML')
     files = [re.search(r'\(file\) (res/[^\s]+) type=XML$', row) for row in values]
-    require(all(files), 'Backup resource references an unexpected non-XML value')
-    paths = sorted({match[1] for match in files})
+    require(all(files), f'{label.capitalize()} resource references an unexpected non-XML value')
+    return sorted({match[1] for match in files})
+
+
+def checked_backup_rules(aapt, apk, key, dump):
+    paths = xml_resource_paths(key, dump, 'backup')
     for path in paths:
         rule = apk_xml(aapt, apk, path)
         require(rule.tag == 'data-extraction-rules' and sorted(child.tag for child in rule) == ['cloud-backup', 'device-transfer'],
@@ -162,6 +211,19 @@ def checked_backup_rules(aapt, apk, key, dump):
     return paths
 
 
+def checked_play_network_security(aapt, apk, root, dump):
+    if root.get('package') != PLAY_PACKAGE:
+        return []
+    app = root.find('application')
+    paths = xml_resource_paths(app.get(ANDROID + 'networkSecurityConfig'), dump, 'network security')
+    for path in paths:
+        rule = apk_xml(aapt, apk, path)
+        require(rule.tag == 'network-security-config' and len(rule) == 1 and rule[0].tag == 'base-config'
+                and rule[0].get('cleartextTrafficPermitted') in FALSE_VALUES and not list(rule[0]),
+                f'Google Play network security configuration does not deny all cleartext: {path}')
+    return paths
+
+
 def account_resources(dump, package):
     keys = {'WegramAccountType': package, 'WegramContactProfileMime': f'vnd.android.cursor.item/vnd.{package}.android.profile',
             'WegramContactCallMime': f'vnd.android.cursor.item/vnd.{package}.android.call',
@@ -170,6 +232,16 @@ def account_resources(dump, package):
         actual = resource_values(dump, f'string/{key}')
         require(len(actual) == 1 and actual[0].strip() == f'() "{expected}"', f'Account or Contacts identity differs: {key}')
     return keys
+
+
+def confirm_play_firebase(dump, package):
+    if package != PLAY_PACKAGE:
+        return
+    for name, pattern in (('google_app_id', r'1:\d+:android:[0-9a-fA-F]+'),
+                          ('gcm_defaultSenderId', r'\d+')):
+        rows = resource_values(dump, f'string/{name}')
+        require(len(rows) == 1 and re.fullmatch(rf'\(\) "{pattern}"', rows[0].strip()),
+                f'Google Play package lacks required Firebase configuration for {name}')
 
 
 def zip_members(artifact):
@@ -234,11 +306,14 @@ def inspect_official_apk(args, aapt, zipalign, prior_providers):
     assert_identity(root, args.expected_package, apk_code, args.expected_version_name)
     require(args.expected_version_code >= apk_code, 'AAB versionCode would downgrade the companion APK')
     confirm_component_isolation(root)
+    confirm_play_manifest(root, base=True)
     rules = app_protection(root, uncompressed=False)
     require(authorities(root) == prior_providers, 'Official APK Provider identities differ from previous APK')
     dump = tool_text(aapt, 'dump', 'resources', apk)
     paths = checked_backup_rules(aapt, apk, rules, dump)
+    checked_play_network_security(aapt, apk, root, dump)
     account_resources(dump, args.expected_package)
+    confirm_play_firebase(dump, args.expected_package)
     with ZipFile(apk) as archive:
         libraries, dexes = binary_inventory(archive, zip_members(archive), bundle=False, require_stored=False)
         require(libraries['arm64-v8a'] and dexes, 'Official APK is missing native arm64-v8a libraries or DEX')
@@ -255,6 +330,7 @@ def inspect_set(args, config, abi, expected_native, expected_dexes, before_provi
     extracted = []
     master_count = 0
     verified_rules = []
+    network_security = []
     split_ids = set()
     sdk_info = {}
     with tempfile.TemporaryDirectory(prefix=f'wegram-{abi}-') as temporary, ZipFile(archive_path) as archive:
@@ -275,6 +351,7 @@ def inspect_set(args, config, abi, expected_native, expected_dexes, before_provi
             assert_identity(root, args.expected_package, args.expected_version_code, args.expected_version_name,
                             split=bool(split))
             confirm_component_isolation(root)
+            confirm_play_manifest(root, base=split is None)
             with ZipFile(path) as apk:
                 libraries, dexes = binary_inventory(apk, zip_members(apk), bundle=False)
                 require(all(not value for other, value in libraries.items() if other != abi),
@@ -290,40 +367,61 @@ def inspect_set(args, config, abi, expected_native, expected_dexes, before_provi
                 sdk_info = {'minSdk': int(sdk.get(ANDROID + 'minSdkVersion')), 'targetSdk': int(sdk.get(ANDROID + 'targetSdkVersion'))}
                 dump = tool_text(aapt, 'dump', 'resources', path)
                 verified_rules = checked_backup_rules(aapt, path, rules, dump)
+                network_security = checked_play_network_security(aapt, path, root, dump)
                 account_resources(dump, args.expected_package)
+                confirm_play_firebase(dump, args.expected_package)
             extracted.append({'file': name, 'sha256': sha256(path), 'size': path.stat().st_size,
                               'splitId': split, 'nativeLibraries': sorted(libraries[abi]),
                               'signerSha256': args.expected_apk_signer, 'zipalign16KiB': 'PASS'})
     require(master_count == 1, f'{abi} requires one base APK')
     compare_inventory(seen_native, expected_native.items(), f'{abi} APK native library bytes do not match the AAB')
     compare_inventory(seen_dexes, expected_dexes.items(), f'{abi} APK DEX bytes do not match the AAB')
-    return abi, {'archiveSha256': sha256(archive_path), 'apkFiles': extracted, 'backupRulesPaths': verified_rules,
-                 'nativeLibraries': len(seen_native), 'dexFiles': len(seen_dexes), **sdk_info}
+    evidence = {'archiveSha256': sha256(archive_path), 'apkFiles': extracted, 'backupRulesPaths': verified_rules,
+                'nativeLibraries': len(seen_native), 'dexFiles': len(seen_dexes), **sdk_info}
+    if args.expected_package == PLAY_PACKAGE:
+        evidence['firebaseConfiguration'] = 'PASS'
+        evidence['networkSecurityPaths'] = network_security
+    return abi, evidence
 
 
 def verify(args, checks):
+    require(args.expected_package in {PACKAGE, PLAY_PACKAGE}, 'Unexpected Wegram distribution package')
+    play_release = args.expected_package == PLAY_PACKAGE
+    if play_release:
+        require(args.expected_bundle_signer and args.expected_apk_signer,
+                'Specify both the Google Play upload signer and the signer used for the local APK sets')
+    else:
+        args.expected_bundle_signer = args.expected_bundle_signer or SIGNER
+        args.expected_apk_signer = args.expected_apk_signer or SIGNER
+        require(args.expected_apk_signer == SIGNER or args.allow_local_test_signer,
+                'APK sets must use the established app signer; separate ephemeral testing requires explicit opt-in')
     for signer in (args.expected_bundle_signer, args.expected_apk_signer):
         require(SHA256.fullmatch(signer), 'Expected a lowercase SHA-256 certificate fingerprint')
-    require(args.expected_package == PACKAGE, 'Unexpected public Wegram package')
-    require(args.expected_apk_signer == SIGNER or args.allow_local_test_signer,
-            'APK sets must use the established app signer; separate ephemeral testing requires explicit opt-in')
     suffix = '.exe' if os.name == 'nt' else ''
     aapt = args.build_tools / ('aapt2' + suffix)
     zipalign = args.build_tools / ('zipalign' + suffix)
-    prior = inspect_apk(args.prior_apk, args.build_tools, args.java)
-    require(not args.prior_apk_sha256 or prior['apkSha256'] == args.prior_apk_sha256, 'Prior published APK SHA-256 differs')
-    require(prior['buildType'] == 'release' and prior['diagnosticEnabled'] is False,
-            'Upgrade baseline must be a non-diagnostic public APK')
-    require(args.expected_version_code > prior['versionCode'], 'New AAB versionCode is not greater than the published APK')
+    prior_providers = None
+    if play_release:
+        require(not args.prior_apk and not args.prior_apk_sha256,
+                'The website APK has a different package and cannot serve as a Google Play upgrade baseline')
+        checks['websiteBetaUpgrade'] = 'NOT APPLICABLE: different Android application IDs'
+    else:
+        require(args.prior_apk is not None, 'The previous public APK is required for the website upgrade audit')
+        prior = inspect_apk(args.prior_apk, args.build_tools, args.java)
+        require(not args.prior_apk_sha256 or prior['apkSha256'] == args.prior_apk_sha256, 'Prior published APK SHA-256 differs')
+        require(prior['buildType'] == 'release' and prior['diagnosticEnabled'] is False,
+                'Upgrade baseline must be a non-diagnostic public APK')
+        require(args.expected_version_code > prior['versionCode'], 'New AAB versionCode is not greater than the published APK')
+        prior_providers = authorities(apk_xml(aapt, args.prior_apk))
+        account_resources(tool_text(aapt, 'dump', 'resources', args.prior_apk), args.expected_package)
+        checks['priorApk'] = prior
     require(args.expected_version_code >= args.minimum_upgrade_code,
             'New AAB versionCode is below the locally tested or distributed upgrade floor')
-    prior_providers = authorities(apk_xml(aapt, args.prior_apk))
-    account_resources(tool_text(aapt, 'dump', 'resources', args.prior_apk), args.expected_package)
-    checks['priorApk'] = prior
-    checks['signingIdentity'] = {'packageName': args.expected_package, 'appCertificateSha256': SIGNER,
+    checks['signingIdentity'] = {'packageName': args.expected_package,
+                                 'appCertificateSha256': None if play_release else SIGNER,
                                  'aabCertificateSha256': args.expected_bundle_signer,
                                  'localApkCertificateSha256': args.expected_apk_signer,
-                                 'localApkSignerMatchesPrior': args.expected_apk_signer == SIGNER,
+                                 'localApkSignerMatchesPrior': None if play_release else args.expected_apk_signer == SIGNER,
                                  'googlePlayAppSigner': 'NOT TESTED'}
 
     aab_before = sha256(args.aab)
@@ -343,7 +441,8 @@ def verify(args, checks):
     checks['aabSignature'] = {'signedMembers': int(signed_members), 'certificateSha256': args.expected_bundle_signer}
     run(args.java, '-jar', args.bundletool, 'validate', f'--bundle={args.aab}')
     config = tool_text(args.java, '-jar', args.bundletool, 'dump', 'config', f'--bundle={args.aab}')
-    alignment = re.findall(r'^\s*alignment:\s*(PAGE_ALIGNMENT_\w+)', config, re.M)
+    # Bundletool releases have emitted both JSON and protobuf text here.
+    alignment = re.findall(r'^\s*"?alignment"?\s*:\s*"?(PAGE_ALIGNMENT_\w+)', config, re.M)
     require(alignment == ['PAGE_ALIGNMENT_16K'], 'BundleConfig does not request PAGE_ALIGNMENT_16K')
     checks['bundletool'] = {'version': tool_text(args.java, '-jar', args.bundletool, 'version').strip(),
                             'jarSha256': sha256(args.bundletool), 'validate': 'PASS', 'nativePageAlignment': alignment[0]}
@@ -351,20 +450,25 @@ def verify(args, checks):
     base = bundle_manifest(args.bundletool, args.java, args.aab, 'base')
     assert_identity(base, args.expected_package, args.expected_version_code, args.expected_version_name)
     confirm_component_isolation(base)
+    confirm_play_manifest(base, base=True)
     rules = app_protection(base, uncompressed=False)
-    require(authorities(base) == prior_providers, 'AAB app Provider authorities or classes differ from the previous APK')
+    bundle_providers = authorities(base)
+    if prior_providers is not None:
+        require(bundle_providers == prior_providers, 'AAB app Provider authorities or classes differ from the previous APK')
     sdk = base.find('uses-sdk')
     require(sdk is not None, 'AAB is missing its platform SDK declaration')
     sdk_info = {'minSdk': int(sdk.get(ANDROID + 'minSdkVersion')), 'targetSdk': int(sdk.get(ANDROID + 'targetSdkVersion'))}
     checks['aabManifest'] = {'backup': 'PASS', 'developerIsolation': 'PASS', 'packageName': args.expected_package,
                              'versionCode': args.expected_version_code, 'versionName': args.expected_version_name,
-                             'appProviderAuthorities': prior_providers, 'backupRules': rules, **sdk_info}
+                             'appProviderAuthorities': bundle_providers, 'backupRules': rules, **sdk_info}
+    if play_release:
+        checks['aabManifest']['googlePlayPermissionsAndMaps'] = 'PASS'
 
     if args.official_apk:
-        checks['officialApk'] = inspect_official_apk(args, aapt, zipalign, prior_providers)
+        checks['officialApk'] = inspect_official_apk(args, aapt, zipalign, bundle_providers)
 
     with ThreadPoolExecutor(max_workers=2) as pool:
-        futures = [pool.submit(inspect_set, args, (aapt, zipalign), abi, native[abi], dexes, prior_providers) for abi in ABIS]
+        futures = [pool.submit(inspect_set, args, (aapt, zipalign), abi, native[abi], dexes, bundle_providers) for abi in ABIS]
         apk_sets = dict(future.result() for future in futures)
     for evidence in apk_sets.values():
         require(all(evidence[sdk] == value for sdk, value in sdk_info.items()), 'APK and AAB SDK range differs')
@@ -375,15 +479,16 @@ def verify(args, checks):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    for name in ('aab', 'bundletool', 'build-tools', 'apk-sets', 'prior-apk', 'json-out'):
+    for name in ('aab', 'bundletool', 'build-tools', 'apk-sets', 'json-out'):
         parser.add_argument('--' + name, type=Path, required=True)
+    parser.add_argument('--prior-apk', type=Path, help='Required for the existing website package upgrade audit.')
     parser.add_argument('--java', default='java')
     parser.add_argument('--jdk-bin', type=Path, help=argparse.SUPPRESS)
     parser.add_argument('--expected-package', default=PACKAGE)
     parser.add_argument('--expected-version-code', type=int, required=True)
     parser.add_argument('--expected-version-name', required=True)
-    parser.add_argument('--expected-bundle-signer', default=SIGNER)
-    parser.add_argument('--expected-apk-signer', default=SIGNER)
+    parser.add_argument('--expected-bundle-signer', help='SHA-256 of the AAB signer (required for Google Play)')
+    parser.add_argument('--expected-apk-signer', help='SHA-256 of the local split APK signer (required for Google Play)')
     parser.add_argument('--allow-local-test-signer', action='store_true')
     parser.add_argument('--prior-apk-sha256')
     parser.add_argument('--minimum-upgrade-code', type=int, default=1)

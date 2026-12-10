@@ -32,6 +32,9 @@ pub struct Transcription<'m> {
     ctx: usize,   // frames of left context for it
     ended: bool,
     last_end: f64, // end of the last word given out (s)
+    para: crate::tinypar::ParaState,
+    pending: alloc::collections::VecDeque<(Vec<Word>, usize)>, // multi-piece lookahead (~4 pieces) when tinypar is bound
+    eof: bool,
 }
 
 impl<'m> Transcription<'m> {
@@ -54,7 +57,10 @@ impl<'m> Transcription<'m> {
             vf.push(on);
         }
         let langs = allowed(m, langs);
-        Transcription { m, audio: a, vf, lang: langs[0], langs, beam: beam.max(1), open0: 0, ctx: 0, ended: true, last_end: 0.0 }
+        Transcription {
+            m, audio: a, vf, lang: langs[0], langs, beam: beam.max(1), open0: 0, ctx: 0, ended: true, last_end: 0.0,
+            para: crate::tinypar::ParaState::new(), pending: alloc::collections::VecDeque::new(), eof: false,
+        }
     }
 
     /// The language's code (with several: of the last piece).
@@ -89,6 +95,22 @@ impl Iterator for Transcription<'_> {
 
     fn next(&mut self) -> Option<Vec<Word>> {
         let m = self.m;
+        if let Some(ref para) = m.para {
+            // Buffer up to 4 upcoming pieces (~10-16 sentences) so tinypar has rich bidirectional future context!
+            while !self.eof && self.pending.len() < 5 {
+                match m.with_threads(|| self.next_here()) {
+                    Some(w) => self.pending.push_back((w, self.lang)),
+                    None => self.eof = true,
+                }
+            }
+            let (cur_w, cur_lang) = self.pending.pop_front()?;
+            let mut la_words = Vec::new();
+            for (pw, _) in &self.pending {
+                la_words.extend_from_slice(pw);
+            }
+            let la_sents = crate::tinypar::ParaState::split_texts(&la_words);
+            return Some(self.para.format_piece(para, cur_w, &la_sents, m.code(cur_lang)));
+        }
         m.with_threads(|| self.next_here())
     }
 }

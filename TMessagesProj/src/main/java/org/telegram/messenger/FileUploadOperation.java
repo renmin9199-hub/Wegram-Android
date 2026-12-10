@@ -55,7 +55,8 @@ public class FileUploadOperation {
     private ArrayList<byte[]> freeRequestIvs;
     private int requestNum;
     private String uploadingFilePath;
-    private int state;
+    private volatile int state;
+    private BackgroundConnectionPolicy.WorkLease networkWorkLease;
     private byte[] readBuffer;
     private FileUploadOperationDelegate delegate;
     public final SparseIntArray requestTokens = new SparseIntArray();
@@ -114,11 +115,12 @@ public class FileUploadOperation {
         delegate = fileUploadOperationDelegate;
     }
 
-    public void start() {
+    public synchronized void start() {
         if (state != 0) {
             return;
         }
         state = 1;
+        networkWorkLease = BackgroundConnectionPolicy.acquireWorkLease(currentAccount);
         AutoDeleteMediaTask.lockFile(uploadingFilePath);
         Utilities.stageQueue.postRunnable(() -> {
             preferences = ApplicationLoader.applicationContext.getSharedPreferences("uploadinfo", Activity.MODE_PRIVATE);
@@ -131,6 +133,12 @@ public class FileUploadOperation {
             }
             startUploadRequests();
         });
+    }
+
+    synchronized BackgroundConnectionPolicy.WorkLease takeNetworkWorkLease() {
+        BackgroundConnectionPolicy.WorkLease lease = networkWorkLease;
+        networkWorkLease = null;
+        return lease;
     }
 
     // Keeps the whole budget in flight. Parts used to be added one per answer, plus one per
@@ -201,6 +209,12 @@ public class FileUploadOperation {
     }
 
     private void cleanup() {
+        if (state != 1) {
+            BackgroundConnectionPolicy.WorkLease lease = takeNetworkWorkLease();
+            if (lease != null) {
+                lease.close();
+            }
+        }
         if (preferences == null) {
             preferences = ApplicationLoader.applicationContext.getSharedPreferences("uploadinfo", Activity.MODE_PRIVATE);
         }

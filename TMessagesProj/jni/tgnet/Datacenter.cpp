@@ -754,7 +754,7 @@ bool Datacenter::containsServerSalt(int64_t value, bool media) {
     return false;
 }
 
-void Datacenter::suspendConnections(bool suspendPush) {
+void Datacenter::suspendConnections(bool suspendPush, bool suspendProxy) {
     if (genericConnection != nullptr) {
         genericConnection->suspendConnection();
     }
@@ -775,6 +775,13 @@ void Datacenter::suspendConnections(bool suspendPush) {
     for (auto & a : downloadConnection) {
         if (a != nullptr) {
             a->suspendConnection();
+        }
+    }
+    if (suspendProxy) {
+        for (auto *connection : proxyConnection) {
+            if (connection != nullptr) {
+                connection->suspendConnection();
+            }
         }
     }
 }

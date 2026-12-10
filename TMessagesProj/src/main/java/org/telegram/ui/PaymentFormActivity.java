@@ -82,14 +82,6 @@ import com.google.android.gms.wallet.PaymentDataRequest;
 import com.google.android.gms.wallet.PaymentsClient;
 import com.google.android.gms.wallet.Wallet;
 import com.google.android.gms.wallet.WalletConstants;
-import com.stripe.android.Stripe;
-import com.stripe.android.TokenCallback;
-import com.stripe.android.exception.APIConnectionException;
-import com.stripe.android.exception.APIException;
-import com.stripe.android.model.Card;
-import com.stripe.android.model.Token;
-import com.stripe.android.net.StripeApiHandler;
-import com.stripe.android.net.TokenParser;
 
 import org.json.JSONArray;
 import org.json.JSONException;
@@ -2984,7 +2976,7 @@ public class PaymentFormActivity extends BaseFragment implements NotificationCen
                             put("parameters", new JSONObject() {{
                                 put("gateway", "stripe");
                                 put("stripe:publishableKey", providerApiKey);
-                                put("stripe:version", StripeApiHandler.VERSION);
+                                put("stripe:version", LegacyPaymentSdk.gatewayVersion());
                             }});
                         }
                     }});
@@ -3258,12 +3250,33 @@ public class PaymentFormActivity extends BaseFragment implements NotificationCen
 
     @Override
     public boolean onFragmentCreate() {
+        if (isExternalCheckoutBlocked()) {
+            reportBlockedCheckout();
+            return false;
+        }
         NotificationCenter.getInstance(currentAccount).addWeakObserver(this, NotificationCenter.twoStepPasswordChanged);
         NotificationCenter.getInstance(currentAccount).addWeakObserver(this, NotificationCenter.didRemoveTwoStepPassword);
         if (currentStep != STEP_CHECKOUT || isCheckoutPreview) {
             NotificationCenter.getInstance(currentAccount).addObserver(this, NotificationCenter.paymentFinished);
         }
         return super.onFragmentCreate();
+    }
+
+    private boolean isExternalCheckoutBlocked() {
+        // The invoice protocol does not reliably classify goods. Receipt screens and the separate Stars-balance flow remain available.
+        return !BuildVars.allowExternalDigitalPayments() && currentStep != STEP_RECEIPT;
+    }
+
+    private void reportBlockedCheckout() {
+        invoiceStatus = InvoiceStatus.FAILED;
+        final PaymentFormCallback callback = paymentFormCallback;
+        paymentFormCallback = null;
+        AndroidUtilities.runOnUIThread(() -> {
+            if (callback != null) {
+                callback.onInvoiceStatusChanged(InvoiceStatus.FAILED);
+            }
+            BulletinFactory.global().createErrorBulletin(getString(R.string.WgPlayPurchaseUnavailable)).show();
+        });
     }
 
     public int getOtherSameFragmentDiff() {
@@ -3419,10 +3432,7 @@ public class PaymentFormActivity extends BaseFragment implements NotificationCen
                                 cardName = "Android Pay";
                             }
                         } else {
-                            Token t = TokenParser.parseToken(token);
-                            paymentJson = String.format(Locale.US, "{\"type\":\"%1$s\", \"id\":\"%2$s\"}", t.getType(), t.getId());
-                            Card card = t.getCard();
-                            cardName = card.getBrand() + " *" + card.getLast4();
+                            paymentJson = LegacyPaymentSdk.readWalletToken(token, name -> cardName = name);
                         }
                         goToNextStep();
                     } catch (JSONException e) {
@@ -3908,16 +3918,14 @@ public class PaymentFormActivity extends BaseFragment implements NotificationCen
             month = null;
             year = null;
         }
-        Card card = new Card(
+        LegacyPaymentCard card = LegacyPaymentSdk.card(
                 inputFields[FIELD_CARD].getText().toString(),
                 month,
                 year,
                 inputFields[FIELD_CVV].getText().toString(),
                 inputFields[FIELD_CARDNAME].getText().toString(),
-                null, null, null, null,
                 inputFields[FIELD_CARD_POSTCODE].getText().toString(),
-                inputFields[FIELD_CARD_COUNTRY].getText().toString(),
-                null);
+                inputFields[FIELD_CARD_COUNTRY].getText().toString());
         cardName = card.getBrand() + " *" + card.getLast4();
 
         boolean skipDateCheck = false;
@@ -3953,34 +3961,26 @@ public class PaymentFormActivity extends BaseFragment implements NotificationCen
         showEditDoneProgress(true, true);
         try {
             if ("stripe".equals(paymentForm.native_provider)) {
-                Stripe stripe = new Stripe(providerApiKey);
-                stripe.createToken(card, new TokenCallback() {
-                            public void onSuccess(Token token) {
-                                if (canceled) {
-                                    return;
-                                }
-                                paymentJson = String.format(Locale.US, "{\"type\":\"%1$s\", \"id\":\"%2$s\"}", token.getType(), token.getId());
-                                AndroidUtilities.runOnUIThread(() -> {
-                                    goToNextStep();
-                                    showEditDoneProgress(true, false);
-                                    setDonePressed(false);
-                                });
-                            }
-
-                            public void onError(Exception error) {
-                                if (canceled) {
-                                    return;
-                                }
-                                showEditDoneProgress(true, false);
-                                setDonePressed(false);
-                                if (error instanceof APIConnectionException || error instanceof APIException) {
-                                    AlertsCreator.showSimpleToast(PaymentFormActivity.this, LocaleController.getString(R.string.PaymentConnectionFailed));
-                                } else {
-                                    AlertsCreator.showSimpleToast(PaymentFormActivity.this, error.getMessage());
-                                }
-                            }
-                        }
-                );
+                LegacyPaymentSdk.tokenize(providerApiKey, card, tokenJson -> {
+                    if (canceled) {
+                        return;
+                    }
+                    paymentJson = tokenJson;
+                    AndroidUtilities.runOnUIThread(() -> {
+                        goToNextStep();
+                        showEditDoneProgress(true, false);
+                        setDonePressed(false);
+                    });
+                }, (error, connectionError) -> {
+                    if (canceled) {
+                        return;
+                    }
+                    showEditDoneProgress(true, false);
+                    setDonePressed(false);
+                    AlertsCreator.showSimpleToast(this, connectionError
+                            ? LocaleController.getString(R.string.PaymentConnectionFailed)
+                            : error.getMessage());
+                });
             } else if ("smartglocal".equals(paymentForm.native_provider)) {
                 AsyncTask<Object, Object, String> task = new AsyncTask<Object, Object, String>() {
                     @Override
@@ -4243,6 +4243,10 @@ public class PaymentFormActivity extends BaseFragment implements NotificationCen
 
     private void sendData() {
         if (canceled) {
+            return;
+        }
+        if (isExternalCheckoutBlocked()) {
+            reportBlockedCheckout();
             return;
         }
         showEditDoneProgress(false, true);

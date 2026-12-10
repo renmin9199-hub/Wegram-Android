@@ -206,7 +206,12 @@ void ConnectionSocket::openConnection(std::string address, uint16_t port, std::s
 }
 
 void ConnectionSocket::openConnectionInternal(bool ipv6) {
-    int epolFd = ConnectionsManager::getInstance(instanceNum).epolFd;
+    auto &manager = ConnectionsManager::getInstance(instanceNum);
+    if (!manager.isNetworkAvailable()) {
+        closeSocket(0, 0);
+        return;
+    }
+    int epolFd = manager.epolFd;
     int yes = 1;
     if (setsockopt(socketFd, IPPROTO_TCP, TCP_NODELAY, &yes, sizeof(int))) {
         if (LOGS_ENABLED) DEBUG_E("connection(%p) set TCP_NODELAY failed", this);
@@ -281,6 +286,9 @@ void ConnectionSocket::closeSocket(int32_t reason, int32_t error) {
 }
 
 void ConnectionSocket::onEvent(uint32_t events) {
+    if (socketFd < 0) {
+        return;
+    }
     if (events & EPOLLIN) {
         int32_t error;
         if (checkSocketError(&error) != 0) {
@@ -288,7 +296,7 @@ void ConnectionSocket::onEvent(uint32_t events) {
             return;
         } else {
             ssize_t readCount;
-            NativeByteBuffer *buffer = ConnectionsManager::getInstance(instanceNum).networkBuffer;
+            NativeByteBuffer *buffer = ConnectionsManager::getInstance(instanceNum).getNetworkBuffer();
             while (true) {
                 buffer->rewind();
                 readCount = recv(socketFd, buffer->bytes(), READ_BUFFER_SIZE, 0);
@@ -595,7 +603,7 @@ void ConnectionSocket::onEvent(uint32_t events) {
                     onConnected();
                     onConnectedSent = true;
                 }
-                NativeByteBuffer *buffer = ConnectionsManager::getInstance(instanceNum).networkBuffer;
+                NativeByteBuffer *buffer = ConnectionsManager::getInstance(instanceNum).getNetworkBuffer();
                 buffer->clear();
                 outgoingByteStream->get(buffer);
                 buffer->flip();

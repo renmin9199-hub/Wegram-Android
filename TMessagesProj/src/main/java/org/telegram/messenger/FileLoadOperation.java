@@ -217,6 +217,8 @@ public class FileLoadOperation {
     private TLRPC.InputWebFileLocation webLocation;
     private WebFile webFile;
     private volatile int state = stateIdle;
+    private BackgroundConnectionPolicy.WorkLease networkWorkLease;
+    private BackgroundConnectionPolicy.WorkPermit networkWorkPermit;
     private volatile boolean paused;
     private long downloadedBytes;
     public long totalBytesCount;
@@ -827,12 +829,23 @@ public class FileLoadOperation {
     }
 
     public void pause() {
-        if (state != stateDownloading) {
-            return;
+        BackgroundConnectionPolicy.WorkLease lease;
+        synchronized (this) {
+            if (state != stateDownloading || paused) {
+                return;
+            }
+            paused = true;
+            lease = networkWorkLease;
+            networkWorkLease = null;
         }
-        paused = true;
+        if (lease != null) {
+            lease.close();
+        }
         speedStartTime = 0;
         Utilities.stageQueue.postRunnable(() -> {
+            if (!paused || state != stateDownloading) {
+                return;
+            }
             if (isStory) {
                 if (BuildVars.LOGS_ENABLED) {
                     FileLog.d("debug_loading: " + cacheFileFinal.getName() + " pause operation, clear requests");
@@ -848,6 +861,33 @@ public class FileLoadOperation {
 
     public boolean start() {
         return start(stream, streamOffset, streamPriority);
+    }
+
+    synchronized void keepNetworkWhileLoading() {
+        if (networkWorkPermit == null && (state == stateIdle || state == stateDownloading)) {
+            networkWorkPermit = BackgroundConnectionPolicy.permitQueuedWork(currentAccount);
+        }
+        if (state == stateDownloading && !paused) {
+            acquireNetworkWorkLease();
+        }
+    }
+
+    private void acquireNetworkWorkLease() {
+        if (networkWorkLease == null && networkWorkPermit != null) {
+            networkWorkLease = networkWorkPermit.acquire();
+        }
+    }
+
+    void releaseNetworkWorkLease() {
+        BackgroundConnectionPolicy.WorkLease lease;
+        synchronized (this) {
+            lease = networkWorkLease;
+            networkWorkLease = null;
+            networkWorkPermit = null;
+        }
+        if (lease != null) {
+            lease.close();
+        }
     }
 
     // Snapshot the policy for this operation, including its connection pool.
@@ -892,8 +932,14 @@ public class FileLoadOperation {
             }
         }
         final boolean alreadyStarted = state != stateIdle;
-        final boolean wasPaused = paused;
-        paused = false;
+        final boolean wasPaused;
+        synchronized (this) {
+            wasPaused = paused;
+            paused = false;
+            if (state == stateIdle || state == stateDownloading) {
+                acquireNetworkWorkLease();
+            }
+        }
         if (stream != null) {
             Utilities.stageQueue.postRunnable(() -> {
                 if (streamListeners == null) {

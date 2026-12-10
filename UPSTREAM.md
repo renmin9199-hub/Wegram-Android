@@ -1,5 +1,15 @@
 # Upstream and corresponding source
 
+## Telegram Android 13.4.6 sync candidate
+
+The local branch `sync/telegram-13.4.6-7421` applies the upstream changes from `7606ec2c479e52973bb7f6bee76ce30dfa925370` to `4a0740dc2a41e53bbb563eee9dafdcf3999bb8d7` (tree `76c351fe530ae4394af4dbc2446322e2d4afe268`) on Wegram 74179, commit `89ab4a9819aeaaa19fd8749f88c8fe499157988f`. The local backup branch is `backup/wegram-13.4.4-74179-pre1346`. The official properties specify 13.4.6 and base version 7421. The standalone arm64 distribution suffix yields candidate version 74219. [Official source](https://github.com/TelegramMessenger/Telegram-Android/commit/4a0740dc2a41e53bbb563eee9dafdcf3999bb8d7)
+
+The chat list inherits the upstream removal of the old `SizeNotifierFrameLayout` blur capture and the newer native `DialogsActivity`, `ActionBar`, `DialogCell`, and `SpoilerEffect` drawing paths. The historical Wegram theme migration is retained. The phase-one candidate does not change the list's existing animation policy.
+
+The updated flattened dependencies are `tinyasr` at `70dc7786290e6481693242ab9f296b6e446576e1`, `twidget` and `widget-sandbox` at their new official pins, and `nova-safe` at the unchanged `a0d05eaabffd719627c9e7304604d60af04acb32` under its new path. The nested QuickJS pin remains `fbc91d85432b967d5ad112308e6c752f7b5a9417`. The source manifest carries all full pins and the two omitted official `update=none` test262 suites. The root import also incorporates the official Rust library, header and CMake changes. The upstream network-engine enablement and fallback behavior remain in effect.
+
+On Windows hosts, WebRTC uses generated forwarding headers that include the same pinned dependency headers by their original paths. This preserves header identity for dual include paths while keeping Gradle cleanup within the build tree. Other hosts use the upstream directory symlinks.
+
 ## Telegram Android 13.4.4 sync
 
 The `sync/telegram-13.4.4-7407` branch integrates changes from Telegram Android 13.2.2 (7303), commit `21f7d109da6ab3506c9e9577f98c6a38771ab335`, tree `1a174d80c7205537a3b0f03c2d6267958c4e651c`, to Telegram Android 13.4.4 (7407), commit `7606ec2c479e52973bb7f6bee76ce30dfa925370`, tree `3fa91cdec8d36a25d711cb7ee19bead455731026`. The official Gradle properties declare version `13.4.4` and build `7407`. [Previous Telegram source](https://github.com/TelegramMessenger/Telegram-Android/commit/21f7d109da6ab3506c9e9577f98c6a38771ab335) · [Target Telegram source](https://github.com/TelegramMessenger/Telegram-Android/commit/7606ec2c479e52973bb7f6bee76ce30dfa925370) · [Official version properties](https://raw.githubusercontent.com/TelegramMessenger/Telegram-Android/7606ec2c479e52973bb7f6bee76ce30dfa925370/gradle.properties)
@@ -13,6 +23,8 @@ The official News screen, For You and Added feeds, media prefetch, and protocol 
 ## Published source history
 
 Wegram Git history starts with the vendored 13.2.2 (73209) source snapshot `25c3166ceeac37a7c817ac0835b98f906e63a9da`.
+
+Wegram 13.4.4 (74129) ARM64 Public Beta corresponds to commit `5bcd914fb5fc304a25f9b6eb4d3b4f19f7700c35`. The release lists the APK and its checksum. [74129 release](https://github.com/renmin9199-hub/Wegram-Android/releases/tag/v13.4.4-beta.74129)
 
 The published Wegram 13.2.2 (73759) ARM64 Public Beta corresponds to [the 73759 tag](https://github.com/renmin9199-hub/Wegram-Android/tree/v13.2.2-beta.73759) at `d356cb04c7b5d9e2a63e0ea0682c6e8a1c3ceb10`. The local 73769 stability candidate uses the Public Beta variant and inherits that source baseline. Its build receipt records the exact candidate commit, tree, signing certificate and APK SHA-256.
 

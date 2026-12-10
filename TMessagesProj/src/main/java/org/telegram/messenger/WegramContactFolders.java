@@ -17,6 +17,9 @@ import java.util.Collection;
 import java.util.Collections;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.concurrent.Executor;
+import java.util.concurrent.Executors;
+import java.util.function.Supplier;
 
 /** On-device contact groups. Contact membership and sync on Telegram are independent of these rows. */
 public final class WegramContactFolders {
@@ -24,8 +27,14 @@ public final class WegramContactFolders {
     private static final String FOLDERS = "contact_folders";
     private static final String MEMBERS = "contact_folder_members";
     private static final String OWNED_FOLDER = "_id = ? AND owner_id = ?";
+    private static final int DATABASE_VERSION = 2;
     private static final int BACKUP_VERSION = 1;
+    private static final int MAX_FOLDERS_PER_OWNER = 250;
+    private static final int MAX_MEMBERS_PER_FOLDER = 10_000;
+    private static final int MAX_MEMBERS_PER_OWNER = 50_000;
     public static final int MAX_BACKUP_CHARS = 2 * 1024 * 1024;
+    private static final Executor storage = Executors.newSingleThreadExecutor(
+            task -> new Thread(task, "WegramContactFolders"));
 
     public static final class Folder {
         public final long id;
@@ -41,7 +50,8 @@ public final class WegramContactFolders {
 
     private static final class Database extends SQLiteOpenHelper {
         private Database(Context context) {
-            super(context, DATABASE_NAME, null, 1);
+            super(context, DATABASE_NAME, null, DATABASE_VERSION);
+            setWriteAheadLoggingEnabled(true);
         }
 
         @Override
@@ -57,12 +67,20 @@ public final class WegramContactFolders {
             db.execSQL("CREATE TABLE " + MEMBERS + " (folder_id INTEGER NOT NULL, "
                     + "user_id INTEGER NOT NULL CHECK(user_id > 0), member_order INTEGER NOT NULL, "
                     + "PRIMARY KEY(folder_id, user_id), FOREIGN KEY(folder_id) REFERENCES " + FOLDERS + "(_id) ON DELETE CASCADE)");
+            createMemberOrderIndex(db);
         }
 
         @Override
         public void onUpgrade(SQLiteDatabase db, int oldVersion, int newVersion) {
-            // Future versions should migrate these rows in place.
-            throw new IllegalStateException("Unsupported contact folders schema upgrade");
+            if (oldVersion == 1 && newVersion == 2) {
+                createMemberOrderIndex(db);
+            } else {
+                throw new IllegalStateException("Unsupported contact folders schema upgrade");
+            }
+        }
+
+        private static void createMemberOrderIndex(SQLiteDatabase db) {
+            db.execSQL("CREATE INDEX contact_folder_members_order ON " + MEMBERS + " (folder_id, member_order, user_id)");
         }
     }
 
@@ -123,6 +141,25 @@ public final class WegramContactFolders {
         }
     }
 
+    static void clearDeletedOwnerAsync(long ownerId, Utilities.Callback<Boolean> completion) {
+        storage.execute(() -> {
+            boolean cleared = clearDeletedOwner(ownerId);
+            Utilities.globalQueue.postRunnable(() -> completion.run(cleared));
+        });
+    }
+
+    public void loadFolders(Utilities.Callback<List<Folder>> completion) {
+        runAsync(() -> readFolders(0), completion);
+    }
+
+    /** Queue the complete operation, including any dependent reads, and return its result on the UI thread. */
+    public <T> void runAsync(Supplier<T> operation, Utilities.Callback<T> completion) {
+        storage.execute(() -> {
+            T result = operation.get();
+            AndroidUtilities.runOnUIThread(() -> completion.run(result));
+        });
+    }
+
     public List<Folder> getFolders() {
         List<Folder> folders = readFolders(0);
         return folders != null ? folders : Collections.emptyList();
@@ -140,7 +177,8 @@ public final class WegramContactFolders {
         if (normalized == null || members == null) return 0;
         long[] created = new long[1];
         return write(db -> {
-            if (!canSaveNewMembers(db, 0, members)) return false;
+            if (ownedFolderCount(db) >= MAX_FOLDERS_PER_OWNER || !canGrowMembership(db, 0, members.size())
+                    || !canSaveNewMembers(db, 0, members)) return false;
             created[0] = insertFolder(db, normalized, members, nextFolderOrder(db));
             return true;
         }) ? created[0] : 0;
@@ -154,7 +192,7 @@ public final class WegramContactFolders {
             ContentValues values = new ContentValues();
             values.put("name", normalized);
             if (db.update(FOLDERS, values, OWNED_FOLDER, ownedFolderArgs(id)) != 1) return false;
-            if (!canSaveNewMembers(db, id, members)) return false;
+            if (!canGrowMembership(db, memberCount(db, id), members.size()) || !canSaveNewMembers(db, id, members)) return false;
             db.delete(MEMBERS, "folder_id = ?", new String[]{decimal(id)});
             int position = 0;
             for (long member : members) {
@@ -188,6 +226,12 @@ public final class WegramContactFolders {
         if (id <= 0 || members == null) return false;
         return write(db -> {
             if (!owns(db, id) || !canSaveNewMembers(db, id, members)) return false;
+            long previous = memberCount(db, id);
+            long next = previous;
+            for (long member : members) {
+                if (!hasMember(db, id, member)) next++;
+            }
+            if (!canGrowMembership(db, previous, next)) return false;
             long position = nextMemberOrder(db, id);
             for (long member : members) {
                 if (insertMember(db, id, member, position) != -1) position++;
@@ -224,6 +268,8 @@ public final class WegramContactFolders {
             for (long id : desired) {
                 if (!previous.contains(id)) {
                     if (!canAssign(MessagesController.getInstance(account).getUser(userId))) return false;
+                    long count = memberCount(db, id);
+                    if (!canGrowMembership(db, count, count + 1)) return false;
                     insertMember(db, id, userId, nextMemberOrder(db, id));
                 }
             }
@@ -259,12 +305,16 @@ public final class WegramContactFolders {
             if (!Integer.valueOf(BACKUP_VERSION).equals(backup.get("version"))
                     || !decimal(ownerId).equals(backup.get("ownerId"))) return false;
             JSONArray folders = backup.getJSONArray("folders");
+            if (folders.length() > MAX_FOLDERS_PER_OWNER) return false;
+            int importedMembers = 0;
             for (int i = 0; i < folders.length(); i++) {
                 JSONObject folder = folders.getJSONObject(i);
                 Object rawName = folder.get("name");
                 String name = rawName instanceof String ? normalizeName((String) rawName) : null;
                 if (name == null) return false;
                 JSONArray users = folder.getJSONArray("userIds");
+                importedMembers += users.length();
+                if (users.length() > MAX_MEMBERS_PER_FOLDER || importedMembers > MAX_MEMBERS_PER_OWNER) return false;
                 ArrayList<Long> members = new ArrayList<>(users.length());
                 for (int k = 0; k < users.length(); k++) {
                     Object value = users.get(k);
@@ -282,6 +332,8 @@ public final class WegramContactFolders {
         }
         return write(db -> {
             List<Folder> existing = queryFolders(db, 0);
+            int count = existing.size();
+            long memberCount = ownedMemberCount(db);
             long order = nextFolderOrder(db);
             for (Folder folder : imported) {
                 int duplicate = -1;
@@ -293,6 +345,8 @@ public final class WegramContactFolders {
                     }
                 }
                 if (duplicate < 0) {
+                    memberCount += folder.userIds.size();
+                    if (++count > MAX_FOLDERS_PER_OWNER || memberCount > MAX_MEMBERS_PER_OWNER) return false;
                     insertFolder(db, folder.name, folder.userIds, order++);
                 } else {
                     // A backup can contain identical but distinct folders. Match each local one only once.
@@ -380,6 +434,32 @@ public final class WegramContactFolders {
         db.delete(MEMBERS, "folder_id = ? AND user_id = ?", new String[]{decimal(id), decimal(userId)});
     }
 
+    private long ownedFolderCount(SQLiteDatabase db) {
+        return DatabaseUtils.longForQuery(db, "SELECT COUNT(*) FROM " + FOLDERS + " WHERE owner_id = ?",
+                new String[]{decimal(ownerId)});
+    }
+
+    private long ownedMemberCount(SQLiteDatabase db) {
+        return DatabaseUtils.longForQuery(db, "SELECT COUNT(*) FROM " + MEMBERS + " m JOIN " + FOLDERS
+                + " f ON f._id = m.folder_id WHERE f.owner_id = ?", new String[]{decimal(ownerId)});
+    }
+
+    private static long memberCount(SQLiteDatabase db, long id) {
+        return DatabaseUtils.longForQuery(db, "SELECT COUNT(*) FROM " + MEMBERS + " WHERE folder_id = ?",
+                new String[]{decimal(id)});
+    }
+
+    private boolean canGrowMembership(SQLiteDatabase db, long previous, long next) {
+        // Existing folders remain editable even when imported with a previous, unbounded build.
+        return next <= previous || next <= MAX_MEMBERS_PER_FOLDER
+                && ownedMemberCount(db) + next - previous <= MAX_MEMBERS_PER_OWNER;
+    }
+
+    private static boolean hasMember(SQLiteDatabase db, long id, long userId) {
+        return DatabaseUtils.longForQuery(db, "SELECT COUNT(*) FROM " + MEMBERS + " WHERE folder_id = ? AND user_id = ?",
+                new String[]{decimal(id), decimal(userId)}) != 0;
+    }
+
     private long nextFolderOrder(SQLiteDatabase db) {
         return DatabaseUtils.longForQuery(db, "SELECT COALESCE(MAX(sort_order), -1) + 1 FROM " + FOLDERS
                 + " WHERE owner_id = ?", new String[]{decimal(ownerId)});
@@ -417,8 +497,7 @@ public final class WegramContactFolders {
         for (long userId : members) {
             if (canAssign(users.getUser(userId))) continue;
             // Stored IDs can become unavailable. Keep them until the owner explicitly removes them.
-            if (folderId == 0 || DatabaseUtils.longForQuery(db, "SELECT COUNT(*) FROM " + MEMBERS
-                    + " WHERE folder_id = ? AND user_id = ?", new String[]{decimal(folderId), decimal(userId)}) == 0) {
+            if (folderId == 0 || !hasMember(db, folderId, userId)) {
                 return false;
             }
         }

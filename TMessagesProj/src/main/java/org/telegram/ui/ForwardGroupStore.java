@@ -6,11 +6,14 @@ import android.text.TextUtils;
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
+import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.DialogObject;
+import org.telegram.messenger.FileLog;
 import org.telegram.messenger.MessagesController;
 import org.telegram.messenger.MessagesStorage.TopicKey;
 import org.telegram.messenger.UserConfig;
 import org.telegram.messenger.UserObject;
+import org.telegram.messenger.Utilities;
 import org.telegram.messenger.WegramLocal;
 import org.telegram.tgnet.TLRPC;
 
@@ -22,12 +25,20 @@ import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
+import java.util.WeakHashMap;
+import java.util.function.Supplier;
 
 /** Device-local forward groups. The file and record format are shared with older Wegram builds. */
 public final class ForwardGroupStore {
-    private static final Object WRITE_LOCK = new Object();
+    // A failed SharedPreferences commit can still update its in-memory values. Readers in
+    // other fragments must keep seeing the last confirmed snapshot while the queue repairs it.
+    private static final Map<SharedPreferences, PendingWrite> pendingWrites = new WeakHashMap<>();
     private static final String ORDER_KEY = "group_order";
+    private static final int MAX_GROUPS = 100;
+    private static final int MAX_TARGETS_PER_GROUP = 250;
+    public static final int MAX_NAME_LENGTH = 64;
     private static final Comparator<Group> BY_NAME = Comparator
             .comparing((Group group) -> group.name, String.CASE_INSENSITIVE_ORDER)
             .thenComparing(group -> group.id);
@@ -36,6 +47,9 @@ public final class ForwardGroupStore {
     private final long owner;
     private final String session;
     private final SharedPreferences preferences;
+    private int queuedWrites; // UI thread only.
+
+    public enum WriteResult { SAVED, INVALID, DUPLICATE, CAPACITY_LIMIT, STORAGE_ERROR, STALE }
 
     public ForwardGroupStore(int account) {
         this.account = account;
@@ -53,11 +67,15 @@ public final class ForwardGroupStore {
         return account;
     }
 
+    public boolean isWriting() {
+        return queuedWrites != 0;
+    }
+
     public List<Group> list() {
         if (!isActive()) {
             return Collections.emptyList();
         }
-        List<Group> groups = readGroups(preferences.getAll());
+        List<Group> groups = readGroups(confirmedValues());
         return isActive() ? groups : Collections.emptyList();
     }
 
@@ -65,111 +83,208 @@ public final class ForwardGroupStore {
         if (!isActive() || !validId(id)) {
             return null;
         }
-        Group group = readGroup(id, preferences.getAll().get(id));
+        Group group = readGroup(id, confirmedValues().get(id));
         return isActive() ? group : null;
     }
 
-    public boolean save(String id, String name, Collection<TopicKey> targets) {
-        return save(id, name, targets, false);
+    public void save(String id, String name, Collection<TopicKey> targets, Utilities.Callback<WriteResult> completion) {
+        enqueueSave(id, name, targets, false, completion);
     }
 
-    public boolean update(String id, String name, Collection<TopicKey> targets) {
-        return save(id, name, targets, true);
+    public void update(String id, String name, Collection<TopicKey> targets, Utilities.Callback<WriteResult> completion) {
+        enqueueSave(id, name, targets, true, completion);
     }
 
-    private boolean save(String id, String name, Collection<TopicKey> targets, boolean mustExist) {
+    private void enqueueSave(String id, String name, Collection<TopicKey> targets, boolean mustExist,
+            Utilities.Callback<WriteResult> completion) {
+        List<TopicKey> selection = new ArrayList<>();
+        if (targets != null) {
+            for (TopicKey target : targets) {
+                selection.add(target == null ? null : TopicKey.of(target.dialogId, target.topicId));
+            }
+        }
+        write(() -> save(id, name, selection, mustExist), completion);
+    }
+
+    private WriteResult save(String id, String name, List<TopicKey> targets, boolean mustExist) {
         if (!validId(id) || name == null || name.trim().isEmpty() || targets == null || targets.isEmpty()) {
-            return false;
+            return WriteResult.INVALID;
         }
         final String cleanedName = name.trim();
         final LinkedHashSet<TopicKey> unique = new LinkedHashSet<>();
         for (TopicKey target : targets) {
             if (target == null || target.dialogId == 0) {
-                return false;
+                return WriteResult.INVALID;
             }
-            unique.add(TopicKey.of(target.dialogId, target.topicId));
+            unique.add(target);
+        }
+        Map<String, ?> saved = confirmedValues();
+        Group existing = readGroup(id, saved.get(id));
+        if (mustExist ? existing == null : saved.containsKey(id)) {
+            return WriteResult.INVALID;
+        }
+        List<Group> groups = readGroups(saved);
+        if (existing == null && groups.size() >= MAX_GROUPS || unique.size() > Math.max(MAX_TARGETS_PER_GROUP,
+                existing == null ? 0 : existing.targets.size())) {
+            return WriteResult.CAPACITY_LIMIT;
+        }
+        if (cleanedName.length() > Math.max(MAX_NAME_LENGTH, existing == null ? 0 : existing.name.length())) {
+            return WriteResult.INVALID;
+        }
+        for (Group group : groups) {
+            if (!group.id.equals(id) && group.name.equalsIgnoreCase(cleanedName)) {
+                return WriteResult.DUPLICATE;
+            }
         }
         final JSONArray rows = new JSONArray();
         for (TopicKey target : unique) {
             rows.put(new JSONArray().put(target.dialogId).put(target.topicId));
         }
-        synchronized (WRITE_LOCK) {
-            if (!isActive()) {
-                return false;
+        try {
+            Map<String, String> changes = new HashMap<>();
+            changes.put(id, new JSONObject().put("name", cleanedName).put("targets", rows).toString());
+            if (existing == null && saved.containsKey(ORDER_KEY)) {
+                changes.put(ORDER_KEY, groupOrder(groups, null).put(id).toString());
             }
-            Map<String, ?> saved = preferences.getAll();
-            Group existing = readGroup(id, saved.get(id));
-            if (mustExist && existing == null) {
-                return false;
-            }
-            List<Group> groups = readGroups(saved);
-            for (Group group : groups) {
-                if (!group.id.equals(id) && group.name.equalsIgnoreCase(cleanedName)) {
-                    return false;
-                }
-            }
-            try {
-                final String entry = new JSONObject().put("name", cleanedName).put("targets", rows).toString();
-                SharedPreferences.Editor editor = preferences.edit().putString(id, entry);
-                if (existing == null && saved.containsKey(ORDER_KEY)) {
-                    JSONArray order = new JSONArray();
-                    for (Group group : groups) {
-                        order.put(group.id);
-                    }
-                    order.put(id);
-                    editor.putString(ORDER_KEY, order.toString());
-                }
-                return isActive() && editor.commit();
-            } catch (JSONException error) {
-                return false;
-            }
+            return commit(saved, changes);
+        } catch (JSONException error) {
+            return WriteResult.STORAGE_ERROR;
         }
     }
 
-    public boolean remove(String id) {
-        synchronized (WRITE_LOCK) {
-            if (!isActive() || !validId(id) || !preferences.contains(id)) {
-                return false;
+    public void remove(String id, Utilities.Callback<WriteResult> completion) {
+        write(() -> {
+            Map<String, ?> saved = confirmedValues();
+            if (!validId(id) || !saved.containsKey(id)) {
+                return WriteResult.INVALID;
             }
-            SharedPreferences.Editor editor = preferences.edit().remove(id);
-            if (preferences.contains(ORDER_KEY)) {
-                List<Group> groups = readGroups(preferences.getAll());
-                JSONArray order = new JSONArray();
-                for (Group group : groups) {
-                    if (!group.id.equals(id)) {
-                        order.put(group.id);
-                    }
-                }
-                editor.putString(ORDER_KEY, order.toString());
+            Map<String, String> changes = new HashMap<>();
+            changes.put(id, null);
+            if (saved.containsKey(ORDER_KEY)) {
+                changes.put(ORDER_KEY, groupOrder(readGroups(saved), id).toString());
             }
-            return isActive() && editor.commit();
-        }
+            return commit(saved, changes);
+        }, completion);
     }
 
-    public boolean reorder(List<String> groupIds) {
-        if (groupIds == null) {
-            return false;
-        }
-        synchronized (WRITE_LOCK) {
-            if (!isActive()) {
-                return false;
+    private static JSONArray groupOrder(List<Group> groups, String omit) {
+        JSONArray order = new JSONArray();
+        for (Group group : groups) {
+            if (!group.id.equals(omit)) {
+                order.put(group.id);
             }
-            List<Group> groups = readGroups(preferences.getAll());
+        }
+        return order;
+    }
+
+    public void reorder(List<String> groupIds, Utilities.Callback<WriteResult> completion) {
+        List<String> selection = groupIds == null ? Collections.emptyList() : new ArrayList<>(groupIds);
+        write(() -> {
+            Map<String, ?> saved = confirmedValues();
             LinkedHashSet<String> remaining = new LinkedHashSet<>();
-            for (Group group : groups) {
+            for (Group group : readGroups(saved)) {
                 remaining.add(group.id);
             }
             JSONArray order = new JSONArray();
-            for (String id : groupIds) {
+            for (String id : selection) {
                 if (!remaining.remove(id)) {
-                    return false;
+                    return WriteResult.INVALID;
                 }
                 order.put(id);
             }
             if (order.length() == 0 || !remaining.isEmpty()) {
-                return false;
+                return WriteResult.INVALID;
             }
-            return isActive() && preferences.edit().putString(ORDER_KEY, order.toString()).commit();
+            return commit(saved, Collections.singletonMap(ORDER_KEY, order.toString()));
+        }, completion);
+    }
+
+    private void write(Supplier<WriteResult> operation, Utilities.Callback<WriteResult> completion) {
+        queuedWrites++;
+        // This is also the queue that deletes the owner's target preferences after account deletion.
+        Utilities.globalQueue.postRunnable(() -> {
+            WriteResult result;
+            try {
+                result = isActive() ? operation.get() : WriteResult.STALE;
+            } catch (RuntimeException e) {
+                FileLog.e("Wegram target group write failed: " + e.getClass().getSimpleName());
+                result = WriteResult.STORAGE_ERROR;
+            }
+            final WriteResult completed = result;
+            AndroidUtilities.runOnUIThread(() -> {
+                queuedWrites--;
+                completion.run(isActive() ? completed : WriteResult.STALE);
+            });
+        });
+    }
+
+    private Map<String, ?> confirmedValues() {
+        synchronized (pendingWrites) {
+            PendingWrite pending = pendingWrites.get(preferences);
+            return pending == null ? preferences.getAll() : pending.values;
+        }
+    }
+
+    private WriteResult commit(Map<String, ?> saved, Map<String, String> changes) {
+        if (!isActive()) {
+            return WriteResult.STALE;
+        }
+        LinkedHashSet<String> keys = new LinkedHashSet<>();
+        synchronized (pendingWrites) {
+            PendingWrite pending = pendingWrites.get(preferences);
+            if (pending != null) {
+                keys.addAll(pending.keys);
+            }
+            keys.addAll(changes.keySet());
+            pendingWrites.put(preferences, new PendingWrite(saved, keys));
+        }
+        if (writeValues(saved, keys, changes)) {
+            releasePendingWrite();
+            return WriteResult.SAVED;
+        }
+        if (writeValues(saved, keys, Collections.emptyMap())) {
+            releasePendingWrite();
+        }
+        return WriteResult.STORAGE_ERROR;
+    }
+
+    private boolean writeValues(Map<String, ?> saved, Set<String> keys, Map<String, String> changes) {
+        try {
+            SharedPreferences.Editor editor = preferences.edit();
+            for (String key : keys) {
+                putValue(editor, key, changes.containsKey(key) ? changes.get(key) : saved.get(key));
+            }
+            return editor.commit();
+        } catch (RuntimeException e) {
+            FileLog.e("Wegram target group preferences could not be persisted: " + e.getClass().getSimpleName());
+            return false;
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private static void putValue(SharedPreferences.Editor editor, String key, Object value) {
+        if (value instanceof String) editor.putString(key, (String) value);
+        else if (value instanceof Set) editor.putStringSet(key, (Set<String>) value);
+        else if (value instanceof Integer) editor.putInt(key, (Integer) value);
+        else if (value instanceof Long) editor.putLong(key, (Long) value);
+        else if (value instanceof Float) editor.putFloat(key, (Float) value);
+        else if (value instanceof Boolean) editor.putBoolean(key, (Boolean) value);
+        else editor.remove(key);
+    }
+
+    private void releasePendingWrite() {
+        synchronized (pendingWrites) {
+            pendingWrites.remove(preferences);
+        }
+    }
+
+    private static final class PendingWrite {
+        final Map<String, ?> values;
+        final Set<String> keys;
+
+        PendingWrite(Map<String, ?> values, Set<String> keys) {
+            this.values = values;
+            this.keys = keys;
         }
     }
 

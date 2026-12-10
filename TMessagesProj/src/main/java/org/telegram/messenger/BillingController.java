@@ -181,6 +181,11 @@ public class BillingController implements PurchasesUpdatedListener, BillingClien
 
     public void queryProductDetails(List<QueryProductDetailsParams.Product> products, ProductDetailsResponseListenerLegacy responseListener) {
         if (!isReady()) {
+            if (!BuildVars.allowExternalDigitalPayments()) {
+                responseListener.onProductDetailsResponse(BillingResult.newBuilder()
+                        .setResponseCode(BillingClient.BillingResponseCode.SERVICE_DISCONNECTED).build(), Collections.emptyList());
+                return;
+            }
             throw new IllegalStateException("Billing: Controller should be ready for this call!");
         }
         billingClient.queryProductDetailsAsync(QueryProductDetailsParams.newBuilder().setProductList(products).build(), (billingResult, queryProductDetailsResult) ->
@@ -212,6 +217,16 @@ public class BillingController implements PurchasesUpdatedListener, BillingClien
     }
 
     public void launchBillingFlow(Activity activity, AccountInstance accountInstance, TLRPC.InputStorePaymentPurpose paymentPurpose, List<BillingFlowParams.ProductDetailsParams> productDetails, BillingFlowParams.SubscriptionUpdateParams subscriptionUpdateParams, boolean checkedConsume) {
+        if (!BuildVars.canPurchaseInApp()) {
+            BillingResult unsupported = BillingResult.newBuilder()
+                    .setResponseCode(BillingClient.BillingResponseCode.FEATURE_NOT_SUPPORTED).build();
+            for (BillingFlowParams.ProductDetailsParams product : productDetails) {
+                Consumer<BillingResult> listener = resultListeners.remove(product.zza().getProductId());
+                if (listener != null) listener.accept(unsupported);
+            }
+            onPurchasesUpdatedInternal(unsupported, null, null);
+            return;
+        }
         if (!isReady() || activity == null) {
             return;
         }

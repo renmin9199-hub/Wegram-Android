@@ -39,6 +39,7 @@ import org.telegram.ui.Components.EmojiView;
 import org.telegram.ui.Components.LayoutHelper;
 import org.telegram.ui.Components.RecyclerListView;
 import org.telegram.ui.Components.SizeNotifierFrameLayout;
+import org.telegram.ui.ForwardGroupStore.WriteResult;
 import org.telegram.utils.localization.WegramStrings;
 
 import java.util.ArrayList;
@@ -51,7 +52,6 @@ import static org.telegram.messenger.LocaleController.getString;
 /** Edits a local forwarding group using the controls from the chat-folder editor. */
 public final class WegramForwardGroupEditActivity extends BaseFragment implements NotificationCenter.NotificationCenterDelegate {
     private static final int DONE = 1;
-    private static final int MAX_NAME_LENGTH = 64;
     private static final int FIRST_TARGET_ROW = 5;
     private static final int NAME_HEADER = 0;
     private static final int NAME = 1;
@@ -222,6 +222,9 @@ public final class WegramForwardGroupEditActivity extends BaseFragment implement
 
     @Override
     public boolean onBackPressed(boolean invoked) {
+        if (store.isWriting()) {
+            return false;
+        }
         if (nameCell != null && nameCell.editTextEmoji.isPopupShowing()) {
             if (invoked) {
                 nameCell.editTextEmoji.hidePopup(true);
@@ -271,7 +274,8 @@ public final class WegramForwardGroupEditActivity extends BaseFragment implement
     }
 
     static void confirmDelete(BaseFragment fragment, ForwardGroupStore store, ForwardGroupStore.Group group, Runnable onDeleted) {
-        if (fragment.isFinished || fragment.getParentActivity() == null || !fragment.isLastFragment() || !store.isActive()) {
+        if (fragment.isFinished || fragment.getParentActivity() == null || !fragment.isLastFragment()
+                || !store.isActive() || store.isWriting()) {
             return;
         }
         String prompt = WegramStrings.contextForLanguage(fragment.getContext()).getString(R.string.WgTargetGroupDeleteConfirm, group.name);
@@ -280,14 +284,20 @@ public final class WegramForwardGroupEditActivity extends BaseFragment implement
                 .setMessage(prompt)
                 .setNegativeButton(getString(R.string.Cancel), null)
                 .setPositiveButton(getString(R.string.Delete), (unused, which) -> {
-                    if (fragment.isFinished || !fragment.isLastFragment() || !store.isActive()) {
+                    if (fragment.isFinished || !fragment.isLastFragment() || !store.isActive() || store.isWriting()) {
                         return;
                     }
-                    if (store.remove(group.id)) {
-                        onDeleted.run();
-                    } else {
-                        BulletinFactory.of(fragment).createErrorBulletin(WegramUi.text(fragment.getContext(), R.string.WgTargetGroupDeleteError)).show();
-                    }
+                    store.remove(group.id, result -> {
+                        if (fragment.isFinished || fragment.getParentActivity() == null || !fragment.isLastFragment()
+                                || result == WriteResult.STALE) {
+                            return;
+                        }
+                        if (result == WriteResult.SAVED) {
+                            onDeleted.run();
+                        } else {
+                            BulletinFactory.of(fragment).createErrorBulletin(WegramUi.text(fragment.getContext(), R.string.WgTargetGroupDeleteError)).show();
+                        }
+                    });
                 }).create();
         fragment.showDialog(dialog);
         colorDestructive(dialog, fragment.getResourceProvider());
@@ -305,7 +315,7 @@ public final class WegramForwardGroupEditActivity extends BaseFragment implement
             return;
         }
         String cleanName = name.trim();
-        if (cleanName.isEmpty() || cleanName.length() > MAX_NAME_LENGTH) {
+        if (cleanName.isEmpty() || cleanName.length() > Math.max(ForwardGroupStore.MAX_NAME_LENGTH, originalName.length())) {
             if (nameCell != null) {
                 nameCell.editTextEmoji.getEditText().setError(text(R.string.WgGroupName));
                 nameCell.editTextEmoji.openKeyboard();
@@ -316,20 +326,36 @@ public final class WegramForwardGroupEditActivity extends BaseFragment implement
             BulletinFactory.of(this).createErrorBulletin(text(R.string.WgTargetGroupSelectionHint)).show();
             return;
         }
-        for (ForwardGroupStore.Group group : store.list()) {
-            if (!group.id.equals(groupId) && group.name.equalsIgnoreCase(cleanName)) {
-                BulletinFactory.of(this).createErrorBulletin(text(R.string.WgDuplicate)).show();
-                return;
-            }
+        if (groupId == null) {
+            store.save(UUID.randomUUID().toString(), cleanName, targets, this::finishSave);
+        } else {
+            store.update(groupId, cleanName, targets, this::finishSave);
         }
-        boolean saved = groupId == null ? store.save(UUID.randomUUID().toString(), cleanName, targets)
-                : store.update(groupId, cleanName, targets);
-        if (saved) {
+        updateWriteState();
+    }
+
+    private void finishSave(WriteResult result) {
+        if (isFinished || getParentActivity() == null) {
+            return;
+        }
+        updateWriteState();
+        if (!canInteract() || result == WriteResult.STALE) {
+            return;
+        }
+        if (result == WriteResult.SAVED) {
             closeInput();
             finishFragment();
         } else {
-            BulletinFactory.of(this).createErrorBulletin(text(R.string.WgTargetGroupSaveError)).show();
+            int message = result == WriteResult.DUPLICATE ? R.string.WgDuplicate
+                    : result == WriteResult.CAPACITY_LIMIT ? R.string.WgTargetGroupCapacityLimit
+                    : R.string.WgTargetGroupSaveError;
+            BulletinFactory.of(this).createErrorBulletin(text(message)).show();
         }
+    }
+
+    private void updateWriteState() {
+        if (done != null) done.setLoading(store.isWriting(), true);
+        if (nameCell != null) nameCell.editTextEmoji.getEditText().setEnabled(!store.isWriting());
     }
 
     private void refreshTargets() {
@@ -350,7 +376,7 @@ public final class WegramForwardGroupEditActivity extends BaseFragment implement
     }
 
     private boolean canInteract() {
-        return !isFinished && getParentActivity() != null && isLastFragment() && store.isActive();
+        return !isFinished && getParentActivity() != null && isLastFragment() && store.isActive() && !store.isWriting();
     }
 
     private void closeInput() {
@@ -413,7 +439,8 @@ public final class WegramForwardGroupEditActivity extends BaseFragment implement
                     break;
                 case NAME:
                     nameCell = new EditEmojiTextCell(context, root, text(R.string.WgGroupName), false,
-                            MAX_NAME_LENGTH, EditTextEmoji.STYLE_GIFT, getResourceProvider()) {
+                            Math.max(ForwardGroupStore.MAX_NAME_LENGTH, originalName.length()),
+                            EditTextEmoji.STYLE_GIFT, getResourceProvider()) {
                         @Override
                         protected void onTextChanged(CharSequence value) {
                             name = value.toString();

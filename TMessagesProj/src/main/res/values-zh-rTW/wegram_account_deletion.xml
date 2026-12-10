@@ -11,7 +11,8 @@
     <string name="WgDeleteAccountChanged">帳號或登入工作階段已變更。請從要註銷的帳號設定頁重新操作。</string>
     <string name="WgDeletePassword">兩步驟驗證密碼</string>
     <string name="WgDeletePasswordRequired">請輸入此帳號目前的兩步驟驗證密碼，確認永久註銷。</string>
-    <string name="WgDeleteUnsupportedPassword">無法完成密碼驗證準備。請使用最新版 Telegram 用戶端重試。</string>
+    <string name="WgDeleteUnsupportedPassword">無法完成密碼驗證。你可以在 Telegram 官方網頁申請刪除帳號。</string>
+    <string name="WgDeleteOpenWebPage">開啟 Telegram 帳號刪除頁</string>
     <string name="WgDeleteInProgress">此帳號的註銷請求正在等待伺服器回應。</string>
     <string name="WgDeleteOffline">目前網路無法使用。請檢查網路後重試。</string>
     <string name="WgDeletePasswordInvalid">兩步驟驗證密碼錯誤。如需重試，請重新確認註銷。</string>

@@ -19,5 +19,6 @@
     <string name="WgQuickReplyDeleteConfirm">要从快捷回复中删除「%1$s」吗？</string>
     <string name="WgQuickReplyReadOnly">有些快捷回复无法读取。原始数据已保留，可继续使用能读取的回复。</string>
     <string name="WgQuickReplyStorageError">无法将更改保存到此设备，请重试。</string>
+    <string name="WgQuickReplyCapacityLimit">快捷回复库已满，请删除部分回复或缩短内容。</string>
     <string name="WgQuickReplyFinishComposition">请先完成此栏输入，再保存。</string>
 </resources>

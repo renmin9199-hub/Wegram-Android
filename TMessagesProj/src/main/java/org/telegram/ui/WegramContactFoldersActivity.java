@@ -44,6 +44,7 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.function.Supplier;
 
 public final class WegramContactFoldersActivity extends ContactFolderPage {
 
@@ -63,11 +64,14 @@ public final class WegramContactFoldersActivity extends ContactFolderPage {
         int account = parent.getCurrentAccount();
         WegramContactFolders store = WegramContactFolders.forAccount(account);
         if (store == null || !store.isActive() || !store.canAssign(parent.getMessagesController().getUser(userId))) return;
-        if (store.getFolders().isEmpty()) {
-            parent.presentFragment(new WegramContactFoldersActivity(account));
-        } else {
-            parent.presentFragment(new AssignmentPage(account, userId, onChanged));
-        }
+        store.loadFolders(folders -> {
+            if (folders == null || parent.isFinished || parent.isPaused() || parent.getContext() == null || !store.isActive()) return;
+            if (folders.isEmpty()) {
+                parent.presentFragment(new WegramContactFoldersActivity(account));
+            } else {
+                parent.presentFragment(new AssignmentPage(account, userId, onChanged));
+            }
+        });
     }
 
     @Override
@@ -77,7 +81,6 @@ public final class WegramContactFoldersActivity extends ContactFolderPage {
 
     @Override
     protected void fillItems(ArrayList<UItem> items, UniversalAdapter adapter) {
-        List<WegramContactFolders.Folder> folders = store.getFolders();
         LinkedHashSet<Long> members = new LinkedHashSet<>();
         int id = 100;
         for (WegramContactFolders.Folder folder : folders) {
@@ -119,7 +122,7 @@ public final class WegramContactFoldersActivity extends ContactFolderPage {
     }
 
     private void showOptions(long id) {
-        WegramContactFolders.Folder folder = store.getFolder(id);
+        WegramContactFolders.Folder folder = findLoadedFolder(id);
         if (folder == null || getContext() == null) return;
         CharSequence[] options = {text(R.string.WgContactFolderRename), text(R.string.WgContactFolderMembers),
                 text(R.string.WgContactFolderUp), text(R.string.WgContactFolderDown), getString(R.string.Delete)};
@@ -176,26 +179,33 @@ public final class WegramContactFoldersActivity extends ContactFolderPage {
                 input.setError(text(R.string.WgContactFolderName));
                 return;
             }
-            WegramContactFolders.Folder current = folder == null ? null : store.getFolder(folder.id);
-            boolean saved = folder == null ? store.createFolder(name, Collections.emptyList()) > 0
-                    : current != null && store.updateFolder(current.id, name, current.userIds);
-            if (saved) {
-                dialog.dismiss();
-                refreshRows();
-            } else {
-                input.setError(text(R.string.WgContactFolderSaveError));
-            }
+            saveOperation(() -> {
+                if (folder == null) return store.createFolder(name, Collections.emptyList()) > 0;
+                WegramContactFolders.Folder current = store.getFolder(folder.id);
+                return current != null && store.updateFolder(current.id, name, current.userIds);
+            }, saved -> {
+                if (saved) {
+                    dialog.dismiss();
+                    reloadFolders();
+                } else if (dialog.isShowing()) {
+                    input.setError(text(R.string.WgContactFolderSaveError));
+                }
+            });
         });
     }
 
     private void moveFolder(long id, int delta) {
-        ArrayList<Long> ids = new ArrayList<>();
-        for (WegramContactFolders.Folder folder : store.getFolders()) ids.add(folder.id);
-        int from = ids.indexOf(id);
-        int to = from + delta;
-        if (from < 0 || to < 0 || to >= ids.size()) return;
-        ids.add(to, ids.remove(from));
-        if (store.reorderFolders(ids)) refreshRows(); else showError();
+        saveOperation(() -> {
+            ArrayList<Long> ids = new ArrayList<>();
+            for (WegramContactFolders.Folder folder : store.getFolders()) ids.add(folder.id);
+            int from = ids.indexOf(id);
+            int to = from + delta;
+            if (from < 0 || to < 0 || to >= ids.size()) return true;
+            ids.add(to, ids.remove(from));
+            return store.reorderFolders(ids);
+        }, saved -> {
+            if (saved) reloadFolders(); else showError();
+        });
     }
 
     private void confirmDelete(WegramContactFolders.Folder folder) {
@@ -203,9 +213,10 @@ public final class WegramContactFoldersActivity extends ContactFolderPage {
                 .setTitle(folder.name)
                 .setMessage(text(R.string.WgContactFolderDeleteInfo))
                 .setNegativeButton(getString(R.string.Cancel), null)
-                .setPositiveButton(getString(R.string.Delete), (dialog, which) -> {
-                    if (store.deleteFolder(folder.id)) refreshRows(); else showError();
-                }).create());
+                .setPositiveButton(getString(R.string.Delete), (dialog, which) -> saveOperation(
+                        () -> store.deleteFolder(folder.id), saved -> {
+                            if (saved) reloadFolders(); else showError();
+                        })).create());
     }
 
     private void startBackupPicker(boolean export) {
@@ -226,41 +237,48 @@ public final class WegramContactFoldersActivity extends ContactFolderPage {
         Uri document = data.getData();
         ContentResolver resolver = getContext().getContentResolver();
         backupInProgress = true;
-        Utilities.globalQueue.postRunnable(() -> {
-            boolean success = false;
-            try {
-                if (export) {
-                    String contents = store.exportBackup();
-                    if (contents != null && store.isActive()) {
-                        try (OutputStream out = resolver.openOutputStream(document, "wt")) {
-                            if (out != null) {
-                                out.write(contents.getBytes(StandardCharsets.UTF_8));
-                                success = true;
-                            }
-                        }
-                    }
-                } else {
-                    try (InputStream in = resolver.openInputStream(document)) {
-                        if (in != null) success = store.restoreBackup(readDocument(in));
-                    }
-                }
-            } catch (IOException | SecurityException ignored) {
-                success = false;
-            }
-            boolean completed = success;
-            AndroidUtilities.runOnUIThread(() -> {
-                backupInProgress = false;
-                if (!store.isActive() || getContext() == null || isFinished) return;
-                if (completed) {
-                    refreshRows();
-                    showDialog(new AlertDialog.Builder(getContext(), getResourceProvider())
-                            .setMessage(text(export ? R.string.WgContactFolderExported : R.string.WgContactFolderImported))
-                            .setPositiveButton(getString(R.string.OK), null).create());
-                } else {
-                    showError();
-                }
+        if (export) {
+            store.runAsync(store::exportBackup, contents -> Utilities.globalQueue.postRunnable(() -> {
+                boolean written = contents != null && store.isActive() && writeDocument(resolver, document, contents);
+                AndroidUtilities.runOnUIThread(() -> finishBackup(true, written));
+            }));
+        } else {
+            Utilities.globalQueue.postRunnable(() -> {
+                String contents = readBackup(resolver, document);
+                store.runAsync(() -> store.restoreBackup(contents), restored -> finishBackup(false, restored));
             });
-        });
+        }
+    }
+
+    private void finishBackup(boolean export, boolean success) {
+        backupInProgress = false;
+        if (!canShowResult()) return;
+        if (!success) {
+            showError();
+            return;
+        }
+        if (!export) reloadFolders();
+        showDialog(new AlertDialog.Builder(getContext(), getResourceProvider())
+                .setMessage(text(export ? R.string.WgContactFolderExported : R.string.WgContactFolderImported))
+                .setPositiveButton(getString(R.string.OK), null).create());
+    }
+
+    private static boolean writeDocument(ContentResolver resolver, Uri document, String contents) {
+        try (OutputStream out = resolver.openOutputStream(document, "wt")) {
+            if (out == null) return false;
+            out.write(contents.getBytes(StandardCharsets.UTF_8));
+            return true;
+        } catch (IOException | SecurityException ignored) {
+            return false;
+        }
+    }
+
+    private static String readBackup(ContentResolver resolver, Uri document) {
+        try (InputStream in = resolver.openInputStream(document)) {
+            return in == null ? null : readDocument(in);
+        } catch (IOException | SecurityException ignored) {
+            return null;
+        }
     }
 
     private static String readDocument(InputStream in) throws IOException {
@@ -286,12 +304,10 @@ public final class WegramContactFoldersActivity extends ContactFolderPage {
         }
 
         @Override
-        public boolean onFragmentCreate() {
-            if (!super.onFragmentCreate()) return false;
-            for (WegramContactFolders.Folder folder : store.getFolders()) {
+        protected void onFoldersLoaded() {
+            for (WegramContactFolders.Folder folder : folders) {
                 if (folder.userIds.contains(userId)) selected.add(folder.id);
             }
-            return true;
         }
 
         @Override
@@ -302,22 +318,25 @@ public final class WegramContactFoldersActivity extends ContactFolderPage {
         @Override
         protected void fillItems(ArrayList<UItem> items, UniversalAdapter adapter) {
             int id = 100;
-            for (WegramContactFolders.Folder folder : store.getFolders()) {
+            for (WegramContactFolders.Folder folder : folders) {
                 UItem item = UItem.asCheck(id++, folder.name).setChecked(selected.contains(folder.id));
                 item.object = folder;
                 items.add(item);
             }
-            items.add(UItem.asButton(1, getString(R.string.Save)).accent());
+            if (foldersLoaded) items.add(UItem.asButton(1, getString(R.string.Save)).accent());
         }
 
         @Override
         protected void onClick(UItem item, View view, int position, float x, float y) {
             if (!store.isActive()) return;
             if (item.id == 1) {
-                if (store.setFoldersForMember(userId, selected)) {
-                    if (onChanged != null) onChanged.run();
-                    finishFragment();
-                } else showError();
+                LinkedHashSet<Long> selection = new LinkedHashSet<>(selected);
+                saveOperation(() -> store.setFoldersForMember(userId, selection), saved -> {
+                    if (saved) {
+                        if (onChanged != null) onChanged.run();
+                        finishFragment();
+                    } else showError();
+                });
             } else if (item.object instanceof WegramContactFolders.Folder) {
                 long id = ((WegramContactFolders.Folder) item.object).id;
                 if (!selected.add(id)) selected.remove(id);
@@ -340,17 +359,18 @@ public final class WegramContactFoldersActivity extends ContactFolderPage {
         }
 
         @Override
-        public boolean onFragmentCreate() {
-            if (!super.onFragmentCreate()) return false;
-            WegramContactFolders.Folder folder = store.getFolder(folderId);
-            if (folder == null) return false;
+        protected void onFoldersLoaded() {
+            WegramContactFolders.Folder folder = findLoadedFolder(folderId);
+            if (folder == null) {
+                finishFragment();
+                return;
+            }
             selected.addAll(folder.userIds);
             updateCandidates();
             loadUnavailableMembers(selected, () -> {
                 updateCandidates();
                 refreshRows();
             });
-            return true;
         }
 
         private void updateCandidates() {
@@ -421,6 +441,7 @@ public final class WegramContactFoldersActivity extends ContactFolderPage {
 
         @Override
         protected void fillItems(ArrayList<UItem> items, UniversalAdapter adapter) {
+            if (!foldersLoaded) return;
             int next = addMembers(items, contacts, getString(R.string.Contacts), 100);
             next = addMembers(items, privateChats, text(R.string.WgContactFolderPrivateChats), next);
             if (query.isEmpty() && !missing.isEmpty()) {
@@ -471,9 +492,14 @@ public final class WegramContactFoldersActivity extends ContactFolderPage {
         }
 
         private void saveMembers() {
-            WegramContactFolders.Folder folder = store.getFolder(folderId);
-            if (folder != null && store.updateFolder(folderId, folder.name, selected)) finishFragment();
-            else showError();
+            if (!foldersLoaded) return;
+            LinkedHashSet<Long> selection = new LinkedHashSet<>(selected);
+            saveOperation(() -> {
+                WegramContactFolders.Folder folder = store.getFolder(folderId);
+                return folder != null && store.updateFolder(folderId, folder.name, selection);
+            }, saved -> {
+                if (saved) finishFragment(); else showError();
+            });
         }
     }
 }
@@ -481,6 +507,9 @@ public final class WegramContactFoldersActivity extends ContactFolderPage {
 abstract class ContactFolderPage extends UniversalFragment implements NotificationCenter.NotificationCenterDelegate {
 
     protected final WegramContactFolders store;
+    protected List<WegramContactFolders.Folder> folders = Collections.emptyList();
+    protected boolean foldersLoaded;
+    private boolean mutationInProgress;
     private final LinkedHashSet<Long> requestedMembers = new LinkedHashSet<>();
 
     ContactFolderPage(int account) {
@@ -504,7 +533,7 @@ abstract class ContactFolderPage extends UniversalFragment implements Notificati
     @Override
     public void onResume() {
         super.onResume();
-        if (!store.isActive()) finishFragment(); else refreshRows();
+        if (!store.isActive()) finishFragment(); else reloadFolders();
     }
 
     @Override
@@ -533,6 +562,45 @@ abstract class ContactFolderPage extends UniversalFragment implements Notificati
 
     protected void refreshRows() {
         if (listView != null && store != null && store.isActive()) listView.adapter.update(true);
+    }
+
+    protected boolean canShowResult() {
+        return !isFinished && getContext() != null && store.isActive();
+    }
+
+    protected void reloadFolders() {
+        store.loadFolders(snapshot -> {
+            if (!canShowResult()) return;
+            if (snapshot == null) {
+                showError();
+                return;
+            }
+            folders = snapshot;
+            if (!foldersLoaded) {
+                foldersLoaded = true;
+                onFoldersLoaded();
+            }
+            if (!isFinished) refreshRows();
+        });
+    }
+
+    protected void onFoldersLoaded() {
+    }
+
+    protected WegramContactFolders.Folder findLoadedFolder(long id) {
+        for (WegramContactFolders.Folder folder : folders) {
+            if (folder.id == id) return folder;
+        }
+        return null;
+    }
+
+    protected void saveOperation(Supplier<Boolean> operation, Utilities.Callback<Boolean> completion) {
+        if (mutationInProgress || !canShowResult()) return;
+        mutationInProgress = true;
+        store.runAsync(operation, saved -> {
+            mutationInProgress = false;
+            if (canShowResult()) completion.run(saved);
+        });
     }
 
     protected void loadUnavailableMembers(Iterable<Long> memberIds, Runnable callback) {

@@ -1,6 +1,7 @@
 package org.telegram.messenger;
 
 import android.content.Context;
+import android.content.Intent;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
@@ -10,6 +11,8 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.CancellationSignal;
 import android.os.SystemClock;
+
+import androidx.core.content.FileProvider;
 
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -116,6 +119,9 @@ public final class WegramTestUpdatePackage {
     }
 
     private static URL httpsUrl(String value) throws Failure {
+        if (value == null) {
+            throw new Failure(Problem.FEED);
+        }
         try {
             URI parsed = new URI(value.trim());
             if (!"https".equalsIgnoreCase(parsed.getScheme()) || parsed.getHost() == null
@@ -132,8 +138,8 @@ public final class WegramTestUpdatePackage {
     public static Release check(Context context, String feed, Operation operation) throws Failure {
         HttpsURLConnection connection = null;
         try {
-            connection = open(httpsUrl(feed), "application/json", operation);
-            if (connection.getContentLength() > MAX_FEED_BYTES) {
+            connection = open(httpsUrl(feed), "application/json", true, operation);
+            if (contentLength(connection) > MAX_FEED_BYTES) {
                 throw new Failure(Problem.FEED);
             }
             ByteArrayOutputStream json = new ByteArrayOutputStream();
@@ -148,6 +154,7 @@ public final class WegramTestUpdatePackage {
                     json.write(chunk, 0, count);
                 }
             }
+            operation.check();
             return readRelease(context, new String(json.toByteArray(), StandardCharsets.UTF_8));
         } catch (IOException | RuntimeException e) {
             operation.check();
@@ -192,8 +199,9 @@ public final class WegramTestUpdatePackage {
     public static Verified download(Context context, Release release, Operation operation) throws Failure {
         HttpsURLConnection connection = null;
         try {
-            connection = open(release.apk, APK_MIME, operation);
-            int length = connection.getContentLength();
+            // A feed may announce a CDN-hosted APK. The stream must match its size and SHA-256.
+            connection = open(release.apk, APK_MIME, false, operation);
+            long length = contentLength(connection);
             if (length > MAX_APK_BYTES) {
                 throw new Failure(Problem.TOO_LARGE);
             }
@@ -231,7 +239,8 @@ public final class WegramTestUpdatePackage {
         }
     }
 
-    private static HttpsURLConnection open(URL start, String accept, Operation operation) throws IOException, Failure {
+    private static HttpsURLConnection open(URL start, String accept, boolean sameOriginOnly, Operation operation)
+            throws IOException, Failure {
         URL url = start;
         for (int redirects = 0; redirects <= 4; redirects++) {
             operation.check();
@@ -256,7 +265,12 @@ public final class WegramTestUpdatePackage {
                 if (status != 301 && status != 302 && status != 303 && status != 307 && status != 308 || redirect == null) {
                     throw new Failure(Problem.IO);
                 }
-                url = httpsUrl(new URL(url, redirect).toExternalForm());
+                URL target = httpsUrl(new URL(url, redirect).toExternalForm());
+                if (sameOriginOnly && (!start.getHost().equalsIgnoreCase(target.getHost())
+                        || httpsPort(start) != httpsPort(target))) {
+                    throw new Failure(Problem.FEED);
+                }
+                url = target;
             } finally {
                 if (!keep) {
                     disconnect(connection, operation);
@@ -264,6 +278,25 @@ public final class WegramTestUpdatePackage {
             }
         }
         throw new Failure(Problem.IO);
+    }
+
+    private static int httpsPort(URL url) {
+        return url.getPort() == -1 ? url.getDefaultPort() : url.getPort();
+    }
+
+    private static long contentLength(HttpsURLConnection connection) {
+        if (Build.VERSION.SDK_INT >= 24) {
+            return connection.getContentLengthLong();
+        }
+        String header = connection.getHeaderField("Content-Length");
+        if (header != null) {
+            try {
+                return Long.parseLong(header);
+            } catch (NumberFormatException ignored) {
+                // An unspecified length is bounded by the stream reader.
+            }
+        }
+        return -1;
     }
 
     private static void disconnect(HttpsURLConnection connection, Operation operation) {
@@ -278,19 +311,11 @@ public final class WegramTestUpdatePackage {
     private static Verified stage(Context context, InputStream stream, Release release, Operation operation)
             throws IOException, Failure {
         // The existing FileProvider serves app-private files/cache; only the resulting APK URI is granted.
-        File directory = new File(context.getFilesDir(), "cache/wegram-test-updates");
-        if (!directory.isDirectory() && !directory.mkdirs()) {
+        File directory = stageDirectory(context);
+        if (!directory.isDirectory() && !directory.mkdirs() && !directory.isDirectory()) {
             throw new Failure(Problem.IO);
         }
-        File[] oldFiles = directory.listFiles();
-        if (oldFiles != null) {
-            long cutoff = System.currentTimeMillis() - STALE_FILE_AGE;
-            for (File old : oldFiles) {
-                if (old.isFile() && old.getName().endsWith(".apk") && old.lastModified() < cutoff) {
-                    old.delete();
-                }
-            }
-        }
+        cleanupExpiredFiles(context);
         File stage = File.createTempFile("update-", ".apk", directory);
         try {
             streamToFile(stream, stage, release, operation);
@@ -304,6 +329,42 @@ public final class WegramTestUpdatePackage {
         } finally {
             stage.delete();
         }
+    }
+
+    private static File stageDirectory(Context context) {
+        return new File(context.getFilesDir(), "cache/wegram-test-updates");
+    }
+
+    public static void cleanupExpiredFiles(Context context) {
+        File[] files = stageDirectory(context).listFiles();
+        if (files == null) {
+            return;
+        }
+        long cutoff = System.currentTimeMillis() - STALE_FILE_AGE;
+        for (File file : files) {
+            String name = file.getName();
+            if (!name.endsWith(".apk") || !file.isFile() || file.lastModified() >= cutoff) {
+                continue;
+            }
+            if (name.startsWith("verified-update-")) {
+                discardInstallerFile(context, file);
+            } else if (name.startsWith("update-")) {
+                file.delete();
+            }
+        }
+    }
+
+    public static Uri installerUri(Context context, File file) {
+        return FileProvider.getUriForFile(context, context.getPackageName() + ".provider", file);
+    }
+
+    public static void discardInstallerFile(Context context, File file) {
+        try {
+            context.revokeUriPermission(installerUri(context, file), Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        } catch (RuntimeException ignored) {
+            // An unavailable URI must not prevent deletion of the app-private copy.
+        }
+        file.delete();
     }
 
     private static void streamToFile(InputStream stream, File file, Release release, Operation operation)

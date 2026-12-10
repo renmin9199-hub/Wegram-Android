@@ -24,6 +24,7 @@ import android.text.TextUtils;
 import org.telegram.messenger.AccountInstance;
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.ApplicationLoader;
+import org.telegram.messenger.BuildConfig;
 import org.telegram.messenger.BuildVars;
 import org.telegram.messenger.CustomTabsCopyReceiver;
 import org.telegram.messenger.FeedReports;
@@ -375,6 +376,10 @@ public class Browser {
         boolean[] forceBrowser = new boolean[]{false};
         boolean internalUri = isInternalUri(uri, forceBrowser);
         String browserPackage = getBrowserPackageName(browser);
+        if (shouldUseExternalBrowserForCleartext(uri) && !internalUri) {
+            openInExternalBrowser(context, withoutWebAuthTokens(uri).normalizeScheme().toString(), false, browserPackage);
+            return;
+        }
         if (browserPackage != null) {
             tryTelegraph = false;
             _allowCustom = false;
@@ -553,7 +558,20 @@ public class Browser {
         return true;
     }
 
+    public static boolean shouldUseExternalBrowserForCleartext(Uri uri) {
+        return BuildConfig.WEGRAM_PLAY_RELEASE && uri != null && "http".equalsIgnoreCase(uri.getScheme());
+    }
+
     public static boolean openInTelegramBrowser(Context context, String url, Browser.Progress progress) {
+        if (BuildConfig.WEGRAM_PLAY_RELEASE && url != null) {
+            final Uri uri = Uri.parse(url);
+            if (shouldUseExternalBrowserForCleartext(uri)) {
+                final String sanitizedUrl = withoutWebAuthTokens(uri).normalizeScheme().toString();
+                return isInternalUri(uri, null)
+                        ? openAsInternalIntent(context, sanitizedUrl, false, false, progress)
+                        : openInExternalBrowser(context, sanitizedUrl, false);
+            }
+        }
         FeedReports.pendingLink.opened(url); // a chat's open_link, sent at the open
         if (LaunchActivity.instance != null) {
             BottomSheetTabs tabs = LaunchActivity.instance.getBottomSheetTabs();

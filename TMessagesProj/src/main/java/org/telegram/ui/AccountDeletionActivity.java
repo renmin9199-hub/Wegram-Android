@@ -29,6 +29,8 @@ import org.telegram.messenger.SRPHelper;
 import org.telegram.messenger.UserConfig;
 import org.telegram.messenger.UserObject;
 import org.telegram.messenger.Utilities;
+import org.telegram.messenger.WegramLinks;
+import org.telegram.messenger.browser.Browser;
 import org.telegram.tgnet.ConnectionsManager;
 import org.telegram.tgnet.TLRPC;
 import org.telegram.tgnet.tl.TL_account;
@@ -344,17 +346,27 @@ final class AccountDeletionActivity extends BaseFragment {
     }
 
     private void showProblem(int id) {
-        if (isUiActive()) showProblem(text(getParentActivity(), id));
+        if (isUiActive()) {
+            showProblem(text(getParentActivity(), id), id == R.string.WgDeleteUnsupportedPassword);
+        }
     }
 
     private void showProblem(CharSequence message) {
+        showProblem(message, false);
+    }
+
+    private void showProblem(CharSequence message, boolean offerWebDeletion) {
         if (!isUiActive()) return;
         Context context = getParentActivity();
-        showDialog(new AlertDialog.Builder(context, getResourceProvider())
+        AlertDialog.Builder dialog = new AlertDialog.Builder(context, getResourceProvider())
                 .setTitle(text(context, R.string.WgDeleteAccount))
                 .setMessage(message)
-                .setPositiveButton(getString(R.string.OK), null)
-                .create());
+                .setPositiveButton(getString(R.string.OK), null);
+        if (offerWebDeletion) {
+            dialog.setNegativeButton(text(context, R.string.WgDeleteOpenWebPage),
+                    (ignored, which) -> Browser.openInExternalBrowser(context, WegramLinks.ACCOUNT_DELETION_FALLBACK, false));
+        }
+        showDialog(dialog.create());
     }
 
     private static int messageFor(TLRPC.TL_error error) {

@@ -203,6 +203,12 @@ public class NotificationsController extends BaseController implements Notificat
         return localInstance;
     }
 
+    public static NotificationsController getInstanceIfCreated(int account) {
+        synchronized (lockObjects[account]) {
+            return Instance[account];
+        }
+    }
+
     public NotificationsController(int instance) {
         super(instance);
         notificationId = currentAccount + 1;
@@ -386,6 +392,7 @@ public class NotificationsController extends BaseController implements Notificat
 
     // Wallet requests are local notifications, never synthetic chat messages or stored FCM messages.
     public void showTonConnectNotification(String dapp, long time) {
+        if (!BuildVars.allowNativeWallet()) return;
         notificationsQueue.postRunnable(() -> {
             if (!getUserConfig().isClientActivated()
                     || !AccountNotificationScope.allowsAccount(currentAccount)) {
@@ -1804,33 +1811,31 @@ public class NotificationsController extends BaseController implements Notificat
 
     private int getTotalAllUnreadCount() {
         int count = 0;
-        for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
-            if (!UserConfig.getInstance(a).isClientActivated()) {
-                continue;
-            }
-            if (!AccountNotificationScope.allowsAccount(a)) {
+        for (int account : UserConfig.getActivatedAccounts()) {
+            if (!AccountNotificationScope.allowsAccount(account)) {
                 continue;
             }
 
-            final NotificationsController controller = getInstance(a);
-            if (!controller.showBadgeNumber) {
+            final NotificationsController controller = getInstanceIfCreated(account);
+            if (controller == null || !controller.showBadgeNumber) {
                 continue;
             }
 
             if (controller.showBadgeMessages) {
                 if (controller.showBadgeMuted) {
                     try {
-                        final ArrayList<TLRPC.Dialog> dialogs = new ArrayList<>(MessagesController.getInstance(a).allDialogs);
+                        MessagesController messages = controller.getMessagesController();
+                        final ArrayList<TLRPC.Dialog> dialogs = new ArrayList<>(messages.allDialogs);
                         for (int i = 0, N = dialogs.size(); i < N; i++) {
                             TLRPC.Dialog dialog = dialogs.get(i);
                             if (dialog != null && DialogObject.isChatDialog(dialog.id)) {
-                                TLRPC.Chat chat = getMessagesController().getChat(-dialog.id);
+                                TLRPC.Chat chat = messages.getChat(-dialog.id);
                                 if (ChatObject.isNotInChat(chat) || ChatObject.isCommunity(chat)) {
                                     continue;
                                 }
                             }
                             if (dialog != null) {
-                                count += MessagesController.getInstance(a).getDialogUnreadCount(dialog);
+                                count += messages.getDialogUnreadCount(dialog);
                             }
                         }
                     } catch (Exception e) {
@@ -1842,15 +1847,16 @@ public class NotificationsController extends BaseController implements Notificat
             } else {
                 if (controller.showBadgeMuted) {
                     try {
-                        for (int i = 0, N = MessagesController.getInstance(a).allDialogs.size(); i < N; i++) {
-                            TLRPC.Dialog dialog = MessagesController.getInstance(a).allDialogs.get(i);
+                        MessagesController messages = controller.getMessagesController();
+                        for (int i = 0, N = messages.allDialogs.size(); i < N; i++) {
+                            TLRPC.Dialog dialog = messages.allDialogs.get(i);
                             if (DialogObject.isChatDialog(dialog.id)) {
-                                TLRPC.Chat chat = getMessagesController().getChat(-dialog.id);
+                                TLRPC.Chat chat = messages.getChat(-dialog.id);
                                 if (ChatObject.isNotInChat(chat) || ChatObject.isCommunity(chat)) {
                                     continue;
                                 }
                             }
-                            if (MessagesController.getInstance(a).getDialogUnreadCount(dialog) != 0) {
+                            if (messages.getDialogUnreadCount(dialog) != 0) {
                                 count++;
                             }
                         }
@@ -3380,7 +3386,10 @@ public class NotificationsController extends BaseController implements Notificat
         AndroidUtilities.executeOnUIThread(() -> {
             boolean popupChanged = false;
             for (int account = 0; account < UserConfig.MAX_ACCOUNT_COUNT; account++) {
-                NotificationsController controller = getInstance(account);
+                NotificationsController controller = getInstanceIfCreated(account);
+                if (controller == null) {
+                    continue;
+                }
                 if (AccountNotificationScope.allowsAccount(account)) {
                     controller.showNotifications();
                 } else {

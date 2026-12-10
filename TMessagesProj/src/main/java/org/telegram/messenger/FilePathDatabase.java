@@ -12,9 +12,13 @@ import org.telegram.ui.Storage.CacheModel;
 import java.io.File;
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
 
@@ -528,7 +532,7 @@ public class FilePathDatabase {
         return metaTmp;
     }
 
-    private String shield(String path) {
+    private static String shield(String path) {
         return path.replace("'","").replace("\"","");
     }
 
@@ -560,37 +564,83 @@ public class FilePathDatabase {
         });
     }
 
-    public LongSparseArray<ArrayList<CacheByChatsController.KeepMediaFile>> lookupFiles(ArrayList<? extends CacheByChatsController.KeepMediaFile> keepMediaFiles) {
-        CountDownLatch syncLatch = new CountDownLatch(1);
-        LongSparseArray<ArrayList<CacheByChatsController.KeepMediaFile>> filesByDialogId = new LongSparseArray<>();
-        postRunnable(() -> {
-            try {
-                ensureDatabaseCreated();
-                FileMeta fileMetaTmp = new FileMeta();
-                for (int i = 0; i < keepMediaFiles.size(); i++) {
-                    FileMeta fileMeta = getFileDialogId(keepMediaFiles.get(i).file, fileMetaTmp);
-                    if (fileMeta != null && fileMeta.dialogId != 0) {
-                        ArrayList<CacheByChatsController.KeepMediaFile> list = filesByDialogId.get(fileMeta.dialogId);
-                        if (list == null) {
-                            list = new ArrayList<>();
-                            filesByDialogId.put(fileMeta.dialogId, list);
-                        }
-                        keepMediaFiles.get(i).isStory = fileMeta.messageType == MessageObject.TYPE_STORY;
-                        list.add(keepMediaFiles.get(i));
-                    }
-                }
-            } catch (Throwable e) {
-                FileLog.e(e);
-            } finally {
-                syncLatch.countDown();
-            }
-        });
-        try {
-            syncLatch.await();
-        } catch (InterruptedException e) {
-            FileLog.e(e);
+    static Map<String, ArrayList<CacheByChatsController.KeepMediaFile>> indexFilesForRetention(
+            Collection<? extends CacheByChatsController.KeepMediaFile> files) {
+        Map<String, ArrayList<CacheByChatsController.KeepMediaFile>> paths = new HashMap<>();
+        for (CacheByChatsController.KeepMediaFile file : files) {
+            paths.computeIfAbsent(shield(file.file.getPath()), key -> new ArrayList<>(1)).add(file);
         }
-        return filesByDialogId;
+        return paths;
+    }
+
+    static boolean lookupRetention(int account, Map<String, ArrayList<CacheByChatsController.KeepMediaFile>> paths,
+            long[] durations, LongSparseArray<CacheByChatsController.KeepMediaException> exceptions) {
+        File filesDir = ApplicationLoader.getFilesDirFixed();
+        if (account != 0) {
+            filesDir = new File(filesDir, "account" + account);
+        }
+        File data = new File(filesDir, DATABASE_NAME + ".db");
+        if (!data.isFile()) {
+            // No index is expected for a slot that has never cached media. Recovery
+            // sidecars or saved exceptions make a missing index ambiguous instead.
+            return exceptions.size() == 0 && !data.exists()
+                    && !new File(filesDir, DATABASE_BACKUP_NAME + ".db").exists()
+                    && !new File(data.getPath() + "-wal").exists()
+                    && !new File(data.getPath() + "-journal").exists()
+                    && !new File(data.getPath() + "-shm").exists();
+        }
+        SQLiteDatabase reader = null;
+        try {
+            // The same SQLite library manages locks for this handle and the account's
+            // writer. No FileLoader, cache4.db or dormant account queue is created.
+            reader = SQLiteDatabase.openReadOnly(data.getCanonicalPath());
+            Integer schemaVersion = reader.executeInt("PRAGMA user_version");
+            Integer revision = reader.executeInt("PRAGMA data_version");
+            if (schemaVersion == null || schemaVersion < 3 || schemaVersion > LAST_DB_VERSION || revision == null) {
+                return false;
+            }
+            String messageTypeColumn = schemaVersion == 3 ? "0" : "message_type";
+            ArrayList<String> keys = new ArrayList<>(paths.keySet());
+            MessagesController messages = MessagesController.getInstanceIfCreated(account);
+            for (int start = 0; start < keys.size(); start += 200) {
+                int end = Math.min(start + 200, keys.size());
+                String parameters = String.join(",", Collections.nCopies(end - start, "?"));
+                SQLiteCursor cursor = reader.queryFinalized(
+                        "SELECT path, dialog_id, " + messageTypeColumn + " FROM paths_by_dialog_id WHERE path IN (" + parameters + ")",
+                        keys.subList(start, end).toArray());
+                try {
+                    while (cursor.next()) {
+                        long dialogId = cursor.longValue(1);
+                        if (dialogId == 0) {
+                            continue;
+                        }
+                        ArrayList<CacheByChatsController.KeepMediaFile> matching = paths.get(cursor.stringValue(0));
+                        if (matching == null) {
+                            continue;
+                        }
+                        boolean story = cursor.intValue(2) == MessageObject.TYPE_STORY;
+                        long duration = CacheByChatsController.defaultRetentionSeconds(messages, dialogId, story, durations);
+                        if (schemaVersion == 3) {
+                            duration = Math.max(duration, durations[CacheByChatsController.KEEP_MEDIA_TYPE_STORIES]);
+                        }
+                        CacheByChatsController.KeepMediaException exception = exceptions.get(dialogId);
+                        for (CacheByChatsController.KeepMediaFile file : matching) {
+                            file.addOwner(duration, exception);
+                        }
+                    }
+                } finally {
+                    cursor.dispose();
+                }
+            }
+            return Objects.equals(revision, reader.executeInt("PRAGMA data_version"));
+        } catch (IOException | SQLiteException error) {
+            FileLog.e(error);
+            return false;
+        } finally {
+            if (reader != null) {
+                reader.close();
+            }
+        }
     }
 
     private void postRunnable(Runnable runnable) {
@@ -608,7 +658,6 @@ public class FilePathDatabase {
             synchronized (this) {
                 if (dispatchQueue == null) {
                     dispatchQueue = new DispatchQueue2("files_database_queue_" + currentAccount);
-                    dispatchQueue.setPriority(Thread.MAX_PRIORITY);
                 }
             }
         }

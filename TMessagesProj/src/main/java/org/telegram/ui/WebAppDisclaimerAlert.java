@@ -15,6 +15,7 @@ import org.telegram.messenger.Utilities;
 import org.telegram.messenger.browser.Browser;
 import org.telegram.tgnet.TLRPC;
 import org.telegram.ui.ActionBar.AlertDialog;
+import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.ActionBar.ThemeBind;
 import org.telegram.ui.Cells.CheckBoxCell;
@@ -29,6 +30,15 @@ public class WebAppDisclaimerAlert {
     private TextView positiveButton;
 
     public static void show(Context context, Utilities.Callback<Boolean> consumer, TLRPC.User withSendMessage, Runnable dismissed) {
+        show(context, null, consumer, withSendMessage, dismissed);
+    }
+
+    static void showForFragment(BaseFragment fragment, Utilities.Callback<Boolean> consumer, Runnable dismissed) {
+        show(fragment.getContext(), fragment, consumer, null, dismissed);
+    }
+
+    private static void show(Context context, BaseFragment fragment, Utilities.Callback<Boolean> consumer,
+                             TLRPC.User withSendMessage, Runnable dismissed) {
         WebAppDisclaimerAlert alert = new WebAppDisclaimerAlert();
 
         AlertDialog.Builder alertDialog = new AlertDialog.Builder(context);
@@ -72,7 +82,21 @@ public class WebAppDisclaimerAlert {
             dialog.dismiss();
         });
         alert.alert = alertDialog.create();
-        alert.alert.show();
+        final DialogInterface.OnDismissListener onDismiss = dialog -> {
+            if (!dismissing[0]) {
+                dismissing[0] = true;
+                if (dismissed != null) {
+                    dismissed.run();
+                }
+            }
+        };
+        if (fragment == null) {
+            alert.alert.setOnDismissListener(onDismiss);
+            alert.alert.show();
+        } else if (fragment.showDialog(alert.alert, onDismiss) == null) {
+            onDismiss.onDismiss(alert.alert);
+            return;
+        }
         alert.positiveButton = (TextView) alert.alert.getButton(DialogInterface.BUTTON_POSITIVE);
         alert.positiveButton.setEnabled(false);
         alert.positiveButton.setAlpha(0.5f);
@@ -82,13 +106,5 @@ public class WebAppDisclaimerAlert {
             alert.positiveButton.animate().alpha(alert.cell.isChecked() ? 1f : 0.5f).start();
         });
         alert.cell.setBackground(Theme.createSelectorDrawable(Theme.getColor(Theme.key_listSelector), Theme.RIPPLE_MASK_ROUNDRECT_6DP));
-        alert.alert.setOnDismissListener(d -> {
-            if (!dismissing[0]) {
-                dismissing[0] = true;
-                if (dismissed != null) {
-                    dismissed.run();
-                }
-            }
-        });
     }
 }

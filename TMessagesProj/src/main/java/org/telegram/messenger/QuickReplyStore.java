@@ -18,6 +18,7 @@ import org.telegram.tgnet.Vector;
 import org.telegram.ui.Components.ChatActivityEnterView;
 import org.telegram.utils.code.highlight.CodeHighlighting;
 
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
@@ -36,6 +37,8 @@ public final class QuickReplyStore {
     private static final String SECTION = "quick_replies";
     private static final String REPLIES = "replies";
     private static final String LAST_GOOD = "replies_last_good";
+    private static final int MAX_REPLIES = 1_000;
+    private static final int MAX_LIBRARY_BYTES = 2 * 1024 * 1024;
     private static final Object INVALID_PREFERENCE = new Object();
     private static final LruCache<Long, Snapshot> cache = new LruCache<>(UserConfig.MAX_ACCOUNT_COUNT);
     private static final Executor writer = Executors.newSingleThreadExecutor(
@@ -46,7 +49,7 @@ public final class QuickReplyStore {
     private static final HashSet<Long> deleting = new HashSet<>();
 
     public enum ReadState { EMPTY, READY, PARTIAL, UNREADABLE, UNAVAILABLE }
-    public enum WriteResult { SAVED, INVALID_FIELDS, STALE, READ_ONLY, STORAGE_ERROR }
+    public enum WriteResult { SAVED, INVALID_FIELDS, CAPACITY_LIMIT, STALE, READ_ONLY, STORAGE_ERROR }
 
     public interface WriteCallback {
         void onComplete(WriteResult result);
@@ -205,8 +208,7 @@ public final class QuickReplyStore {
         writer.execute(() -> {
             boolean saved = false;
             try {
-                SharedPreferences preferences = WegramLocal.settings(SECTION, owner);
-                saved = WegramLocal.commitDeletion(preferences, preferences.edit().clear());
+                saved = WegramLocal.deleteOwnerSettings(SECTION, owner);
                 if (!saved) {
                     FileLog.e("Could not persist confirmed deletion of the quick reply library");
                 }
@@ -357,6 +359,10 @@ public final class QuickReplyStore {
             if (replies == null || config.getLocalDataSession(owner) != session) {
                 return WriteResult.STALE;
             }
+            // A library created by an earlier version can still be edited to reduce its size.
+            if (replies.size() > Math.max(MAX_REPLIES, before.library.replies.size())) {
+                return WriteResult.CAPACITY_LIMIT;
+            }
             JSONArray rows = new JSONArray();
             for (Reply reply : replies) {
                 rows.put(new JSONObject().put("id", reply.id).put("name", reply.name)
@@ -364,6 +370,11 @@ public final class QuickReplyStore {
                         .put("content", Base64.encodeToString(reply.payload, Base64.NO_WRAP)));
             }
             String raw = rows.toString();
+            int size = raw.getBytes(StandardCharsets.UTF_8).length;
+            if (size > MAX_LIBRARY_BYTES && (!(before.raw instanceof String)
+                    || size > ((String) before.raw).getBytes(StandardCharsets.UTF_8).length)) {
+                return WriteResult.CAPACITY_LIMIT;
+            }
             if (config.getLocalDataSession(owner) != session) {
                 return WriteResult.STALE;
             }

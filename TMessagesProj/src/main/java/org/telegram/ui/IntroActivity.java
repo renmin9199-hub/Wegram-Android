@@ -48,6 +48,7 @@ import org.telegram.messenger.MessagesController;
 import org.telegram.messenger.NotificationCenter;
 import org.telegram.messenger.R;
 import org.telegram.messenger.UserConfig;
+import org.telegram.messenger.BackgroundConnectionPolicy;
 import org.telegram.tgnet.ConnectionsManager;
 import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.ActionBar.BaseFragment;
@@ -85,6 +86,17 @@ public class IntroActivity extends BaseFragment {
             this.art = art;
             this.title = title;
             this.description = description;
+        }
+
+        String titleText(Context context) {
+            return title == R.string.WegramIntroPage1Title
+                    ? context.getString(title, UserConfig.MAX_ACCOUNT_COUNT) : context.getString(title);
+        }
+
+        String descriptionText(Context context) {
+            return description == R.string.WegramIntroPage1Description
+                    ? context.getString(description, BackgroundConnectionPolicy.MAX_BACKGROUND_CONNECTIONS)
+                    : context.getString(description);
         }
     }
 
@@ -509,8 +521,8 @@ public class IntroActivity extends BaseFragment {
             int currentCopy = 0;
             for (int page = 0; page < SLIDES.length; page++) {
                 final Slide slide = SLIDES[page];
-                titleMeasure.setText(resourceContext.getString(slide.title));
-                descriptionMeasure.setText(resourceContext.getString(slide.description));
+                titleMeasure.setText(slide.titleText(resourceContext));
+                descriptionMeasure.setText(slide.descriptionText(resourceContext));
                 titleMeasure.measure(copyWidthSpec, naturalHeight);
                 descriptionMeasure.measure(copyWidthSpec, naturalHeight);
                 final int copyHeight = titleMeasure.getMeasuredHeight() + descriptionMeasure.getMeasuredHeight()
@@ -701,12 +713,12 @@ public class IntroActivity extends BaseFragment {
             addView(textPanel, flowWidth(ViewGroup.LayoutParams.MATCH_PARENT, 0));
 
             final TextView title = createSlideTitle(context);
-            title.setText(resourceContext.getString(slide.title));
+            title.setText(slide.titleText(resourceContext));
             ViewCompat.setAccessibilityHeading(title, true);
             textPanel.addView(title, flowWidth(ViewGroup.LayoutParams.MATCH_PARENT, 0));
 
             final TextView description = createSlideDescription(context);
-            description.setText(resourceContext.getString(slide.description));
+            description.setText(slide.descriptionText(resourceContext));
             textPanel.addView(description, flowWidth(ViewGroup.LayoutParams.MATCH_PARENT, TITLE_DESCRIPTION_GAP_DP));
         }
 

@@ -72,9 +72,10 @@ public:
     void switchBackend(bool restart);
     void resumeNetwork(bool partial);
     void pauseNetwork();
+    void setBackgroundConnectionAllowed(bool allowed);
     void setNetworkAvailable(bool value, int32_t type, bool slow);
     void setIpStrategy(uint8_t value);
-    void init(uint32_t version, int32_t layer, int32_t apiId, std::string deviceModel, std::string systemVersion, std::string appVersion, std::string langCode, std::string systemLangCode, std::string configPath, std::string logPath, std::string regId, std::string cFingerprint, std::string installerId, std::string packageId, int32_t timezoneOffset, int64_t userId, bool userPremium, bool isPaused, bool enablePushConnection, bool hasNetwork, int32_t networkType, int32_t performanceClass);
+    void init(uint32_t version, int32_t layer, int32_t apiId, std::string deviceModel, std::string systemVersion, std::string appVersion, std::string langCode, std::string systemLangCode, std::string configPath, std::string logPath, std::string regId, std::string cFingerprint, std::string installerId, std::string packageId, int32_t timezoneOffset, int64_t userId, bool userPremium, bool isPaused, bool enablePushConnection, bool hasNetwork, int32_t networkType, int32_t performanceClass, bool backgroundConnectionAllowed);
     void setProxySettings(std::string address, uint16_t port, std::string username, std::string password, std::string secret);
     void setLangCode(std::string langCode);
     void setRegId(std::string regId);
@@ -103,11 +104,14 @@ private:
     static void *ThreadProc(void *data);
 
     void initDatacenters();
+    void refreshAfterAddressChange(Datacenter *datacenter, bool workaround);
     void loadConfig();
     void saveConfig();
     void saveConfigInternal(NativeByteBuffer *buffer);
     void select();
     void wakeup();
+    void resumeNetworkInternal(bool partial);
+    NativeByteBuffer *getNetworkBuffer();
     void processServerResponse(TLObject *message, int64_t messageId, int32_t messageSeqNo, int64_t messageSalt, Connection *connection, int64_t innerMsgId, int64_t containerMessageId);
     void sendPing(Datacenter *datacenter, bool usePushConnection);
     void sendMessagesToConnection(std::vector<std::unique_ptr<NetworkMessage>> &messages, Connection *connection, bool reportAck);
@@ -192,6 +196,7 @@ private:
     std::list<EventObject *> events;
 
     std::map<uint32_t, Datacenter *> datacenters;
+    std::map<uint32_t, bool> deferredAddressRefreshes;
     std::map<int32_t, std::vector<std::int32_t>> quickAckIdToRequestIds;
     int32_t pingTime;
     int64_t pingTimeMs;
@@ -240,6 +245,7 @@ private:
     std::string proxyAddress = "";
     std::string proxySecret = "";
     uint16_t proxyPort = 1080;
+    bool engineProxyUpdatePending = false;
     int32_t lastPingProxyId = 2000000;
     std::vector<std::unique_ptr<ProxyCheckInfo>> proxyCheckQueue;
     std::vector<std::unique_ptr<ProxyCheckInfo>> proxyActiveChecks;
@@ -253,6 +259,7 @@ private:
     int32_t timeDifference = 0;
     int64_t lastOutgoingMessageId = 0;
     bool networkAvailable = true;
+    std::atomic_bool backgroundConnectionAllowed{true};
     bool networkSlow = false;
     uint8_t ipStrategy = USE_IPV4_ONLY;
     bool lastProtocolIsIpv6 = false;
@@ -262,7 +269,7 @@ private:
     int epolFd;
     int eventFd;
     int *pipeFd = nullptr;
-    NativeByteBuffer *networkBuffer;
+    NativeByteBuffer *networkBuffer = nullptr;
 
     requestsList waitingLoginRequests;
     requestsList requestsQueue;

@@ -8,6 +8,7 @@
 
 package org.telegram.messenger;
 
+import org.telegram.messenger.simbinding.SimBindController;
 import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.app.Application;
@@ -48,6 +49,8 @@ import org.telegram.ui.LauncherIconController;
 
 import java.io.File;
 import java.util.Locale;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 
 public class ApplicationLoader extends Application {
 
@@ -60,6 +63,7 @@ public class ApplicationLoader extends Application {
 
     private static ConnectivityManager connectivityManager;
     private static volatile boolean applicationInited = false;
+    private static final AtomicInteger startedAccounts = new AtomicInteger();
     private static volatile  ConnectivityManager.NetworkCallback networkCallback;
     private static long lastNetworkCheckTypeTime;
     private static int lastKnownNetworkType = -1;
@@ -69,6 +73,11 @@ public class ApplicationLoader extends Application {
     public static volatile boolean isScreenOn = false;
     public static volatile boolean mainInterfacePaused = true;
     public static volatile boolean mainInterfaceStopped = true;
+    public static volatile boolean mainInterfaceVisibleInSplitScreen;
+
+    static boolean isAccountScreenVisible() {
+        return isScreenOn && (!mainInterfacePaused || !mainInterfaceStopped && mainInterfaceVisibleInSplitScreen);
+    }
     public static volatile boolean externalInterfacePaused = true;
     public static volatile boolean mainInterfacePausedStageQueue = true;
     public static boolean canDrawOverlays;
@@ -77,6 +86,13 @@ public class ApplicationLoader extends Application {
     private static PushListenerController.IPushListenerServiceProvider pushProvider;
     private static IMapsProvider mapsProvider;
     private static ILocationServiceProvider locationServiceProvider;
+
+    // The service belongs to the process, not to an account. These fields are main-thread only.
+    private static final AtomicBoolean pushServiceUpdateQueued = new AtomicBoolean();
+    private static NotificationsService notificationService;
+    private static boolean notificationServiceStartRequested;
+    private static boolean notificationServiceStopRequested;
+    private static boolean notificationServiceStartBlocked;
 
     @Override
     protected void attachBaseContext(Context base) {
@@ -206,6 +222,7 @@ public class ApplicationLoader extends Application {
             BroadcastReceiver networkStateReceiver = new BroadcastReceiver() {
                 @Override
                 public void onReceive(Context context, Intent intent) {
+                    NetworkInfo previousNetwork = currentNetworkInfo;
                     try {
                         currentNetworkInfo = connectivityManager.getActiveNetworkInfo();
                     } catch (Throwable ignore) {
@@ -214,8 +231,19 @@ public class ApplicationLoader extends Application {
 
                     boolean isSlow = isConnectionSlow();
                     for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
-                        ConnectionsManager.getInstance(a).checkConnection();
-                        FileLoader.getInstance(a).onNetworkChanged(isSlow);
+                        ConnectionsManager connections = ConnectionsManager.getInstanceIfCreated(a);
+                        if (connections != null) {
+                            connections.checkConnection();
+                        }
+                        FileLoader files = FileLoader.getInstanceIfCreated(a);
+                        if (files != null) {
+                            files.onNetworkChanged(isSlow);
+                        }
+                    }
+                    NetworkInfo network = currentNetworkInfo;
+                    if (network != null && network.isConnected() && (previousNetwork == null
+                            || !previousNetwork.isConnected() || previousNetwork.getType() != network.getType())) {
+                        PushListenerController.onFirebaseRecoveryOpportunity();
                     }
                 }
             };
@@ -248,20 +276,11 @@ public class ApplicationLoader extends Application {
 
         SharedConfig.loadConfig();
         SharedPrefsHelper.init(applicationContext);
-        DownloadController.migrateActiveAccounts();
-        for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) { //TODO improve account
-            UserConfig.getInstance(a).loadConfig();
-            MessagesController.getInstance(a);
-            if (a == 0) {
-                SharedConfig.pushStringStatus = "__FIREBASE_GENERATING_SINCE_" + ConnectionsManager.getInstance(a).getCurrentTime() + "__";
-            } else {
-                ConnectionsManager.getInstance(a);
-            }
-            TLRPC.User user = UserConfig.getInstance(a).getCurrentUser();
-            if (user != null) {
-                MessagesController.getInstance(a).putUser(user, true);
-                SendMessagesHelper.getInstance(a).checkUnsentMessages();
-                FeedReports.resume(a);
+        UserConfig.getAccountForDisplay(0);
+        initializeAccount(UserConfig.selectedAccount);
+        for (int account : UserConfig.getActivatedAccounts()) {
+            if (BackgroundConnectionPolicy.isConnectionEnabled(account)) {
+                initializeAccount(account);
             }
         }
         WegramLocal.resumeConfirmedDeletions();
@@ -273,10 +292,6 @@ public class ApplicationLoader extends Application {
         }
 
         MediaController.getInstance();
-        for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) { //TODO improve account
-            ContactsController.getInstance(a).checkAppAccount();
-            DownloadController.getInstance(a);
-        }
         BillingController.getInstance().startConnection();
         // HTML widgets: the isolated engine's process up front, after the app's own start, so that a widget's first
         // frame does not wait for it.
@@ -284,6 +299,37 @@ public class ApplicationLoader extends Application {
             org.telegram.utils.twidget.WidgetSandboxSession.prewarmEngine(applicationContext);
             org.telegram.ui.Dictation.DictationLid.ensureOnStartup(applicationContext);
         }), 3000);
+    }
+
+    static void initializeAccount(int account) {
+        if (!applicationInited || account < 0 || account >= UserConfig.MAX_ACCOUNT_COUNT) {
+            return;
+        }
+        int slot = 1 << account;
+        int started;
+        do {
+            started = startedAccounts.get();
+            if ((started & slot) != 0) {
+                return;
+            }
+        } while (!startedAccounts.compareAndSet(started, started | slot));
+        UserConfig config = UserConfig.getInstance(account);
+        config.loadConfig();
+        TLRPC.User user = config.getCurrentUser();
+        MessagesController controller = MessagesController.getInstance(account);
+        ConnectionsManager.getInstance(account);
+        if (user != null) {
+            controller.putUser(user, true);
+            SendMessagesHelper.getInstance(account).checkUnsentMessages();
+            FeedReports.resume(account);
+            DownloadController.migrateAccount(account);
+        }
+        ContactsController.getInstance(account).checkAppAccount();
+        DownloadController.getInstance(account);
+    }
+
+    static void resetAccountInitialization(int account) {
+        startedAccounts.getAndUpdate(mask -> mask & ~(1 << account));
     }
 
     public ApplicationLoader() {
@@ -355,9 +401,24 @@ public class ApplicationLoader extends Application {
                 super.onActivityStarted(activity);
                 if (wasInBackground) {
                     ensureCurrentNetworkGet(true);
+                    BackgroundConnectionPolicy.onForegroundStateChanged();
                     // A previous background start may have been rejected by Android.
                     // Retry when the user brings an activity to the foreground.
-                    startPushService();
+                    onBackgroundServiceStartOpportunity();
+                    if (applicationInited) {
+                        PushListenerController.onFirebaseRecoveryOpportunity();
+                    }
+                    SimBindController.onAppForeground();
+                }
+            }
+
+            @Override
+            public void onActivityStopped(Activity activity) {
+                final boolean wasInBackground = isBackground();
+                super.onActivityStopped(activity);
+                if (!wasInBackground && isBackground()) {
+                    BackgroundConnectionPolicy.onForegroundStateChanged();
+                    SimBindController.onAppBackground();
                 }
             }
         };
@@ -371,6 +432,9 @@ public class ApplicationLoader extends Application {
 
         applicationHandler = new Handler(applicationContext.getMainLooper());
 
+        if (WegramDeveloperTools.isEnabled(applicationContext)) {
+            Utilities.globalQueue.postRunnable(() -> WegramTestUpdatePackage.cleanupExpiredFiles(applicationContext));
+        }
         AndroidUtilities.runOnUIThread(ApplicationLoader::startPushService);
 
         LauncherIconController.tryFixLauncherIconIfNeeded();
@@ -386,24 +450,86 @@ public class ApplicationLoader extends Application {
     });
 
     public static void startPushService() {
-        if (applicationContext == null) {
+        if (applicationHandler == null || !pushServiceUpdateQueued.compareAndSet(false, true)) {
+            return;
+        }
+        AndroidUtilities.runOnUIThread(() -> {
+            pushServiceUpdateQueued.set(false);
+            updatePushService();
+        });
+    }
+
+    static void onBackgroundServiceStartOpportunity() {
+        // A genuine foreground, boot, or package-replacement event may allow an Android service start.
+        notificationServiceStartBlocked = false;
+        startPushService();
+    }
+
+    private static void updatePushService() {
+        if (applicationContext == null) return;
+        BackgroundConnectionPolicy.applyToActiveConnections();
+        boolean run = BackgroundConnectionPolicy.shouldRunService();
+        if (run) {
+            if (notificationService != null || notificationServiceStartRequested || notificationServiceStartBlocked) return;
+        } else if (notificationService == null || notificationServiceStopRequested) {
+            // Let an accepted foreground start complete its Android promotion deadline first.
             return;
         }
         try {
             Intent intent = new Intent(applicationContext, NotificationsService.class);
-            if (BackgroundConnectionPolicy.shouldRunService()) {
+            if (run) {
+                notificationServiceStartRequested = true;
                 if (Build.VERSION.SDK_INT >= 26) {
                     applicationContext.startForegroundService(intent);
                 } else {
                     applicationContext.startService(intent);
                 }
             } else {
-                applicationContext.stopService(intent);
+                notificationServiceStopRequested = applicationContext.stopService(intent);
             }
         } catch (RuntimeException error) {
-            // Includes Android's background-start restrictions. Respect the rejection;
-            // onActivityStarted will try again after a genuine foreground transition.
+            if (run) {
+                notificationServiceStartRequested = false;
+                notificationServiceStartBlocked = true;
+            }
             FileLog.e("Unable to update the background notification service", error);
+        }
+    }
+
+    static void onNotificationServiceStarted(NotificationsService service) {
+        notificationService = service;
+        notificationServiceStartRequested = false;
+        notificationServiceStopRequested = false;
+        notificationServiceStartBlocked = false;
+    }
+
+    static void onNotificationServiceStartFailed() {
+        notificationServiceStartRequested = false;
+        notificationServiceStartBlocked = true;
+    }
+
+    static void onNotificationServiceStoppingByPolicy(NotificationsService service) {
+        if (notificationService == service) {
+            notificationServiceStopRequested = true;
+        }
+    }
+
+    static void onNotificationServiceDestroyed(NotificationsService service) {
+        if (notificationService != service) return;
+        notificationService = null;
+        boolean stoppedByPolicy = notificationServiceStopRequested;
+        notificationServiceStopRequested = false;
+        if (stoppedByPolicy) {
+            // Reconcile if FCM or user settings changed while the previous service was stopping.
+            startPushService();
+        }
+    }
+
+    @Override
+    public void onTrimMemory(int level) {
+        super.onTrimMemory(level);
+        if (level >= TRIM_MEMORY_BACKGROUND) {
+            ImageLoader.trimMemoryIfInitialized();
         }
     }
 
@@ -426,6 +552,11 @@ public class ApplicationLoader extends Application {
 
     private void initPushServices() {
         AndroidUtilities.runOnUIThread(() -> {
+            if (BuildConfig.WEGRAM_FIREBASE_ENABLED
+                    && getPushProvider().getPushType() == PushListenerController.PUSH_TYPE_FIREBASE) {
+                getPushProvider().onRequestPushToken();
+                return;
+            }
             if (getPushProvider().hasServices()) {
                 getPushProvider().onRequestPushToken();
             } else {

@@ -335,6 +335,10 @@ public class GroupCallMessagesController extends BaseController {
         return localInstance;
     }
 
+    public static synchronized GroupCallMessagesController getInstanceIfCreated(int account) {
+        return Instance[account];
+    }
+
     private GroupCallMessagesController(int accountId) {
         super(accountId);
     }

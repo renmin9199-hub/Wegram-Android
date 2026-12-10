@@ -21,12 +21,12 @@ import com.google.android.gms.wearable.Wearable;
 
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.ApplicationLoader;
+import org.telegram.messenger.BackgroundConnectionPolicy;
 import org.telegram.messenger.Emoji;
 import org.telegram.messenger.FileLog;
 import org.telegram.messenger.MediaDataController;
 import org.telegram.messenger.NotificationCenter;
 import org.telegram.messenger.R;
-import org.telegram.messenger.MessagesController;
 import org.telegram.messenger.UserConfig;
 import org.telegram.tgnet.ConnectionsManager;
 import org.telegram.tgnet.TLObject;
@@ -217,18 +217,19 @@ public class WearAuthSheet {
 
         int nonTestAccount = UserConfig.selectedAccount;
         final ArrayList<Integer> accountNumbers = new ArrayList<>();
-        accountNumbers.clear();
-        for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
-            if (UserConfig.getInstance(a).isClientActivated()) {
-                if (!ConnectionsManager.getInstance(a).isTestBackend()) {
-                    nonTestAccount = a;
-                }
-                accountNumbers.add(a);
+        for (int account : UserConfig.getActivatedAccounts()) {
+            if (!UserConfig.getAccountForDisplay(account).isClientActivated()) {
+                continue;
             }
+            if ((account == UserConfig.selectedAccount || BackgroundConnectionPolicy.isConnectionEnabled(account))
+                    && Boolean.FALSE.equals(ConnectionsManager.getAccountTestBackend(account))) {
+                nonTestAccount = account;
+            }
+            accountNumbers.add(account);
         }
         Collections.sort(accountNumbers, (o1, o2) -> {
-            long l1 = UserConfig.getInstance(o1).loginTime;
-            long l2 = UserConfig.getInstance(o2).loginTime;
+            long l1 = UserConfig.getAccountForDisplay(o1).loginTime;
+            long l2 = UserConfig.getAccountForDisplay(o2).loginTime;
             if (l1 > l2) {
                 return 1;
             } else if (l1 < l2) {
@@ -247,10 +248,12 @@ public class WearAuthSheet {
         accountImageView.getImageReceiver().setCrossfadeWithOldImage(true);
         final AvatarDrawable accountAvatarDrawable = new AvatarDrawable();
 
-        final int[] selectedAccount = new int[] { UserConfig.selectedAccount };
-        final TLRPC.User self = UserConfig.getInstance(selectedAccount[0]).getCurrentUser();
-        accountAvatarDrawable.setInfo(self);
-        accountImageView.setForUserOrChat(self, accountAvatarDrawable);
+        final int initialAccount = accountNumbers.contains(UserConfig.selectedAccount) ? UserConfig.selectedAccount : accountNumbers.get(0);
+        final int[] selectedAccount = {initialAccount};
+        final UserConfig initialConfig = UserConfig.getAccountForDisplay(initialAccount);
+        final long[] selectedOwner = {initialConfig.getClientUserId()};
+        final String[] selectedSession = {initialConfig.getNotificationSessionId()};
+        SleepingAccountsActivity.bindLocalAvatar(accountImageView, accountAvatarDrawable, initialConfig.getCurrentUser());
 
         accountSelectorInnerLayout.addView(accountImageView, LayoutHelper.createFrame(28, 28, Gravity.LEFT | Gravity.FILL_VERTICAL));
         final ImageView accountSelectorIconView = new ImageView(context);
@@ -295,12 +298,17 @@ public class WearAuthSheet {
         accountSelectorLayout.setOnClickListener(v -> {
             ItemOptions i = ItemOptions.makeOptions(sheet.container, sheet.getResourcesProvider(), accountSelectorInnerLayout);
             for (int account : accountNumbers) {
-                final TLRPC.User user = UserConfig.getInstance(account).getCurrentUser();
+                final UserConfig config = UserConfig.getAccountForDisplay(account);
+                final TLRPC.User user = config.getCurrentUser();
                 if (user == null) continue;
                 i.addAccount(account, selectedAccount[0] == account, () -> {
+                    if (config.getClientUserId() != user.id || button.isLoading()) {
+                        return;
+                    }
                     selectedAccount[0] = account;
-                    accountAvatarDrawable.setInfo(user);
-                    accountImageView.setForUserOrChat(user, accountAvatarDrawable);
+                    selectedOwner[0] = user.id;
+                    selectedSession[0] = config.getNotificationSessionId();
+                    SleepingAccountsActivity.bindLocalAvatar(accountImageView, accountAvatarDrawable, user);
                 });
             }
             i
@@ -316,6 +324,12 @@ public class WearAuthSheet {
             if (button.isLoading()) return;
             final AuthSession session = currentSession;
             if (session == null) return;
+            final int account = selectedAccount[0];
+            final long owner = selectedOwner[0];
+            final String loginSession = selectedSession[0];
+            if (!UserConfig.getAccountForDisplay(account).matchesLoginSession(owner, loginSession)) {
+                return;
+            }
             button.setLoading(true);
             final Context ctx = v.getContext().getApplicationContext();
             final byte[] payload;
@@ -331,7 +345,10 @@ public class WearAuthSheet {
                 .addOnSuccessListener(id -> {
                     FileLog.d("wear-auth: /answer delivered to " + session.originNodeId);
                     button.setLoading(false);
-                    showEmojis(selectedAccount[0], session.emojis);
+                    if (currentSession == session && currentSheet == sheet && !sheet.isDismissed()
+                            && UserConfig.getAccountForDisplay(account).matchesLoginSession(owner, loginSession)) {
+                        showEmojis(account, owner, loginSession, session.emojis);
+                    }
                 })
                 .addOnFailureListener(e -> {
                     FileLog.e("wear-auth: /answer send failed: " + e.getMessage());
@@ -343,7 +360,7 @@ public class WearAuthSheet {
         sheet.show();
     }
 
-    public static void showEmojis(final int account, List<String> emojis) {
+    private static void showEmojis(final int account, final long owner, final String loginSession, List<String> emojis) {
         if (emojis == null || emojis.isEmpty()) return;
 
         Context context = LaunchActivity.instance;
@@ -392,6 +409,17 @@ public class WearAuthSheet {
         sheet.setBackgroundColorKey(Theme.key_windowBackgroundGray);
         sheet.fixNavigationBarKey(Theme.key_windowBackgroundGray);
 
+        final int[] pendingAuth = {0};
+        sheet.setOnDismissListener(() -> {
+            int token = pendingAuth[0];
+            pendingAuth[0] = 0;
+            if (token != 0) {
+                ConnectionsManager connection = ConnectionsManager.getInstanceIfCreated(account);
+                if (connection != null) {
+                    connection.cancelRequest(token, true);
+                }
+            }
+        });
         currentSheet = sheet;
         sheet.show();
 
@@ -407,8 +435,13 @@ public class WearAuthSheet {
             final TLRPC.TL_messages_requestUrlAuth req = new TLRPC.TL_messages_requestUrlAuth();
             req.flags |= TLObject.FLAG_2;
             req.url = "https://web.telegram.org/";
-            ConnectionsManager.getInstance(account).sendRequestTyped(req, AndroidUtilities::runOnUIThread, (res, err) -> {
+            pendingAuth[0] = ConnectionsManager.sendForegroundUrlAuthRequest(account, owner, loginSession, req, (res, err) -> {
+                pendingAuth[0] = 0;
                 button.setLoading(false);
+                if (currentSession != session || currentSheet != sheet || sheet.isDismissed()
+                        || !UserConfig.getAccountForDisplay(account).matchesLoginSession(owner, loginSession)) {
+                    return;
+                }
                 if (res instanceof TLRPC.TL_urlAuthResultAccepted) {
                     final Uri uri = Uri.parse(((TLRPC.TL_urlAuthResultAccepted) res).url);
                     final Uri query = Uri.parse("?" + uri.getFragment());
@@ -438,8 +471,10 @@ public class WearAuthSheet {
                         .addOnSuccessListener(id -> {
                             FileLog.d("wear-auth: /token delivered to " + session.originNodeId);
                             button.setLoading(false);
-                            currentSession = null;
-                            cancel();
+                            if (currentSession == session) {
+                                currentSession = null;
+                                cancel();
+                            }
                         })
                         .addOnFailureListener(e -> {
                             FileLog.e("wear-auth: /token send failed: " + e.getMessage());
@@ -454,6 +489,11 @@ public class WearAuthSheet {
                         .showForError("NO_TOKEN");
                 }
             });
+            if (pendingAuth[0] == 0) {
+                button.setLoading(false);
+                BulletinFactory.of(sheet.topBulletinContainer, sheet.getResourcesProvider())
+                        .createSimpleBulletin(R.raw.error, getString(R.string.ErrorOccurred)).show();
+            }
         });
     }
 
