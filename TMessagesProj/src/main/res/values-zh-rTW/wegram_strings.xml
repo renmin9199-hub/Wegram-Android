@@ -8,8 +8,8 @@
     <string name="WegramIntroDarkTheme">切換到深色主題</string>
     <string name="WegramIntroGetStarted">開始使用</string>
     <string name="WegramIntroPagePosition">第 %1$d 頁，共 %2$d 頁</string>
-    <string name="WegramIntroPage1Title">最多支援 %1$d 個帳號</string>
-    <string name="WegramIntroPage1Description">最多 %1$d 個帳號可在背景保持活躍</string>
+    <string name="WegramIntroPage1Title">最多可登入 %1$d 個帳號</string>
+    <string name="WegramIntroPage1Description">最多 %1$d 個帳號可保持背景連線</string>
     <string name="WegramIntroPage2Title">快速回覆與選單</string>
     <string name="WegramIntroPage2Description">關鍵字快速回覆\n編輯選單排序 · 訊息選單排序</string>
     <string name="WegramIntroPage3Title">聯絡人與訊息</string>

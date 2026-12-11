@@ -1,5 +1,20 @@
 # Changelog
 
+<!-- wegram-release:74299 -->
+## 13.4.6 (74299)
+
+### English
+
+- The first welcome screen now shows that users can sign in to up to 30 accounts, with up to 10 background connections.
+- The welcome screens now reflect light and dark theme changes and use smaller illustrations.
+- Preserved distinct list row types during release optimization to prevent rows from displaying as the wrong control.
+
+### 中文
+
+- 首张引导页显示最多可登录 30 个账号，并说明最多 10 个账号可保持后台连接。
+- 引导页可随深浅主题切换更新，并缩小了插画资源体积。
+- 发布构建保留不同列表行的类型，避免列表项被渲染成错误控件。
+
 <!-- wegram-release:74289 -->
 ## 13.4.6 (74289)
 

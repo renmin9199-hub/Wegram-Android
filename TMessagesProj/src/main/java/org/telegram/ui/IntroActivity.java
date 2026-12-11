@@ -19,10 +19,12 @@ import android.content.pm.ActivityInfo;
 import android.content.res.ColorStateList;
 import android.content.res.Configuration;
 import android.graphics.Color;
+import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
 import android.os.Build;
 import android.text.Layout;
+import android.text.TextUtils;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
@@ -43,6 +45,7 @@ import androidx.viewpager.widget.PagerAdapter;
 import androidx.viewpager.widget.ViewPager;
 
 import org.telegram.messenger.AndroidUtilities;
+import org.telegram.messenger.ApplicationLoader;
 import org.telegram.messenger.LocaleController;
 import org.telegram.messenger.MessagesController;
 import org.telegram.messenger.NotificationCenter;
@@ -118,8 +121,10 @@ public class IntroActivity extends BaseFragment {
     private String welcomeLanguageTag;
     private Context resourceContext;
     private ViewPager pager;
+    private IntroColumn footer;
     private LinearLayout pageIndicator;
     private Button actionButton;
+    private TextView brandName;
     private TextView languageButton;
     private ImageView themeButton;
     private TextView disclosure;
@@ -141,7 +146,6 @@ public class IntroActivity extends BaseFragment {
         final IntroRoot root = new IntroRoot(context);
         root.setFillViewport(true);
         root.setVerticalScrollBarEnabled(false);
-        root.setBackgroundColor(SURFACE_COLOR);
         fragmentView = root;
 
         final IntroLayout content = new IntroLayout(context, root);
@@ -166,9 +170,8 @@ public class IntroActivity extends BaseFragment {
 
         final FrameLayout footerFrame = new FrameLayout(context);
         content.addView(footerFrame, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        final IntroColumn footer = new IntroColumn(context);
+        footer = new IntroColumn(context);
         footer.setPadding(dp(24), dp(8), dp(24), dp(10));
-        footer.setBackgroundColor(SURFACE_COLOR);
         footerFrame.addView(footer, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER_HORIZONTAL));
 
         pageIndicator = new LinearLayout(context);
@@ -208,17 +211,13 @@ public class IntroActivity extends BaseFragment {
         languageButton.setGravity(Gravity.CENTER);
         languageButton.setMinHeight(dp(48));
         languageButton.setPadding(dp(12), dp(8), dp(12), dp(8));
-        languageButton.setBackground(Theme.createSimpleSelectorRoundRectDrawable(dp(12), Color.TRANSPARENT, 0x160B75B9));
         languageButton.setFocusable(true);
         languageButton.setOnClickListener(v -> showLanguagePicker());
         options.addView(languageButton, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
 
         themeButton = new ImageView(context);
-        themeButton.setImageResource(R.drawable.msg_theme);
-        themeButton.setColorFilter(ACTION_COLOR);
         themeButton.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
         themeButton.setPadding(dp(12), dp(12), dp(12), dp(12));
-        themeButton.setBackground(Theme.createSimpleSelectorRoundRectDrawable(dp(12), Color.TRANSPARENT, 0x160B75B9));
         themeButton.setFocusable(true);
         themeButton.setOnClickListener(v -> switchTheme());
         options.addView(themeButton, new LinearLayout.LayoutParams(dp(48), dp(48)));
@@ -227,6 +226,7 @@ public class IntroActivity extends BaseFragment {
         footer.addView(disclosure, flowWidth(ViewGroup.LayoutParams.MATCH_PARENT, 0));
 
         refreshLanguage(true);
+        onThemeColorsChanged();
         ConnectionsManager.getInstance(currentAccount).updateDcSettings();
         LocaleController.getInstance().loadRemoteLanguages(currentAccount);
         return root;
@@ -310,6 +310,17 @@ public class IntroActivity extends BaseFragment {
             selectedPage = page;
             MessagesController.getGlobalMainSettings().edit().putInt(PAGE_SETTING, selectedPage).apply();
         }
+        updatePageIndicator();
+        pageIndicator.setContentDescription(resourceContext.getString(R.string.WegramIntroPagePosition, selectedPage + 1, SLIDES.length));
+        actionButton.setText(resourceContext.getString(selectedPage == SLIDES.length - 1
+                ? R.string.WegramIntroGetStarted : R.string.WegramIntroNext));
+        updateSlideAccessibility();
+    }
+
+    private void updatePageIndicator() {
+        final boolean dark = Theme.isCurrentThemeDark();
+        final int activeColor = dark ? getUnanimatedColor(Theme.key_windowBackgroundWhiteBlueText) : ACTION_COLOR;
+        final int inactiveColor = dark ? getUnanimatedColor(Theme.key_windowBackgroundWhiteGrayText) : INACTIVE_DOT_COLOR;
         for (int index = 0; index < SLIDES.length; index++) {
             final View dot = pageIndicator.getChildAt(index);
             final boolean active = index == selectedPage;
@@ -319,16 +330,16 @@ public class IntroActivity extends BaseFragment {
                 params.width = dotWidth;
                 dot.setLayoutParams(params);
             }
-            final GradientDrawable background = new GradientDrawable();
-            background.setCornerRadius(dp(4));
-            background.setColor(active ? ACTION_COLOR : INACTIVE_DOT_COLOR);
-            dot.setBackground(background);
+            final int color = active ? activeColor : inactiveColor;
+            final Integer previousColor = (Integer) dot.getTag();
+            if (previousColor == null || previousColor != color) {
+                final GradientDrawable background = new GradientDrawable();
+                background.setCornerRadius(dp(4));
+                background.setColor(color);
+                dot.setBackground(background);
+                dot.setTag(color);
+            }
         }
-
-        pageIndicator.setContentDescription(resourceContext.getString(R.string.WegramIntroPagePosition, selectedPage + 1, SLIDES.length));
-        actionButton.setText(resourceContext.getString(selectedPage == SLIDES.length - 1
-                ? R.string.WegramIntroGetStarted : R.string.WegramIntroNext));
-        updateSlideAccessibility();
     }
 
     private void updateSlideAccessibility() {
@@ -354,23 +365,39 @@ public class IntroActivity extends BaseFragment {
         if (DialogsActivity.switchingTheme) {
             return;
         }
-        final boolean toDark = !Theme.isCurrentThemeDark();
-        final Theme.ThemeInfo theme = Theme.getTheme(toDark ? "Night" : "Blue");
+        final Theme.ThemeInfo currentTheme = Theme.getActiveTheme();
+        final boolean toDark = !currentTheme.isDark();
+        final SharedPreferences preferences = ApplicationLoader.applicationContext.getSharedPreferences("themeconfig", Context.MODE_PRIVATE);
+        final String targetKey = toDark ? "lastDarkTheme" : "lastDayTheme";
+        Theme.ThemeInfo theme = Theme.getTheme(preferences.getString(targetKey, null));
+        if (theme == null || theme.isDark() != toDark) {
+            theme = toDark ? Theme.getCurrentNightTheme() : Theme.getCurrentTheme();
+        }
+        if (theme == null || theme.isDark() != toDark) {
+            theme = Theme.getTheme(toDark ? "Night" : "wegram_frosted_glacier");
+        }
         if (theme == null) {
             return;
+        }
+        final String currentKey = toDark ? "lastDayTheme" : "lastDarkTheme";
+        if (!currentTheme.getKey().equals(preferences.getString(currentKey, null))) {
+            preferences.edit().putString(currentKey, currentTheme.getKey()).apply();
         }
         Theme.selectedAutoNightType = Theme.AUTO_NIGHT_TYPE_NONE;
         Theme.saveAutoNightThemeConfig();
         Theme.cancelAutoNightThemeCallbacks();
         NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.needSetDayNightTheme,
                 theme, false, null, -1, toDark, null);
-        updateThemeAction();
     }
 
     private void updateThemeAction() {
         if (themeButton != null && resourceContext != null) {
-            themeButton.setContentDescription(resourceContext.getString(Theme.isCurrentThemeDark()
-                    ? R.string.WegramIntroLightTheme : R.string.WegramIntroDarkTheme));
+            final boolean dark = Theme.isCurrentThemeDark();
+            final String description = resourceContext.getString(dark ? R.string.WegramIntroLightTheme : R.string.WegramIntroDarkTheme);
+            if (!TextUtils.equals(themeButton.getContentDescription(), description)) {
+                themeButton.setImageResource(dark ? R.drawable.menu_day_mode_24 : R.drawable.menu_night_mode_24);
+                themeButton.setContentDescription(description);
+            }
         }
     }
 
@@ -391,7 +418,47 @@ public class IntroActivity extends BaseFragment {
 
     @Override
     public void onThemeColorsChanged() {
+        if (fragmentView == null || disclosure == null) {
+            return;
+        }
+        final boolean dark = Theme.isCurrentThemeDark();
+        final int surface = getSurfaceColor();
+        final boolean surfaceChanged = !(fragmentView.getBackground() instanceof ColorDrawable)
+                || ((ColorDrawable) fragmentView.getBackground()).getColor() != surface;
+        if (surfaceChanged) {
+            fragmentView.setBackgroundColor(surface);
+            footer.setBackgroundColor(surface);
+        }
+        final int controlColor = dark ? getUnanimatedColor(Theme.key_windowBackgroundWhiteBlueText) : ACTION_COLOR;
+        final int selectorColor = dark ? Theme.multAlpha(controlColor, 0.16f) : 0x160B75B9;
+        if (languageButton.getBackground() == null || languageButton.getCurrentTextColor() != controlColor || surfaceChanged) {
+            languageButton.setTextColor(controlColor);
+            languageButton.setBackground(Theme.createSimpleSelectorRoundRectDrawable(dp(12), Color.TRANSPARENT, selectorColor));
+            themeButton.setColorFilter(controlColor);
+            themeButton.setBackground(Theme.createSimpleSelectorRoundRectDrawable(dp(12), Color.TRANSPARENT, selectorColor));
+        }
+        final int titleColor = dark ? getUnanimatedColor(Theme.key_windowBackgroundWhiteBlackText) : TITLE_COLOR;
+        final int secondaryColor = dark ? getUnanimatedColor(Theme.key_windowBackgroundWhiteGrayText) : MUTED_COLOR;
+        brandName.setTextColor(titleColor);
+        disclosure.setTextColor(secondaryColor);
+        for (int index = 0; index < pager.getChildCount(); index++) {
+            final View page = pager.getChildAt(index);
+            if (page instanceof NestedScrollView) {
+                final View child = ((NestedScrollView) page).getChildAt(0);
+                if (child instanceof SlideContent) {
+                    ((SlideContent) child).updateColors(titleColor, dark ? secondaryColor : BODY_COLOR);
+                }
+            }
+        }
+        updatePageIndicator();
         updateThemeAction();
+        if (surfaceChanged && fragmentView.isAttachedToWindow()) {
+            fragmentView.post(() -> {
+                if (getParentLayout() != null && getParentLayout().getLastFragment() == this) {
+                    NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.needCheckSystemBarColors, true);
+                }
+            });
+        }
     }
 
     @Override
@@ -416,12 +483,20 @@ public class IntroActivity extends BaseFragment {
 
     @Override
     public boolean isLightStatusBar() {
-        return true;
+        return !Theme.isCurrentThemeDark();
     }
 
     @Override
     public int getNavigationBarColor() {
-        return Build.VERSION.SDK_INT >= Build.VERSION_CODES.O ? SURFACE_COLOR : TITLE_COLOR;
+        return Build.VERSION.SDK_INT >= Build.VERSION_CODES.O || Theme.isCurrentThemeDark() ? getSurfaceColor() : TITLE_COLOR;
+    }
+
+    private int getSurfaceColor() {
+        return Theme.isCurrentThemeDark() ? getUnanimatedColor(Theme.key_windowBackgroundGray) : SURFACE_COLOR;
+    }
+
+    private static int getUnanimatedColor(int key) {
+        return Theme.getColor(key, null, true);
     }
 
     public IntroActivity setOnLogout() {
@@ -457,7 +532,7 @@ public class IntroActivity extends BaseFragment {
         return params;
     }
 
-    private static View createBrand(Context context) {
+    private View createBrand(Context context) {
         final LinearLayout brand = new LinearLayout(context);
         brand.setGravity(Gravity.CENTER_VERTICAL);
         brand.setPadding(dp(COPY_SIDE_PADDING_DP), dp(10), dp(COPY_SIDE_PADDING_DP), dp(14));
@@ -467,12 +542,12 @@ public class IntroActivity extends BaseFragment {
         mark.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         brand.addView(mark, new LinearLayout.LayoutParams(dp(48), dp(32)));
 
-        final TextView name = textView(context, 23, TITLE_COLOR, true);
-        name.setText(R.string.WgChatListTitle);
+        brandName = textView(context, 23, TITLE_COLOR, true);
+        brandName.setText(R.string.WgChatListTitle);
         final LinearLayout.LayoutParams params =
                 new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         params.setMarginStart(dp(9));
-        brand.addView(name, params);
+        brand.addView(brandName, params);
         return brand;
     }
 
@@ -696,6 +771,8 @@ public class IntroActivity extends BaseFragment {
     private class SlideContent extends IntroColumn {
         private final ImageView artwork;
         private final IntroLayout layout;
+        private final TextView title;
+        private final TextView description;
 
         SlideContent(Context context, Slide slide, IntroLayout layout) {
             super(context);
@@ -712,14 +789,23 @@ public class IntroActivity extends BaseFragment {
             textPanel.setPadding(dp(COPY_SIDE_PADDING_DP), dp(IMAGE_TITLE_GAP_DP), dp(COPY_SIDE_PADDING_DP), dp(SLIDE_BOTTOM_PADDING_DP));
             addView(textPanel, flowWidth(ViewGroup.LayoutParams.MATCH_PARENT, 0));
 
-            final TextView title = createSlideTitle(context);
+            title = createSlideTitle(context);
             title.setText(slide.titleText(resourceContext));
             ViewCompat.setAccessibilityHeading(title, true);
             textPanel.addView(title, flowWidth(ViewGroup.LayoutParams.MATCH_PARENT, 0));
 
-            final TextView description = createSlideDescription(context);
+            description = createSlideDescription(context);
             description.setText(slide.descriptionText(resourceContext));
             textPanel.addView(description, flowWidth(ViewGroup.LayoutParams.MATCH_PARENT, TITLE_DESCRIPTION_GAP_DP));
+            if (Theme.isCurrentThemeDark()) {
+                updateColors(getUnanimatedColor(Theme.key_windowBackgroundWhiteBlackText),
+                        getUnanimatedColor(Theme.key_windowBackgroundWhiteGrayText));
+            }
+        }
+
+        private void updateColors(int titleColor, int descriptionColor) {
+            title.setTextColor(titleColor);
+            description.setTextColor(descriptionColor);
         }
 
         @Override

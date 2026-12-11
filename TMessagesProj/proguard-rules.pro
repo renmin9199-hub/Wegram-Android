@@ -31,8 +31,8 @@
 -keepclasseswithmembers class org.telegram.ui.WegramServiceDirectory {
     private static native boolean verifyEd25519(byte[], byte[], byte[]);
 }
-# UItem registers these row factories by Class. Merging them can make action rows use switch views.
--keep,allowobfuscation class org.telegram.ui.WegramSettingsRows$* extends org.telegram.ui.Components.UItem$UItemFactory {
+# UItem registers each factory by its runtime Class. Preserve distinct class identities and allow renaming.
+-keep,allowobfuscation class * extends org.telegram.ui.Components.UItem$UItemFactory {
     <init>();
 }
 # gifvideo.cpp: FindClass + GetMethodID, called from the native reader.

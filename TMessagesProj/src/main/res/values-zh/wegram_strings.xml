@@ -8,8 +8,8 @@
     <string name="WegramIntroDarkTheme">切换到深色主题</string>
     <string name="WegramIntroGetStarted">开始使用</string>
     <string name="WegramIntroPagePosition">第 %1$d 页，共 %2$d 页</string>
-    <string name="WegramIntroPage1Title">最多支持 %1$d 个账号</string>
-    <string name="WegramIntroPage1Description">最多 %1$d 个账号可在后台保持活跃</string>
+    <string name="WegramIntroPage1Title">最多可登录 %1$d 个账号</string>
+    <string name="WegramIntroPage1Description">最多 %1$d 个账号可保持后台连接</string>
     <string name="WegramIntroPage2Title">快捷回复与菜单</string>
     <string name="WegramIntroPage2Description">关键词快捷回复\n编辑菜单排序 · 消息菜单排序</string>
     <string name="WegramIntroPage3Title">联系人与消息</string>
