@@ -3,6 +3,7 @@
 """Check the production backend guard and run the actual Java metadata reader on local fixtures."""
 
 import argparse
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -177,11 +178,28 @@ def verify_native_config(clang, node):
         subprocess.run([node, TESTS / "WegramAccountBackendNativeFixture.mjs", *outcomes], check=True)
 
 
+def find_native_compiler():
+    if not shutil.which("node"):
+        return None
+    if shutil.which("wasm-ld"):
+        compiler = shutil.which("clang++")
+        if compiler:
+            return Path(compiler)
+    for name in ("ANDROID_SDK_ROOT", "ANDROID_HOME"):
+        if sdk := os.environ.get(name):
+            candidates = sorted(Path(sdk).glob("ndk/*/toolchains/llvm/prebuilt/*/bin/clang++*"), reverse=True)
+            for compiler in candidates:
+                if compiler.name in {"clang++", "clang++.exe"} and compiler.is_file():
+                    linker = "wasm-ld.exe" if compiler.suffix == ".exe" else "wasm-ld"
+                    if compiler.with_name(linker).is_file():
+                        return compiler
+    return None
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--jdk", type=Path, required=True)
-    compiler = shutil.which("clang++") if shutil.which("wasm-ld") and shutil.which("node") else None
-    parser.add_argument("--clang", type=Path, default=compiler, help="Local clang++ with wasm32 support")
+    parser.add_argument("--clang", type=Path, default=find_native_compiler(), help="Local clang++ with wasm32 support")
     parser.add_argument("--node", default="node", help="Node.js executable for the optional native fixture")
     args = parser.parse_args()
     verify_native_wiring()
