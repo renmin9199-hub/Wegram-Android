@@ -1,0 +1,213 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Host shim for the actual Config.cpp and ConnectionsManager startup methods.
+
+using size_t = __SIZE_TYPE__;
+using int32_t = __INT32_TYPE__;
+using int64_t = __INT64_TYPE__;
+using uint32_t = __UINT32_TYPE__;
+using uint64_t = __UINT64_TYPE__;
+using uint8_t = __UINT8_TYPE__;
+
+struct FILE;
+struct stat { uint64_t st_size; uint32_t st_mode; };
+
+extern "C" {
+    FILE *fopen(const char *, const char *);
+    int fclose(FILE *);
+    int fstat(int, struct stat *);
+    size_t fread(void *, size_t, size_t, FILE *);
+    size_t fwrite(const void *, size_t, size_t, FILE *);
+    int fseek(FILE *, long, int);
+    long ftell(FILE *);
+    int rename(const char *, const char *);
+    int remove(const char *);
+    int link(const char *, const char *);
+    int chmod(const char *, int);
+    int fsync(int);
+    int ferror(FILE *);
+    int hostErrno();
+
+    void *memcpy(void *out, const void *in, size_t size) {
+        for (size_t i = 0; i < size; i++) static_cast<char *>(out)[i] = static_cast<const char *>(in)[i];
+        return out;
+    }
+    void *memset(void *out, int value, size_t size) {
+        for (size_t i = 0; i < size; i++) static_cast<char *>(out)[i] = static_cast<char>(value);
+        return out;
+    }
+}
+
+#define errno hostErrno()
+#define ENOENT 2
+#define S_ISREG(mode) ((mode) == 1)
+#define SEEK_SET 0
+#define SEEK_END 2
+#define LOGS_ENABLED false
+#define DEBUG_D(...) ((void)0)
+#define DEBUG_E(...) ((void)0)
+
+int fileno(FILE *file) { return reinterpret_cast<uint32_t>(file); }
+int fflush(FILE *) { return 0; }
+
+namespace std {
+class string {
+    char value[96]{};
+public:
+    string() = default;
+    string(const char *text) {
+        for (size_t i = 0; i < sizeof(value) - 1 && text[i]; i++) value[i] = text[i];
+    }
+    const char *c_str() const { return value; }
+    bool operator==(const char *other) const {
+        size_t i = 0;
+        while (value[i] && value[i] == other[i]) i++;
+        return value[i] == other[i];
+    }
+    string operator+(const string &other) const {
+        string combined = *this;
+        size_t end = 0;
+        while (combined.value[end]) end++;
+        for (size_t i = 0; end < sizeof(value) - 1 && other.value[i]; i++) combined.value[end++] = other.value[i];
+        return combined;
+    }
+};
+}
+
+alignas(16) uint8_t arena[4096];
+size_t allocated;
+void *operator new(size_t size) {
+    size_t start = allocated;
+    allocated = (start + size + 15) & ~size_t(15);
+    if (allocated > sizeof(arena)) __builtin_trap();
+    return arena + start;
+}
+void operator delete(void *) noexcept {}
+void operator delete(void *, size_t) noexcept {}
+
+class NativeByteBuffer {
+    uint8_t data[256]{};
+    uint32_t cursor = 0, limit = sizeof(data);
+public:
+    void reset(uint32_t size) {
+        if (size > sizeof(data)) __builtin_trap();
+        cursor = 0;
+        limit = size;
+    }
+    uint8_t *bytes() { return data; }
+    uint32_t position() const { return cursor; }
+    void reuse() {}
+    uint32_t readUint32(bool *error) {
+        if (cursor + 4 > limit) {
+            if (error) *error = true;
+            return 0;
+        }
+        uint32_t value = 0;
+        for (int shift = 0; shift < 32; shift += 8) value |= uint32_t(data[cursor++]) << shift;
+        return value;
+    }
+    bool readBool(bool *error) {
+        uint32_t value = readUint32(error);
+        if (value == 0x997275b5) return true;
+        if (value != 0xbc799737 && error) *error = true;
+        return false;
+    }
+    int32_t readInt32(bool *error) { return readUint32(error); }
+    int64_t readInt64(bool *error) {
+        uint64_t low = readUint32(error);
+        return low | (uint64_t(readUint32(error)) << 32);
+    }
+    std::string readString(bool *error) {
+        if (readUint32(error) != 0) __builtin_trap();
+        return {};
+    }
+    void write(uint32_t value) {
+        for (int shift = 0; shift < 32; shift += 8) data[cursor++] = value >> shift;
+    }
+};
+
+class BuffersStorage {
+    NativeByteBuffer buffer;
+public:
+    static BuffersStorage &getInstance() { static BuffersStorage result; return result; }
+    NativeByteBuffer *getFreeBuffer(uint32_t size) { buffer.reset(size); return &buffer; }
+};
+
+#include "Config.h"
+
+constexpr int ConnectionStateWaitingForNetwork = 1, HandshakeTypePerm = 1, DEFAULT_DATACENTER_ID = 0;
+int RAND_bytes(uint8_t *, int) { __builtin_trap(); }
+int authorizationReads;
+struct Datacenter {
+    Datacenter(int, NativeByteBuffer *) { authorizationReads++; }
+    uint32_t getDatacenterId() const { return 1; }
+    bool hasPermanentAuthKey() const { return true; }
+    bool isCdnDatacenter = false;
+    void clearAuthKey(int) {}
+};
+struct DataCenters {
+    Datacenter *first = nullptr;
+    Datacenter *&operator[](uint32_t) { return first; }
+    bool empty() const { return first == nullptr; }
+    void clear() { first = nullptr; }
+};
+struct Permission {
+    bool allowed = true;
+    void store(bool value) { allowed = value; }
+};
+struct Delegate { void onLogout(int) { __builtin_trap(); } };
+struct Sessions { void push_back(int64_t) { __builtin_trap(); } };
+
+class ConnectionsManager {
+public:
+    static constexpr bool testBackend = __FIXED_BACKEND__;
+    static constexpr uint32_t configVersion = 5;
+    static ConnectionsManager &getInstance(int32_t) { static ConnectionsManager manager; return manager; }
+    static bool isTestBackend() { return testBackend; }
+    static void switchBackend(bool);
+    void loadConfig();
+    void initEngine() { engineStarts++; }
+    void initDatacenters() { dcStarts++; }
+    void saveConfig() { __builtin_trap(); }
+    Datacenter *getDatacenterWithId(uint32_t) { return datacenters.first; }
+    int getCurrentTime() { return 0; }
+    template <typename Task> void scheduleTask(Task) { __builtin_trap(); }
+
+    Config *config = nullptr;
+    std::string currentConfigPath, lastInitSystemLangcode;
+    uint32_t currentDatacenterId = 0, movingToDatacenterId = 0;
+    int instanceNum = 0, connectionState = 0, timeDifference = 0, lastDcUpdateTime = 0;
+    int engineStarts = 0, dcStarts = 0;
+    int64_t pushSessionId = 1, currentUserId = 11;
+    bool networkPaused = false, clientBlocked = false, registeredForInternalPush = false;
+    DataCenters datacenters;
+    Permission backgroundConnectionAllowed;
+    Delegate *delegate = nullptr;
+    Sessions sessionsToDestroy;
+};
+
+#include "Config.cpp"
+
+__ACTUAL_METHODS__
+
+// Bits expose the native initialization outcome without creating a network or Rust session.
+extern "C" int startAccount() {
+    auto &manager = ConnectionsManager::getInstance(0);
+    ConnectionsManager::switchBackend(true);
+    manager.loadConfig();
+    return (manager.config->hasUnverifiedAccountBackend() ? 1 : 0)
+            | (manager.engineStarts << 1) | (manager.dcStarts << 2) | (authorizationReads << 3)
+            | (manager.backgroundConnectionAllowed.allowed ? 16 : 0)
+            | (manager.networkPaused ? 32 : 0)
+            | (ConnectionsManager::isTestBackend() ? 64 : 0);
+}
+
+extern "C" void saveAccount(int value) {
+    NativeByteBuffer buffer;
+    buffer.write(5);
+    buffer.write(ConnectionsManager::isTestBackend() ? 0x997275b5 : 0xbc799737);
+    buffer.write(0xbc799737);
+    buffer.write(0);
+    buffer.write(0xbc799737);
+    buffer.write(value);
+    ConnectionsManager::getInstance(0).config->writeConfig(&buffer);
+}

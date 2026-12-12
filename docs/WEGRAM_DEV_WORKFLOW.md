@@ -60,27 +60,38 @@ gh workflow run android-emulator-smoke.yml -R renmin9199-hub/Wegram-Android --re
 
 普通界面冒烟选 `4096`。有页大小相关改动时选 `16384`。任务先检查 `/dev/kvm`，安装所需 SDK 组件，以 `-accel on` 启动 x86_64 模拟器。验收脚本检查 APK、系统和内核的实际 ABI，记录 `getconf PAGE_SIZE`。ARM64 官网发布包仍单独验收。云端任务构建一次性测试签名的 x86_64 安装包，使用空白 AVD，执行安装、启动、离线界面步骤及崩溃日志检查。Actions 只保留三天的合成界面、日志和校验报告。APK 与临时签名仅用于该次任务。帐号会话和真实 API 配置不得传入公开工作流。[GitHub 托管 Runner](https://docs.github.com/en/actions/reference/runners/github-hosted-runners) · [GitHub 手动工作流](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/manually-run-a-workflow)
 
-Firebase Test Lab 只作补充。经批准后，使用独立的 Spark 项目和单个测试目标，先用 `gcloud firebase test android models list` 核对 ARM 目标与系统版本。当前 Spark 每日限额为 10 次虚拟设备、5 次真机测试。额度用尽就等待恢复。Robo 用于空白安装与基础页面。真实 Test DC 帐号流程及截图留在私有环境。云端模型名、ABI 和 Android 版本无法代替 16 KB 实测。[Firebase Test Lab 虚拟设备](https://firebase.google.com/docs/test-lab/android/avds) · [免费额度与计费](https://firebase.google.com/docs/test-lab/usage-quotas-pricing)
+Firebase Test Lab 补充 ARM64 和真机验收。使用已配置的 Spark 项目和单个测试目标，先用 `gcloud firebase test android models list` 核对 ARM 目标与系统版本。当前 Spark 每日限额为 10 次虚拟设备、5 次真机测试。额度用尽就等待恢复。Robo 用于空白安装与基础页面。真实 Test DC 帐号流程及截图留在私有环境。16 KB 结果以设备实际页大小和运行记录为准。[Firebase Test Lab 虚拟设备](https://firebase.google.com/docs/test-lab/android/avds) · [免费额度与计费](https://firebase.google.com/docs/test-lab/usage-quotas-pricing)
 
 ## Telegram Test DC 与公开包隔离
 
-当前 `afatWegramDev` 继承公开 Beta 的包名和发行签名，且关闭了 Test Backend 入口。专用入口 `Tools/tests/build_telegram_test_dc.py` 在公开源码目录之外准备隔离副本，使用独立包名 `app.wegram.android.testdc.beta`、测试签名和系统应用数据目录。副本在原生初始化前强制选 Test DC，并拒绝复用其他 backend 的状态。关闭 Firebase、地图和备份。云端默认产物缺少 Telegram 登录 API 配置，只做离线安装和界面验收。
+当前 `afatWegramDev` 继承公开 Beta 的包名和发行签名，且关闭了 Test Backend 入口。专用入口 `Tools/tests/build_telegram_test_dc.py` 在公开源码目录之外准备隔离副本，使用独立包名 `app.wegram.android.testdc.beta`、测试签名和系统应用数据目录。副本在原生初始化前强制选 Test DC，并拒绝复用其他 backend 的状态。关闭 Firebase、地图和备份。构建出的 APK 使用空的 Telegram 登录 API 配置，可用于云端离线安装和界面验收。
 
 ```powershell
 python -B Tools/tests/build_telegram_test_dc.py --jdk $jdk --sdk $sdk --output-root 'C:\WegramPrivate\testdc-job' --build --allow-dependency-downloads
 ```
 
-验证测试包和公开包时使用实际构建产物。严格隔离检查将拒绝含已知测试夹具、调试标记、Instrumentation 或原生 Test DC 切换符号的公开 APK。可同时传入 `--dev-apk` 检查独立测试构建。暂时只有源码时可省略 APK 参数，产物检查应记为待验证。
+验证测试包和公开包时使用实际构建产物。严格隔离检查拒绝含已知测试夹具、调试标记或 Instrumentation 的公开 APK，并要求每个随包发行的 Telegram 原生库包含生产初始化检查标记 `WEGRAM_PRODUCTION_BACKEND_ONLY_V1`。旧的 JNI 声明和 DEX 调用位置单独报告。可同时传入 `--dev-apk` 检查独立测试构建的身份及 Test DC 标记。暂时只有源码时可省略 APK 参数，产物检查应记为待验证。
 
 ```powershell
 python -B Tools/tests/telegram_test_dc_isolation_test.py --release-apk 'C:\WegramPrivate\Public-Beta.apk' --aapt2 "$sdk\build-tools\36.0.0\aapt2.exe" --dexdump "$sdk\build-tools\36.0.0\dexdump.exe" --strict-native
 ```
 
-历史官网 74299 通过已知测试标记与 Manifest 检查。四个 DEX 中，登录页切换调用已被裁剪。资料页仍有一个回调，切换行在公开包中保持无效位置。已检查的 Manifest 和深链无公开测试入口。原生初始化仍可加载有效的既有 Test DC 状态，公开包缺少隔离这一路径的强制检查，严格结论保留 `FAIL`。后续候选使用本轮实际产物重新核对调用和入口。
+历史官网 74299 通过已知测试标记与 Manifest 检查。四个 DEX 中，登录页切换调用已被裁剪。资料页仍有一个回调，切换行在公开包中保持无效位置。已检查的 Manifest 和深链无公开测试入口。74299 原生初始化仍可加载有效的既有 Test DC 状态，严格结论保留 `FAIL`。
 
-真实网络验收在私有运行环境执行。构建时可用 `--api-config` 指向仓库外的 JSON 文件，包含获准用于测试的 `apiId` 和 `apiHash`。脚本在 CI 环境拒绝该参数。先验证专用包名、签名和运行时 Test DC 标记 `WEGRAM_TEST_DC_ONLY_V1`，再按官方文档使用两个合成测试帐号。禁止恢复正式帐号备份、使用正式业务帐号或向生产环境批量发消息。私有 API 配置、测试密钥、登录号码、验证码、会话及完整截图留在运行环境，证据只保留去标识后的步骤和结果。云端离线冒烟和主机模拟的结果单独记录。[Telegram 官方测试账号说明](https://core.telegram.org/api/auth#test-accounts)
+后续公开候选需在专用环境使用合成 `tgnet.dat` 状态验证初始化。覆盖空白安装、既有生产主文件、生产备份恢复、Test DC 主文件、仅 Test DC 备份以及生产主文件带 Test DC 备份。确认生产账号可覆盖升级，拒绝的账号槽位保留文件且无法恢复网络，并分别验证默认原生路径及 Rust 引擎。APK 标记检查和设备覆盖升级分别记结果。
 
-在专用模拟器安装该 APK 时，使用 `android_emulator_smoke.py` 的 `--package app.wegram.android.testdc.beta --allow-test-only --require-native-abi x86_64` 参数，并在私有输出目录保存证据。
+本地可用 `python -B Tools/tests/run_wegram_regressions.py --suite account-backend-isolation --jdk $jdk` 运行真实文件夹具。安装了 WebAssembly 工具链及 Node.js 时，自动执行原生夹具。Windows 可向 `Tools/tests/wegram_account_backend_isolation_test.py` 另传 `--clang` 指向 NDK 的 `clang++.exe`。本轮通过 26 项 Java 元数据检查及 24 项实际 C++ 配置读写和启动校验用例，覆盖生产及 Test DC 两种模式。新签名发行候选的 APK 和覆盖升级结果单独留档。
+
+真实网络验收在私有 AVD 执行。安装后用独立的 `--provision-api` 操作读取仓库外的 JSON 文件，文件包含获准用于测试的 `apiId` 和 `apiHash`。脚本拒绝 CI 和生产安装包，核对已安装 APK 的摘要后通过标准输入写入专用应用私有数据。启动后核对运行时 Test DC 标记 `WEGRAM_TEST_DC_ONLY_V1`，再按官方文档登录两个合成测试帐号。私有配置、测试密钥、会话和 AVD 快照留在私有环境。测试报告只保留去标识后的结果。禁止恢复正式帐号备份、使用正式业务帐号或向生产环境批量发消息。云端离线冒烟和主机模拟的结果单独记录。[Telegram 官方测试账号说明](https://core.telegram.org/api/auth#test-accounts)
+
+在专用模拟器安装该 APK 时，使用 `android_emulator_smoke.py` 的 `--package app.wegram.android.testdc.beta --allow-test-only --require-native-abi x86_64` 参数，并在私有输出目录保存证据。ARM64 构建传 `--abi arm64-v8a` 并调整验收参数。每次构建生成独立测试签名。同一轮有登录态的测试复用该轮 APK，将新构建安装到另一个干净的私有 AVD。
+
+```powershell
+$testBuild = 'C:\WegramPrivate\testdc-x86-job'
+python -B Tools/tests/build_telegram_test_dc.py --build --jdk $jdk --sdk $sdk --output-root $testBuild --gradle-cache-seed $gradleCache
+& "$sdk\platform-tools\adb.exe" -s $serial install -t "$testBuild\Wegram-testdc-x86_64.apk"
+python -B Tools/tests/build_telegram_test_dc.py --provision-api --serial $serial --api-config 'C:\WegramPrivate\telegram-test-api.json' --jdk $jdk --sdk $sdk --output-root $testBuild
+```
 
 | 场景 | Test DC 通过条件 |
 | --- | --- |

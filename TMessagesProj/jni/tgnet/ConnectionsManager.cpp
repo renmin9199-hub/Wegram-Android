@@ -420,56 +420,69 @@ void ConnectionsManager::loadConfig() {
     if (config == nullptr) {
         config = new Config(instanceNum, "tgnet.dat");
     }
+    NativeByteBuffer *buffer = config->readConfig();
+    uint32_t version = 0;
+    if (buffer != nullptr) {
+        bool error = false;
+        version = buffer->readUint32(&error);
+        const bool storedTestBackend = buffer->readBool(&error);
+        if (error || version > configVersion || storedTestBackend != testBackend) {
+            config->rejectAccountBackend();
+            buffer->reuse();
+            buffer = nullptr;
+        }
+    }
     if (config->hasUnverifiedAccountBackend()) {
-        // No supported authorization can be recovered without assuming an account's server.
+        // Keep the login and its files intact without using another backend's authorization or endpoints.
         backgroundConnectionAllowed.store(false);
         networkPaused = true;
         connectionState = ConnectionStateWaitingForNetwork;
         return;
     }
-    NativeByteBuffer *buffer = config->readConfig();
+
+    if constexpr (!testBackend) {
+        if (LOGS_ENABLED) DEBUG_D("WEGRAM_PRODUCTION_BACKEND_ONLY_V1");
+    }
+    initEngine();
+
     if (buffer != nullptr) {
-        uint32_t version = buffer->readUint32(nullptr);
         if (LOGS_ENABLED) DEBUG_D("config version = %u", version);
-        if (version <= configVersion) {
-            testBackend = buffer->readBool(nullptr);
-            if (version >= 3) {
-                clientBlocked = buffer->readBool(nullptr);
+        if (version >= 3) {
+            clientBlocked = buffer->readBool(nullptr);
+        }
+        if (version >= 4) {
+            lastInitSystemLangcode = buffer->readString(nullptr);
+        }
+        if (buffer->readBool(nullptr)) {
+            currentDatacenterId = buffer->readUint32(nullptr);
+            timeDifference = buffer->readInt32(nullptr);
+            lastDcUpdateTime = buffer->readInt32(nullptr);
+            pushSessionId = buffer->readInt64(nullptr);
+            if (version >= 2) {
+                registeredForInternalPush = buffer->readBool(nullptr);
             }
-            if (version >= 4) {
-                lastInitSystemLangcode = buffer->readString(nullptr);
+            if (version >= 5) {
+                int32_t lastServerTime = buffer->readInt32(nullptr);
+                int32_t currentTime = getCurrentTime();
+                if (currentTime > timeDifference && currentTime < lastServerTime) {
+                    timeDifference += (lastServerTime - currentTime);
+                }
             }
-            if (buffer->readBool(nullptr)) {
-                currentDatacenterId = buffer->readUint32(nullptr);
-                timeDifference = buffer->readInt32(nullptr);
-                lastDcUpdateTime = buffer->readInt32(nullptr);
-                pushSessionId = buffer->readInt64(nullptr);
-                if (version >= 2) {
-                    registeredForInternalPush = buffer->readBool(nullptr);
-                }
-                if (version >= 5) {
-                    int32_t lastServerTime = buffer->readInt32(nullptr);
-                    int32_t currentTime = getCurrentTime();
-                    if (currentTime > timeDifference && currentTime < lastServerTime) {
-                        timeDifference += (lastServerTime - currentTime);
-                    }
-                }
 
-                if (LOGS_ENABLED) DEBUG_D("current dc id = %u, time difference = %d, registered for push = %d", currentDatacenterId, timeDifference, (int32_t) registeredForInternalPush);
+            if (LOGS_ENABLED) DEBUG_D("current dc id = %u, time difference = %d, registered for push = %d", currentDatacenterId, timeDifference, (int32_t) registeredForInternalPush);
 
-                uint32_t count = buffer->readUint32(nullptr);
-                for (uint32_t a = 0; a < count; a++) {
-                    sessionsToDestroy.push_back(buffer->readInt64(nullptr));
-                }
+            uint32_t count = buffer->readUint32(nullptr);
+            for (uint32_t a = 0; a < count; a++) {
+                sessionsToDestroy.push_back(buffer->readInt64(nullptr));
+            }
 
-                count = buffer->readUint32(nullptr);
-                for (uint32_t a = 0; a < count; a++) {
-                    auto datacenter = new Datacenter(instanceNum, buffer);
-                    datacenters[datacenter->getDatacenterId()] = datacenter;
-                    if (LOGS_ENABLED) DEBUG_D("datacenter(%p) %u loaded (hasAuthKey = %d, 0x%" PRIx64 ")", datacenter, datacenter->getDatacenterId(), (int) datacenter->hasPermanentAuthKey(), datacenter->getPermanentAuthKeyId());
-                    if (datacenter->isCdnDatacenter && !datacenter->hasPermanentAuthKey()) {
-                        datacenter->clearAuthKey(HandshakeTypePerm);
-                    }
+            count = buffer->readUint32(nullptr);
+            for (uint32_t a = 0; a < count; a++) {
+                auto datacenter = new Datacenter(instanceNum, buffer);
+                datacenters[datacenter->getDatacenterId()] = datacenter;
+                if (LOGS_ENABLED) DEBUG_D("datacenter(%p) %u loaded (hasAuthKey = %d, 0x%" PRIx64 ")", datacenter, datacenter->getDatacenterId(), (int) datacenter->hasPermanentAuthKey(), datacenter->getPermanentAuthKeyId());
+                if (datacenter->isCdnDatacenter && !datacenter->hasPermanentAuthKey()) {
+                    datacenter->clearAuthKey(HandshakeTypePerm);
                 }
             }
         }
@@ -540,6 +553,9 @@ void ConnectionsManager::saveConfigInternal(NativeByteBuffer *buffer) {
 void ConnectionsManager::saveConfig() {
     if (config == nullptr) {
         config = new Config(instanceNum, "tgnet.dat");
+    }
+    if (config->hasUnverifiedAccountBackend()) {
+        return;
     }
     sizeCalculator->clearCapacity();
     saveConfigInternal(sizeCalculator);
@@ -2151,24 +2167,8 @@ void ConnectionsManager::setUserId(int64_t userId) {
     });
 }
 
-void ConnectionsManager::switchBackend(bool restart) {
-    scheduleTask([&, restart] {
-        currentDatacenterId = 1;
-        testBackend = !testBackend;
-        if (!restart) {
-            Handshake::cleanupServerKeys();
-        }
-        if (engineMode) {
-            // Sessions of the other backend's datacenters go; the requests on them start again on the new ones.
-            engineDestroySessions(-1);
-        }
-        datacenters.clear();
-        initDatacenters();
-        saveConfig();
-        if (restart) {
-            exit(1);
-        }
-    });
+void ConnectionsManager::switchBackend(bool) {
+    // Retain the JNI ABI. The backend and its account data are fixed for this binary.
 }
 
 void ConnectionsManager::removeRequestFromGuid(int32_t requestToken) {
@@ -3933,11 +3933,10 @@ void ConnectionsManager::init(uint32_t version, int32_t layer, int32_t apiId, st
         FileLog::getInstance().init(logPath);
     }
 
-    initEngine();
     loadConfig();
 
     bool needLoadConfig = false;
-    if (systemLangCode.compare(lastInitSystemLangcode) != 0) {
+    if (!config->hasUnverifiedAccountBackend() && systemLangCode.compare(lastInitSystemLangcode) != 0) {
         lastInitSystemLangcode = systemLangCode;
         for (auto & datacenter : datacenters) {
             datacenter.second->resetInitVersion();

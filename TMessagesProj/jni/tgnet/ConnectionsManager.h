@@ -56,7 +56,7 @@ public:
     int32_t getCurrentPingTime();
     uint32_t getCurrentDatacenterId();
     int64_t getCurrentAuthKeyId();
-    bool isTestBackend();
+    static bool isTestBackend();
     int32_t getTimeDifference();
     int32_t sendRequest(TLObject *object, onCompleteFunc onComplete, onQuickAckFunc onQuickAck, onRequestClearFunc onClear, uint32_t flags, uint32_t datacenterId, ConnectionType connectionType, bool immediate);
     int32_t sendRequest(TLObject *object, onCompleteFunc onComplete, onQuickAckFunc onQuickAck, onRequestClearFunc onClear, uint32_t flags, uint32_t datacenterId, ConnectionType connectionType, bool immediate, int32_t requestToken);
@@ -69,7 +69,7 @@ public:
     ConnectionState getConnectionState();
     void setUserId(int64_t userId);
     void setUserPremium(bool premium);
-    void switchBackend(bool restart);
+    static void switchBackend(bool restart);
     void resumeNetwork(bool partial);
     void pauseNetwork();
     void setBackgroundConnectionAllowed(bool allowed);
@@ -200,7 +200,7 @@ private:
     std::map<int32_t, std::vector<std::int32_t>> quickAckIdToRequestIds;
     int32_t pingTime;
     int64_t pingTimeMs;
-    bool testBackend = false;
+    static constexpr bool testBackend = false;
     bool clientBlocked = true;
     std::string lastInitSystemLangcode = "";
     std::atomic<uint32_t> lastRequestToken{50000000};

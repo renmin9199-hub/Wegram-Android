@@ -98,8 +98,8 @@ jlong getCurrentAuthKeyId(JNIEnv *env, jclass c, jint instanceNum) {
     return ConnectionsManager::getInstance(instanceNum).getCurrentAuthKeyId();
 }
 
-jint isTestBackend(JNIEnv *env, jclass c, jint instanceNum) {
-    return ConnectionsManager::getInstance(instanceNum).isTestBackend() ? 1 : 0;
+jint isTestBackend(JNIEnv *, jclass, jint) {
+    return ConnectionsManager::isTestBackend() ? 1 : 0;
 }
 
 jint getTimeDifference(JNIEnv *env, jclass c, jint instanceNum) {
@@ -254,8 +254,8 @@ void setUserPremium(JNIEnv *env, jclass c, jint instanceNum, bool premium) {
     ConnectionsManager::getInstance(instanceNum).setUserPremium(premium);
 }
 
-void switchBackend(JNIEnv *env, jclass c, jint instanceNum, jboolean restart) {
-    ConnectionsManager::getInstance(instanceNum).switchBackend(restart);
+void switchBackend(JNIEnv *, jclass, jint, jboolean restart) {
+    ConnectionsManager::switchBackend(restart);
 }
 
 void pauseNetwork(JNIEnv *env, jclass c, jint instanceNum) {

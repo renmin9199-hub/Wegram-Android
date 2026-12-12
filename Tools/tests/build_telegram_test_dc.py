@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""Prepare or build an isolated x86_64 Telegram Test DC smoke APK."""
+"""Prepare or build an isolated Telegram Test DC smoke APK."""
 
 import argparse
 import hashlib
@@ -17,6 +17,7 @@ from zipfile import BadZipFile, ZipFile
 if __name__ == "__main__":
     sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+from android_emulator_smoke import ADB_ENV, Emulator, Failed, NATIVE_ARCH, Unavailable
 from telegram_test_dc_isolation_test import manifest_identity, read_apk_manifest
 
 
@@ -25,7 +26,11 @@ APP_BASE = "app.wegram.android.testdc"
 PACKAGE = APP_BASE + ".beta"
 NATIVE_MARKER = "WEGRAM_TEST_DC_ONLY_V1"
 MANIFEST_MARKER = "app.wegram.android.TEST_DC_ONLY"
+API_FILENAME = "wegram_test_dc_api.json"
+API_DIRECTORY = "no_backup"
 PUBLIC_SIGNER = "6f8b2ec945507213ceb07e5f1adef81c53ed7cbe430f3fb4113e823a22ff86d3"
+DEFAULT_ABI = "x86_64"
+ELF_MACHINE = {"x86_64": 62, "arm64-v8a": 183}
 FALSE = {"false", "0", "(type 0x12)0x0"}
 TRUE = {"true", "1", "(type 0x12)0xffffffff", "(type 0x12)0x1"}
 BUILD_FILES = (
@@ -36,6 +41,7 @@ BUILD_FILES = (
 )
 PRIVATE_NAME = re.compile(
     r"(?i)(?:local\.properties|wegram\.local\.properties|google-services\.json|agconnect-services\.json|"
+    r"(?:wegram[_-]?)?(?:telegram|test[_-]?dc)[_-]?api(?:[_-]?config)?\.(?:json|properties)|"
     r"id_(?:rsa|ed25519)(?:\.pub)?|.*\.(?:jks|keystore|p12|pfx|pem|key|session|log|apk|aab))\Z"
 )
 
@@ -82,23 +88,33 @@ def stage_source(destination):
         shutil.copyfile(original, target)
 
 
-def apply_test_dc_overlay(source):
+def apply_test_dc_overlay(source, abi=DEFAULT_ABI):
+    need(abi in ELF_MACHINE, f"Unsupported Test DC ABI: {abi}")
     native = source / "TMessagesProj/jni/tgnet"
-    replace_once(native / "ConnectionsManager.h", "    bool testBackend = false;", "    bool testBackend = true;")
+    header = native / "ConnectionsManager.h"
     cpp = native / "ConnectionsManager.cpp"
     replace_once(cpp, "#include <cassert>", "#include <cassert>\n#include <android/log.h>")
-    replace_once(cpp, "            testBackend = buffer->readBool(nullptr);",
-                 "            if (!buffer->readBool(nullptr)) std::abort();")
-    native_source = cpp.read_text(encoding="utf-8")
-    switch_backend = re.search(r"(?ms)^void ConnectionsManager::switchBackend\(bool restart\) \{.*?^\}", native_source)
-    need(switch_backend, "Could not isolate the native backend switch")
-    replace_once(cpp, switch_backend[0], "void ConnectionsManager::switchBackend(bool) {}")
-    replace_once(cpp, "    initEngine();\n    loadConfig();",
-                 "    initEngine();\n    loadConfig();\n"
-                 "    if (!testBackend) std::abort();\n"
-                 f'    __android_log_write(ANDROID_LOG_INFO, "WegramTestDC", "{NATIVE_MARKER}");')
-    need(not re.search(r"\btestBackend\s*=(?!=)", cpp.read_text(encoding="utf-8")),
-         "Unexpected native write to the locked Test DC mode")
+    marker = f'    __android_log_write(ANDROID_LOG_INFO, "WegramTestDC", "{NATIVE_MARKER}");'
+    fixed_mode = "    static constexpr bool testBackend = false;"
+    if fixed_mode in header.read_text(encoding="utf-8"):
+        replace_once(header, fixed_mode, "    static constexpr bool testBackend = true;")
+        ready_to_initialize = "    initEngine();\n\n    if (buffer != nullptr) {"
+        replace_once(cpp, ready_to_initialize,
+                     '    static_assert(testBackend, "A Test DC marker requires the test backend");\n'
+                     f"{marker}\n{ready_to_initialize}")
+    else:
+        # The immediately preceding debug workflow used mutable upstream state.
+        replace_once(header, "    bool testBackend = false;", "    const bool testBackend = true;")
+        replace_once(cpp, "            testBackend = buffer->readBool(nullptr);",
+                     "            if (!buffer->readBool(nullptr)) std::abort();")
+        switch_backend = re.search(r"(?ms)^void ConnectionsManager::switchBackend\(bool restart\) \{.*?^\}",
+                                   cpp.read_text(encoding="utf-8"))
+        need(switch_backend, "Could not isolate the native backend switch")
+        replace_once(cpp, switch_backend[0], "void ConnectionsManager::switchBackend(bool) {}")
+        replace_once(cpp, "    initEngine();\n    loadConfig();",
+                     "    if (!testBackend) std::abort();\n    initEngine();\n    loadConfig();\n"
+                     "    if (config == nullptr || config->hasUnverifiedAccountBackend()) return;\n"
+                     f"{marker}")
 
     ui = source / "TMessagesProj/src/main/java/org/telegram/ui"
     replace_once(ui / "LoginActivity.java", "private boolean testBackend = false;", "private boolean testBackend = true;")
@@ -106,6 +122,13 @@ def apply_test_dc_overlay(source):
                  "testBackendCheckBox.setEnabled(false);\n                testBackendCheckBox.setOnClickListener(v -> {")
     replace_once(ui / "ProfileActivity.java", "if (BuildVars.DEBUG_VERSION) {\n                    switchBackendRow = rowCount++;",
                  "if (false) {\n                    switchBackendRow = rowCount++;")
+    messenger = source / "TMessagesProj/src/main/java/org/telegram/messenger"
+    replace_once(messenger / "BuildVars.java", "    public static boolean allowExternalDigitalPayments() {",
+                 PRIVATE_API_READER.replace("@test_dc_file@", API_FILENAME).replace("@test_dc_package@", PACKAGE)
+                 + "    public static boolean allowExternalDigitalPayments() {")
+    replace_once(messenger / "ApplicationLoader.java", "        // AndroidUtilities must be initialized before FileLog",
+                 "        BuildVars.loadPrivateTestDcApi(applicationContext);\n\n"
+                 "        // AndroidUtilities must be initialized before FileLog")
     manifest = source / "TMessagesProj/config/debug/AndroidManifest_SDK23.xml"
     replace_once(manifest, 'android:label="@string/AppNameBeta"',
                  'android:label="Wegram Test DC"\n        android:testOnly="true"')
@@ -119,8 +142,9 @@ def apply_test_dc_overlay(source):
         file.write("""
 
 if (APP_PACKAGE != 'app.wegram.android.testdc' || wegramPublicBeta || wegramDev ||
-        wegramOfficialRelease || wegramPlayRelease || rootProject.wegramFirebase) {
-    throw new GradleException('This source is isolated to the non-Firebase Test DC debug build.')
+        wegramOfficialRelease || wegramPlayRelease || rootProject.wegramFirebase ||
+        rootProject.wegramApiId != 0 || !rootProject.wegramApiHash.isEmpty()) {
+    throw new GradleException('This scratch source requires an unconfigured, non-Firebase Test DC debug build.')
 }
 gradle.taskGraph.whenReady { graph ->
     if (!graph.hasTask(':TMessagesProj_App:assembleAfatDebug') ||
@@ -139,14 +163,55 @@ android {
         keyPassword 'android'
     }
     productFlavors.afat.ndk.abiFilters.clear()
-    productFlavors.afat.ndk.abiFilters.add('x86_64')
+    productFlavors.afat.ndk.abiFilters.add('@test_dc_abi@')
 }
-""")
+""".replace("@test_dc_abi@", abi))
+
+
+PRIVATE_API_READER = r"""
+    static void loadPrivateTestDcApi(Context context) {
+        if (context == null || !BuildConfig.DEBUG_VERSION || BuildConfig.WEGRAM_PUBLIC_BETA
+                || !"@test_dc_package@".equals(context.getPackageName())
+                || (context.getApplicationInfo().flags & android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) == 0) {
+            return;
+        }
+        final java.io.File directory = context.getNoBackupFilesDir();
+        if (directory == null) return;
+        final java.io.File file = new java.io.File(directory, "@test_dc_file@");
+        try (java.io.FileInputStream input = new java.io.FileInputStream(file)) {
+            byte[] buffer = new byte[256];
+            int size = 0;
+            while (size < buffer.length) {
+                int count = input.read(buffer, size, buffer.length - size);
+                if (count <= 0) break;
+                size += count;
+            }
+            if (size == 0 || size == buffer.length) return;
+            org.json.JSONObject config = new org.json.JSONObject(
+                    new String(buffer, 0, size, java.nio.charset.StandardCharsets.UTF_8));
+            Object id = config.opt("apiId");
+            Object hash = config.opt("apiHash");
+            if (config.length() == 2 && id instanceof Integer && (Integer) id > 0
+                    && hash instanceof String && ((String) hash).matches("[0-9a-fA-F]{32}")) {
+                APP_ID = (Integer) id;
+                APP_HASH = (String) hash;
+                LOGS_ENABLED = false;
+            }
+        } catch (java.io.IOException | org.json.JSONException | SecurityException ignored) {
+            // No test credentials configured. Keep the existing login guard and never log input.
+        }
+    }
+
+"""
+
+
+def require_private_host():
+    hosted = any(os.environ.get(flag, "").lower() not in {"", "0", "false"} for flag in ("CI", "GITHUB_ACTIONS"))
+    need(not hosted, "Private Telegram API input is disabled in CI")
 
 
 def read_private_api(path):
-    hosted = any(os.environ.get(flag, "").lower() not in {"", "0", "false"} for flag in ("CI", "GITHUB_ACTIONS"))
-    need(not hosted, "Private Telegram API input is disabled in CI")
+    require_private_host()
     need(not path.resolve().is_relative_to(SOURCE), "Keep Telegram API input outside the source checkout")
     try:
         config = json.loads(path.read_text(encoding="utf-8-sig"))
@@ -161,7 +226,7 @@ def read_private_api(path):
     return str(api_id), api_hash
 
 
-def isolated_environment(scratch, jdk, sdk, api=None):
+def isolated_environment(scratch, jdk, sdk):
     stripped = {"GRADLE_OPTS", "JAVA_OPTS", "JAVA_TOOL_OPTIONS", "JDK_JAVA_OPTIONS", "_JAVA_OPTIONS",
                 "CLASSPATH", "ANDROID_SDK_HOME", "ANDROID_AVD_HOME", "GH_TOKEN", "GITHUB_TOKEN",
                 "SSH_AUTH_SOCK", "GOOGLE_APPLICATION_CREDENTIALS", "ACTIONS_RUNTIME_TOKEN",
@@ -171,12 +236,12 @@ def isolated_environment(scratch, jdk, sdk, api=None):
     env.update(JAVA_HOME=str(jdk), ANDROID_HOME=str(sdk), ANDROID_SDK_ROOT=str(sdk),
                ANDROID_USER_HOME=str(scratch / "android-home"), GRADLE_USER_HOME=str(scratch / "gradle-home"),
                CMAKE_BUILD_PARALLEL_LEVEL="2",
-               ORG_GRADLE_PROJECT_WEGRAM_API_ID=api[0] if api else "0",
-               ORG_GRADLE_PROJECT_WEGRAM_API_HASH=api[1] if api else "")
+               ORG_GRADLE_PROJECT_WEGRAM_API_ID="0", ORG_GRADLE_PROJECT_WEGRAM_API_HASH="")
     return env
 
 
-def verify_apk(apk, sdk, java, expected_signer):
+def verify_apk(apk, sdk, java, expected_signer, abi=DEFAULT_ABI):
+    need(abi in ELF_MACHINE, f"Unsupported Test DC ABI: {abi}")
     executable = ".exe" if os.name == "nt" else ""
     build_tools = sdk / "build-tools/36.0.0"
     nodes = read_apk_manifest(apk, build_tools / ("aapt2" + executable))
@@ -189,10 +254,22 @@ def verify_apk(apk, sdk, java, expected_signer):
     need(any(tag == "meta-data" and attrs.get("android:name") == MANIFEST_MARKER
              and attrs.get("android:value") in TRUE for tag, attrs in nodes), "Missing Test DC manifest marker")
     with ZipFile(apk) as archive:
-        libraries = [name for name in archive.namelist() if name.startswith("lib/") and name.endswith(".so")]
-        need({name.split("/")[1] for name in libraries} == {"x86_64"}, "Expected x86_64-only native libs")
-        tgnet = archive.read("lib/x86_64/libtmessages.49.so")
-        need(NATIVE_MARKER.encode() + b"\0" in tgnet, "Native Test DC lock marker missing")
+        libraries = [PurePosixPath(name) for name in archive.namelist()
+                     if name.startswith("lib/") and name.endswith(".so")]
+        need(all(len(path.parts) == 3 and path.parts[1] == abi for path in libraries),
+             f"Expected {abi}-only native libs")
+        tgnet_path = PurePosixPath("lib", abi, "libtmessages.49.so")
+        need(tgnet_path in libraries, "Native Test DC library missing")
+        for library in libraries:
+            with archive.open(library.as_posix()) as native:
+                header = native.read(20)
+                need(header[:6] == b"\x7fELF\x02\x01" and int.from_bytes(header[18:20], "little") == ELF_MACHINE[abi],
+                     f"Wrong {abi} ELF ABI in {library}")
+                if library == tgnet_path:
+                    need(NATIVE_MARKER.encode() + b"\0" in native.read(), "Native Test DC lock marker missing")
+        dex_files = [name for name in archive.namelist() if re.fullmatch(r"classes(?:[0-9]+)?\.dex", name)]
+        need(any(API_FILENAME.encode() + b"\0" in archive.read(name) for name in dex_files),
+             "APK lacks the private runtime configuration reader")
     verification = run(java, "-jar", build_tools / "lib/apksigner.jar", "verify", "--print-certs", apk,
                        capture_output=True, text=True).stdout
     certs = re.findall(r"(?mi)^Signer #\d+ certificate SHA-256 digest:\s*([a-f0-9]{64})\s*$", verification)
@@ -237,7 +314,7 @@ def run_gradle(task, source, env, allow_downloads):
         time.sleep(delay)
 
 
-def build(scratch, source, output, args, api):
+def build(scratch, source, output, args):
     executable = ".exe" if os.name == "nt" else ""
     java = args.jdk / "bin" / ("java" + executable)
     keytool = args.jdk / "bin" / ("keytool" + executable)
@@ -263,65 +340,117 @@ def build(scratch, source, output, args, api):
         "-Dorg.gradle.jvmargs=-Xmx4g -XX:MaxMetaspaceSize=1g -XX:ActiveProcessorCount=2 -Dfile.encoding=UTF-8",
         "-Pkotlin.compiler.execution.strategy=in-process",
         f"-PAPP_PACKAGE={APP_BASE}", "-PWEGRAM_FIREBASE_ENABLED=false", "-PWEGRAM_MAPS_KEY=",
-        "-Pandroid.injected.build.abi=x86_64", "-Pandroid.injected.testOnly=true",
+        "-PWEGRAM_API_ID=0", "-PWEGRAM_API_HASH=", "-PWEGRAM_ALLOW_UNCONFIGURED_API=true",
+        f"-Pandroid.injected.build.abi={args.abi}", "-Pandroid.injected.testOnly=true",
     ]
-    if api is None:
-        task += ["-PWEGRAM_ALLOW_UNCONFIGURED_API=true"]
     if not args.allow_dependency_downloads:
         task += ["--offline"]
-    run_gradle(task, source, isolated_environment(scratch, args.jdk, args.sdk, api), args.allow_dependency_downloads)
+    run_gradle(task, source, env, args.allow_dependency_downloads)
     module = source / "TMessagesProj_App/build"
     matches = sorted((module / "outputs/apk/afat/debug").glob("*.apk"))
     if not matches:
         matches = sorted((module / "intermediates/apk/afat/debug").glob("*.apk"))
-    need(len(matches) == 1, "Expected one standalone x86_64 debug APK")
-    signer = verify_apk(matches[0], args.sdk, java, expected_signer)
-    apk = output / "Wegram-testdc-x86_64.apk"
+    need(len(matches) == 1, f"Expected one standalone {args.abi} debug APK")
+    signer = verify_apk(matches[0], args.sdk, java, expected_signer, args.abi)
+    apk = output / f"Wegram-testdc-{args.abi}.apk"
     shutil.copyfile(matches[0], apk)
     with apk.open("rb") as file:
         digest = hashlib.file_digest(file, "sha256").hexdigest()
-    result = {"package": PACKAGE, "apk": apk.name, "abi": "x86_64", "sha256": digest,
-              "signerSha256": signer, "apiConfigured": api is not None, "liveTestDc": "NOT_TESTED"}
+    result = {"package": PACKAGE, "apk": apk.name, "abi": args.abi, "sha256": digest,
+              "signerSha256": signer, "apiConfigured": False, "apiProvisioning": "private-runtime-only",
+              "liveTestDc": "NOT_TESTED"}
     (output / "testdc-build.json").write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
     print(f"PASS APK preflight: {apk}")
 
 
+def provision_api(output, jdk, sdk, abi, serial, config):
+    require_private_host()
+    output = output.resolve()
+    need(not config.resolve().is_relative_to(output), "Keep Telegram API input outside the build output directory")
+    executable = ".exe" if os.name == "nt" else ""
+    apk = output / f"Wegram-testdc-{abi}.apk"
+    receipt = json.loads((output / "testdc-build.json").read_text(encoding="utf-8"))
+    need(isinstance(receipt, dict) and receipt.get("package") == PACKAGE and receipt.get("abi") == abi
+         and receipt.get("apk") == apk.name and receipt.get("apiConfigured") is False
+         and receipt.get("apiProvisioning") == "private-runtime-only", "Missing runtime-only Test DC build receipt")
+    signer = receipt.get("signerSha256")
+    need(isinstance(signer, str) and re.fullmatch(r"[0-9a-f]{64}", signer), "Invalid Test DC signer receipt")
+    verify_apk(apk, sdk, jdk / "bin" / ("java" + executable), signer, abi)
+    with apk.open("rb") as local:
+        digest = hashlib.file_digest(local, "sha256").hexdigest()
+    need(receipt.get("sha256") == digest, "Local Test DC APK differs from its receipt")
+
+    emulator = Emulator(str(sdk / "platform-tools" / ("adb" + executable)), serial)
+    identity = emulator.verify()
+    need(identity["primaryAbi"] == abi and identity["kernelArch"] == NATIVE_ARCH[abi],
+         f"Private Android Emulator must be native {abi}")
+    installed = emulator.text("shell", "pm", "path", "--user", "0", PACKAGE)
+    path = re.fullmatch(r"package:(/data/app/[a-zA-Z0-9._+/~=-]+/base\.apk)", installed)
+    need(path and ".." not in PurePosixPath(path[1]).parts, "Expected one installed Test DC base APK for Android user 0")
+    installed_digest = emulator.text("shell", "sha256sum", path[1]).split()
+    need(installed_digest and installed_digest[0] == digest, "Installed Test DC APK differs from the verified local APK")
+    api_id, api_hash = read_private_api(config)
+    emulator.call("shell", "am", "force-stop", "--user", "0", PACKAGE)
+    command = (
+        f"run-as {PACKAGE} sh -c 'umask 077; mkdir -p {API_DIRECTORY} || exit 1; "
+        f"tmp=$(mktemp {API_DIRECTORY}/.wegram-testdc-api.XXXXXX) || exit 1; "
+        f'if cat > "$tmp" && mv -f "$tmp" {API_DIRECTORY}/{API_FILENAME}; then exit 0; fi; '
+        'rm -f "$tmp"; exit 1\''
+    )
+    payload = json.dumps({"apiId": int(api_id), "apiHash": api_hash}, separators=(",", ":")).encode("ascii")
+    result = subprocess.run([*emulator.adb, "-s", emulator.serial, "shell", "-T", command],
+                            input=payload, env={key: value for key, value in ADB_ENV.items()
+                                                if key.upper() != "ADB_TRACE"},
+                            capture_output=True, timeout=30)
+    need(result.returncode == 0, "Private Test DC credential provisioning could not be confirmed")
+    print("PASS private Test DC runtime configuration written. The app remains stopped.")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--output-root", required=True, type=Path, help="A fresh directory outside the source checkout")
-    parser.add_argument("--jdk", type=Path, help="JDK 21 root, required for --build")
-    parser.add_argument("--sdk", type=Path, help="Android SDK root, required for --build")
-    parser.add_argument("--build", action="store_true", help="Compile a debug APK (install-only without private API input)")
+    parser.add_argument("--output-root", required=True, type=Path, help="Isolated output directory outside the source checkout")
+    parser.add_argument("--jdk", type=Path, help="JDK 21 root, required for build or provisioning")
+    parser.add_argument("--sdk", type=Path, help="Android SDK root, required for build or provisioning")
+    operation = parser.add_mutually_exclusive_group()
+    operation.add_argument("--build", action="store_true", help="Compile a Test DC debug APK with no API credentials")
+    operation.add_argument("--provision-api", action="store_true", help="Provision an already-installed APK on a private emulator")
+    parser.add_argument("--abi", choices=ELF_MACHINE, default=DEFAULT_ABI,
+                        help="Native target ABI (default x86_64)")
     parser.add_argument("--api-config", type=Path, help="Private local-only JSON containing Telegram apiId and apiHash")
+    parser.add_argument("--serial", help="Explicit local emulator serial used for --provision-api")
     parser.add_argument("--allow-dependency-downloads", action="store_true", help="Allow Gradle to fetch build inputs")
     parser.add_argument("--gradle-cache-seed", type=Path, help="Copy only wrapper distributions and module caches")
     parser.add_argument("--discard-build-tree", action="store_true", help="Remove generated build/cache/signing trees after success")
     args = parser.parse_args()
-    if args.build and not (args.jdk and args.sdk):
-        parser.error("--build requires --jdk and --sdk")
+    if (args.build or args.provision_api) and not (args.jdk and args.sdk):
+        parser.error("Build and provisioning require --jdk and --sdk")
     if args.discard_build_tree and not args.build:
         parser.error("--discard-build-tree requires --build")
-    if args.api_config and not args.build:
-        parser.error("--api-config requires --build")
+    if args.provision_api and not (args.api_config and args.serial):
+        parser.error("--provision-api requires --api-config and an explicit emulator --serial")
+    if (args.api_config or args.serial) and not args.provision_api:
+        parser.error("--api-config and --serial require --provision-api")
 
     try:
-        api = read_private_api(args.api_config) if args.api_config else None
-        if args.build:
-            validate_build_tools(args)
         output = args.output_root.resolve()
         need(not output.is_relative_to(SOURCE), "Use an output directory outside the source checkout")
+        if args.provision_api:
+            provision_api(output, args.jdk.resolve(), args.sdk.resolve(), args.abi, args.serial, args.api_config)
+            return 0
+        if args.build:
+            validate_build_tools(args)
         output.mkdir(parents=True, exist_ok=False)
         scratch = output / "scratch"
         source = scratch / "source"
         stage_source(source)
-        apply_test_dc_overlay(source)
+        apply_test_dc_overlay(source, args.abi)
         print(f"PASS scratch source: {source}")
         if args.build:
-            build(scratch, source, output, args, api)
+            build(scratch, source, output, args)
         if args.discard_build_tree:
             need(scratch.resolve().parent == output, "Unexpected scratch path")
             shutil.rmtree(native_path(scratch))
-    except (BadZipFile, OSError, ValueError, subprocess.SubprocessError) as error:
+    except (BadZipFile, Failed, OSError, Unavailable, ValueError, subprocess.SubprocessError) as error:
         print(f"FAIL Test DC build: {error}", file=sys.stderr)
         return 1
     print("PARTIAL live Test DC: login and message operations require a separately authorized test environment")

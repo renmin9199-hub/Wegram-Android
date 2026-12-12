@@ -2,11 +2,12 @@
 
 from pathlib import Path
 import sys
+from tempfile import TemporaryDirectory
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from run_wegram_regressions import Check, command, selection
+from run_wegram_regressions import Check, available_suites, command, selection
 
 
 def java(name):
@@ -33,6 +34,17 @@ class SelectionTest(unittest.TestCase):
         ])
         self.assertEqual(set(groups), {"unreplied", "protection"})
         self.assertEqual(unknown, [])
+
+    def test_older_source_branch_selects_only_available_features(self):
+        with TemporaryDirectory() as directory:
+            available = available_suites(Path(directory))
+        paths = [
+            "TMessagesProj/src/main/java/org/telegram/tgnet/ConnectionsManager.java",
+            "TMessagesProj/jni/tgnet/Config.cpp",
+        ]
+        self.assertEqual(selection(paths, available=available), (["accounts", "account-backend-isolation"], []))
+        self.assertEqual(selection(paths, explicit=["protection"], available=available)[0],
+                         ["accounts", "protection", "account-backend-isolation"])
 
     def test_missing_jdk_is_not_a_pass(self):
         args, missing = command(Check("unread_first_projection_test.py"), None, {})

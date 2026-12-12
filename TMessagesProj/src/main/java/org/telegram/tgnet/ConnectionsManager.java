@@ -868,8 +868,6 @@ public class ConnectionsManager extends BaseController {
     }
 
     public void switchBackend(boolean restart) {
-        SharedPreferences preferences = MessagesController.getGlobalMainSettings();
-        preferences.edit().remove("language_showed2").commit();
         native_switchBackend(currentAccount, restart);
     }
 
@@ -891,17 +889,17 @@ public class ConnectionsManager extends BaseController {
         if (account > 0) {
             accountDir = new File(accountDir, "account" + account);
         }
-        // Keep the same preference as native Config. A newer or unreadable backup remains unverified.
-        StoredBackend stored = readTestBackend(new File(accountDir, "tgnet.dat.bak"));
-        if (stored == StoredBackend.ABSENT || stored == StoredBackend.MALFORMED) {
-            stored = readTestBackend(new File(accountDir, "tgnet.dat"));
-        }
-        if (stored != StoredBackend.PRODUCTION && stored != StoredBackend.TEST) {
+        // The native getter reads the fixed build backend without allocating an account connection.
+        boolean test = native_isTestBackend(account) != 0;
+        StoredBackend expected = test ? StoredBackend.TEST : StoredBackend.PRODUCTION;
+        StoredBackend opposite = test ? StoredBackend.PRODUCTION : StoredBackend.TEST;
+        StoredBackend backup = readTestBackend(new File(accountDir, "tgnet.dat.bak"));
+        StoredBackend primary = readTestBackend(new File(accountDir, "tgnet.dat"));
+        // Match native Config's selection. An opposite primary can belong to a different login.
+        if (primary == opposite || backup == StoredBackend.UNVERIFIED) {
             return null;
         }
-        boolean test = stored == StoredBackend.TEST;
-        ConnectionsManager connection = getInstanceIfCreated(account);
-        return connection == null || connection.isTestBackend() == test ? test : null;
+        return backup == expected || primary == expected ? test : null;
     }
 
     private static StoredBackend readTestBackend(File config) {

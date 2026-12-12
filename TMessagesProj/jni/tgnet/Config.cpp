@@ -16,7 +16,7 @@
 #include "BuffersStorage.h"
 
 namespace {
-enum class AccountHeader { Absent, Malformed, Unverified, Supported };
+enum class AccountHeader { Absent, Malformed, Unverified, Production, Test };
 
 AccountHeader readAccountHeader(const std::string &path) {
     FILE *file = fopen(path.c_str(), "rb");
@@ -39,7 +39,10 @@ AccountHeader readAccountHeader(const std::string &path) {
     if (header[1] > 5) {
         return AccountHeader::Unverified;
     }
-    return header[2] == 0x997275b5 || header[2] == 0xbc799737 ? AccountHeader::Supported : AccountHeader::Malformed;
+    if (header[2] == 0x997275b5) {
+        return AccountHeader::Test;
+    }
+    return header[2] == 0xbc799737 ? AccountHeader::Production : AccountHeader::Malformed;
 }
 }
 
@@ -48,15 +51,23 @@ Config::Config(int32_t instance, std::string fileName) {
     configPath = ConnectionsManager::getInstance(instanceNum).currentConfigPath + fileName;
     backupPath = configPath + ".bak";
     if (fileName == "tgnet.dat") {
+        const AccountHeader expected = ConnectionsManager::isTestBackend() ? AccountHeader::Test : AccountHeader::Production;
+        const AccountHeader opposite = expected == AccountHeader::Test ? AccountHeader::Production : AccountHeader::Test;
         AccountHeader backup = readAccountHeader(backupPath);
-        if (backup == AccountHeader::Supported) {
+        AccountHeader primary = readAccountHeader(configPath);
+        if (primary == opposite) {
+            // The login slot can still describe an account on the primary file's backend.
+            rejectAccountBackend();
+        } else if (backup == expected) {
+            verifiedAccountConfig = true;
             // POSIX rename replaces atomically and leaves both files intact on failure.
             readAccountBackupInPlace = rename(backupPath.c_str(), configPath.c_str()) != 0;
         } else {
-            AccountHeader primary = readAccountHeader(configPath);
-            discardMalformedAccountBackupOnWrite = backup == AccountHeader::Malformed && primary == AccountHeader::Supported;
+            verifiedAccountConfig = primary == expected;
+            discardMalformedAccountBackupOnWrite = backup == AccountHeader::Malformed && verifiedAccountConfig;
+            preserveOppositeAccountBackup = backup == opposite && verifiedAccountConfig;
             unverifiedAccountBackend = backup == AccountHeader::Unverified
-                    || (primary != AccountHeader::Supported && (primary != AccountHeader::Absent || backup != AccountHeader::Absent));
+                    || (!verifiedAccountConfig && (primary != AccountHeader::Absent || backup != AccountHeader::Absent));
         }
         return;
     }
@@ -84,6 +95,9 @@ NativeByteBuffer *Config::readConfig() {
             fclose(file);
             file = fopen(path.c_str(), "rb");
             if (file == nullptr) {
+                if (verifiedAccountConfig) {
+                    rejectAccountBackend();
+                }
                 return nullptr;
             }
         }
@@ -99,12 +113,23 @@ NativeByteBuffer *Config::readConfig() {
         }
         fclose(file);
     }
+    if (buffer == nullptr && verifiedAccountConfig) {
+        rejectAccountBackend();
+    }
     return buffer;
 }
 
 void Config::writeConfig(NativeByteBuffer *buffer) {
     if (unverifiedAccountBackend || readAccountBackupInPlace) {
         return;
+    }
+    if (preserveOppositeAccountBackup) {
+        // Preserve the other backend's data before freeing the regular transaction backup path.
+        const std::string isolatedBackup = backupPath + ".other-backend";
+        if (link(backupPath.c_str(), isolatedBackup.c_str()) != 0 || remove(backupPath.c_str()) != 0) {
+            return;
+        }
+        preserveOppositeAccountBackup = false;
     }
     if (discardMalformedAccountBackupOnWrite) {
         // Keep the verified primary untouched until it can become the transaction backup.

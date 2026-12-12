@@ -16,6 +16,7 @@ import time
 
 TESTS = Path(__file__).resolve().parent
 REPO = TESTS.parents[1]
+MESSENGER = "TMessagesProj/src/main/java/org/telegram/messenger"
 JARS = {
     "gson": ("com.google.code.gson", "gson", "2.11.0"),
     "re2j": ("com.google.re2j", "re2j", "1.8"),
@@ -34,6 +35,7 @@ class Check:
 class Suite:
     paths: tuple[str, ...]
     checks: tuple[Check, ...]
+    feature_file: str | None = None
 
 
 def static(file):
@@ -55,18 +57,21 @@ SUITES = {
          "ConnectionsManager.java", "UserConfig.java", "LaunchActivity.java", "ScreenReceiver.java", "DialogsActivity.java",
          "WegramLocal.java", "wegram_private_chat_protection.xml"),
         (Check("private_chat_protection_scan_test.py"), Check("private_chat_protection_store_test.py", "rules"),
-         static("wegram_protection_history_test.py"))),
+         static("wegram_protection_history_test.py")),
+        f"{MESSENGER}/WegramPrivateChatProtection.java"),
     "deleted-chats": Suite(
         ("WegramDeleted*.java", "MessagesController.java", "MessagesStorage.java", "UserObject.java",
          "DialogsActivity.java", "UserConfig.java", "wegram_deleted_accounts_cleanup.xml"),
-        (Check("deleted_private_dialog_cleanup_test.py"),)),
+        (Check("deleted_private_dialog_cleanup_test.py"),),
+        f"{MESSENGER}/WegramDeletedDialogsCleanup.java"),
     "unreplied": Suite(
         ("WegramUnreplied*.java", "WegramPrivateChatSenderHistory.java", "WegramPrivateChatProtection.java",
          "UserConfig.java", "MessagesController.java", "MessagesStorage.java", "SendMessagesHelper.java",
          "ConnectionsManager.java", "LaunchActivity.java", "DialogsActivity.java", "DialogsAdapter.java",
          "WegramSettingsActivity.java", "wegram_unreplied.xml"),
         (Check("wegram_unreplied_outgoing_retry_test.py", "bin"),
-         Check("wegram_unreplied_store_test.py", "none", "host_sqlite"))),
+         Check("wegram_unreplied_store_test.py", "none", "host_sqlite")),
+        f"{MESSENGER}/WegramUnreplied.java"),
     "unread-first": Suite(
         ("UnreadFirst*.java", "DialogsActivity.java", "DialogsAdapter.java", "FilterTabsView.java",
          "WegramChatPreferences.java", "WegramSettingsActivity.java", "wegram_tools.xml"),
@@ -74,13 +79,15 @@ SUITES = {
     "group-freeze": Suite(
         ("WegramGroup*.java", "WegramDefaultFolders.java", "DialogsActivity.java", "DialogsAdapter.java",
          "MessagesController.java", "FilterTabsView.java", "wegram_group*.xml", "wegram_default_folders.xml"),
-        (Check("group_position_freeze_test.py"),)),
+        (Check("group_position_freeze_test.py"),),
+        f"{MESSENGER}/WegramGroupPositionFreeze.java"),
     "news": Suite(
         ("WegramNewsFollowing*.java", "NewsActivity.java", "NewsSettingsActivity.java", "MainTabsActivity.java",
          "MessagesController.java", "MessagesStorage.java", "NotificationsController.java", "DialogsActivity.java",
          "LaunchActivity.java", "ChatActivity.java", "CallLogActivity.java", "wegram_news_following*.xml",
          "Tools/tests/WegramNewsFollowingAlbumFixture.java.in"),
-        (Check("wegram_news_following_test.py", "bin", "host_sqlite_and_simulation"),)),
+        (Check("wegram_news_following_test.py", "bin", "host_sqlite_and_simulation"),),
+        f"{MESSENGER}/WegramNewsFollowing.java"),
     "forwarding": Suite(
         ("Forward*.java", "LegacyForwardErrors.java", "AlertsCreator.java", "SendMessagesHelper.java", "ChatActivity.java",
          "ShareAlert.java", "DialogsActivity.java", "SharedMediaLayout.java", "SearchViewPager.java",
@@ -110,9 +117,14 @@ SUITES = {
     "test-dc-isolation": Suite(
         ("TMessagesProj/build.gradle", "TMessagesProj_App/build.gradle", "gradle/wegram.gradle",
          "BuildVars.java", "LoginActivity.java", "ProfileActivity.java", "AndroidManifest.xml",
-         "Tools/tests/build_telegram_test_dc.py"),
+         "Tools/tests/build_telegram_test_dc.py", "Tools/tests/telegram_test_dc_isolation_test.py"),
         (Check("telegram_test_dc_isolation_test.py", "none", "source_static", ("--source-only",)),
          Check("wegram_test_dc_builder_test.py", "none", "host_tool_simulation"))),
+    "account-backend-isolation": Suite(
+        ("ConnectionsManager.java", "TMessagesProj/jni/TgNetWrapper.cpp",
+         "TMessagesProj/jni/tgnet/ConnectionsManager.*", "TMessagesProj/jni/tgnet/Config.*",
+         "Tools/tests/WegramAccountBackendNativeFixture.*"),
+        (Check("wegram_account_backend_isolation_test.py"),)),
 }
 
 
@@ -152,12 +164,20 @@ def source_needing_review(path):
     }
 
 
-def selection(paths, explicit=(), all_suites=False):
+def available_suites(repo):
+    return {
+        group for group, suite in SUITES.items()
+        if suite.feature_file is None or (repo / suite.feature_file).is_file()
+    }
+
+
+def selection(paths, explicit=(), all_suites=False, available=None):
+    available = SUITES.keys() if available is None else available
     groups, review = set(explicit), []
     if all_suites:
-        groups.update(SUITES)
+        groups.update(available)
     for path in paths:
-        matching = suites_for(path)
+        matching = suites_for(path) & available
         groups.update(matching)
         if not matching and source_needing_review(path):
             review.append(path)
@@ -249,7 +269,7 @@ def main():
         paths = changed_paths(args.base or "HEAD")
     else:
         paths = []
-    groups, review = selection(paths, args.suite, args.all)
+    groups, review = selection(paths, args.suite, args.all, available_suites(REPO))
     checks = list(dict.fromkeys(check for group in groups for check in SUITES[group].checks))
     print("Selected suites: " + (", ".join(groups) or "(none)"), flush=True)
     for path in review:

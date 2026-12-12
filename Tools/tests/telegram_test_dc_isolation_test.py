@@ -3,6 +3,7 @@
 """Check Test DC and host-fixture isolation offline. Does not connect, build or install."""
 
 import argparse
+from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 import re
 import subprocess
@@ -25,8 +26,11 @@ RELEASE_MARKERS = (
     *HOST_NAMES, "Landroidx/test/runner/AndroidJUnitRunner;", "Landroidx/test/core/app/InstrumentationActivityInvoker;",
     "app.wegram.android.DEVELOPER_TOOLS", "com.google.android.voicesearch.SEND_MESSAGE_TO_CONTACTS",
     "app.wegram.android.TEST_DC_ONLY", "WEGRAM_TEST_DC_ONLY_V1",
+    "wegram_test_dc_api.json", "loadPrivateTestDcApi",
 )
 NATIVE_SWITCH = b"native_switchBackend\x00"
+PRODUCTION_GUARD = b"WEGRAM_PRODUCTION_BACKEND_ONLY_V1\x00"
+TEST_DC_GUARD = b"WEGRAM_TEST_DC_ONLY_V1\x00"
 DEX_METHOD = re.compile(rb"\|\[[0-9a-f]+\]\s+(\S+)")
 SWITCH_TARGET = re.compile(
     rb"\binvoke-[a-z/-]+\s+.*?,\s+Lorg/telegram/tgnet/ConnectionsManager;\."
@@ -123,8 +127,15 @@ def check_release_manifest(nodes, extra_markers):
     return package
 
 
+@dataclass
+class NativeAudit:
+    switch_locations: list[str] = field(default_factory=list)
+    libraries: list[str] = field(default_factory=list)
+    missing_guard: list[str] = field(default_factory=list)
+
+
 def check_archive(apk, *, release, extra_markers):
-    native_locations = []
+    audit = NativeAudit()
     dex_files = 0
     markers = tuple(marker.encode("utf-8") for marker in (*RELEASE_MARKERS, *extra_markers))
     with ZipFile(apk) as archive:
@@ -147,10 +158,16 @@ def check_archive(apk, *, release, extra_markers):
                     for marker in markers:
                         require(marker not in data, f"Test/developer marker {marker.decode()} in {path}")
                 if (is_dex or is_tgnet) and NATIVE_SWITCH in data:
-                    native_locations.append(path)
+                    audit.switch_locations.append(path)
+                if is_tgnet:
+                    audit.libraries.append(path)
+                    guard = PRODUCTION_GUARD if release else TEST_DC_GUARD
+                    if guard not in data:
+                        audit.missing_guard.append(path)
             dex_files += is_dex
     require(dex_files > 0, "APK contains no DEX")
-    return native_locations
+    require(audit.libraries, "APK contains no Telegram native library")
+    return audit
 
 
 def inspect_switch_calls(apk, dexdump):
@@ -197,7 +214,8 @@ def main():
     parser.add_argument("--release-manifest", type=Path, help="Optional decoded/merged release manifest XML")
     parser.add_argument("--fixture-marker", action="append", default=[], help="Additional known test marker to reject from a release APK")
     parser.add_argument("--source-only", action="store_true", help="Run only the source guard checks")
-    parser.add_argument("--strict-native", action="store_true", help="Fail if the release APK retains Telegram's Test DC switch symbol")
+    parser.add_argument("--strict-native", action="store_true",
+                        help="Require the production initialization guard marker in every shipped Telegram library")
     args = parser.parse_args()
     if args.source_only and (args.dev_apk or args.release_apk or args.release_manifest or args.strict_native or args.dexdump):
         parser.error("--source-only cannot be combined with artifact checks")
@@ -223,12 +241,15 @@ def main():
             print(f"PASS [release APK] {package}, no checked test/developer manifest, DEX or asset markers")
             if args.dexdump:
                 inspect_switch_calls(args.release_apk, args.dexdump)
-            if native:
+            if native.switch_locations:
+                print(f"INFO [native declarations] legacy switch symbol retained in {', '.join(native.switch_locations)}")
+            if native.missing_guard:
                 status = "FAIL" if args.strict_native else "PARTIAL"
-                print(f"{status} [native isolation] legacy native Test DC switch symbol retained in {', '.join(native)}")
+                print(f"{status} [native isolation] production initialization guard missing in {', '.join(native.missing_guard)}")
             else:
-                print("PASS [native isolation] no known native Test DC switch marker in DEX or Telegram libraries")
-            if native and args.strict_native:
+                print("PASS [native artifact] production guard marker present in every shipped Telegram library")
+                print("PARTIAL [native runtime] run stored production/Test DC state fixtures and candidate upgrade checks separately")
+            if native.missing_guard and args.strict_native:
                 return 1
         else:
             print("PARTIAL [release APK] no artifact supplied for DEX/native checks")
@@ -236,8 +257,9 @@ def main():
             package, application = manifest_identity(read_apk_manifest(args.dev_apk, args.aapt2))
             require(package == TEST_APP, f"Test DC APK must use isolated {TEST_APP}, found {package!r}")
             require(application.get("android:debuggable", "false").lower() in TRUE, "Test DC APK must be debuggable")
-            require(check_archive(args.dev_apk, release=False, extra_markers=()), "No native Test DC switch marker in test APK")
-            print(f"PASS [Test DC APK preflight] {package}, debug manifest and native marker")
+            native = check_archive(args.dev_apk, release=False, extra_markers=())
+            require(not native.missing_guard, "Missing forced Test DC guard marker in " + ", ".join(native.missing_guard))
+            print(f"PASS [Test DC APK preflight] {package}, debug manifest and Test DC guard marker")
         else:
             print("PARTIAL [Test DC APK preflight] no isolated debug APK supplied")
         print("PARTIAL [device] Test DC mode, signing, login and message flows are outside this offline check")
