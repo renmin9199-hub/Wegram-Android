@@ -58,7 +58,9 @@ if ($LASTEXITCODE) { throw 'Publication metadata could not be recorded.' }
 
 官网使用最终的 `release-manifest.json` 和同字节摘要的 `public-github-verification.json`。中文、英文从清单读取同一 APK 名、大小、SHA-256、签名和固定源码地址，各自显示清单中的更新说明。生产环境部署须另经人工批准。任何 GitHub 回读失败都停止官网更新与推广。
 
-生产部署完成后，再执行 `-Stage public-all`，核对 GitHub、`wegram.cc`、`wegram.tech` 双语入口，以及清单中真实存在的匿名镜像与更新接口。私有 R2 测试链接和开发者更新配置不纳入匿名生产入口。如果今后启用公开镜像或生产更新接口，应先将它们写入 `Tools/release/public-config.json` 并审查匿名下载。
+官网构建从同一份已验收清单生成 `updates/android.json`。待部署目录应包含该文件和仅对该路由生效的 `Cache-Control: no-store` 规则。清单记录正式 GitHub APK 的固定下载地址、版本、包名、架构、文件大小、SHA-256 和签名证书指纹。官网 Beta 在 WE 设置中的「检查更新」读取 `https://wegram.cc/updates/android.json`，用户确认下载后由 Android 安装程序完成覆盖升级。Google Play 使用自己的更新机制。
+
+生产部署完成后执行 `-Stage public-all`，核对 GitHub、`wegram.cc`、`wegram.tech` 双语入口、应用内更新清单及已登记的匿名镜像。更新清单返回旧版本、跳转到其他地址、允许缓存或与公开 GitHub APK 不一致时，公开验收失败。私有 R2 测试链接和开发者更新配置不纳入生产入口。
 
 ## 4. CI 门禁
 

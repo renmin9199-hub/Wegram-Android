@@ -14,6 +14,9 @@
  * limitations under the License.
  */
 
+/* Wegram changes recorded through 2026-12-03: configurable input action order and visibility.
+ * See COPYRIGHT.md in the repository root for the development record.
+ */
 package org.telegram.ui.ActionBar;
 
 import static org.telegram.messenger.AndroidUtilities.allGlobalViews;
@@ -268,6 +271,11 @@ public final class FloatingToolbar {
                     mShowingMenuItems = menuItems;
                     mShowingDirectItemLimit = directItemLimit;
                     return;
+                }
+            } else if (mMenu != null) {
+                MenuItem cleanup = mMenu.findItem(R.id.menu_clear_deleted_accounts);
+                if (cleanup != null && menuItems.remove(cleanup)) {
+                    menuItems.add(cleanup);
                 }
             }
         }
@@ -1094,6 +1102,9 @@ public final class FloatingToolbar {
             while (directItemsLeft > 0 && it.hasNext()) {
                 directItemsLeft--;
                 final MenuItem menuItem = it.next();
+                if (directItemLimit < 0 && menuItem.getItemId() == R.id.menu_clear_deleted_accounts) {
+                    break;
+                }
                 boolean isLastItem = !it.hasNext();
                 if (menuItem != null && premiumLockClickListener != null) {
                     if (premiumOptions.contains(menuItem.getItemId())) {
@@ -1116,7 +1127,8 @@ public final class FloatingToolbar {
             }
             if (!remainingMenuItems.isEmpty()) {
                 panel.setPaddingRelative(0, 0, mOverflowButtonSize.getWidth(), 0);
-                if (directItemLimit >= 0) {
+                if (directItemLimit >= 0 || (panel.getChildCount() == 0
+                        && remainingMenuItems.getFirst().getItemId() == R.id.menu_clear_deleted_accounts)) {
                     panel.setMinimumHeight(mOverflowButtonSize.getHeight());
                 }
             }

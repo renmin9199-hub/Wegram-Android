@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="WgShowUnreplied">Show “Unreplied”</string>
+    <string name="WgUnreplied">Unreplied</string>
+    <string name="WgNoReplyNeeded">No Reply Needed</string>
+    <string name="WgMarkAllNoReplyNeeded">Mark All as No Reply Needed</string>
+    <string name="WgConfirmMarkAllNoReplyNeeded">Mark all current unreplied chats as no reply needed?</string>
+    <string name="WgUnrepliedDescription">Shows private chats awaiting a manual reply, even after messages have been read. Chats are removed after a manual reply. Automatic replies do not count.</string>
+</resources>

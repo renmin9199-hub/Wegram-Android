@@ -53,6 +53,7 @@ import org.telegram.messenger.R;
 import org.telegram.messenger.SharedConfig;
 import org.telegram.messenger.UserConfig;
 import org.telegram.messenger.UserObject;
+import org.telegram.messenger.WegramNewsFollowing;
 import org.telegram.tgnet.TLRPC;
 import org.telegram.ui.ActionBar.ActionBarMenuSubItem;
 import org.telegram.ui.ActionBar.BaseFragment;
@@ -164,7 +165,7 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
         iBlur3SourceColor = new GlassSourceColor();
 
         // the pages are made by these two, and checkOptionalTabs() keeps them, the tabs and the pages together
-        newsTabShown = getMessagesController().newsFeedAllowed();
+        newsTabShown = WegramNewsFollowing.canUseOfficialNews(currentAccount);
         callsTabShown = getMessagesController().callsTabShown();
 
         Bulletin.Delegate delegate = new Bulletin.Delegate() {
@@ -373,6 +374,7 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
         tabs = new GlassTabView[INDEX_PROFILE + 1];
         tabs[INDEX_CHATS] = GlassTabView.createMainTab(context, resourceProvider, GlassTabView.TabAnimation.CHATS, R.string.MainTabsChats);
         tabs[INDEX_NEWS] = GlassTabView.createMainTab(context, resourceProvider, GlassTabView.TabAnimation.NEWS, R.string.NewsTitle);
+        updateNewsTabText();
         tabs[INDEX_CONTACTS] = GlassTabView.createMainTab(context, resourceProvider, GlassTabView.TabAnimation.CONTACTS, R.string.MainTabsContacts);
         tabs[INDEX_SETTINGS] = GlassTabView.createMainTab(context, resourceProvider, GlassTabView.TabAnimation.SETTINGS, R.string.Settings);
         tabs[INDEX_CALLS] = GlassTabView.createMainTab(context, resourceProvider, GlassTabView.TabAnimation.CALLS, R.string.MainTabsCalls);
@@ -701,7 +703,7 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
             }
             o.addGap();
         }
-        o.add(R.drawable.menu_night_mode_24, SleepingAccountsActivity.getSleepingEntryTitle(getContext()),
+        o.add(R.drawable.msg_contacts, WegramUi.text(getContext(), R.string.WgManageAccounts),
                 () -> presentFragment(new SleepingAccountsActivity(currentAccount)));
         o.add(R.drawable.msg_addbot, getString(R.string.AddAccount), () -> SleepingAccountsActivity.addAccount(this));
 
@@ -936,6 +938,10 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
 
         }
 
+        default void onParentTabDisappear() {
+
+        }
+
         default GlassSourceRenderNode getGlassSource() {
             return null;
         }
@@ -1024,6 +1030,8 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
     public void didReceivedNotification(int id, int account, Object... args) {
         if (id == NotificationCenter.notificationsCountUpdated || id == NotificationCenter.updateInterfaces) {
             checkUnreadCount(fragmentView != null && fragmentView.isAttachedToWindow());
+        } else if (id == NotificationCenter.reloadInterface) {
+            updateNewsTabText();
         } else if (id == NotificationCenter.appUpdateLoading) {
             if (updateLayout != null) {
                 updateLayout.updateFileProgress(null);
@@ -1068,7 +1076,7 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
 
     /** News or Contacts, Calls or Settings: the tabs and their pages follow the news_feed app config and the user's Calls tab setting. */
     private void checkOptionalTabs() {
-        final boolean news = getMessagesController().newsFeedAllowed();
+        final boolean news = WegramNewsFollowing.canUseOfficialNews(currentAccount);
         final boolean calls = getMessagesController().callsTabShown();
         final boolean newsChanged = news != newsTabShown, callsChanged = calls != callsTabShown;
         if (!newsChanged && !callsChanged) {
@@ -1140,6 +1148,12 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
         }
     }
 
+    private void updateNewsTabText() {
+        if (tabs != null && tabs[INDEX_NEWS] != null) {
+            tabs[INDEX_NEWS].setText(getString(R.string.NewsTitle));
+        }
+    }
+
     private void checkUi_optionalTabsVisible(boolean animated) {
         if (tabsView != null) {
             tabsView.setViewVisible(tabs[INDEX_NEWS], newsTabShown, animated);
@@ -1167,6 +1181,7 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
             .add(NotificationCenter.callTabsVisibleToggled)
             .addGlobal(NotificationCenter.appUpdateAvailable)
             .addGlobal(NotificationCenter.appUpdateLoading)
+            .addGlobal(NotificationCenter.reloadInterface)
             .addGlobal(NotificationCenter.needSetDayNightTheme);
 
         // newsTabShown and callsTabShown are set in the constructor (Chats may already be placed); a change since then

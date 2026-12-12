@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="WgNewsFollowingTab">關注</string>
+    <string name="WgNewsFollowingAllWords">全部關注詞</string>
+    <string name="WgNewsFollowingFilter">按關注詞篩選</string>
+    <string name="WgNewsFollowingAddWords">設定關注詞</string>
+    <string name="WgNewsFollowingEmpty">尚無符合關注詞的貼文。</string>
+</resources>

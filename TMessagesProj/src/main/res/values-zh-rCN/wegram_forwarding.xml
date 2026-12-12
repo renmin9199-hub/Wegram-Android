@@ -3,5 +3,6 @@
     <string name="WegramHideForwardSource">隐藏来源</string>
     <string name="WegramHideForwardSourceInfo">对本次所有已选目标生效。</string>
     <string name="WegramForwardingUnavailable">这些消息不允许转发。</string>
+    <string name="WegramForwardingPartial">部分消息或目标未能提交。再次转发前，请先查看目标会话或转发回执。</string>
     <string name="WegramHideSourceUnavailable">这些消息或此目标不支持隐藏来源。</string>
 </resources>

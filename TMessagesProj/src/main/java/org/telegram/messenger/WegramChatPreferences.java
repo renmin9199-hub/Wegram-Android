@@ -2,30 +2,12 @@ package org.telegram.messenger;
 
 import android.content.SharedPreferences;
 
-/** Local chat behavior. Folder tabs follow the Telegram account; composer and gesture defaults follow the device. */
+/** Device-wide composer and chat gesture preferences. */
 public final class WegramChatPreferences {
-    private static final String HIDE_ALL = "hide_all_tab";
-    private static final String HIDE_FOLDERS = "hide_folder_tabs";
     private static final String NO_NEXT_CHANNEL = "disable_next_channel";
     private static final String LINK_PREVIEW = "text_link_preview";
 
     private WegramChatPreferences() {}
-
-    public static boolean hideAllTab(int account) {
-        return accountTabSetting(account, HIDE_ALL);
-    }
-
-    public static boolean hideFolderTabs(int account) {
-        return accountTabSetting(account, HIDE_FOLDERS);
-    }
-
-    public static void setHideAllTab(int account, boolean enabled) {
-        setAccountTabSetting(account, HIDE_ALL, enabled);
-    }
-
-    public static void setHideFolderTabs(int account, boolean enabled) {
-        setAccountTabSetting(account, HIDE_FOLDERS, enabled);
-    }
 
     public static boolean isNextChannelDisabled() {
         return deviceSettings().getBoolean(NO_NEXT_CHANNEL, false);
@@ -45,21 +27,6 @@ public final class WegramChatPreferences {
 
     private static SharedPreferences deviceSettings() {
         return WegramLocal.settings("chat_behavior", 0);
-    }
-
-    private static boolean accountTabSetting(int account, String key) {
-        long owner = WegramLocal.owner(account);
-        return owner != 0 && WegramLocal.settings("chat_behavior", owner).getBoolean(key, false);
-    }
-
-    private static void setAccountTabSetting(int account, String key, boolean enabled) {
-        long owner = WegramLocal.owner(account);
-        if (owner == 0) {
-            return;
-        }
-        if (save(WegramLocal.settings("chat_behavior", owner), key, enabled, false)) {
-            NotificationCenter.getInstance(account).postNotificationName(NotificationCenter.wegramChatTabsPreferenceChanged);
-        }
     }
 
     private static boolean save(SharedPreferences preferences, String key, boolean enabled, boolean defaultValue) {

@@ -1,6 +1,12 @@
 # Upstream and corresponding source
 
-## Telegram Android 13.4.6 sync candidate
+## Current public release and source
+
+Wegram Android 13.4.6 (74299) ARM64 Public Beta (`app.wegram.android.beta`) uses Telegram Android 13.4.6 (upstream base build 7421). The Wegram release tag resolves to commit `2bfab26371b77beb75e625c8b984eec7088dba08`, tree `22be8fc3cfa850b7647866f9400553c6dc4d8ffb`. [Public Release](https://github.com/renmin9199-hub/Wegram-Android/releases/tag/v13.4.6-beta.74299) · [Fixed corresponding source](https://github.com/renmin9199-hub/Wegram-Android/tree/2bfab26371b77beb75e625c8b984eec7088dba08) · [Pinned source archive](https://github.com/renmin9199-hub/Wegram-Android/archive/2bfab26371b77beb75e625c8b984eec7088dba08.tar.gz)
+
+The [source manifest at this commit](https://github.com/renmin9199-hub/Wegram-Android/blob/2bfab26371b77beb75e625c8b984eec7088dba08/WEGRAM_SOURCE_MANIFEST.json) records the current vendor revisions and source file digests. Earlier sync notes below are retained for historical attribution. The public release record and APK fingerprints are indexed in [COPYRIGHT.md](COPYRIGHT.md). Working-tree changes and later development builds have their own source records.
+
+## Telegram Android 13.4.6 sync history
 
 The local branch `sync/telegram-13.4.6-7421` applies the upstream changes from `7606ec2c479e52973bb7f6bee76ce30dfa925370` to `4a0740dc2a41e53bbb563eee9dafdcf3999bb8d7` (tree `76c351fe530ae4394af4dbc2446322e2d4afe268`) on Wegram 74179, commit `89ab4a9819aeaaa19fd8749f88c8fe499157988f`. The local backup branch is `backup/wegram-13.4.4-74179-pre1346`. The official properties specify 13.4.6 and base version 7421. The standalone arm64 distribution suffix yields candidate version 74219. [Official source](https://github.com/TelegramMessenger/Telegram-Android/commit/4a0740dc2a41e53bbb563eee9dafdcf3999bb8d7)
 
@@ -28,9 +34,9 @@ Wegram 13.4.4 (74129) ARM64 Public Beta corresponds to commit `5bcd914fb5fc304a2
 
 The published Wegram 13.2.2 (73759) ARM64 Public Beta corresponds to [the 73759 tag](https://github.com/renmin9199-hub/Wegram-Android/tree/v13.2.2-beta.73759) at `d356cb04c7b5d9e2a63e0ea0682c6e8a1c3ceb10`. The local 73769 stability candidate uses the Public Beta variant and inherits that source baseline. Its build receipt records the exact candidate commit, tree, signing certificate and APK SHA-256.
 
-## Bundled upstream revisions
+## Bundled upstream revisions at the 13.4.4 sync
 
-The rows cover the 28 direct gitlinks in the target tree and the nested QuickJS source. WAMR at `TMessagesProj/jni/third_party/wamr` and the old `TMessagesProj/lib/jlatexmath` gitlink are retired. jlatexmath is pinned under `TMessagesProj_Modules/jlatexmath`. [Official submodule declarations](https://raw.githubusercontent.com/TelegramMessenger/Telegram-Android/7606ec2c479e52973bb7f6bee76ce30dfa925370/.gitmodules)
+The rows cover the 28 direct gitlinks in the historical 13.4.4 target tree and its nested QuickJS source. WAMR at `TMessagesProj/jni/third_party/wamr` and the old `TMessagesProj/lib/jlatexmath` gitlink are retired. jlatexmath is pinned under `TMessagesProj_Modules/jlatexmath`. [Official 13.4.4 submodule declarations](https://raw.githubusercontent.com/TelegramMessenger/Telegram-Android/7606ec2c479e52973bb7f6bee76ce30dfa925370/.gitmodules)
 
 | Path | Revision | Sync change |
 | --- | --- | --- |

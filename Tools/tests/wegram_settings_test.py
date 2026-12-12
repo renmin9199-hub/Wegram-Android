@@ -236,12 +236,13 @@ def main():
                 public static NotificationCenter getGlobalInstance() { return new NotificationCenter(); }
                 public void postNotificationName(int event) {}
             }""",
-        "org/telegram/messenger/UserConfig.java": "package org.telegram.messenger; public class UserConfig { public static final int MAX_ACCOUNT_COUNT = 10; public static int selectedAccount; }",
+        "org/telegram/messenger/UserConfig.java": "package org.telegram.messenger; public class UserConfig { public static final int MAX_ACCOUNT_COUNT = 30; public static int selectedAccount; }",
         "org/telegram/messenger/NotificationsController.java": """package org.telegram.messenger;
             public class NotificationsController {
-                static final NotificationsController[] accounts = new NotificationsController[10];
-                static { for (int i = 0; i < 10; i++) accounts[i] = new NotificationsController(); }
+                static final NotificationsController[] accounts = new NotificationsController[UserConfig.MAX_ACCOUNT_COUNT];
+                static { for (int i = 0; i < accounts.length; i++) accounts[i] = new NotificationsController(); }
                 public static NotificationsController getInstance(int i) { return accounts[i]; }
+                public static NotificationsController getInstanceIfCreated(int i) { return accounts[i]; }
                 final java.util.ArrayList<Object> popupMessages = new java.util.ArrayList<>();
                 public boolean visible;
                 public void showNotifications() { visible = true; }
@@ -252,17 +253,18 @@ def main():
     assert not any(f"BotTarget.{bot}" in settings for bot in ("CHELP", "HUWEI", "CLONE_SUPPORT"))
     assert all(text in settings for text in ("ManagedFolderPrefs.setVisible(currentAccount", "wegramManagedFolderVisibilityChanged",
                                               "new WegramMessageMenuActivity(currentAccount)", "NotificationCenter.reloadInterface"))
-    assert not any(text in settings for text in ("AccountNotificationScope", "WgNotificationScope", "WgNotifyAll", "WgNotifySelected"))
+    assert "AccountNotificationScope" not in settings
     native = java_file("ui/NotificationsSettingsActivity.java")
     assert "NotificationsController.setAccountNotificationScope(!enabled)" in native
     assert "AccountNotificationScope.isAllAccounts()" in native
     assert "position == accountsAllRow ? AccountNotificationScope.isAllAccounts() : !enabled" in native
-    assert re.search(r"MAX_ACCOUNT_COUNT\s*=\s*10\s*;", java_file("messenger/UserConfig.java"))
+    assert re.search(r"MAX_ACCOUNT_COUNT\s*=\s*30\s*;", java_file("messenger/UserConfig.java"))
+    assert re.search(r"MAX_BACKGROUND_CONNECTIONS\s*=\s*10\s*;", java_file("messenger/BackgroundConnectionPolicy.java"))
     assert "NotificationsController.refreshAccountNotificationScope();" in java_file("ui/LaunchActivity.java")
     assert "AccountNotificationScope.migrateLegacy();" in java_file("messenger/SharedConfig.java")
     assert "AccountNotificationScope.allowsAccount(currentAccount)" in notifications
-    assert "AccountNotificationScope.allowsAccount(a)" in notifications
-    assert "AccountNotificationScope.allowsAccount(account)" in notifications
+    assert "getInstanceIfCreated(account)" in methods
+    assert "AccountNotificationScope.allowsAccount(account)" in methods
     assert "showNotificationsForAllAccounts" not in notifications
     with tempfile.TemporaryDirectory(prefix="wg-settings-") as tmp:
         root = Path(tmp)

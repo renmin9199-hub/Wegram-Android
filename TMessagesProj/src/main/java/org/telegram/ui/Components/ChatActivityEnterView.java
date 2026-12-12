@@ -4,6 +4,9 @@
  * You should have received a copy of the license in this archive (see LICENSE).
  *
  * Copyright Nikolai Kudashov, 2013-2018.
+ *
+ * Wegram changes recorded through 2026-12-10: local quick replies and editing-menu integration.
+ * See COPYRIGHT.md in the repository root for the development record.
  */
 
 package org.telegram.ui.Components;
@@ -73,6 +76,7 @@ import android.view.Gravity;
 import android.view.HapticFeedbackConstants;
 import android.view.KeyEvent;
 import android.view.Menu;
+import android.view.MenuItem;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewConfiguration;
@@ -204,6 +208,8 @@ import org.telegram.ui.ProfileActivity;
 import org.telegram.ui.Stars.StarsController;
 import org.telegram.ui.Stars.StarsIntroActivity;
 import org.telegram.ui.StickersActivity;
+import org.telegram.ui.WegramDeletedAccountsCleanup;
+import org.telegram.ui.WegramUi;
 import org.telegram.ui.Stories.HighlightMessageSheet;
 import org.telegram.ui.Stories.recorder.CaptionContainerView;
 import org.telegram.ui.Stories.recorder.HintView2;
@@ -7903,6 +7909,9 @@ public class ChatActivityEnterView extends FrameLayout implements
     private boolean messageEditTextEnabled = true;
 
     private class ChatActivityEditTextCaption extends EditTextCaption {
+        private MenuItem clearDeletedAccountsItem;
+        private Runnable clearDeletedAccountsAction;
+
         public ChatActivityEditTextCaption(Context context, Theme.ResourcesProvider resourcesProvider) {
             super(context, resourcesProvider);
         }
@@ -7932,6 +7941,8 @@ public class ChatActivityEnterView extends FrameLayout implements
 
         @Override
         protected void onContextMenuClose() {
+            clearDeletedAccountsItem = null;
+            clearDeletedAccountsAction = null;
             if (delegate != null) {
                 delegate.onContextMenuClose();
             }
@@ -8103,11 +8114,54 @@ public class ChatActivityEnterView extends FrameLayout implements
 
         @Override
         protected void extendActionMode(ActionMode actionMode, Menu menu) {
-            if (parentFragment != null) {
-                parentFragment.extendActionMode(menu);
+            final ChatActivity fragment = parentFragment;
+            if (fragment != null) {
+                fragment.extendActionMode(menu);
             } else {
                 ChatActivityEnterView.this.extendActionMode(menu);
             }
+            if (!canOpenDeletedAccountsCleanup(fragment) || !isComposerMenuActive()) {
+                return;
+            }
+            final int account = currentAccount;
+            final UserConfig config = fragment.getUserConfig();
+            if (!config.isClientActivated()) {
+                return;
+            }
+            final long owner = config.getClientUserId();
+            final long session = config.getLocalDataSession(owner);
+            if (session == 0) {
+                return;
+            }
+            clearDeletedAccountsItem = menu.add(Menu.NONE, R.id.menu_clear_deleted_accounts,
+                    Menu.CATEGORY_SECONDARY | 1000, WegramUi.text(getContext(), R.string.WgClearDeletedAccounts));
+            clearDeletedAccountsAction = () -> {
+                if (currentAccount == account && canOpenDeletedAccountsCleanup(fragment)
+                        && config.getLocalDataSession(owner) == session) {
+                    WegramDeletedAccountsCleanup.show(fragment);
+                }
+            };
+        }
+
+        @Override
+        protected boolean performCustomContextMenuAction(ActionMode mode, MenuItem item) {
+            if (item.getItemId() != R.id.menu_clear_deleted_accounts) {
+                return false;
+            }
+            final Runnable action = clearDeletedAccountsAction;
+            if (mode == floatingActionMode && item == clearDeletedAccountsItem && item.isEnabled()
+                    && action != null && isComposerMenuActive()) {
+                mode.finish();
+                AndroidUtilities.runOnUIThread(action);
+            }
+            return true;
+        }
+
+        private boolean canOpenDeletedAccountsCleanup(ChatActivity fragment) {
+            return isChat && !isStories && !destroyed && !isPaused && fragment != null && fragment == parentFragment
+                    && !fragment.isFinished && !fragment.isPaused() && fragment.getParentActivity() != null
+                    && messageEditText == this && isAttachedToWindow() && isShown()
+                    && fragment.getCurrentAccount() == currentAccount && currentAccount == UserConfig.selectedAccount;
         }
 
         @Override

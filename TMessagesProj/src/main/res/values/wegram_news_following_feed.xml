@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="WgNewsFollowingTab">Following</string>
+    <string name="WgNewsFollowingAllWords">All following words</string>
+    <string name="WgNewsFollowingFilter">Filter by following word</string>
+    <string name="WgNewsFollowingAddWords">Set following words</string>
+    <string name="WgNewsFollowingEmpty">No matching posts yet.</string>
+</resources>

@@ -3,25 +3,35 @@ package org.telegram.ui;
 import static org.telegram.messenger.LocaleController.getString;
 
 import android.content.Context;
+import android.text.InputFilter;
+import android.text.InputType;
 import android.text.TextUtils;
+import android.view.Gravity;
 import android.view.View;
+import android.widget.FrameLayout;
 
 import androidx.recyclerview.widget.DefaultItemAnimator;
 import androidx.recyclerview.widget.RecyclerView;
 
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.Emoji;
-import org.telegram.messenger.LocaleController;
 import org.telegram.messenger.MessagesController;
 import org.telegram.messenger.NotificationCenter;
 import org.telegram.messenger.R;
+import org.telegram.messenger.UserConfig;
 import org.telegram.messenger.Utilities;
+import org.telegram.messenger.WegramNewsFollowing;
 import org.telegram.tgnet.ConnectionsManager;
 import org.telegram.tgnet.TLRPC;
 import org.telegram.tgnet.tl.TL_feed;
+import org.telegram.ui.ActionBar.AlertDialog;
+import org.telegram.ui.ActionBar.Theme;
+import org.telegram.ui.ActionBar.ThemeBind;
 import org.telegram.ui.Cells.FeedPromptCell;
 import org.telegram.ui.Components.BulletinFactory;
 import org.telegram.ui.Components.CubicBezierInterpolator;
+import org.telegram.ui.Components.EditTextBoldCursor;
+import org.telegram.ui.Components.LayoutHelper;
 import org.telegram.ui.Components.RecyclerListView;
 import org.telegram.ui.Components.TranslateAlert2;
 import org.telegram.ui.Components.UItem;
@@ -30,13 +40,15 @@ import org.telegram.ui.Components.UniversalFragment;
 
 import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.List;
+import java.util.Locale;
 
 /**
  * [NEWS-SETTINGS] News Settings: interests, Added's sources, For you's translation and hidden channels, all on the server.
  * The page edits NewsSettings (the server's settings, in memory) and shows them loading until the server sends
  * them; as it closes, what changed is saved (interests with
  * feed.setInterestCategories, sources through feed.getFeed, translation with feed.setForYouSettings), and the feed's
- * "Settings saved" waits for all of them.
+ * "Settings saved" waits for all of them. Wegram's news following settings are saved on this device.
  */
 public class NewsSettingsActivity extends UniversalFragment implements NotificationCenter.NotificationCenterDelegate {
 
@@ -50,6 +62,10 @@ public class NewsSettingsActivity extends UniversalFragment implements Notificat
     private static final int ID_ARCHIVE = 1, ID_TRANSLATE = 2, ID_HIDDEN_PAGE = 3;
     /** every row needs its own id: the adapter's diff matches rows of a type by id (all spaces would be one row) */
     private static final int ID_TRANSLATE_HEADER = 10, ID_GAP_TRANSLATE = 11, ID_GAP_LANGUAGES = 12, ID_TOP = 13;
+    private static final int ID_FOLLOWING_HEADER = 14, ID_FOLLOWING_WORDS = 15, ID_FOLLOWING_ALERTS = 16,
+            ID_GAP_FOLLOWING = 17;
+    private static final int MAX_FOLLOW_EDITOR_LENGTH = WegramNewsFollowing.MAX_WORDS
+            * (WegramNewsFollowing.MAX_WORD_LENGTH + 2);
 
     /** how long rows wait for the rows sliding through their place: a moving row isn't seen through a fading one */
     private static final long SLIDE_WAIT = 150;
@@ -60,6 +76,11 @@ public class NewsSettingsActivity extends UniversalFragment implements Notificat
 
     private final Delegate delegate;
     private boolean changed, sourcesChanged, forYouChanged;
+    private boolean nativeSettingsShown;
+    private boolean nativeSettingsLoaded;
+    private boolean followingSavePending;
+    private long settingsOwner;
+    private long settingsSession;
 
     private final ArrayList<TL_feed.InterestCategory> categories = new ArrayList<>();
     private final HashSet<Integer> interests = new HashSet<>(), savedInterests = new HashSet<>();
@@ -77,6 +98,18 @@ public class NewsSettingsActivity extends UniversalFragment implements Notificat
 
     @Override
     public boolean onFragmentCreate() {
+        settingsOwner = getUserConfig().getClientUserId();
+        settingsSession = getUserConfig().getLocalDataSession(settingsOwner);
+        getNotificationCenter().addObserver(this, NotificationCenter.appConfigUpdated);
+        getNotificationCenter().addObserver(this, NotificationCenter.currentUserPremiumStatusChanged);
+        getNotificationCenter().addObserver(this, NotificationCenter.newsSettingsUpdated);
+        NotificationCenter.getGlobalInstance().addObserver(this, NotificationCenter.reloadInterface);
+        updateNativeSettingsAccess();
+        return super.onFragmentCreate();
+    }
+
+    private void loadNativeSettings() {
+        nativeSettingsLoaded = true;
         folders.addAll(NewsSettings.foldersWithChannels(currentAccount));
         if (folders.isEmpty()) {
             // no folder holds a channel yet: all source folders are listed
@@ -99,14 +132,36 @@ public class NewsSettingsActivity extends UniversalFragment implements Notificat
         // opened without News too (the tab's long press): the server's settings replace the cached ones
         NewsSettings.load(currentAccount);
         loadCategories();
-        getNotificationCenter().addObserver(this, NotificationCenter.newsSettingsUpdated);
-        return super.onFragmentCreate();
+    }
+
+    private void updateNativeSettingsAccess() {
+        boolean allowed = WegramNewsFollowing.canUseOfficialNews(currentAccount);
+        if (nativeSettingsShown == allowed) {
+            return;
+        }
+        nativeSettingsShown = allowed;
+        if (allowed && !nativeSettingsLoaded) {
+            loadNativeSettings();
+        }
+        if (listView != null) {
+            listView.adapter.update(true);
+        }
     }
 
     /** [NEWS-SETTINGS] Another session changed the settings: the page shows them, except what was changed here. */
     @Override
     public void didReceivedNotification(int id, int account, Object... args) {
-        if (id != NotificationCenter.newsSettingsUpdated) return;
+        if (id == NotificationCenter.reloadInterface) {
+            if (listView != null) {
+                listView.adapter.update(true);
+            }
+            return;
+        }
+        if (id == NotificationCenter.appConfigUpdated || id == NotificationCenter.currentUserPremiumStatusChanged) {
+            updateNativeSettingsAccess();
+            return;
+        }
+        if (id != NotificationCenter.newsSettingsUpdated || !nativeSettingsLoaded) return;
         if (!sourcesChanged) {
             shownFolders.clear();
             HashSet<Integer> filter = NewsSettings.getShownFolders(currentAccount);
@@ -252,7 +307,7 @@ public class NewsSettingsActivity extends UniversalFragment implements Notificat
         // added on top once loaded, slide in on screen instead of above it
         items.add(UItem.asSpace(ID_TOP, 0));
         // the interests island shows once they are known: cached, else once the server sent them
-        if (categoriesLoaded && !categories.isEmpty()) {
+        if (nativeSettingsShown && categoriesLoaded && !categories.isEmpty()) {
             items.add(UItem.asHeader(getString(R.string.NewsSettingsInterests)));
             FeedPromptCell.Prompt block = chipBlock("interests");
             for (TL_feed.InterestCategory category : categories) {
@@ -262,6 +317,7 @@ public class NewsSettingsActivity extends UniversalFragment implements Notificat
                 if (interests.contains(category.id)) block.selected.add(chip.id);
             }
             block.onChip = id -> {
+                if (!nativeSettingsShown) return;
                 int categoryId = Integer.parseInt(id);
                 if (!interests.remove(categoryId)) interests.add(categoryId);
                 changed();
@@ -270,23 +326,31 @@ public class NewsSettingsActivity extends UniversalFragment implements Notificat
             items.add(UItem.asShadow(getString(R.string.NewsSettingsInterestsInfo)));
         }
 
-        // [NEWS-TRANSLATE] translating For you is Premium's: without it the island isn't shown
-        final boolean premium = getUserConfig().isPremium();
-        boolean translate = premium && NewsSettings.isTranslateEnabled(currentAccount);
-        if (premium) {
-            // the island's header with the translate sheet's language selector
-            items.add(UItem.asCustom(ID_TRANSLATE_HEADER, translateHeader()));
-            items.add(UItem.asCheck(ID_TRANSLATE, getString(R.string.NewsSettingsTranslatePosts)).setChecked(translate));
-            items.add(UItem.asSpace(ID_GAP_TRANSLATE, AndroidUtilities.dp(ISLAND_GAP)));
+        items.add(UItem.asHeader(ID_FOLLOWING_HEADER, WegramUi.text(getContext(), R.string.WgNewsFollowingTitle)));
+        items.add(UItem.asSettingsCell(ID_FOLLOWING_WORDS, WegramUi.text(getContext(), R.string.WgNewsFollowingWords),
+                String.valueOf(WegramNewsFollowing.getWords(currentAccount).size())));
+        items.add(UItem.asCheck(ID_FOLLOWING_ALERTS, WegramUi.text(getContext(), R.string.WgNewsFollowingAlerts))
+                .setChecked(WegramNewsFollowing.areAlertsEnabled(currentAccount)));
+        if (!nativeSettingsShown) {
+            return;
         }
+        items.add(UItem.asSpace(ID_GAP_FOLLOWING, AndroidUtilities.dp(ISLAND_GAP)));
+
+        // The island's header includes the translation target selector.
+        boolean translate = NewsSettings.isTranslateEnabled(currentAccount);
+        items.add(UItem.asCustom(ID_TRANSLATE_HEADER, translateHeader()));
+        items.add(UItem.asCheck(ID_TRANSLATE, getString(R.string.NewsSettingsTranslatePosts)).setChecked(translate));
+        items.add(UItem.asSpace(ID_GAP_TRANSLATE, AndroidUtilities.dp(ISLAND_GAP)));
         if (translate) {
             items.add(UItem.asHeader(getString(R.string.NewsTranslateSkip)));
             FeedPromptCell.Prompt block = chipBlock("languages");
             NewsActivity.addDontTranslateChips(block, currentAccount, skipped);
             block.onChip = code -> {
+                if (!nativeSettingsShown) return;
                 if (code.equals(NewsTranslator.target(currentAccount))) return;
                 if (NewsActivity.CHIP_MORE.equals(code)) {
                     NewsLanguageMenu.showMulti(this, FeedPromptCell.lastChip, NewsTranslator.target(currentAccount), skipped, set -> {
+                        if (!nativeSettingsShown) return;
                         skipped.clear();
                         skipped.addAll(set);
                         NewsSettings.setSkippedLanguages(currentAccount, skipped);
@@ -315,6 +379,7 @@ public class NewsSettingsActivity extends UniversalFragment implements Notificat
                 if (shownFolders.contains(folder.id)) block.selected.add(String.valueOf(folder.id));
             }
             block.onChip = id -> {
+                if (!nativeSettingsShown) return;
                 int folderId = Integer.parseInt(id);
                 // the last folder stays: no folder at all would mean every channel
                 if (shownFolders.contains(folderId) && shownFolders.size() == 1) return;
@@ -363,6 +428,7 @@ public class NewsSettingsActivity extends UniversalFragment implements Notificat
     }
 
     private void setTarget(String code) {
+        if (!nativeSettingsShown) return;
         NewsSettings.setTranslateTarget(currentAccount, code);
         forYouChanged = true;
         changed();
@@ -387,9 +453,130 @@ public class NewsSettingsActivity extends UniversalFragment implements Notificat
         listView.adapter.update(true);
     }
 
+    private boolean isCurrentSettingsSession() {
+        return !isFinished && currentAccount == UserConfig.selectedAccount && settingsSession != 0
+                && getUserConfig().getLocalDataSession(settingsOwner) == settingsSession;
+    }
+
+    private void editFollowingWords() {
+        Context context = getContext();
+        if (context == null || followingSavePending || !isCurrentSettingsSession()) {
+            return;
+        }
+        EditTextBoldCursor editor = new EditTextBoldCursor(context);
+        editor.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        editor.setTextSize(16);
+        editor.setGravity(Gravity.START | Gravity.TOP);
+        editor.setMinLines(4);
+        editor.setMaxLines(9);
+        editor.setHint(WegramUi.text(context, R.string.WgNewsFollowingWordsHint));
+        editor.setHintTextColor(getThemedColor(Theme.key_dialogTextHint));
+        ThemeBind.textColor(editor, Theme.key_dialogTextBlack, getResourceProvider());
+        editor.setFilters(new InputFilter[]{(source, start, end, dest, dstart, dend) -> {
+            if ((long) dest.length() - (dend - dstart) + (end - start) <= MAX_FOLLOW_EDITOR_LENGTH) {
+                return null;
+            }
+            editor.setError(WegramUi.text(context, R.string.WgNewsFollowingWordsLimit));
+            return dest.subSequence(dstart, dend);
+        }});
+        editor.setText(TextUtils.join("\n", WegramNewsFollowing.getWords(currentAccount)));
+        editor.setSelection(editor.length());
+        FrameLayout content = new FrameLayout(context);
+        content.addView(editor, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT,
+                Gravity.TOP | Gravity.LEFT, 24, 0, 24, 0));
+        AlertDialog dialog = new AlertDialog.Builder(context, getResourceProvider())
+                .setTitle(WegramUi.text(context, R.string.WgNewsFollowingWords))
+                .setView(content)
+                .setNeutralButton(getString(R.string.Clear), null)
+                .setNegativeButton(getString(R.string.Cancel), null)
+                .setPositiveButton(getString(R.string.Save), null)
+                .create();
+        if (showDialog(dialog) == null) {
+            return;
+        }
+        dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(view -> {
+            if (!followingSavePending) {
+                editor.setText("");
+                editor.setError(null);
+            }
+        });
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(view -> {
+            if (followingSavePending || !isCurrentSettingsSession() || isPaused()) {
+                return;
+            }
+            List<String> words = readFollowingWords(editor);
+            if (words != null) {
+                WegramNewsFollowing.setWords(currentAccount, settingsOwner, settingsSession, words,
+                        beginFollowingSettingsSave(dialog));
+            }
+        });
+        editor.requestFocus();
+        AndroidUtilities.runOnUIThread(() -> {
+            if (dialog.isShowing() && isCurrentSettingsSession()) {
+                AndroidUtilities.showKeyboard(editor);
+            }
+        }, 100);
+    }
+
+    private List<String> readFollowingWords(EditTextBoldCursor editor) {
+        HashSet<String> seen = new HashSet<>();
+        ArrayList<String> words = new ArrayList<>();
+        for (String line : editor.getText().toString().split("\\r\\n|[\\n\\r]")) {
+            String word = line.trim();
+            if (word.isEmpty() || !seen.add(word.toLowerCase(Locale.ROOT))) {
+                continue;
+            }
+            if (word.length() > WegramNewsFollowing.MAX_WORD_LENGTH) {
+                editor.setError(WegramUi.text(editor.getContext(), R.string.WgNewsFollowingWordTooLong));
+                return null;
+            }
+            if (words.size() == WegramNewsFollowing.MAX_WORDS) {
+                editor.setError(WegramUi.text(editor.getContext(), R.string.WgNewsFollowingWordsLimit));
+                return null;
+            }
+            words.add(word);
+        }
+        return words;
+    }
+
+    private Utilities.Callback<Boolean> beginFollowingSettingsSave(AlertDialog editor) {
+        followingSavePending = true;
+        return persisted -> {
+            followingSavePending = false;
+            if (!isCurrentSettingsSession()) {
+                return;
+            }
+            if (persisted) {
+                if (editor != null && editor.isShowing()) {
+                    editor.dismiss();
+                }
+                if (listView != null) {
+                    listView.adapter.update(true);
+                }
+            } else if (!isPaused()) {
+                BulletinFactory.of(this).createErrorBulletin(getString(R.string.ErrorOccurred)).show();
+            }
+        };
+    }
+
     @Override
     protected void onClick(UItem item, View view, int position, float x, float y) {
         final int id = item.id;
+        if (id == ID_FOLLOWING_WORDS) {
+            editFollowingWords();
+            return;
+        }
+        if (id == ID_FOLLOWING_ALERTS) {
+            if (!followingSavePending && isCurrentSettingsSession()) {
+                boolean enabled = !WegramNewsFollowing.areAlertsEnabled(currentAccount);
+                WegramNewsFollowing.setAlertsEnabled(currentAccount, settingsOwner, settingsSession, enabled,
+                        beginFollowingSettingsSave(null));
+            }
+            return;
+        }
+        if (!nativeSettingsShown || !WegramNewsFollowing.canUseOfficialNews(currentAccount)) {
+            return;
+        }
         if (id == ID_HIDDEN_PAGE) {
             presentFragment(new NewsHiddenChannelsActivity(count -> {
                 changed = true;
@@ -440,8 +627,15 @@ public class NewsSettingsActivity extends UniversalFragment implements Notificat
 
     @Override
     public void onFragmentDestroy() {
+        getNotificationCenter().removeObserver(this, NotificationCenter.appConfigUpdated);
+        getNotificationCenter().removeObserver(this, NotificationCenter.currentUserPremiumStatusChanged);
         getNotificationCenter().removeObserver(this, NotificationCenter.newsSettingsUpdated);
+        NotificationCenter.getGlobalInstance().removeObserver(this, NotificationCenter.reloadInterface);
         super.onFragmentDestroy();
+        if (!nativeSettingsShown || !WegramNewsFollowing.canUseOfficialNews(currentAccount)
+                || getUserConfig().getLocalDataSession(settingsOwner) != settingsSession) {
+            return;
+        }
         final boolean interestsChanged = categoriesLoaded && !interests.isEmpty() && !interests.equals(savedInterests);
         final boolean sources = sourcesChanged;
         final boolean anyChange = changed || interestsChanged;

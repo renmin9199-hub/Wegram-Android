@@ -9,7 +9,7 @@ import xml.etree.ElementTree as ET
 ROOT = Path(__file__).resolve().parents[2] / "TMessagesProj/src/main"
 JAVA = ROOT / "java/org/telegram/ui/WegramProfileUserId.java"
 RESOURCE_KEYS = {
-    "WgProfileUserId", "WgProfileUserIdCopied", "WgShowUserId", "WgShowUserIdInfo"
+    "WgProfileUserId", "WgProfileUserIdCopied", "WgShowUserId"
 }
 
 HARNESS = """

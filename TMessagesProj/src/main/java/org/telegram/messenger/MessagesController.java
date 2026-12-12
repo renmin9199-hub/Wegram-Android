@@ -2306,6 +2306,8 @@ public class MessagesController extends BaseController implements NotificationCe
             getUserConfig().filtersLoaded = false;
             getUserConfig().saveConfig(false);
         }
+        long owner = getUserConfig().getClientUserId();
+        long session = getUserConfig().getLocalDataSession(owner);
         TLRPC.TL_messages_getDialogFilters req = new TLRPC.TL_messages_getDialogFilters();
         getConnectionsManager().sendRequest(req, (response, error) -> {
             if (response instanceof Vector) {
@@ -2314,12 +2316,7 @@ public class MessagesController extends BaseController implements NotificationCe
                 for (int i = 0; i < vector.objects.size(); ++i) {
                     filters.add((TLRPC.DialogFilter) vector.objects.get(i));
                 }
-                getMessagesStorage().checkLoadedRemoteFilters(filters, () -> {
-                    if (onLoadedRemoteFilters != null) {
-                        onLoadedRemoteFilters.run(true);
-                        onLoadedRemoteFilters = null;
-                    }
-                });
+                applyRemoteFilters(filters, owner, session);
             } else if (response instanceof TLRPC.TL_messages_dialogFilters) {
                 TLRPC.TL_messages_dialogFilters res = (TLRPC.TL_messages_dialogFilters) response;
                 if (folderTags != res.tags_enabled) {
@@ -2328,12 +2325,7 @@ public class MessagesController extends BaseController implements NotificationCe
                         getNotificationCenter().postNotificationName(NotificationCenter.dialogFiltersUpdated);
                     });
                 }
-                getMessagesStorage().checkLoadedRemoteFilters(res.filters, () -> {
-                    if (onLoadedRemoteFilters != null) {
-                        onLoadedRemoteFilters.run(true);
-                        onLoadedRemoteFilters = null;
-                    }
-                });
+                applyRemoteFilters(res.filters, owner, session);
             } else {
                 AndroidUtilities.runOnUIThread(() -> {
                     loadingRemoteFilters = false;
@@ -2342,6 +2334,23 @@ public class MessagesController extends BaseController implements NotificationCe
                         onLoadedRemoteFilters = null;
                     }
                 });
+            }
+        });
+    }
+
+    private void applyRemoteFilters(ArrayList<TLRPC.DialogFilter> filters, long owner, long session) {
+        getMessagesStorage().checkLoadedRemoteFilters(filters, () -> {
+            WegramGroupPositionFreeze.pruneRemovedNativeFolders(getUserConfig(), owner, session, id -> {
+                // The storage snapshot can be unchanged while the UI is still loading it.
+                if (dialogFiltersById.get(id) != null) return true;
+                for (TLRPC.DialogFilter filter : filters) {
+                    if (filter.id == id) return true;
+                }
+                return false;
+            });
+            if (onLoadedRemoteFilters != null) {
+                onLoadedRemoteFilters.run(true);
+                onLoadedRemoteFilters = null;
             }
         });
     }
@@ -2533,6 +2542,12 @@ public class MessagesController extends BaseController implements NotificationCe
     }
 
     public void removeFilter(DialogFilter filter) {
+        if (dialogFiltersById.get(filter.id) == filter) {
+            UserConfig config = getUserConfig();
+            long owner = config.getClientUserId();
+            WegramGroupPositionFreeze.pruneRemovedNativeFolders(config, owner, config.getLocalDataSession(owner),
+                    id -> id != filter.id);
+        }
         dialogFilters.remove(filter);
         dialogFiltersById.remove(filter.id);
         if (unreadOnlyFilterIds.remove(filter.id)) {
@@ -4338,6 +4353,12 @@ public class MessagesController extends BaseController implements NotificationCe
             Integer msgId = (Integer) args[0];
             Integer newMsgId = (Integer) args[1];
             Long did = (Long) args[3];
+            if (args[2] instanceof TLRPC.Message) {
+                TLRPC.Message acknowledged = (TLRPC.Message) args[2];
+                if (newMsgId > 0 && acknowledged.id == newMsgId && MessageObject.getDialogId(acknowledged) == did) {
+                    WegramUnreplied.manualOutgoing(currentAccount, Collections.singletonList(acknowledged), true);
+                }
+            }
             ArrayList<MessageObject> dialogMessages = dialogMessage.get(did);
             for (int i = 0; dialogMessages != null && i < dialogMessages.size(); ++i) {
                 MessageObject obj = dialogMessages.get(i);
@@ -6848,6 +6869,23 @@ public class MessagesController extends BaseController implements NotificationCe
         if (blockePeers.indexOfKey(id) >= 0) {
             return;
         }
+        applyAcknowledgedPeerBlock(id);
+        TLRPC.TL_contacts_block req = new TLRPC.TL_contacts_block();
+        if (user != null) {
+            req.id = getInputPeer(user);
+        } else {
+            req.id = getInputPeer(chat);
+        }
+        getConnectionsManager().sendRequest(req, (response, error) -> {
+
+        });
+    }
+
+    void applyAcknowledgedPeerBlock(long id) {
+        if (blockePeers.indexOfKey(id) >= 0) {
+            return;
+        }
+        TLRPC.User user = id > 0 ? getUser(id) : null;
         blockePeers.put(id, 1);
         if (user != null) {
             if (user.bot) {
@@ -6860,15 +6898,6 @@ public class MessagesController extends BaseController implements NotificationCe
             totalBlockedCount++;
         }
         getNotificationCenter().postNotificationName(NotificationCenter.blockedUsersDidLoad);
-        TLRPC.TL_contacts_block req = new TLRPC.TL_contacts_block();
-        if (user != null) {
-            req.id = getInputPeer(user);
-        } else {
-            req.id = getInputPeer(chat);
-        }
-        getConnectionsManager().sendRequest(req, (response, error) -> {
-
-        });
     }
 
     public void setParticipantBannedRole(long chatId, TLRPC.User user, TLRPC.Chat chat, TLRPC.TL_chatBannedRights rights, boolean isChannel, BaseFragment parentFragment) {
@@ -8181,6 +8210,32 @@ public class MessagesController extends BaseController implements NotificationCe
     }
 
     protected void deleteDialog(long did, int first, int onlyHistory, int max_id, boolean revoke, TLRPC.InputPeer peer, long taskId) {
+        deleteDialog(did, first, onlyHistory, max_id, revoke, peer, taskId, false);
+    }
+
+    void applyAcknowledgedDeletedPrivateDialogRemoval(long did, int maxMessageId) {
+        long owner = getUserConfig().getClientUserId();
+        WegramUnreplied.historyRemoved(currentAccount, owner, getUserConfig().getLocalDataSession(owner), did, maxMessageId);
+        TLRPC.Dialog current = dialogs_dict.get(did);
+        if (current != null && (current.top_message < 0 || current.top_message > maxMessageId)) {
+            return;
+        }
+        // The caller already completed the single-sided request and its pagination.
+        deleteDialog(did, 2, 0, maxMessageId, false, null, 0, true);
+        checkIfFolderEmpty(1);
+    }
+
+    static TLRPC.TL_messages_deleteHistory makeDeleteHistoryRequest(TLRPC.InputPeer peer, int maxId, boolean justClear, boolean revoke) {
+        TLRPC.TL_messages_deleteHistory request = new TLRPC.TL_messages_deleteHistory();
+        request.peer = peer;
+        request.max_id = maxId > 0 ? maxId : Integer.MAX_VALUE;
+        request.just_clear = justClear;
+        request.revoke = revoke;
+        return request;
+    }
+
+    private void deleteDialog(long did, int first, int onlyHistory, int max_id, boolean revoke, TLRPC.InputPeer peer, long taskId,
+                              boolean localAfterAcknowledgement) {
         if (onlyHistory == 2) {
             if (did == getUserConfig().getClientUserId()) {
                 getSavedMessagesController().deleteAllDialogs();
@@ -8231,7 +8286,9 @@ public class MessagesController extends BaseController implements NotificationCe
             if (did == getUserConfig().getClientUserId()) {
                 getSavedMessagesController().deleteAllDialogs();
             }
-            getMessagesStorage().deleteDialog(did, onlyHistory);
+            if (!localAfterAcknowledgement) {
+                getMessagesStorage().deleteDialog(did, onlyHistory);
+            }
             TLRPC.Dialog dialog = dialogs_dict.get(did);
             if (onlyHistory == 0 || onlyHistory == 3) {
                 getNotificationCenter().postNotificationName(NotificationCenter.dialogDeleted, did, 0);
@@ -8342,10 +8399,15 @@ public class MessagesController extends BaseController implements NotificationCe
                     getNotificationCenter().postNotificationName(NotificationCenter.removeAllMessagesFromDialog, did, false, null);
                 }
             }
-            getMessagesStorage().getStorageQueue().postRunnable(() -> AndroidUtilities.runOnUIThread(() -> getNotificationsController().removeNotificationsForDialog(did)));
+            if (localAfterAcknowledgement) {
+                getNotificationsController().processReadMessages(null, did, 0, max_id, false);
+            } else {
+                getMessagesStorage().getStorageQueue().postRunnable(() ->
+                        AndroidUtilities.runOnUIThread(() -> getNotificationsController().removeNotificationsForDialog(did)));
+            }
         }
 
-        if (onlyHistory == 3) {
+        if (localAfterAcknowledgement || onlyHistory == 3) {
             return;
         }
 
@@ -8408,11 +8470,7 @@ public class MessagesController extends BaseController implements NotificationCe
                     }
                 }, ConnectionsManager.RequestFlagInvokeAfter);
             } else {
-                TLRPC.TL_messages_deleteHistory req = new TLRPC.TL_messages_deleteHistory();
-                req.peer = peer;
-                req.max_id = max_id_delete > 0 ? max_id_delete : Integer.MAX_VALUE;
-                req.just_clear = onlyHistory != 0;
-                req.revoke = revoke;
+                TLRPC.TL_messages_deleteHistory req = makeDeleteHistoryRequest(peer, max_id_delete, onlyHistory != 0, revoke);
                 int max_id_delete_final = max_id_delete;
                 TLRPC.InputPeer peerFinal = peer;
                 getConnectionsManager().sendRequest(req, (response, error) -> {
@@ -14841,6 +14899,27 @@ public class MessagesController extends BaseController implements NotificationCe
         getChannelDifference(channelId, 0, 0, null);
     }
 
+    private static final class FollowingPostUpdates {
+        final ArrayList<TLRPC.Message> posts = new ArrayList<>();
+        final Map<Long, TLRPC.Chat> verifiedChannels = new HashMap<>();
+    }
+
+    private static FollowingPostUpdates collectFollowingPost(FollowingPostUpdates updates, TLRPC.Message message, TLRPC.Chat chat) {
+        if (!(message instanceof TLRPC.TL_message) || !message.post || message.out || message.date <= 0
+                || message.id <= 0 || MessageObject.isEphemeralMessageId(message.id)
+                || !(message.peer_id instanceof TLRPC.TL_peerChannel) || chat == null || chat.min
+                || chat.id != message.peer_id.channel_id || !ChatObject.isChannel(chat)
+                || !chat.broadcast || chat.megagroup || ChatObject.isNotInChat(chat) || ChatObject.isKickedFromChat(chat)) {
+            return updates;
+        }
+        if (updates == null) {
+            updates = new FollowingPostUpdates();
+        }
+        updates.posts.add(message);
+        updates.verifiedChannels.put(chat.id, chat);
+        return updates;
+    }
+
     public static boolean isSupportUser(TLRPC.User user) {
         return user != null && (user.support || user.id == 777000 ||
                 user.id == 333000 || user.id == 4240000 || user.id == 4244000 ||
@@ -14940,6 +15019,8 @@ public class MessagesController extends BaseController implements NotificationCe
         if (BuildVars.LOGS_ENABLED) {
             FileLog.d("start getChannelDifference with pts = " + channelPts + " channelId = " + channelId);
         }
+        final long followingOwner = getUserConfig().getClientUserId();
+        final long followingSession = getUserConfig().getLocalDataSession(followingOwner);
         getConnectionsManager().sendRequest(req, (response, error) -> {
             if (response != null) {
                 TLRPC.updates_ChannelDifference res = (TLRPC.updates_ChannelDifference) response;
@@ -15008,6 +15089,8 @@ public class MessagesController extends BaseController implements NotificationCe
                                 ImageLoader.saveMessagesThumbs(res.new_messages);
 
                                 ArrayList<MessageObject> pushMessages = new ArrayList<>();
+                                FollowingPostUpdates followingPosts = null;
+                                final TLRPC.Chat followingChat = channelFinal != null && !channelFinal.min ? channelFinal : getChat(channelId);
                                 long dialogId = -channelId;
                                 Integer inboxValue = dialogs_read_inbox_max.get(dialogId);
                                 if (inboxValue == null) {
@@ -15025,6 +15108,10 @@ public class MessagesController extends BaseController implements NotificationCe
                                     TLRPC.Message message = res.new_messages.get(a);
                                     if (message instanceof TLRPC.TL_messageEmpty) {
                                         continue;
+                                    }
+                                    // The initial load has no earlier local PTS and may contain a pre-subscription post.
+                                    if (newDialogType != 1 && followingSession != 0) {
+                                        followingPosts = collectFollowingPost(followingPosts, message, followingChat);
                                     }
                                     message.unread = !(channelFinal != null && channelFinal.left || (message.out ? outboxValue : inboxValue) >= message.id || message.action instanceof TLRPC.TL_messageActionChannelCreate);
 
@@ -15057,10 +15144,14 @@ public class MessagesController extends BaseController implements NotificationCe
                                     }
                                     getMessagesStorage().putMessages(res.new_messages, true, false, false, getDownloadController().getAutodownloadMask(), 0, 0);
                                 });
+                                if (followingPosts != null) {
+                                    WegramNewsFollowing.acceptSubscribedPosts(currentAccount, followingOwner, followingSession,
+                                            followingPosts.posts, followingPosts.verifiedChannels);
+                                }
                             }
 
                             if (!res.other_updates.isEmpty()) {
-                                processUpdateArray(res.other_updates, res.users, res.chats, true, 0);
+                                processUpdateArray(res.other_updates, res.users, res.chats, true, 0, followingOwner, newDialogType != 1 ? followingSession : 0);
                             }
                             processChannelsUpdatesQueue(channelId, 1);
                             getMessagesStorage().saveChannelPts(channelId, res.pts);
@@ -15175,6 +15266,8 @@ public class MessagesController extends BaseController implements NotificationCe
             FileLog.d("getDifference: isUpdating = true");
         }
         getConnectionsManager().setIsUpdating(true);
+        final long followingOwner = getUserConfig().getClientUserId();
+        final long followingSession = getUserConfig().getLocalDataSession(followingOwner);
         getConnectionsManager().sendRequest(req, (response, error) -> {
             if (error == null) {
                 TLRPC.updates_Difference res = (TLRPC.updates_Difference) response;
@@ -15272,11 +15365,18 @@ public class MessagesController extends BaseController implements NotificationCe
                                 ImageLoader.saveMessagesThumbs(res.new_messages);
 
                                 ArrayList<MessageObject> pushMessages = new ArrayList<>();
+                                FollowingPostUpdates followingPosts = null;
                                 long clientUserId = getUserConfig().getClientUserId();
                                 for (int a = 0; a < res.new_messages.size(); a++) {
                                     TLRPC.Message message = res.new_messages.get(a);
                                     if (message instanceof TLRPC.TL_messageEmpty) {
                                         continue;
+                                    }
+                                    if (followingSession != 0 && message.peer_id instanceof TLRPC.TL_peerChannel) {
+                                        long channelId = message.peer_id.channel_id;
+                                        TLRPC.Chat channel = chatsDict.get(channelId);
+                                        followingPosts = collectFollowingPost(followingPosts, message,
+                                                channel != null && !channel.min ? channel : getChat(channelId));
                                     }
                                     MessageObject.getDialogId(message);
 
@@ -15324,9 +15424,11 @@ public class MessagesController extends BaseController implements NotificationCe
 
                                 getMessagesStorage().getStorageQueue().postRunnable(() -> {
                                     if (!pushMessages.isEmpty()) {
-                                        AndroidUtilities.runOnUIThread(() -> getNotificationsController().processNewMessages(pushMessages, !(res instanceof TLRPC.TL_updates_differenceSlice), false, null));
+                                        AndroidUtilities.runOnUIThread(() -> getNotificationsController().processLivePrivateChatUpdates(pushMessages, !(res instanceof TLRPC.TL_updates_differenceSlice)));
                                     }
-                                    getMessagesStorage().putMessages(res.new_messages, true, false, false, getDownloadController().getAutodownloadMask(), 0, 0);
+                                    getMessagesStorage().putLiveMessagesForPrivateChatProtection(
+                                            res.new_messages, true, false, getDownloadController().getAutodownloadMask(),
+                                            captured -> WegramPrivateChatProtection.observe(currentAccount, res.new_messages, true, captured));
 
                                     for (int a = 0; a < messages.size(); a++) {
                                         long dialogId = messages.keyAt(a);
@@ -15339,12 +15441,16 @@ public class MessagesController extends BaseController implements NotificationCe
                                         }, 0, null);
                                     }
                                 });
+                                if (followingPosts != null) {
+                                    WegramNewsFollowing.acceptSubscribedPosts(currentAccount, followingOwner, followingSession,
+                                            followingPosts.posts, followingPosts.verifiedChannels);
+                                }
 
                                 getSecretChatHelper().processPendingEncMessages();
                             }
 
                             if (!res.other_updates.isEmpty()) {
-                                processUpdateArray(res.other_updates, res.users, res.chats, true, 0);
+                                processUpdateArray(res.other_updates, res.users, res.chats, true, 0, followingOwner, followingSession);
                             }
 
                             if (res instanceof TLRPC.TL_updates_difference) {
@@ -16351,9 +16457,23 @@ public class MessagesController extends BaseController implements NotificationCe
                         });
                     }
                     if (!obj.isOut()) {
-                        getMessagesStorage().getStorageQueue().postRunnable(() -> AndroidUtilities.runOnUIThread(() -> getNotificationsController().processNewMessages(objArr, true, false, null)));
+                        getMessagesStorage().getStorageQueue().postRunnable(
+                                () -> AndroidUtilities.runOnUIThread(() -> getNotificationsController().processLivePrivateChatUpdates(objArr, true)));
                     }
-                    getMessagesStorage().putMessages(arr, false, true, false, 0, 0, 0);
+                    if (updates instanceof TLRPC.TL_updateShortMessage && !obj.isOut()) {
+                        getMessagesStorage().putLiveMessagesForPrivateChatProtection(arr, false, true, 0,
+                                captured -> WegramPrivateChatProtection.observe(currentAccount, arr, false, captured));
+                    } else {
+                        getMessagesStorage().putMessages(arr, false, true, false, 0, 0, 0);
+                        if (updates instanceof TLRPC.TL_updateShortMessage) {
+                            long localSession = getUserConfig().getLocalDataSession(clientUserId);
+                            long trackingVersion = WegramUnrepliedStore.trackingVersion(currentAccount, clientUserId, localSession);
+                            WegramUnreplied.checkCompactOutgoing(currentAccount, clientUserId, localSession, trackingVersion, arr);
+                        } else if (!obj.isOut()) {
+                            getMessagesStorage().getStorageQueue().postRunnable(
+                                    () -> WegramPrivateChatProtection.observe(currentAccount, arr, false));
+                        }
+                    }
                 } else if (getMessagesStorage().getLastPtsValue() != updates.pts) {
                     if (BuildVars.LOGS_ENABLED) {
                         FileLog.d("need get diff short message, pts: " + getMessagesStorage().getLastPtsValue() + " " + updates.pts + " count = " + updates.pts_count);
@@ -16706,6 +16826,12 @@ public class MessagesController extends BaseController implements NotificationCe
     }
 
     public boolean processUpdateArray(ArrayList<TLRPC.Update> updates, ArrayList<TLRPC.User> usersArr, ArrayList<TLRPC.Chat> chatsArr, boolean fromGetDifference, int date) {
+        long followingOwner = getUserConfig().getClientUserId();
+        return processUpdateArray(updates, usersArr, chatsArr, fromGetDifference, date, followingOwner, getUserConfig().getLocalDataSession(followingOwner));
+    }
+
+    private boolean processUpdateArray(ArrayList<TLRPC.Update> updates, ArrayList<TLRPC.User> usersArr, ArrayList<TLRPC.Chat> chatsArr,
+                                       boolean fromGetDifference, int date, long followingOwner, long followingSession) {
         if (updates.isEmpty()) {
             if (usersArr != null || chatsArr != null) {
                 AndroidUtilities.runOnUIThread(() -> {
@@ -16724,6 +16850,7 @@ public class MessagesController extends BaseController implements NotificationCe
         LongSparseArray<TLRPC.WebPage> webPages = null;
         ArrayList<MessageObject> pushMessages = null;
         ArrayList<TLRPC.Message> messagesArr = null;
+        FollowingPostUpdates followingPosts = null;
         EphemeralMessagesHelper.EphemeralUpdates ephemeralUpdates = null;
         LongSparseArray<ArrayList<Integer>> ephemeralMessagesDeletedArr = null;
         ArrayList<TLRPC.Message> messageActionNoForwardsToggles = null;
@@ -16954,6 +17081,9 @@ public class MessagesController extends BaseController implements NotificationCe
                         messagesArr = new ArrayList<>();
                     }
                     messagesArr.add(message);
+                    if (followingSession != 0 && baseUpdate instanceof TL_update.TL_updateNewChannelMessage) {
+                        followingPosts = collectFollowingPost(followingPosts, message, chat);
+                    }
 
                     ConcurrentHashMap<Long, Integer> read_max = message.out ? dialogs_read_outbox_max : dialogs_read_inbox_max;
                     Integer value = read_max.get(message.dialog_id);
@@ -18084,10 +18214,10 @@ public class MessagesController extends BaseController implements NotificationCe
         if (contactsIds != null) {
             getContactsController().processContactsUpdates(contactsIds, usersDict);
         }
-
         if (pushMessages != null) {
             ArrayList<MessageObject> pushMessagesFinal = pushMessages;
-            getMessagesStorage().getStorageQueue().postRunnable(() -> AndroidUtilities.runOnUIThread(() -> getNotificationsController().processNewMessages(pushMessagesFinal, true, false, null)));
+            getMessagesStorage().getStorageQueue().postRunnable(() -> AndroidUtilities.runOnUIThread(() ->
+                    getNotificationsController().processLivePrivateChatUpdates(pushMessagesFinal, true)));
         }
 
         if (scheduledMessagesArr != null) {
@@ -18096,7 +18226,14 @@ public class MessagesController extends BaseController implements NotificationCe
 
         if (messagesArr != null) {
             getStatsController().incrementReceivedItemsCount(ApplicationLoader.getCurrentNetworkType(), StatsController.TYPE_MESSAGES, messagesArr.size());
-            getMessagesStorage().putMessages(messagesArr, true, true, false, getDownloadController().getAutodownloadMask(), 0, 0);
+            ArrayList<TLRPC.Message> receivedMessages = messagesArr;
+            getMessagesStorage().putLiveMessagesForPrivateChatProtection(
+                    messagesArr, true, true, getDownloadController().getAutodownloadMask(),
+                    captured -> WegramPrivateChatProtection.observe(currentAccount, receivedMessages, true, captured));
+        }
+        if (followingPosts != null) {
+            WegramNewsFollowing.acceptSubscribedPosts(currentAccount, followingOwner, followingSession, followingPosts.posts,
+                    followingPosts.verifiedChannels);
         }
 
         if (ephemeralUpdates != null) {
@@ -18168,7 +18305,8 @@ public class MessagesController extends BaseController implements NotificationCe
                 for (int a = 0, size2 = messageObjects.size(); a < size2; a++) {
                     messagesRes.messages.add(messageObjects.get(a).messageOwner);
                 }
-                getMessagesStorage().putMessages(messagesRes, editingMessages.keyAt(b), -2, 0, false, 0, 0);
+                getMessagesStorage().putEditedMessagesForPrivateChatProtection(messagesRes, editingMessages.keyAt(b),
+                        captured -> WegramPrivateChatProtection.observeEdit(currentAccount, messageObjects, captured));
             }
             LongSparseArray<ArrayList<MessageObject>> editingMessagesFinal = editingMessages;
             getMessagesStorage().getStorageQueue().postRunnable(() -> AndroidUtilities.runOnUIThread(() -> {
@@ -22208,7 +22346,7 @@ public class MessagesController extends BaseController implements NotificationCe
 
     /** The Calls main tab takes the place of Settings: the user turned it on, and News are not there instead. */
     public boolean callsTabShown() {
-        return getUserConfig().showCallsTab && !newsFeedAllowed();
+        return getUserConfig().showCallsTab && !WegramNewsFollowing.canUseOfficialNews(currentAccount);
     }
 
     /** The speech_to_text app config: on-device speech recognition offered to this user. */

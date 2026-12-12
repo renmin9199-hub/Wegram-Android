@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="WgShowUnreplied">顯示「待回覆」</string>
+    <string name="WgUnreplied">待回覆</string>
+    <string name="WgNoReplyNeeded">無需回覆</string>
+    <string name="WgMarkAllNoReplyNeeded">全部標為無需回覆</string>
+    <string name="WgConfirmMarkAllNoReplyNeeded">確定將目前所有待回覆對話標為無需回覆嗎？</string>
+    <string name="WgUnrepliedDescription">集中顯示尚未人工回覆的私聊，即使訊息已讀，對話仍會保留。人工回覆後會自動移出，自動回覆不計入人工回覆。</string>
+</resources>

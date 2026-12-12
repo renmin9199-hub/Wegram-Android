@@ -4,6 +4,9 @@
  * You should have received a copy of the license in this archive (see LICENSE).
  *
  * Copyright Nikolai Kudashov, 2013-2018.
+ *
+ * Wegram changes recorded through 2026-12-10: account capacity and selected-account integration.
+ * See COPYRIGHT.md in the repository root for the development record.
  */
 
 package org.telegram.messenger;
@@ -199,6 +202,7 @@ public class UserConfig extends BaseController {
             primary.getPreferences().edit().putInt("selectedAccount", account).commit();
         }
         BackgroundConnectionPolicy.onSelectedAccountChanged();
+        WegramPrivateChatProtection.onForegroundAccountChanged();
     }
 
     public int getNewMessageId() {
@@ -322,9 +326,16 @@ public class UserConfig extends BaseController {
         }
     }
 
-    long getLocalDataSession(long owner) {
+    /** Returns the in-process login generation for this owner, or zero if the slot belongs to someone else. */
+    public long getLocalDataSession(long owner) {
         synchronized (sync) {
             return currentUser != null && currentUser.id == owner ? localDataSession : 0;
+        }
+    }
+
+    boolean runForLocalDataSession(long owner, long session, java.util.function.BooleanSupplier write) {
+        synchronized (localSettingsLock) {
+            return session != 0 && getLocalDataSession(owner) == session && write.getAsBoolean();
         }
     }
 
@@ -371,6 +382,7 @@ public class UserConfig extends BaseController {
             ApplicationLoader.resetAccountInitialization(currentAccount);
             if (replaced) {
                 BackgroundConnectionPolicy.onAccountRetired(currentAccount);
+                WegramPrivateChatProtectionStore.invalidate(currentAccount);
             }
             AndroidUtilities.runOnUIThread(BackgroundConnectionPolicy::onAccountStateChanged);
         }
@@ -628,6 +640,7 @@ public class UserConfig extends BaseController {
         if (wasActivated) {
             ApplicationLoader.resetAccountInitialization(currentAccount);
             BackgroundConnectionPolicy.onAccountRetired(currentAccount);
+            WegramPrivateChatProtectionStore.invalidate(currentAccount);
         }
 
         sharingMyLocationUntil = 0;

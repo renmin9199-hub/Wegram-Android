@@ -84,6 +84,7 @@ import org.telegram.messenger.ApplicationLoader;
 import org.telegram.messenger.ChatObject;
 import org.telegram.messenger.DialogObject;
 import org.telegram.messenger.ForwardingOptions;
+import org.telegram.messenger.ForwardReceipt;
 import org.telegram.messenger.FileLoader;
 import org.telegram.messenger.FileLog;
 import org.telegram.messenger.ImageReceiver;
@@ -5132,49 +5133,65 @@ public class SharedMediaLayout extends FrameLayout implements Theme.Colorable, N
         final ArrayList<MessageObject> messages = snapshot.copyMessages();
         if (targets.isEmpty() || messages.isEmpty() || !checkSelectedForwardingAllowed(snapshot, fragment)) return false;
         final int forwardingAccount = snapshot.account;
+        if (ForwardingOptions.resolveTopics(forwardingAccount, targets) == null) {
+            fragment.showForwardingIssue(false, null);
+            return false;
+        }
         if (targets.size() > 1 || targets.get(0).dialogId == UserConfig.getInstance(forwardingAccount).getClientUserId()
                 || snapshot.comment != null || scheduleDate != 0 || !notify) {
-            final ArrayList<MessageObject> replyTopics = new ArrayList<>();
-            final ArrayList<Long> monoForumPeers = new ArrayList<>();
-            for (MessagesStorage.TopicKey target : targets) {
-                MessageObject replyTopic = null;
-                long monoForumPeer = 0;
-                if (target.topicId != 0) {
-                    TLRPC.TL_forumTopic topic = MessagesController.getInstance(forwardingAccount).getTopicsController().findTopic(-target.dialogId, target.topicId);
-                    if (MessagesController.getInstance(forwardingAccount).isMonoForum(target.dialogId)) {
-                        monoForumPeer = DialogObject.getPeerDialogId(topic.from_id);
-                    } else {
-                        replyTopic = new MessageObject(forwardingAccount, topic.topicStartMessage, false, false);
-                        replyTopic.isTopicMainMessage = true;
-                    }
+            final boolean hasComment = !TextUtils.isEmpty(snapshot.comment);
+            final int expected = messages.size() + (hasComment ? 1 : 0);
+            boolean[] submittedSynchronously = {false};
+            AlertsCreator.ensurePaidMessagesMultiConfirmationTopicKeys(forwardingAccount, targets, expected, prices -> {
+                if (fragment.isFinished || fragment.checkGroupTargets(snapshot).copyTargets().isEmpty()
+                        || !checkSelectedForwardingAllowed(snapshot, fragment)) return;
+                ArrayList<ForwardingOptions.TopicDestination> topics = ForwardingOptions.resolveTopics(forwardingAccount, targets);
+                if (topics == null) {
+                    fragment.showForwardingIssue(false, null);
+                    return;
                 }
-                replyTopics.add(replyTopic);
-                monoForumPeers.add(monoForumPeer);
-            }
-            return !AlertsCreator.ensurePaidMessagesMultiConfirmationTopicKeys(forwardingAccount, targets,
-                    messages.size() + (TextUtils.isEmpty(snapshot.comment) ? 0 : 1), prices -> {
-                if (!checkSelectedForwardingAllowed(snapshot, fragment) || !snapshot.beginSend()) return;
-                if (fragment.resetDelegate) fragment.setDelegate(null);
-                clearForwardingSelection();
-                org.telegram.messenger.ForwardReceipt receipt = org.telegram.messenger.ForwardReceipt.start(snapshot, messages.size() + (TextUtils.isEmpty(snapshot.comment) ? 0 : 1));
+                if (!snapshot.beginSend()) return;
+                ForwardReceipt receipt = ForwardReceipt.start(snapshot, expected);
+                SendMessagesHelper sender = SendMessagesHelper.getInstance(forwardingAccount);
+                int sentTargets = 0;
+                boolean partial = false;
                 try {
                     for (int i = 0; i < targets.size(); i++) {
-                        if (receipt != null) receipt.select(targets.get(i));
-                        final long did = targets.get(i).dialogId;
-                        final Long price = prices == null ? (Long) 0L : prices.get(did);
-                        final long payStars = price == null ? 0 : price;
-                        if (!TextUtils.isEmpty(snapshot.comment)) {
-                            SendMessagesHelper.SendMessageParams params = SendMessagesHelper.SendMessageParams.of(snapshot.comment, did,
-                                    replyTopics.get(i), replyTopics.get(i), null, WegramChatPreferences.isLinkPreviewEnabled(), snapshot.copyCommentEntities(), null, null, notify,
-                                    scheduleDate, scheduleRepeatPeriod, null, false);
-                            params.payStars = payStars;
-                            params.monoForumPeer = monoForumPeers.get(i);
-                            SendMessagesHelper.getInstance(forwardingAccount).sendMessage(params);
-                        }
-                        SendMessagesHelper.getInstance(forwardingAccount).sendMessage(messages, did, snapshot.hideSource, false,
-                                notify, scheduleDate, scheduleRepeatPeriod, replyTopics.get(i), -1, payStars, monoForumPeers.get(i), null);
+                        MessagesStorage.TopicKey target = targets.get(i);
+                        ForwardingOptions.TopicDestination destination = topics.get(i);
+                        long did = target.dialogId;
+                        MessageObject reply = destination.reply(forwardingAccount);
+                        long monoPeer = destination.monoForumPeer();
+                        long payStars = prices == null ? 0 : prices.getOrDefault(did, 0L);
+                        ForwardingOptions.TargetResult result = ForwardingOptions.submitTarget(forwardingAccount, target, messages.size(),
+                                receipt, () -> sender.sendMessage(messages, did, snapshot.hideSource, false, notify,
+                                        scheduleDate, scheduleRepeatPeriod, reply, -1, payStars, monoPeer, null),
+                                hasComment ? () -> {
+                                    SendMessagesHelper.SendMessageParams params = SendMessagesHelper.SendMessageParams.of(snapshot.comment,
+                                            did, reply, reply, null, WegramChatPreferences.isLinkPreviewEnabled(),
+                                            snapshot.copyCommentEntities(), null, null, notify, scheduleDate, scheduleRepeatPeriod, null, false);
+                                    params.payStars = payStars;
+                                    params.monoForumPeer = monoPeer;
+                                    sender.sendMessage(params);
+                                } : null);
+                        if (result.submitted()) sentTargets++;
+                        partial |= !result.complete();
                     }
-                } finally { org.telegram.messenger.ForwardReceipt.end(); }
+                } finally {
+                    ForwardReceipt.end();
+                }
+                if (sentTargets == 0) {
+                    snapshot.allowRetryIfNotSubmitted();
+                    fragment.showForwardingIssue(false, null);
+                    return;
+                }
+                submittedSynchronously[0] = true;
+                if (fragment.resetDelegate) fragment.setDelegate(null);
+                clearForwardingSelection();
+                if (partial) {
+                    fragment.showForwardingIssue(true, fragment::finishFragment);
+                    return;
+                }
                 fragment.finishFragment();
                 UndoView undoView = profileActivity instanceof ProfileActivity ? ((ProfileActivity) profileActivity).getUndoView() : null;
                 if (undoView != null) {
@@ -5182,6 +5199,7 @@ public class SharedMediaLayout extends FrameLayout implements Theme.Colorable, N
                     else undoView.showWithAction(0, UndoView.ACTION_FWD_MESSAGES, messages.size(), targets.size(), null, null);
                 }
             });
+            return submittedSynchronously[0];
         }
         final MessagesStorage.TopicKey target = targets.get(0);
         final long did = target.dialogId;

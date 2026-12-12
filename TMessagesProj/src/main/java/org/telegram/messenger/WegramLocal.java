@@ -108,12 +108,16 @@ public final class WegramLocal {
         }
         persistDeletionMarker(userId, marker);
         WegramContactFolders.clearDeletedOwnerAsync(userId,
-                foldersCleared -> finishDeletionStores(userId, completion, marker, foldersCleared));
+                foldersCleared -> WegramUnrepliedStore.clearDeletedOwnerAsync(userId,
+                        repliesCleared -> WegramNewsFollowing.clearDeletedOwner(userId,
+                                newsCleared -> finishDeletionStores(userId, completion, marker,
+                                        foldersCleared && repliesCleared && newsCleared))));
     }
 
     private static void finishDeletionStores(long userId, Utilities.Callback<Boolean> completion, String marker, boolean written) {
         try {
-            for (String section : new String[]{"notes", "targets", "managed_folder", "forward_errors", "chat_behavior"}) {
+            for (String section : new String[]{"notes", "targets", "managed_folder", "forward_errors", "chat_behavior",
+                    WegramDeletedDialogsCleanup.FAILURE_STORE, WegramPrivateChatProtectionStore.SECTION}) {
                 written &= deleteOwnerSettings(section, userId);
             }
             SharedPreferences downloads = settings("download", 0);

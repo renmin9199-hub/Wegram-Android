@@ -4,6 +4,9 @@
  * You should have received a copy of the license in this archive (see LICENSE).
  *
  * Copyright Nikolai Kudashov, 2013-2018.
+ *
+ * Wegram changes recorded through 2026-12-10: saved forwarding groups in the share picker.
+ * See COPYRIGHT.md in the repository root for the development record.
  */
 
 package org.telegram.ui.Components;
@@ -77,6 +80,7 @@ import org.telegram.messenger.ContactsController;
 import org.telegram.messenger.DialogObject;
 import org.telegram.messenger.FileLog;
 import org.telegram.messenger.ForwardingOptions;
+import org.telegram.messenger.ForwardReceipt;
 import org.telegram.messenger.LiteMode;
 import org.telegram.messenger.LocaleController;
 import org.telegram.utils.localization.WegramStrings;
@@ -2765,6 +2769,10 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
         for (MessagesStorage.TopicKey target : snapshot.copyTargets()) {
             TLRPC.Chat chat = MessagesController.getInstance(snapshot.account).getChat(-target.dialogId);
             if (chat == null) continue;
+            if (!TextUtils.isEmpty(snapshot.comment) && !ChatObject.canSendPlain(chat)) {
+                showForwardingIssue(false, null);
+                return false;
+            }
             for (MessageObject message : messages) {
                 int error = SendMessagesHelper.canSendMessageToChat(chat, message);
                 if (error != 0) {
@@ -2774,6 +2782,16 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
             }
         }
         return true;
+    }
+
+    private void showForwardingIssue(boolean partial, Runnable onDismiss) {
+        AlertDialog alert = new AlertDialog.Builder(getContext(), resourcesProvider)
+                .setTitle(LocaleController.getString(R.string.AppName))
+                .setMessage(WegramStrings.getString(getContext(),
+                        partial ? R.string.WegramForwardingPartial : R.string.WegramForwardingUnavailable))
+                .setPositiveButton(LocaleController.getString(R.string.OK), null).create();
+        if (onDismiss != null) alert.setOnDismissListener(dialog -> onDismiss.run());
+        alert.show();
     }
 
     protected void sendInternal(boolean withSound) {
@@ -2787,21 +2805,17 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
         final ArrayList<MessageObject> sendingMessageObjects = this.sendingMessageObjects == null ? null : new ArrayList<>(this.sendingMessageObjects);
         if (selectedDialogs.isEmpty()) return;
         final boolean commentVisible = frameLayout2.getTag() != null && commentTextView.length() > 0;
+        final ArrayList<MessagesStorage.TopicKey> targets = new ArrayList<>(selectedDialogs.size());
+        for (int i = 0; i < selectedDialogs.size(); i++) {
+            TLRPC.TL_forumTopic topic = selectedDialogTopics.get(selectedDialogs.valueAt(i));
+            targets.add(MessagesStorage.TopicKey.of(selectedDialogs.keyAt(i), topic == null ? 0 : topic.id));
+        }
+        if (ForwardingOptions.resolveTopics(currentAccount, targets) == null) {
+            showForwardingIssue(false, null);
+            return;
+        }
         final ForwardingOptions.Snapshot forwardingSnapshot;
-        final Map<Long, MessageObject> forwardingReplyTopics = new HashMap<>();
-        final Map<Long, Long> forwardingMonoForumPeers = new HashMap<>();
         if (sendingMessageObjects != null) {
-            final ArrayList<MessagesStorage.TopicKey> targets = new ArrayList<>();
-            for (int i = 0; i < selectedDialogs.size(); i++) {
-                final long did = selectedDialogs.keyAt(i);
-                TLRPC.TL_forumTopic topic = selectedDialogTopics.get(selectedDialogs.valueAt(i));
-                targets.add(MessagesStorage.TopicKey.of(did, topic == null ? 0 : topic.id));
-                boolean monoForum = MessagesController.getInstance(currentAccount).isMonoForum(did);
-                forwardingMonoForumPeers.put(did, topic != null && monoForum ? DialogObject.getPeerDialogId(topic.from_id) : 0);
-                MessageObject replyTopic = topic != null && !monoForum ? new MessageObject(currentAccount, topic.topicStartMessage, false, false) : null;
-                if (replyTopic != null) replyTopic.isTopicMainMessage = true;
-                forwardingReplyTopics.put(did, replyTopic);
-            }
             forwardingSnapshot = forwardingOptions.snapshot(currentAccount, sendingMessageObjects, targets, commentVisible ? commentTextView.getText() : null);
             if (!checkForwardingAllowed(forwardingSnapshot)) return;
         } else {
@@ -2825,165 +2839,93 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
             video_timestamp = -1;
         }
 
-        long totalPrice = 0;
-        int messagesCount = 0;
-        ArrayList<Long> paidDialogIds = new ArrayList<>();
-        if (sendingMessageObjects != null) {
-            messagesCount = sendingMessageObjects.size() + (includeComment ? 1 : 0);
-            for (int a = 0; a < selectedDialogs.size(); a++) {
-                final long did = selectedDialogs.keyAt(a);
-                long thisPrice = MessagesController.getInstance(currentAccount).getSendPaidMessagesStars(did);
-                if (thisPrice <= 0) {
-                    thisPrice = DialogObject.getMessagesStarsPrice(MessagesController.getInstance(currentAccount).isUserContactBlocked(did));
-                }
-                if (includeComment) {
-                    totalPrice += thisPrice;
-                }
-                totalPrice += thisPrice;
-                if (thisPrice > 0 && !paidDialogIds.contains(did)) {
-                    paidDialogIds.add(did);
-                }
-            }
-        } else {
-            int num;
-            if (switchView != null) {
-                num = switchView.currentTab;
-            } else {
-                num = 0;
-            }
-            if (storyItem != null) {
-                for (int a = 0; a < selectedDialogs.size(); a++) {
-                    final long did = selectedDialogs.keyAt(a);
-                    long thisPrice = MessagesController.getInstance(currentAccount).getSendPaidMessagesStars(did);
-                    if (thisPrice <= 0) {
-                        thisPrice = DialogObject.getMessagesStarsPrice(MessagesController.getInstance(currentAccount).isUserContactBlocked(did));
-                    }
-                    if (storyItem != null) {
-                        if (includeComment && text[0] != null) {
-                            if (thisPrice > 0) messagesCount++;
-                            totalPrice += thisPrice;
-                        }
-                    }
-                    if (thisPrice > 0) messagesCount++;
-                    totalPrice += thisPrice;
-                    if (thisPrice > 0 && !paidDialogIds.contains(did)) {
-                        paidDialogIds.add(did);
-                    }
-                }
-            } else if (sendingText[num] != null) {
-                for (int a = 0; a < selectedDialogs.size(); a++) {
-                    final long did = selectedDialogs.keyAt(a);
-                    long thisPrice = MessagesController.getInstance(currentAccount).getSendPaidMessagesStars(did);
-                    if (thisPrice <= 0) {
-                        thisPrice = DialogObject.getMessagesStarsPrice(MessagesController.getInstance(currentAccount).isUserContactBlocked(did));
-                    }
-                    if (includeComment) {
-                        if (thisPrice > 0) messagesCount++;
-                        totalPrice += thisPrice;
-                    }
-                    if (thisPrice > 0) messagesCount++;
-                    totalPrice += thisPrice;
-                    if (thisPrice > 0 && !paidDialogIds.contains(did)) {
-                        paidDialogIds.add(did);
-                    }
-                }
-            }
-        }
-
-        AlertsCreator.ensurePaidMessagesMultiConfirmation(currentAccount, paidDialogIds, messagesCount, prices -> {
+        final int selectedLink = switchView == null ? 0 : switchView.currentTab;
+        Utilities.Callback<HashMap<Long, Long>> send = prices -> {
+            if (isDismissed() || !recheckGroupSelection()) return;
             if (groupedSelection && forwardingSnapshot != null && (!canUseTargetGroups()
                     || targetGroupPicker.isApplying() || !forwardingSnapshot.copyTargets().equals(currentGroupSelection()))) {
+                return;
+            }
+            ArrayList<ForwardingOptions.TopicDestination> topics = ForwardingOptions.resolveTopics(currentAccount, targets);
+            if (topics == null) {
+                showForwardingIssue(false, null);
                 return;
             }
             if (forwardingSnapshot != null && (!checkForwardingAllowed(forwardingSnapshot) || !forwardingSnapshot.beginSend())) return;
             boolean hadPaid = false;
             final boolean searchTextLinks = WegramChatPreferences.isLinkPreviewEnabled();
             if (sendingMessageObjects != null) {
-                List<Long> removeKeys = new ArrayList<>();
-                org.telegram.messenger.ForwardReceipt receipt = org.telegram.messenger.ForwardReceipt.start(forwardingSnapshot, sendingMessageObjects.size() + (includeComment ? 1 : 0));
-                ArrayList<MessagesStorage.TopicKey> receiptTargets = forwardingSnapshot.copyTargets();
+                LongSparseArray<TLRPC.Dialog> submitted = new LongSparseArray<>();
+                boolean partial = false;
+                ForwardReceipt receipt = ForwardReceipt.start(forwardingSnapshot, sendingMessageObjects.size() + (includeComment ? 1 : 0));
+                SendMessagesHelper sender = SendMessagesHelper.getInstance(currentAccount);
                 try {
                     for (int a = 0; a < selectedDialogs.size(); a++) {
-                        if (receipt != null) receipt.select(receiptTargets.get(a));
-                        long key = selectedDialogs.keyAt(a);
-                        final Long price = prices == null ? (Long) 0L : prices.get(key);
-                        if (price != null && price > 0) hadPaid = true;
-                        long monoForumPeerId = forwardingMonoForumPeers.get(key);
-                        MessageObject replyTopMsg = forwardingReplyTopics.get(key);
-                        int result;
-                        if (includeComment) {
-                            SendMessagesHelper.SendMessageParams params = SendMessagesHelper.SendMessageParams.of(forwardingSnapshot.comment, key, replyTopMsg, replyTopMsg, null, searchTextLinks, forwardingSnapshot.copyCommentEntities(), null, null, withSound, 0, 0, null, false);
-                            params.payStars = price == null ? 0 : price;
-                            params.monoForumPeer = monoForumPeerId;
-                            SendMessagesHelper.getInstance(currentAccount).sendMessage(params);
-                        }
-                        result = SendMessagesHelper.getInstance(currentAccount).sendMessage(sendingMessageObjects, key, forwardingSnapshot.hideSource, false, withSound, 0, 0, replyTopMsg, video_timestamp, price == null ? 0 : price, monoForumPeerId, null);
-                        if (result != 0) {
-                            removeKeys.add(key);
-                        }
-                        if (selectedDialogs.size() == 1) {
-                            AlertsCreator.showSendMediaAlert(result, parentFragment, null);
-
-                            if (result != 0) {
-                                break;
-                            }
-                        }
+                        MessagesStorage.TopicKey target = targets.get(a);
+                        ForwardingOptions.TopicDestination destination = topics.get(a);
+                        long did = target.dialogId;
+                        long price = prices == null ? 0 : prices.getOrDefault(did, 0L);
+                        MessageObject reply = destination.reply(currentAccount);
+                        long monoPeer = destination.monoForumPeer();
+                        hadPaid |= price > 0;
+                        ForwardingOptions.TargetResult result = ForwardingOptions.submitTarget(currentAccount, target,
+                                sendingMessageObjects.size(), receipt, () -> sender.sendMessage(sendingMessageObjects, did,
+                                        forwardingSnapshot.hideSource, false, withSound, 0, 0, reply, video_timestamp, price, monoPeer, null),
+                                includeComment ? () -> {
+                                    SendMessagesHelper.SendMessageParams params = SendMessagesHelper.SendMessageParams.of(
+                                            forwardingSnapshot.comment, did, reply, reply, null, searchTextLinks,
+                                            forwardingSnapshot.copyCommentEntities(), null, null, withSound, 0, 0, null, false);
+                                    params.payStars = price;
+                                    params.monoForumPeer = monoPeer;
+                                    sender.sendMessage(params);
+                                } : null);
+                        if (result.submitted()) submitted.put(did, selectedDialogs.valueAt(a));
+                        partial |= !result.complete();
                     }
-                } finally { org.telegram.messenger.ForwardReceipt.end(); }
-                for (long key : removeKeys) {
-                    TLRPC.Dialog dialog = selectedDialogs.get(key);
-                    selectedDialogs.remove(key);
-                    if (dialog != null) {
-                        selectedDialogTopics.remove(dialog);
-                    }
+                } finally {
+                    ForwardReceipt.end();
                 }
-                if (!selectedDialogs.isEmpty()) {
-                    onSend(selectedDialogs, sendingMessageObjects.size(), selectedDialogs.size() == 1 ? selectedDialogTopics.get(selectedDialogs.valueAt(0)) : null, !hadPaid);
+                if (submitted.isEmpty()) {
+                    forwardingSnapshot.allowRetryIfNotSubmitted();
+                    showForwardingIssue(false, null);
+                    return;
+                }
+                onSend(submitted, sendingMessageObjects.size(),
+                        submitted.size() == 1 ? selectedDialogTopics.get(submitted.valueAt(0)) : null, !hadPaid && !partial);
+                if (partial) {
+                    showForwardingIssue(true, this::finishShare);
+                    return;
                 }
             } else {
-                int num;
-                if (switchView != null) {
-                    num = switchView.currentTab;
-                } else {
-                    num = 0;
-                }
                 if (storyItem != null) {
                     for (int a = 0; a < selectedDialogs.size(); a++) {
                         long key = selectedDialogs.keyAt(a);
-                        boolean isMonoForum = MessagesController.getInstance(currentAccount).isMonoForum(key);
                         final Long price = prices == null ? (Long) 0L : prices.get(key);
                         if (price != null && price > 0) hadPaid = true;
-                        TLRPC.TL_forumTopic topic = selectedDialogTopics.get(selectedDialogs.get(key));
-                        long monoForumPeerId = topic != null && isMonoForum ? DialogObject.getPeerDialogId(topic.from_id) : 0;
-                        MessageObject replyTopMsg = topic != null && !isMonoForum ? new MessageObject(currentAccount, topic.topicStartMessage, false, false) : null;
-
-                        SendMessagesHelper.SendMessageParams params;
-                        if (storyItem == null) {
-                            if (includeComment) {
-                                params = SendMessagesHelper.SendMessageParams.of(text[0] == null ? null : text[0].toString(), key, replyTopMsg, replyTopMsg, null, searchTextLinks, entities, null, null, withSound, 0, 0, null, false);
-                            } else {
-                                params = SendMessagesHelper.SendMessageParams.of(sendingText[num], key, replyTopMsg, replyTopMsg, null, searchTextLinks, null, null, null, withSound, 0, 0, null, false);
-                            }
-                        } else {
-                            if (includeComment && text[0] != null) {
-                                SendMessagesHelper.getInstance(currentAccount).sendMessage(SendMessagesHelper.SendMessageParams.of(text[0].toString(), key, null, replyTopMsg, null, searchTextLinks, null, null, null, withSound, 0, 0, null, false));
-                            }
-                            params = SendMessagesHelper.SendMessageParams.of(null, key, replyTopMsg, replyTopMsg, null, true, null, null, null, withSound, 0, 0, null, false);
-                            params.sendingStory = storyItem;
+                        long monoForumPeerId = topics.get(a).monoForumPeer();
+                        MessageObject replyTopMsg = topics.get(a).reply(currentAccount);
+                        if (includeComment && text[0] != null) {
+                            SendMessagesHelper.SendMessageParams comment = SendMessagesHelper.SendMessageParams.of(
+                                    text[0].toString(), key, null, replyTopMsg, null, searchTextLinks, entities, null,
+                                    null, withSound, 0, 0, null, false);
+                            comment.payStars = price == null ? 0 : price;
+                            comment.monoForumPeer = monoForumPeerId;
+                            SendMessagesHelper.getInstance(currentAccount).sendMessage(comment);
                         }
+                        SendMessagesHelper.SendMessageParams params = SendMessagesHelper.SendMessageParams.of(
+                                null, key, replyTopMsg, replyTopMsg, null, true, null, null, null, withSound, 0, 0, null, false);
+                        params.sendingStory = storyItem;
                         params.payStars = price == null ? 0 : price;
                         params.monoForumPeer = monoForumPeerId;
                         SendMessagesHelper.getInstance(currentAccount).sendMessage(params);
                     }
-                } else if (sendingText[num] != null) {
+                } else if (sendingText[selectedLink] != null) {
                     for (int a = 0; a < selectedDialogs.size(); a++) {
                         long key = selectedDialogs.keyAt(a);
-                        boolean isMonoForum = MessagesController.getInstance(currentAccount).isMonoForum(key);
                         final Long price = prices == null ? (Long) 0L : prices.get(key);
                         if (price != null && price > 0) hadPaid = true;
-                        TLRPC.TL_forumTopic topic = selectedDialogTopics.get(selectedDialogs.get(key));
-                        long monoForumPeerId = topic != null && isMonoForum ? DialogObject.getPeerDialogId(topic.from_id) : 0;
-                        MessageObject replyTopMsg = topic != null && !isMonoForum ? new MessageObject(currentAccount, topic.topicStartMessage, false, false) : null;
+                        long monoForumPeerId = topics.get(a).monoForumPeer();
+                        MessageObject replyTopMsg = topics.get(a).reply(currentAccount);
 
                         if (includeComment) {
                             SendMessagesHelper.SendMessageParams params = SendMessagesHelper.SendMessageParams.of(text[0] == null ? null : text[0].toString(), key, replyTopMsg, replyTopMsg, null, searchTextLinks, entities, null, null, withSound, 0, 0, null, false);
@@ -2991,7 +2933,7 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
                             params.monoForumPeer = monoForumPeerId;
                             SendMessagesHelper.getInstance(currentAccount).sendMessage(params);
                         }
-                        SendMessagesHelper.SendMessageParams params2 = SendMessagesHelper.SendMessageParams.of(sendingText[num], key, replyTopMsg, replyTopMsg, null, searchTextLinks, null, null, null, withSound, 0, 0, null, false);
+                        SendMessagesHelper.SendMessageParams params2 = SendMessagesHelper.SendMessageParams.of(sendingText[selectedLink], key, replyTopMsg, replyTopMsg, null, searchTextLinks, null, null, null, withSound, 0, 0, null, false);
                         params2.payStars = price == null ? 0 : price;
                         params2.monoForumPeer = monoForumPeerId;
                         SendMessagesHelper.getInstance(currentAccount).sendMessage(params2);
@@ -3000,11 +2942,25 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
 
                 onSend(selectedDialogs, 1, selectedDialogTopics.get(selectedDialogs.valueAt(0)), !hadPaid);
             }
-            if (delegate != null) {
-                delegate.didShare();
+            finishShare();
+        };
+        if (forwardingSnapshot != null) {
+            AlertsCreator.ensurePaidMessagesMultiConfirmationTopicKeys(currentAccount, targets,
+                    sendingMessageObjects.size() + (includeComment ? 1 : 0), send);
+        } else {
+            Map<Long, Integer> counts = new HashMap<>();
+            if (storyItem != null || sendingText[selectedLink] != null) {
+                int count = 1 + (includeComment && text[0] != null ? 1 : 0);
+                for (MessagesStorage.TopicKey target : targets) counts.put(target.dialogId, count);
             }
-            dismiss();
-        });
+            AlertsCreator.ensurePaidMessagesMultiConfirmationWithCounts(currentAccount, counts, send);
+        }
+    }
+
+    private void finishShare() {
+        if (isDismissed()) return;
+        if (delegate != null) delegate.didShare();
+        dismiss();
     }
 
     protected void onSend(LongSparseArray<TLRPC.Dialog> dids, int count, TLRPC.TL_forumTopic topic, boolean showToast) {

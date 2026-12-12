@@ -1,7 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="WgQuickReplies">快捷回复</string>
-    <string name="WgQuickRepliesSummary">管理当前账号的快捷回复</string>
     <string name="WgQuickReplyAdd">添加快捷回复</string>
     <string name="WgQuickReplyEdit">编辑快捷回复</string>
     <string name="WgQuickReplyEmpty">保存回复后，在聊天输入框中可用指令或关键词查找。</string>

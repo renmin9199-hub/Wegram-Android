@@ -4,6 +4,9 @@
  * You should have received a copy of the license in this archive (see LICENSE).
  *
  * Copyright Nikolai Kudashov, 2013-2018.
+ *
+ * Wegram changes recorded through 2026-12-11: Wegram welcome screens, artwork selection and feature copy.
+ * See COPYRIGHT.md in the repository root for the development record.
  */
 
 package org.telegram.ui;

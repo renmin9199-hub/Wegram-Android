@@ -1,3 +1,8 @@
+/*
+ * Wegram project contribution: the display priority for unread-first ordering.
+ * See COPYRIGHT.md in the repository root for provenance and rights-holder status.
+ */
+
 package org.telegram.messenger;
 
 import androidx.annotation.UiThread;

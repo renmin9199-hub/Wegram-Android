@@ -49,6 +49,7 @@ import org.telegram.messenger.SharedConfig;
 import org.telegram.messenger.UserConfig;
 import org.telegram.messenger.UserObject;
 import org.telegram.messenger.Utilities;
+import org.telegram.messenger.WegramGroupPositionFreeze;
 import org.telegram.messenger.support.LongSparseIntArray;
 import org.telegram.tgnet.ConnectionsManager;
 import org.telegram.tgnet.TLObject;
@@ -143,6 +144,7 @@ public class DialogsAdapter extends RecyclerListView.SelectionAdapter implements
     private boolean collapsedView;
     private boolean firstUpdate = true;
     private final UnreadFirstProjection unreadFirstProjection = new UnreadFirstProjection();
+    private boolean groupPositionApplied;
     private long unreadFirstOwner;
     private int unreadFirstFilter;
     private int unreadFirstType = -1;
@@ -572,9 +574,9 @@ public class DialogsAdapter extends RecyclerListView.SelectionAdapter implements
         isCalculatingDiff = true;
         oldItems = new ArrayList<>();
         oldItems.addAll(itemInternals);
-        boolean previouslyOrdered = unreadFirstProjection.hasOrder();
+        boolean previouslyOrdered = unreadFirstProjection.hasOrder() || groupPositionApplied;
         updateItemList();
-        boolean customOrder = previouslyOrdered || unreadFirstProjection.hasOrder();
+        boolean customOrder = previouslyOrdered || unreadFirstProjection.hasOrder() || groupPositionApplied;
         boolean interacting = customOrder && parentFragment.shouldDeferUnreadFirst(recyclerListView);
         ScrollAnchor anchor = customOrder && !interacting ? captureUnreadScrollAnchor(oldItems) : null;
         ArrayList<ItemInternal> newItems = new ArrayList<>(itemInternals);
@@ -639,7 +641,7 @@ public class DialogsAdapter extends RecyclerListView.SelectionAdapter implements
             itemInternals = new ArrayList<>();
         }
         isCalculatingDiff = false;
-        ScrollAnchor anchor = (unreadFirstProjection.hasOrder() || isUnreadFirstEnabled())
+        ScrollAnchor anchor = (unreadFirstProjection.hasOrder() || isUnreadFirstEnabled() || groupPositionApplied)
                 && !parentFragment.shouldDeferUnreadFirst(recyclerListView) ? captureUnreadScrollAnchor(itemInternals) : null;
         updateItemList();
         super.notifyDataSetChanged();
@@ -1781,10 +1783,30 @@ public class DialogsAdapter extends RecyclerListView.SelectionAdapter implements
     }
 
     public ArrayList<TLRPC.Dialog> snapshotDialogsForFreeze(ArrayList<TLRPC.Dialog> nativeRows) {
-        return new ArrayList<>(projectUnreadFirst(nativeRows, true));
+        return new ArrayList<>(projectGroupPosition(projectUnreadFirst(nativeRows, true)));
+    }
+
+    private ArrayList<TLRPC.Dialog> projectGroupPosition(ArrayList<TLRPC.Dialog> rows) {
+        MessagesController.DialogFilter filter = getCurrentFilter();
+        WegramGroupPositionFreeze.DisplayState state =
+                parentFragment.getGroupPositionState(dialogsType, filter == null ? 0 : filter.id);
+        if (state == null) {
+            return rows;
+        }
+        MessagesController controller = MessagesController.getInstance(currentAccount);
+        return WegramGroupPositionFreeze.project(rows, state, dialogId -> {
+            if (!DialogObject.isChatDialog(dialogId)) {
+                return false;
+            }
+            TLRPC.Chat chat = controller.getChat(-dialogId);
+            return chat != null && !ChatObject.isCommunity(chat) && !ChatObject.isChannelAndNotMegaGroup(chat)
+                    && controller.isDialogMuted(dialogId, 0, chat);
+        }, dialog -> controller.isPromoDialog(dialog.id, false)
+                || (filter == null ? dialog.pinned : filter.pinnedDialogs.indexOfKey(dialog.id) >= 0));
     }
 
     private void updateItemList() {
+        groupPositionApplied = false;
         if (communityId != 0) {
             updateItemListForCommunity();
             return;
@@ -1804,7 +1826,11 @@ public class DialogsAdapter extends RecyclerListView.SelectionAdapter implements
                 array = new ArrayList<>();
             }
         }
-        if (!dialogsListFrozen) array = projectUnreadFirst(array, false);
+        if (!dialogsListFrozen) {
+            ArrayList<TLRPC.Dialog> unreadOrder = projectUnreadFirst(array, false);
+            array = projectGroupPosition(unreadOrder);
+            groupPositionApplied = array != unreadOrder;
+        }
 
         dialogsCount = array.size();
         isEmpty = false;

@@ -173,6 +173,7 @@ public final class ForwardGroups {
                 if (e.sent()) sent++;
                 else if (e.rejection() != null) failed++;
             }
+            failed += receipt.localRejectionCount(result.getKey());
             TextView label = WegramUi.button(picker, R.string.WgReceipt);
             int pending = Math.max(receipt.expected, result.getValue().size()) - sent - failed;
             label.setText(title(result.getKey()) + "\n" + str(R.string.WgSentCount) + " " + sent + "   " +
@@ -234,26 +235,24 @@ public final class ForwardGroups {
         }
         if (!readyToSend()) return input.withTargets(Collections.emptyList());
         if (groupAdded.isEmpty()) return input;
-        ArrayList<TopicKey> allowed = new ArrayList<>();
+        ArrayList<TopicKey> unavailable = new ArrayList<>();
         ArrayList<String> errors = new ArrayList<>();
         for (TopicKey target : input.copyTargets()) {
             int error = groupAdded.contains(target)
                     ? picker.groupTargetError(target, !TextUtils.isEmpty(input.comment), input.hideSource) : 0;
-            if (error == 0) {
-                allowed.add(target);
-            } else {
+            if (error != 0) {
+                unavailable.add(target);
                 errors.add(title(target) + " · " + reason(error));
             }
         }
         if (errors.isEmpty()) {
             return input;
         }
-        if (allowed.isEmpty()) {
-            report(errors);
-        } else {
-            BulletinFactory.of(picker).createErrorBulletin(TextUtils.join("\n", errors)).show();
-        }
-        return input.withTargets(allowed);
+        groupAdded.removeAll(unavailable);
+        picker.removeGroupTargets(unavailable);
+        report(errors);
+        // Keep the picker open. A later send can explicitly confirm the surviving selection.
+        return input.withTargets(Collections.emptyList());
     }
 
     boolean readyToSend() {

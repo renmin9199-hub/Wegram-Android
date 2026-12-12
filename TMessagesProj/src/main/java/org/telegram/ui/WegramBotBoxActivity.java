@@ -1,4 +1,8 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
+/*
+ * Wegram project contribution: the Bot Box service list.
+ * See COPYRIGHT.md in the repository root for provenance and rights-holder status.
+ */
 
 package org.telegram.ui;
 

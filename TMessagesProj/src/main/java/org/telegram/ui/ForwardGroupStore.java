@@ -1,3 +1,8 @@
+/*
+ * Wegram project contribution: device-local storage for saved forwarding targets.
+ * See COPYRIGHT.md in the repository root for provenance and rights-holder status.
+ */
+
 package org.telegram.ui;
 
 import android.content.SharedPreferences;

@@ -1,3 +1,8 @@
+/*
+ * Wegram project contribution: local ordering and visibility preferences for editing actions.
+ * See COPYRIGHT.md in the repository root for provenance and rights-holder status.
+ */
+
 package org.telegram.messenger;
 
 import android.content.SharedPreferences;
@@ -37,7 +42,8 @@ public final class InputMenuPreferences {
         LINK("link", R.id.menu_link, R.string.CreateLink),
         FORMATTED_DATE("formatted_date", R.id.menu_date, R.string.FormattedDate),
         CLEAR_FORMATTING("clear_formatting", R.id.menu_regular, R.string.WgInputClearFormatting),
-        UNDO("undo", android.R.id.undo, R.string.WgInputUndo);
+        UNDO("undo", android.R.id.undo, R.string.WgInputUndo),
+        CLEAR_DELETED_ACCOUNTS("clear_deleted_accounts", R.id.menu_clear_deleted_accounts, R.string.WgClearDeletedAccounts);
 
         public final String id;
         public final int menuItemId;
@@ -175,7 +181,7 @@ public final class InputMenuPreferences {
         LinkedHashSet<Action> observed = new LinkedHashSet<>();
         for (T item : available) {
             Action action = Action.forMenuItemId(itemId.applyAsInt(item));
-            if (action != null) {
+            if (action != null && action != Action.CLEAR_DELETED_ACCOUNTS) {
                 observed.add(action);
             }
         }

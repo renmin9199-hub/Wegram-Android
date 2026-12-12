@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="WgGroupSettings">群组设置</string>
+    <string name="WgFreezeGroupPosition">位置静止</string>
+    <string name="WgFreezeGroupPositionHint">此分类中的静音群组收到新消息时不会主动上移，开启未读优先也一样。其他会话照常排序，消息和未读数照常更新。</string>
+    <string name="WgFreezeGroupPositionSaveFailed">无法保存群组设置，请重试。</string>
+</resources>

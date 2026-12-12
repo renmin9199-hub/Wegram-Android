@@ -241,6 +241,32 @@ public class ForwardReceiptRegression {
         persisted.messageOwner.send_state = 1;
         persisted.messageOwner.params = new HashMap<>(Map.of("wg_owner", "123", "wg_paid", "12"));
         check(ForwardReceipt.latest(ACCOUNT) == null, "after process restart the previous receipt is absent");
+        var locallySubmitted = new MessageObject(ACCOUNT, PEER, -5, 1082);
+        var submission = ForwardReceipt.submitBody(ACCOUNT, PEER, () -> {
+            check(ForwardReceipt.isSubmittingBody(ACCOUNT, PEER) && !ForwardReceipt.capturing(),
+                    "the submission counter does not enable receipt capture");
+            ForwardReceipt.capture(locallySubmitted, 5);
+            ForwardReceipt.capture(locallySubmitted, 5);
+            ForwardReceipt.capture(new MessageObject(ACCOUNT, OTHER, -6, 1083), 0);
+            ForwardReceipt.capture(new MessageObject(ACCOUNT - 1, PEER, -7, 1084), 0);
+            ForwardReceipt.capture(new MessageObject(ACCOUNT, PEER, -8, 0), 0);
+            var nested = ForwardReceipt.submitBody(ACCOUNT, OTHER, () -> {
+                ForwardReceipt.capture(new MessageObject(ACCOUNT, OTHER, -9, 1085), 0);
+                return 0;
+            });
+            check(nested.capturedCount() == 1 && ForwardReceipt.isSubmittingBody(ACCOUNT, PEER),
+                    "nested submissions have separate counts and restore their parent");
+            return 19;
+        });
+        check(submission.sendResult() == 19 && submission.capturedCount() == 1 && locallySubmitted.messageOwner.params == null,
+                "the counter preserves a refusal result and deduplicates only matching native rows");
+        check(!ForwardReceipt.isSubmittingBody(ACCOUNT, PEER), "submission markers clear on return");
+        try {
+            ForwardReceipt.submitBody(ACCOUNT, PEER, () -> { throw new IllegalStateException("fixture"); });
+            throw new AssertionError("native exception must propagate");
+        } catch (IllegalStateException expected) {
+            check(!ForwardReceipt.isSubmittingBody(ACCOUNT, PEER), "submission markers also clear on exception");
+        }
         check(helper.retrySendMessage(persisted, true, 0), "a persisted SENDING row reaches native recovery");
         check(helper.unsentMessages.get(-1) == persisted && helper.lastRandom == 777 && helper.lastStars == 12,
                 "offline restart recovery uses native unsent tracking, original random id and approved price");
@@ -260,6 +286,13 @@ public class ForwardReceiptRegression {
         var row = capture(receipt, first, message, 5);
         var rejected = new MessageObject(ACCOUNT, OTHER, -3, 943);
         var rejectionRow = capture(receipt, second, rejected, 0);
+        receipt.recordLocalRejection(first, 0);
+        check(receipt.localRejectionCount(first) == 0, "unknown native outcomes do not become refusals");
+        receipt.recordLocalRejection(first, 19);
+        receipt.recordLocalRejection(first, 19);
+        check(receipt.localRejectionCount(first) == 1 && receipt.localRejectionCount(second) == 0,
+                "known local rejection counts only unrepresented messages once for its own target");
+        check(!row.sent() && row.rejection() == null, "an accepted portion keeps its native pending state");
         message.messageOwner.id = 201;
         check(!row.sent(), "an optimistic positive message id does not make a receipt sent");
         message.messageOwner.id = -2;
@@ -301,6 +334,7 @@ public class ForwardReceiptRegression {
 
         var previous = new MessageObject(ACCOUNT, PEER, -4, 1099);
         var previousRow = capture(receipt, first, previous, 0);
+        check(receipt.localRejectionCount(first) == 0, "a represented native row cannot also count as local rejection");
         MessagesStorage.store.confirmed.add("1099:-111");
         receipt.sync();
         MessagesStorage.store.queue.drain();

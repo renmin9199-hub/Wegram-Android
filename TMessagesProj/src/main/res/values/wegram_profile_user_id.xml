@@ -3,5 +3,4 @@
     <string name="WgProfileUserId">User ID</string>
     <string name="WgProfileUserIdCopied">User ID copied</string>
     <string name="WgShowUserId">Show numeric user ID</string>
-    <string name="WgShowUserIdInfo">Show the user ID on your profile and other profiles. Tap to copy it.</string>
 </resources>

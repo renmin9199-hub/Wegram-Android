@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="WgClearDeletedAccounts">清理已註銷帳戶</string>
+    <string name="WgClearDeletedAccountsConfirm">發現 %d 個已註銷帳戶。是否從目前帳戶刪除相關私聊及聊天記錄（含已封存私聊）？刪除會同步至此帳戶的其他裝置，且無法復原。</string>
+    <string name="WgClearDeletedAccountsComplete">清理完成，成功刪除 %d 個已註銷帳戶的私聊。</string>
+    <string name="WgClearDeletedAccountsNone">目前沒有需要清理的已註銷帳戶。</string>
+    <string name="WgClearDeletedAccountsScanning">正在搜尋已註銷帳戶…</string>
+    <string name="WgClearDeletedAccountsProgress">正在處理已註銷帳戶（%1$d/%2$d）…</string>
+    <string name="WgClearDeletedAccountsIncomplete">已刪除 %1$d 個已註銷帳戶的私聊，另有 %2$d 個未確認完成。可以重新掃描後再試。</string>
+    <string name="WgClearDeletedAccountsScanFailed">未能完成已註銷帳戶檢查，請再試一次。</string>
+    <string name="WgClearDeletedAccountsUnverified">%1$d 個私聊無法確認，已排除在清理範圍外。</string>
+</resources>

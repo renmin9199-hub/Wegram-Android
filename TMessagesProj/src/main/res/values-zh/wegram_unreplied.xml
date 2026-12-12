@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="WgShowUnreplied">显示「待回复」</string>
+    <string name="WgUnreplied">待回复</string>
+    <string name="WgNoReplyNeeded">无需回复</string>
+    <string name="WgMarkAllNoReplyNeeded">全部标为无需回复</string>
+    <string name="WgConfirmMarkAllNoReplyNeeded">确定将当前所有待回复会话标为无需回复吗？</string>
+    <string name="WgUnrepliedDescription">集中展示尚未人工回复的私聊，已读消息仍会保留，人工回复后自动移出。自动回复不计入人工回复。</string>
+</resources>

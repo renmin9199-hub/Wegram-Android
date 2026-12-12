@@ -6,7 +6,9 @@ import org.telegram.tgnet.TLObject;
 import org.telegram.tgnet.TLRPC;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.function.IntSupplier;
 
 /** Options belong to one native forwarding picker, never to an account preference. */
 public final class ForwardingOptions {
@@ -69,6 +71,55 @@ public final class ForwardingOptions {
         return 0;
     }
 
+    public record TopicDestination(TLRPC.Message startMessage, long monoForumPeer) {
+        public MessageObject reply(int account) {
+            if (startMessage == null) return null;
+            MessageObject result = new MessageObject(account, startMessage, false, false);
+            result.isTopicMainMessage = true;
+            return result;
+        }
+    }
+
+    private static final TopicDestination NO_TOPIC = new TopicDestination(null, 0);
+
+    /** Resolve the current native topic, not the object remembered by a picker. */
+    public static ArrayList<TopicDestination> resolveTopics(int account, List<MessagesStorage.TopicKey> targets) {
+        MessagesController controller = MessagesController.getInstance(account);
+        ArrayList<TopicDestination> result = new ArrayList<>(targets.size());
+        for (MessagesStorage.TopicKey target : targets) {
+            if (target.topicId == 0) {
+                result.add(NO_TOPIC);
+                continue;
+            }
+            TLRPC.TL_forumTopic topic = controller.getTopicsController().findTopic(-target.dialogId, target.topicId);
+            if (topic == null) return null;
+            if (controller.isMonoForum(target.dialogId)) {
+                long peer = DialogObject.getPeerDialogId(topic.from_id);
+                if (peer == 0) return null;
+                result.add(new TopicDestination(null, peer));
+            } else {
+                if (topic.topicStartMessage == null || topic.topicStartMessage instanceof TLRPC.TL_messageEmpty) return null;
+                result.add(new TopicDestination(topic.topicStartMessage, 0));
+            }
+        }
+        return result;
+    }
+
+    public record TargetResult(boolean submitted, boolean complete) {}
+
+    public static TargetResult submitTarget(int account, MessagesStorage.TopicKey target, int expectedBody,
+                                            ForwardReceipt receipt, IntSupplier nativeSend, Runnable comment) {
+        if (receipt != null) receipt.select(target);
+        ForwardReceipt.Submission result = ForwardReceipt.submitBody(account, target.dialogId, nativeSend);
+        // The native secret-chat copy can enqueue media asynchronously.
+        boolean deferredCopy = DialogObject.isEncryptedDialog(target.dialogId) && result.sendResult() == 0;
+        boolean submitted = result.capturedCount() > 0 || deferredCopy;
+        boolean complete = result.sendResult() == 0 && submitted && (deferredCopy || result.capturedCount() >= expectedBody);
+        if (result.sendResult() != 0 && receipt != null) receipt.recordLocalRejection(target, result.sendResult());
+        if (complete && comment != null) comment.run();
+        return new TargetResult(submitted, complete);
+    }
+
     public static final class Snapshot {
         private final ForwardingOptions operation;
         public final int account;
@@ -103,9 +154,12 @@ public final class ForwardingOptions {
         public ArrayList<MessageObject> copyMessages() { return new ArrayList<>(messages); }
         public ArrayList<MessagesStorage.TopicKey> copyTargets() { return copyTargets(targets); }
         private static ArrayList<MessagesStorage.TopicKey> copyTargets(List<MessagesStorage.TopicKey> source) {
-            ArrayList<MessagesStorage.TopicKey> result = new ArrayList<>();
+            ArrayList<MessagesStorage.TopicKey> result = new ArrayList<>(source.size());
+            HashSet<MessagesStorage.TopicKey> seen = new HashSet<>();
             for (MessagesStorage.TopicKey target : source) {
-                result.add(MessagesStorage.TopicKey.of(target.dialogId, target.topicId));
+                if (seen.add(target)) {
+                    result.add(MessagesStorage.TopicKey.of(target.dialogId, target.topicId));
+                }
             }
             return result;
         }
@@ -122,6 +176,13 @@ public final class ForwardingOptions {
                 if (operation.sent || !isSessionValid()) return false;
                 operation.sent = true;
                 return true;
+            }
+        }
+
+        /** A locally refused batch has nothing to duplicate if the user corrects it and tries again. */
+        public void allowRetryIfNotSubmitted() {
+            synchronized (operation) {
+                if (isSessionValid()) operation.sent = false;
             }
         }
     }

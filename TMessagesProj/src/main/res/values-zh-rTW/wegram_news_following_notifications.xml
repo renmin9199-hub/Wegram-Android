@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="WgNewsFollowingNotificationTitle">新聞關注</string>
+    <string name="WgNewsFollowingNotificationText">有新貼文符合你的關注詞。</string>
+</resources>

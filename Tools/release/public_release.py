@@ -361,6 +361,37 @@ def verify_website(url, manifest, transport, allowed_downloads, release_web, web
     return {"url": safe_url(url), "finalUrl": safe_url(reply.url), "downloads": sorted(downloads)}
 
 
+def verify_update_feed(url, manifest, transport):
+    require(0 < manifest["apkSize"] <= 256 * 1024 * 1024,
+            "The verified APK exceeds the Android updater's download size limit")
+    reply = transport.get(url, limit=16 * 1024)
+    require(reply.status == 200 and reply.url == url, "Application update feed redirected or did not return HTTP 200")
+    content_type = reply.headers.get("Content-Type", "").partition(";")[0].strip().lower()
+    cache_control = {value.strip().lower() for value in reply.headers.get("Cache-Control", "").split(",")}
+    require(content_type == "application/json" and "no-store" in cache_control,
+            "Application update feed must serve application/json with Cache-Control: no-store")
+    try:
+        document = json.loads(reply.body)
+    except (ValueError, UnicodeError) as error:
+        raise ValueError("Application update feed is not valid JSON") from error
+    expected = {
+        "schemaVersion": 1,
+        "releaseChannel": manifest["releaseChannel"],
+        "packageName": manifest["packageName"],
+        "versionName": manifest["versionName"],
+        "versionCode": manifest["versionCode"],
+        "abi": manifest["abi"],
+        "sizeBytes": manifest["apkSize"],
+        "sha256": manifest["apkSha256"],
+        "signingCertificateSha256": manifest["signingCertificateSha256"],
+        "apkUrl": manifest["downloadUrl"],
+    }
+    require(isinstance(document, dict) and document == expected
+            and all(type(document[key]) is int for key in ("schemaVersion", "versionCode", "sizeBytes")),
+            "Application update feed does not match the verified GitHub release")
+    return {"url": safe_url(url), "apkUrl": expected["apkUrl"], "status": "PASS"}
+
+
 def verify_public(manifest, *, config, inspect_apk, transport=None):
     """Verify the current public edition on GitHub and every inventoried public entry."""
     transport = transport or HttpTransport()
@@ -382,12 +413,7 @@ def verify_public(manifest, *, config, inspect_apk, transport=None):
 
     feed = config.get("updateFeed")
     if feed:
-        document = read_json(transport, feed)
-        expected = {"packageName": manifest["packageName"], "versionCode": manifest["versionCode"],
-                    "sizeBytes": manifest["apkSize"], "sha256": manifest["apkSha256"]}
-        require(all(document.get(key) == value for key, value in expected.items()) and document.get("apkUrl") in downloads,
-                "Application update feed points to a different build or a non-inventoried APK")
-        result["updateFeed"] = {"url": safe_url(feed), "apkUrl": safe_url(document["apkUrl"]), "status": "PASS"}
+        result["updateFeed"] = verify_update_feed(feed, manifest, transport)
     else:
         result["updateFeed"] = {"status": "NOT_CONFIGURED"}
     return result

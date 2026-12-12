@@ -5032,19 +5032,24 @@ public class MediaDataController extends BaseController {
                 } else {
                     List<ShortcutInfoCompat> currentShortcuts = ShortcutManagerCompat.getDynamicShortcuts(ApplicationLoader.applicationContext);
                     if (currentShortcuts != null && !currentShortcuts.isEmpty()) {
+                        boolean needsIdentityUpdate = false;
                         newShortcutsIds.add("compose");
                         for (int a = 0; a < hintsFinal.size(); a++) {
                             TLRPC.TL_topPeer hint = hintsFinal.get(a);
                             newShortcutsIds.add("did3_" + MessageObject.getPeerId(hint.peer));
                         }
                         for (int a = 0; a < currentShortcuts.size(); a++) {
-                            String id = currentShortcuts.get(a).getId();
+                            ShortcutInfoCompat published = currentShortcuts.get(a);
+                            String id = published.getId();
+                            if (id.startsWith("did3_") && !NotificationAccountIdentity.isCurrent(published.getIntent(), currentAccount)) {
+                                needsIdentityUpdate = true;
+                            }
                             if (!newShortcutsIds.remove(id)) {
                                 shortcutsToDelete.add(id);
                             }
                             shortcutsToUpdate.add(id);
                         }
-                        if (newShortcutsIds.isEmpty() && shortcutsToDelete.isEmpty()) {
+                        if (newShortcutsIds.isEmpty() && shortcutsToDelete.isEmpty() && !needsIdentityUpdate) {
                             return;
                         }
                     }
@@ -5113,7 +5118,7 @@ public class MediaDataController extends BaseController {
                         }
                     }
 
-                    shortcutIntent.putExtra("currentAccount", currentAccount);
+                    NotificationAccountIdentity.attach(shortcutIntent, currentAccount);
                     shortcutIntent.setAction("com.tmessages.openchat" + peerId);
                     shortcutIntent.putExtra("dialogId", peerId);
                     shortcutIntent.putExtra("hash", SharedConfig.directShareHash);
@@ -5694,6 +5699,14 @@ public class MediaDataController extends BaseController {
                 }
                 return;
             }
+            if (Build.VERSION.SDK_INT >= 26) {
+                NotificationAccountIdentity.attach(shortcutIntent, currentAccount);
+            } else if (!attachLegacyShortcutProof(shortcutIntent, type)) {
+                if (callback != null) {
+                    callback.run(false);
+                }
+                return;
+            }
             TLRPC.User user = null;
             TLRPC.Chat chat = null;
             if (DialogObject.isEncryptedDialog(dialogId)) {
@@ -5935,10 +5948,21 @@ public class MediaDataController extends BaseController {
 
                 addIntent.setAction("com.android.launcher.action.UNINSTALL_SHORTCUT");
                 ApplicationLoader.applicationContext.sendBroadcast(addIntent);
+                // Match both the historical unsigned entry and the signed legacy shortcut.
+                if (shortcutIntent != null && attachLegacyShortcutProof(shortcutIntent, type)) {
+                    addIntent.putExtra(Intent.EXTRA_SHORTCUT_INTENT, shortcutIntent);
+                    ApplicationLoader.applicationContext.sendBroadcast(addIntent);
+                }
             }
         } catch (Exception e) {
             FileLog.e(e);
         }
+    }
+
+    private boolean attachLegacyShortcutProof(Intent intent, int type) {
+        return type == SHORTCUT_TYPE_USER_OR_CHAT
+                ? OpenChatReceiver.attachLegacyShortcutProof(intent, currentAccount)
+                : OpenAttachedMenuBotReceiver.attachLegacyShortcutProof(intent, currentAccount);
     }
 
     public boolean isShortcutAdded(long dialogId, int type) {

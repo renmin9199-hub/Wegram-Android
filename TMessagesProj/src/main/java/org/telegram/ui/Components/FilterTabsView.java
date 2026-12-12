@@ -83,6 +83,7 @@ public class FilterTabsView extends FrameLayout {
     private final Theme.ResourcesProvider resourcesProvider;
     private final int currentAccount;
     private Tab actionTab;
+    private boolean hasLocalFolderTabs;
     private String defaultTabTitle;
 
     public int getCurrentTabStableId() {
@@ -127,6 +128,8 @@ public class FilterTabsView extends FrameLayout {
 
         default void onActionTabMoved(int position) {}
 
+        default void onLocalFolderTabsMoved() {}
+
         boolean canPerformActions();
     }
 
@@ -139,11 +142,20 @@ public class FilterTabsView extends FrameLayout {
         public boolean isLocked;
         public boolean noanimate;
         private Runnable action;
+        private boolean localFolder;
 
         public Tab(int i, CharSequence title, boolean noanimate) {
             this.id = i;
             this.title = title;
             this.noanimate = noanimate;
+        }
+
+        public boolean isLocalFolder() {
+            return localFolder;
+        }
+
+        public boolean isActionTab() {
+            return action != null;
         }
 
         public int getWidth(boolean store) {
@@ -152,11 +164,9 @@ public class FilterTabsView extends FrameLayout {
             if (store) {
                 c = delegate.getTabCounter(id);
                 if (c < 0) {
-                    c = 0;
+                    c = localFolder ? counter : 0;
                 }
-                if (store) {
-                    counter = c;
-                }
+                counter = c;
             } else {
                 c = counter;
             }
@@ -1418,6 +1428,7 @@ public class FilterTabsView extends FrameLayout {
 
     public void removeTabs() {
         actionTab = null;
+        hasLocalFolderTabs = false;
         tabs.clear();
         positionToId.clear();
         positionToStableId.clear();
@@ -1435,12 +1446,28 @@ public class FilterTabsView extends FrameLayout {
     public void addActionTab(int position, int actionId, String title, Runnable action) {
         actionTab = new Tab(actionId, title, false);
         actionTab.action = action;
-        allTabsWidth += actionTab.getWidth(true) + dp(TAB_PADDING_WIDTH);
-        tabs.add(position, actionTab);
+        insertSyntheticTab(position, actionTab);
+    }
+
+    /** Adds a normal selectable page whose ID belongs to the local tab namespace. */
+    public void addLocalFolderTab(int position, int tabId, String title, int unread) {
+        Tab tab = new Tab(tabId, text(title, null), false);
+        tab.localFolder = true;
+        tab.counter = Math.max(0, unread);
+        hasLocalFolderTabs = true;
+        insertSyntheticTab(position, tab);
+    }
+
+    private void insertSyntheticTab(int position, Tab tab) {
+        if (tabs.isEmpty() && selectedTabId == -1 && tab.isLocalFolder()) {
+            selectedTabId = tab.id;
+        }
+        allTabsWidth += tab.getWidth(!tab.isLocalFolder()) + dp(TAB_PADDING_WIDTH);
+        tabs.add(position, tab);
         for (int i = tabs.size() - 1; i > position; i--) {
             positionToStableId.put(i, positionToStableId.get(i - 1));
         }
-        positionToStableId.put(position, actionId);
+        positionToStableId.put(position, tab.id);
         indexTabs();
         currentPosition = idToPosition.get(selectedTabId, 0);
         previousPosition = idToPosition.get(previousId, currentPosition);
@@ -2050,30 +2077,35 @@ public class FilterTabsView extends FrameLayout {
             if (fromIndex < 0 || toIndex < 0 || fromIndex >= count || toIndex >= count || fromIndex == toIndex) {
                 return;
             }
-            if (actionTab == null && findDefaultTab() != null) {
+            int previousActionPosition = tabs.indexOf(actionTab);
+            boolean localFolderMoved = false;
+            if (actionTab == null && !hasLocalFolderTabs && findDefaultTab() != null) {
                 swapTabs(fromIndex, toIndex);
             } else {
                 // Move through adjacent visible positions, retaining slots for hidden real filters.
-                int previousActionPosition = tabs.indexOf(actionTab);
                 int step = fromIndex < toIndex ? 1 : -1;
                 for (int index = fromIndex; index != toIndex; index += step) {
+                    localFolderMoved |= tabs.get(index).isLocalFolder() || tabs.get(index + step).isLocalFolder();
                     swapTabs(index, index + step);
-                }
-                int actionPosition = tabs.indexOf(actionTab);
-                if (actionPosition != previousActionPosition) {
-                    delegate.onActionTabMoved(actionPosition);
                 }
             }
             indexTabs();
             updateTabsWidths();
             listView.setItemAnimator(itemAnimator);
             notifyItemMoved(fromIndex, toIndex);
+            int actionPosition = tabs.indexOf(actionTab);
+            if (actionPosition != previousActionPosition) {
+                delegate.onActionTabMoved(actionPosition);
+            }
+            if (localFolderMoved) {
+                delegate.onLocalFolderTabsMoved();
+            }
         }
 
         private void swapTabs(int fromIndex, int toIndex) {
             Tab from = tabs.get(fromIndex);
             Tab to = tabs.get(toIndex);
-            if (from.action == null && to.action == null) {
+            if (!from.isActionTab() && !from.isLocalFolder() && !to.isActionTab() && !to.isLocalFolder()) {
                 ArrayList<MessagesController.DialogFilter> folders = MessagesController.getInstance(currentAccount).getDialogFilters();
                 MessagesController.DialogFilter source = folders.get(from.id);
                 MessagesController.DialogFilter target = folders.get(to.id);
@@ -2117,7 +2149,7 @@ public class FilterTabsView extends FrameLayout {
             if (theIndex < 0 || theIndex >= count) {
                 return;
             }
-            if (actionTab != null) {
+            if (actionTab != null || hasLocalFolderTabs) {
                 swapElements(theIndex, 0);
                 return;
             }

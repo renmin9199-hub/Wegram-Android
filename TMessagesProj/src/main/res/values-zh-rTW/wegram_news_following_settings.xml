@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="WgNewsFollowingTitle">新聞關注</string>
+    <string name="WgNewsFollowingWords">關注詞</string>
+    <string name="WgNewsFollowingAlerts">關注訊息通知</string>
+    <string name="WgNewsFollowingWordsHint">每行一個關注詞，最多 100 條。</string>
+    <string name="WgNewsFollowingWordsLimit">每行一個關注詞，請勿超過 100 條。</string>
+    <string name="WgNewsFollowingWordTooLong">每個關注詞最多 256 個字元。</string>
+</resources>

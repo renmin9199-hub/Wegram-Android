@@ -3,5 +3,4 @@
     <string name="WgProfileUserId">使用者 ID</string>
     <string name="WgProfileUserIdCopied">已複製使用者 ID</string>
     <string name="WgShowUserId">顯示使用者數字 ID</string>
-    <string name="WgShowUserIdInfo">在自己和他人的個人資料頁顯示使用者 ID，點一下即可複製。</string>
 </resources>

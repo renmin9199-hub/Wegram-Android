@@ -27,12 +27,13 @@ def main():
     dialogs = (ROOT / "ui/DialogsActivity.java").read_text(encoding="utf-8")
     adapter = (ROOT / "ui/Adapters/DialogsAdapter.java").read_text(encoding="utf-8")
     we = (ROOT / "ui/WegramSettingsActivity.java").read_text(encoding="utf-8")
-    toggle = between(we, "case UNREAD_FIRST:", "case HIDE_ALL_TAB:")
+    toggle = between(we, "case UNREAD_FIRST:", "case DISABLE_NEXT_CHANNEL:")
     assert "boolean enabled = !UnreadFirstSettings.isEnabled();" in toggle
     assert "UnreadFirstSettings.setEnabled(enabled);" in toggle
     assert "observersGroup.addGlobal(NotificationCenter.wegramUnreadFirstChanged);" in dialogs
     assert "getDialogsArray(currentAccount, dialogsType, folderId, dialogsListFrozen)" in adapter
-    assert "if (!dialogsListFrozen) array = projectUnreadFirst(array, false);" in adapter
+    assert "if (!dialogsListFrozen) {" in adapter
+    assert "ArrayList<TLRPC.Dialog> unreadOrder = projectUnreadFirst(array, false);" in adapter
     assert "filter.pinnedDialogs.indexOfKey(dialog.id) >= 0" in adapter
     assert "int fromIndex = indexOfDialog(dialogs, ((TLRPC.Dialog) from).id);" in adapter
     assert "int toIndex = indexOfDialog(dialogs, ((TLRPC.Dialog) to).id);" in adapter
@@ -46,7 +47,9 @@ def main():
     mentions_body = mentions[mentions.index("{") + 1:]
 
     helpers = (
-        between(dialogs, "    private ViewPage[] viewPages;", "    public boolean isUnreadFirstListAtStart(")
+        "    private ViewPage[] viewPages;\n"
+        + between(dialogs, "    private boolean unreadFirstRefreshPending;", "    public WegramGroupPositionFreeze.DisplayState")
+        + between(dialogs, "    public boolean shouldDeferUnreadFirst(", "    public boolean isUnreadFirstListAtStart(")
         + between(dialogs, "    public void requestUnreadFirstRefresh()", "    private ActionBarMenuItem passcodeItem;")
     )
     harness = """

@@ -1,4 +1,8 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
+/*
+ * Wegram project contribution: account connection preferences, sleeping policy and background slot limits.
+ * See COPYRIGHT.md in the repository root for provenance and rights-holder status.
+ */
 package org.telegram.messenger;
 
 import android.content.Context;
@@ -502,11 +506,6 @@ public final class BackgroundConnectionPolicy {
         }
         servicePreferences().edit().putBoolean(SERVICE_ENABLED, enabled).apply();
         ApplicationLoader.startPushService();
-    }
-
-    public static boolean hasActiveAccounts() {
-        return ApplicationLoader.applicationContext != null
-                && UserConfig.getActivatedAccounts().length != 0;
     }
 
     public static boolean shouldRunService() {

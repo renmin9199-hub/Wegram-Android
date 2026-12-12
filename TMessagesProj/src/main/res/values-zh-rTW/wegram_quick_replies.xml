@@ -1,7 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="WgQuickReplies">快速回覆</string>
-    <string name="WgQuickRepliesSummary">管理目前帳號的快速回覆</string>
     <string name="WgQuickReplyAdd">新增快速回覆</string>
     <string name="WgQuickReplyEdit">編輯快速回覆</string>
     <string name="WgQuickReplyEmpty">儲存回覆後，在聊天輸入框中可用指令或關鍵字尋找。</string>

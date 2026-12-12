@@ -10,6 +10,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import tempfile
+import xml.etree.ElementTree as ET
 
 
 def extract_block(source, prefix):
@@ -57,6 +58,7 @@ class UserConfig {
 ''' + getter + '\n' + selector + '\npublic void clearConfig(){' + invalidation + '''}
 }
 class BackgroundConnectionPolicy { static void onSelectedAccountChanged(){} }
+class WegramPrivateChatProtection { static void onForegroundAccountChanged(){} }
 public class SessionPersistenceHarness {
  public static void main(String[] args){
   String[] identities=new String[10];Set<String> unique=new HashSet<>();int checks=0;
@@ -84,10 +86,48 @@ public class SessionPersistenceHarness {
  }
 }'''
 
+def verify_open_chat_wiring(root):
+    android = '{http://schemas.android.com/apk/res/android}'
+    main = root / 'TMessagesProj/src/main'
+    manifest = ET.parse(main / 'AndroidManifest.xml')
+    app = manifest.getroot().find('application')
+    services = {service.get(android + 'name'): service.get(android + 'exported') for service in app.findall('service')}
+    for service in ('.BringAppForegroundService', '.VideoEncodingService',
+                    'org.telegram.ui.Stories.recorder.StoryUploadingService', '.ImportingService',
+                    '.LocationSharingService', '.MusicPlayerService'):
+        assert services[service] == 'false', service
+    assert services['.MusicBrowserService'] == 'true'
+    for receiver in ('OpenChatReceiver', 'OpenAttachedMenuBotReceiver'):
+        shortcut = next(activity for activity in app.findall('activity')
+                        if activity.get(android + 'name') == f'org.telegram.messenger.{receiver}')
+        assert shortcut.get(android + 'exported') == '@bool/legacy_chat_shortcut_exported'
+    for qualified, value in (('values', 'true'), ('values-v26', 'false')):
+        resource = ET.parse(main / 'res' / qualified / 'wegram_shortcut_access.xml')
+        assert resource.getroot().find("bool[@name='legacy_chat_shortcut_exported']").text == value
+    java = main / 'java/org/telegram'
+    launcher = (java / 'ui/LaunchActivity.java').read_text(encoding='utf-8')
+    open_intent = extract_block(launcher, 'private boolean handleIntent(Intent intent, boolean isNew, boolean restore, boolean fromPassword, Browser.Progress')
+    assert open_intent.index('!NotificationAccountIdentity.isCurrent') < open_intent.index('switchToAccount')
+    assert 'OpenChatReceiver.isOpenChatAction(intent)' in open_intent
+    assert open_intent.index('OpenAttachedMenuBotReceiver.getShortcutBotId') < open_intent.index('switchToAccount')
+    attached = extract_block(launcher, 'private void processAttachedMenuBotFromShortcut(')
+    assert 'MessagesStorage.getInstance(account)' in attached and 'controller.openApp(destination, bot,' in attached
+    assert attached.count('canOpenAttachedBotShortcut(shortcut, account)') == 3
+    for widget in ('ChatsWidgetProvider', 'ContactsWidgetProvider', 'FeedWidgetProvider'):
+        update = (java / f'messenger/{widget}.java').read_text(encoding='utf-8')
+        assert update.index('NotificationAccountIdentity.attach(intent, widgetAccount)') < update.index('PendingIntent.getActivity')
+    print('PASS manifest and routing: internal services private, native media browser public, shortcut export by API, qualified widget/launch identity.')
+
+
 STUBS = {
     'android/content/Intent.java': '''package android.content;
 public class Intent {
  private final java.util.Map<String,Object> extras = new java.util.HashMap<>();
+ private String action;
+ public Intent(){}
+ public Intent(Context context, Class<?> type){}
+ public Intent setAction(String value){action=value;return this;}
+ public String getAction(){return action;}
  public Intent putExtra(String key, Object value) { extras.put(key,value); return this; }
  public boolean hasExtra(String key) { return extras.containsKey(key); }
  public int getIntExtra(String key,int value) { Object o=extras.get(key);return o instanceof Integer?(Integer)o:value; }
@@ -98,6 +138,19 @@ public class Intent {
  public Object get(String key) { return extras.get(key); }
 }''',
     'android/content/Context.java': 'package android.content; public class Context {}',
+    'android/app/Activity.java': '''package android.app;
+public class Activity extends android.content.Context {
+ public android.content.Intent input, launched;
+ public boolean finished;
+ public android.content.Intent getIntent(){return input;}
+ protected void onCreate(android.os.Bundle saved){}
+ public void startActivity(android.content.Intent target){launched=target;}
+ public void finish(){finished=true;}
+}''',
+    'android/os/Build.java': '''package android.os; public class Build {
+ public static class VERSION { public static int SDK_INT=25; }
+ public static class VERSION_CODES { public static final int O=26; }
+}''',
     'android/content/BroadcastReceiver.java': 'package android.content; public abstract class BroadcastReceiver { public abstract void onReceive(Context c,Intent i); }',
     'android/app/IntentService.java': 'package android.app; public abstract class IntentService { public IntentService(String s){} protected abstract void onHandleIntent(android.content.Intent i); }',
     'android/os/Bundle.java': '''package android.os; public class Bundle {
@@ -105,6 +158,7 @@ public class Intent {
 }''',
     'android/text/TextUtils.java': 'package android.text; public class TextUtils { public static boolean isEmpty(CharSequence s){return s==null||s.length()==0;} }',
     'androidx/core/app/RemoteInput.java': 'package androidx.core.app; public class RemoteInput { public static android.os.Bundle getResultsFromIntent(android.content.Intent i){return (android.os.Bundle)i.get("remote");} }',
+    'org/telegram/ui/LaunchActivity.java': 'package org.telegram.ui; public class LaunchActivity {}',
     'org/telegram/tgnet/TLRPC.java': '''package org.telegram.tgnet; public class TLRPC {
  public static class User {} public static class Chat {}
  public static class TL_message { public String message; public int id; public Object peer_id; public TL_messageActionTopicCreate action; }
@@ -123,8 +177,10 @@ class UserConfig {
  static int[] getActivatedAccounts(){return java.util.stream.IntStream.range(0,accounts.length).filter(a->accounts[a].active).toArray();}
  static boolean isValidAccount(int a){return a>=0&&a<10&&accounts[a].active;}
  boolean isClientActivated(){return active;} long getClientUserId(){return userId;} String getNotificationSessionId(){return session;}
+ long getLocalDataSession(long owner){return active&&owner==userId?1:0;}
 }
 class ApplicationLoader { static void postInitApplication(){} }
+class FileLog { static void e(Throwable error){} }
 class Queue { final ArrayDeque<Runnable> tasks=new ArrayDeque<>(); void postRunnable(Runnable r){tasks.add(r);} void drain(){while(!tasks.isEmpty())tasks.remove().run();} }
 class AndroidUtilities { static Queue ui=new Queue(); static void runOnUIThread(Runnable r){ui.postRunnable(r);} }
 class Utilities { static Queue globalQueue=new Queue(); }
@@ -176,6 +232,71 @@ public class NotificationIdentityHarness {
   Bundle reply=new Bundle();reply.text="hello";return i.putExtra("remote",reply);
  }
  static void drain(){Utilities.globalQueue.drain();AndroidUtilities.ui.drain();}
+ static Intent shortcut(int account){return new Intent().setAction("com.tmessages.openchat.test")
+     .putExtra("currentAccount",account).putExtra("userId",20000001L);}
+ static Intent dispatchShortcut(Intent input){
+  OpenChatReceiver receiver=new OpenChatReceiver();
+  receiver.input=input;
+  receiver.onCreate(null);
+  check(receiver.finished,"shortcut activity finishes on every outcome");
+  return receiver.launched;
+ }
+ static void verifyShortcuts(){
+  android.os.Build.VERSION.SDK_INT=25;
+  Intent legacy=shortcut(8);
+  check(dispatchShortcut(legacy)==null,"legacy shortcut requires publisher proof");
+  check(OpenChatReceiver.attachLegacyShortcutProof(legacy,8),"publisher can create legacy shortcut proof");
+  Intent launch=dispatchShortcut(legacy.putExtra("unusedUiState",1));
+  check(launch!=null&&NotificationAccountIdentity.isCurrent(launch,8),"legitimate legacy shortcut reaches its account");
+  check(launch.getLongExtra("userId",0)==20000001L&&!launch.hasExtra("unusedUiState"),"only validated destination extras forwarded");
+  String session=UserConfig.getInstance(8).session;
+  UserConfig.getInstance(8).session="same-account-relogin";
+  check(dispatchShortcut(legacy)==null,"legacy proof expires on login rotation");
+  UserConfig.getInstance(8).session=session;
+  Intent modern=shortcut(8);
+  NotificationAccountIdentity.attach(modern,8);
+  check(dispatchShortcut(modern)!=null,"authenticated launcher shortcut works on older versions");
+  android.os.Build.VERSION.SDK_INT=34;
+  check(dispatchShortcut(shortcut(8))!=null,"old publisher-owned shortcut works through the private activity");
+  UserConfig.getInstance(8).session="modern-relogin";
+  check(dispatchShortcut(modern)==null,"authenticated modern shortcut rejects stale login");
+  UserConfig.getInstance(8).session=session;
+ }
+ static Intent attachedBotShortcut(int account, long bot){
+  return new Intent().setAction(OpenAttachedMenuBotReceiver.ACTION+bot).putExtra("currentAccount",account).putExtra("botId",bot);
+ }
+ static Intent dispatchBotShortcut(Intent input){
+  OpenAttachedMenuBotReceiver receiver=new OpenAttachedMenuBotReceiver();
+  receiver.input=input;
+  receiver.onCreate(null);
+  check(receiver.finished,"attached bot activity always finishes");
+  return receiver.launched;
+ }
+ static void verifyAttachedBotShortcuts(){
+  long bot=70000009L;
+  Intent legacy=attachedBotShortcut(8,bot);
+  android.os.Build.VERSION.SDK_INT=25;
+  check(dispatchBotShortcut(legacy)==null,"legacy attached bot shortcut requires publisher proof");
+  check(OpenAttachedMenuBotReceiver.attachLegacyShortcutProof(legacy,8),"publisher signs legacy attached bot target");
+  Intent launch=dispatchBotShortcut(legacy.putExtra("unusedUiState",1));
+  check(launch!=null&&NotificationAccountIdentity.isCurrent(launch,8),"verified legacy attached bot opens its owning account");
+  check(OpenAttachedMenuBotReceiver.getShortcutBotId(launch)==bot&&!launch.hasExtra("unusedUiState"),"only validated bot forwarded");
+  String session=UserConfig.getInstance(8).session;
+  UserConfig.getInstance(8).session="new-legacy-bot-session";
+  check(dispatchBotShortcut(legacy)==null,"rotation invalidates legacy bot authorization");
+  UserConfig.getInstance(8).session=session;
+  Intent modern=attachedBotShortcut(8,bot);
+  NotificationAccountIdentity.attach(modern,8);
+  check(dispatchBotShortcut(modern)!=null,"modern bot shortcut recognizes current login");
+  android.os.Build.VERSION.SDK_INT=34;
+  check(dispatchBotShortcut(attachedBotShortcut(8,bot))!=null,"old Android 8+ pin launches through private publisher");
+  check(dispatchBotShortcut(attachedBotShortcut(8,0))==null,"nonpositive bot destination rejected");
+  Intent mismatch=attachedBotShortcut(8,bot).putExtra("botId",bot+1L);
+  check(dispatchBotShortcut(mismatch)==null,"canonical shortcut action must match destination");
+  UserConfig.getInstance(8).session="new-modern-bot-session";
+  check(dispatchBotShortcut(modern)==null,"modern bot shortcut rejects stale login");
+  UserConfig.getInstance(8).session=session;
+ }
  public static void main(String[] args){
   Intent[] actions=new Intent[10]; java.util.Set<String> keys=new java.util.HashSet<>();
   for(int a=0;a<10;a++){
@@ -245,6 +366,8 @@ public class NotificationIdentityHarness {
   check(!PushAccountRouter.isCurrent(9,pushOwner.userId,pushSession),"queued session-revoke from old login rejected");
   check(!PushAccountRouter.isCurrent(9,123L,pushOwner.session),"replacement push user rejected");
   check(!PushAccountRouter.isCurrent(5,5000000005L,UserConfig.getInstance(5).session),"inactive push session rejected");
+  verifyShortcuts();
+  verifyAttachedBotShortcuts();
   System.out.println("PASS "+assertions+" assertions: ten slot identities, high-slot reply/read/callback routing, logout/reuse, same-user relogin, stale navigation, delayed reply/read/repeat rejection, strict 64-bit push account parsing/routing.");
  }
 }'''
@@ -256,6 +379,7 @@ def main():
     parser.add_argument('--java', default='java')
     args = parser.parse_args()
     root = Path(__file__).resolve().parents[2]
+    verify_open_chat_wiring(root)
     source = root / 'TMessagesProj/src/main/java/org/telegram/messenger'
     with tempfile.TemporaryDirectory(prefix='notification-identity-') as temp:
         folder = Path(temp)
@@ -266,7 +390,8 @@ def main():
         persistence = folder/'persistence/SessionPersistenceHarness.java'
         persistence.parent.mkdir()
         persistence.write_text(persistence_harness(source), encoding='utf-8')
-        for name in ('NotificationAccountIdentity', 'WearReplyReceiver', 'AutoMessageHeardReceiver', 'NotificationCallbackReceiver', 'NotificationRepeat', 'PushAccountRouter'):
+        for name in ('NotificationAccountIdentity', 'OpenChatReceiver', 'OpenAttachedMenuBotReceiver', 'WearReplyReceiver',
+                     'AutoMessageHeardReceiver', 'NotificationCallbackReceiver', 'NotificationRepeat', 'PushAccountRouter'):
             shutil.copyfile(source/(name+'.java'), folder/'org/telegram/messenger'/(name+'.java'))
         files = [str(p) for p in folder.rglob('*.java')]
         subprocess.run([args.javac, '-encoding', 'UTF-8', '-d', str(folder/'classes'), *files], check=True, timeout=120)

@@ -20,6 +20,7 @@ import androidx.recyclerview.widget.RecyclerView;
 
 import org.telegram.messenger.BackgroundConnectionPolicy;
 import org.telegram.messenger.ImageLoader;
+import org.telegram.messenger.LocaleController;
 import org.telegram.messenger.NotificationCenter;
 import org.telegram.messenger.R;
 import org.telegram.messenger.UserConfig;
@@ -39,10 +40,10 @@ import org.telegram.ui.Components.UItem;
 import org.telegram.ui.Components.UniversalAdapter;
 import org.telegram.ui.Components.UniversalFragment;
 import org.telegram.ui.Components.UniversalRecyclerView;
+import org.telegram.utils.localization.WegramStrings;
 
 import java.util.ArrayList;
 import java.util.Collections;
-import java.util.Locale;
 
 public final class SleepingAccountsActivity extends UniversalFragment implements NotificationCenter.NotificationCenterDelegate {
     private static final int ADD_ACCOUNT = UserConfig.MAX_ACCOUNT_COUNT;
@@ -61,16 +62,6 @@ public final class SleepingAccountsActivity extends UniversalFragment implements
         Collections.sort(accounts, (a, b) -> Long.compare(
                 UserConfig.getAccountForDisplay(a).loginTime, UserConfig.getAccountForDisplay(b).loginTime));
         return accounts;
-    }
-
-    static CharSequence getSleepingEntryTitle(Context context) {
-        int count = 0;
-        for (int account : UserConfig.getActivatedAccounts()) {
-            if (!BackgroundConnectionPolicy.isConnectionEnabled(account)) {
-                count++;
-            }
-        }
-        return String.format(Locale.ROOT, WegramUi.text(context, R.string.WgSleepingAccountsCount), count);
     }
 
     static void addAccount(BaseFragment fragment) {
@@ -185,19 +176,35 @@ public final class SleepingAccountsActivity extends UniversalFragment implements
 
     @Override
     protected CharSequence getTitle() {
-        return WegramUi.text(getContext(), R.string.WgSleepingAccounts);
+        return WegramUi.text(getContext(), R.string.WgManageAccounts);
     }
 
     @Override
     protected void fillItems(ArrayList<UItem> items, UniversalAdapter adapter) {
-        items.add(UItem.asShadow(WegramUi.text(getContext(), R.string.WgSleepingAccountsHint)));
-        for (int account : getAccounts(false, -1)) {
-            final TLRPC.User user = UserConfig.getAccountForDisplay(account).getCurrentUser();
+        final ArrayList<UItem> accounts = new ArrayList<>();
+        int enabledCount = 0;
+        for (int account : UserConfig.getActivatedAccounts()) {
+            final UserConfig config = UserConfig.getAccountForDisplay(account);
+            final TLRPC.User user = config.getCurrentUser();
             if (user != null) {
-                items.add(AccountRow.Factory.of(account, user, this));
+                final boolean enabled = BackgroundConnectionPolicy.isConnectionEnabled(account);
+                accounts.add(AccountRow.Factory.of(account, config.loginTime, user, enabled, this));
+                if (enabled) {
+                    enabledCount++;
+                }
             }
         }
-        items.add(UItem.asShadow(items.size() == 1 ? WegramUi.text(getContext(), R.string.WgSleepingAccountsEmpty) : null));
+        accounts.sort((a, b) -> a.checked != b.checked
+                ? Boolean.compare(b.checked, a.checked)
+                : Integer.compare(a.intValue, b.intValue));
+        final Context localized = WegramStrings.contextForLanguage(getContext());
+        final int limit = BackgroundConnectionPolicy.MAX_BACKGROUND_CONNECTIONS;
+        items.add(UItem.asHeader(localized.getString(R.string.WgManageAccountsBackgroundCount, enabledCount, limit)));
+        items.add(UItem.asShadow(localized.getString(R.string.WgManageAccountsHint, limit)));
+        items.addAll(accounts);
+        if (!accounts.isEmpty()) {
+            items.add(UItem.asShadow(null));
+        }
         items.add(UItem.asButton(ADD_ACCOUNT, R.drawable.outline_add_account, getString(R.string.AddAccount)).accent());
         items.add(UItem.asShadow(null));
     }
@@ -221,20 +228,26 @@ public final class SleepingAccountsActivity extends UniversalFragment implements
     }
 
     private static boolean matchesAccount(int account, long userId) {
-        return userId != 0 && UserConfig.getAccountForDisplay(account).getClientUserId() == userId;
+        return userId != 0 && UserConfig.isAccountActivated(account)
+                && UserConfig.getAccountForDisplay(account).getClientUserId() == userId;
     }
 
-    private void wakeAccount(int account, long userId, Runnable onApplied) {
-        if (isPaused || !matchesAccount(account, userId) || BackgroundConnectionPolicy.isConnectionEnabled(account)) {
+    private void toggleConnection(int account, long userId, boolean displayedState) {
+        if (isFinished || isPaused() || !matchesAccount(account, userId)) {
             return;
         }
-        BackgroundConnectionPolicy.setConnectionEnabledAsync(account, userId, true, result -> {
-            if (isFinished || isPaused()) {
-                return;
+        final boolean current = BackgroundConnectionPolicy.isConnectionEnabled(account);
+        if (displayedState != current) {
+            if (listView != null) {
+                listView.adapter.update(true);
             }
-            if (result == BackgroundConnectionPolicy.ChangeResult.APPLIED) {
-                onApplied.run();
-            } else {
+            return;
+        }
+        // Keep displaying the saved state while the shared policy serializes and deduplicates writes.
+        // Its notification refreshes both the order and count after a successful change.
+        BackgroundConnectionPolicy.setConnectionEnabledAsync(account, userId, !current, result -> {
+            if (result != BackgroundConnectionPolicy.ChangeResult.APPLIED && !isFinished && !isPaused()
+                    && matchesAccount(account, userId)) {
                 showChangeError(this, result);
             }
         });
@@ -288,6 +301,7 @@ public final class SleepingAccountsActivity extends UniversalFragment implements
             name.setTextSize(16);
             name.setMaxLines(2);
             name.setEllipsize(TextUtils.TruncateAt.END);
+            name.setGravity(Gravity.CENTER_VERTICAL | (LocaleController.isRTL ? Gravity.RIGHT : Gravity.LEFT));
             ThemeBind.textColor(name, Theme.key_windowBackgroundWhiteBlackText, resourcesProvider);
             addView(name, LayoutHelper.createFrameRelatively(
                     LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.START | Gravity.CENTER_VERTICAL, 64, 8, 72, 8));
@@ -301,25 +315,20 @@ public final class SleepingAccountsActivity extends UniversalFragment implements
             };
             connection.setFocusable(true);
             connection.setOnClickListener(view -> {
-                final int touchedAccount = account;
-                final long touchedUser = userId;
                 if (page != null) {
-                    page.wakeAccount(touchedAccount, touchedUser, () -> {
-                        if (touchedAccount == account && touchedUser == userId) {
-                            connection.setChecked(true, true);
-                        }
-                    });
+                    page.toggleConnection(account, userId, connection.isChecked());
                 }
             });
             addView(connection, LayoutHelper.createFrameRelatively(56, 56, Gravity.END | Gravity.CENTER_VERTICAL, 0, 0, 8, 0));
         }
 
         private void bind(UItem item) {
+            final boolean sameAccount = page != null && account == item.id && userId == item.longValue;
             page = (SleepingAccountsActivity) item.object2;
             account = item.id;
             userId = item.longValue;
             name.setText(item.text);
-            connection.setChecked(false, false);
+            connection.setChecked(item.checked, sameAccount);
             connection.setContentDescription(getString(R.string.NotificationsServiceConnection) + ", " + item.text);
             bindLocalAvatar(avatar, fallback, (TLRPC.User) item.object);
         }
@@ -327,14 +336,26 @@ public final class SleepingAccountsActivity extends UniversalFragment implements
         public static class Factory extends UItem.UItemFactory<AccountRow> {
             static { setup(new Factory()); }
 
-            static UItem of(int account, TLRPC.User user, SleepingAccountsActivity page) {
+            static UItem of(int account, int loginTime, TLRPC.User user, boolean enabled, SleepingAccountsActivity page) {
                 final UItem item = UItem.ofFactory(Factory.class);
                 item.id = account;
+                item.intValue = loginTime;
                 item.longValue = user.id;
                 item.text = UserObject.getUserName(user);
                 item.object = user;
                 item.object2 = page;
+                item.checked = enabled;
                 return item;
+            }
+
+            @Override
+            public boolean equals(UItem a, UItem b) {
+                return a.id == b.id && a.longValue == b.longValue;
+            }
+
+            @Override
+            public boolean contentsEquals(UItem a, UItem b) {
+                return a.itemEquals(b) && a.checked == b.checked;
             }
 
             @Override

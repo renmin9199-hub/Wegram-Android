@@ -246,6 +246,77 @@ public final class SelectionTest {
     }
 }"""
 
+VALIDATION = """package org.telegram.ui;
+import java.util.*;
+import org.telegram.messenger.MessagesStorage.TopicKey;
+
+final class TargetValidationTest {
+    private static final class ForwardingOptions {
+        private record Snapshot(List<TopicKey> targets, String comment, boolean hideSource) {
+            boolean isSessionValid() { return true; }
+            List<TopicKey> copyTargets() { return new ArrayList<>(targets); }
+            Snapshot withTargets(List<TopicKey> targets) { return new Snapshot(targets, comment, hideSource); }
+        }
+    }
+
+    private static final class TextUtils {
+        static boolean isEmpty(String text) { return text == null || text.isEmpty(); }
+    }
+
+    private final class Picker {
+        final List<TopicKey> invalid = new ArrayList<>();
+        final List<TopicKey> removed = new ArrayList<>();
+        int removeCalls, checked;
+        int groupTargetError(TopicKey target, boolean hasComment, boolean hideSource) {
+            if (!hasComment || !hideSource) throw new AssertionError("Must check the frozen comment and source flag");
+            checked++;
+            return invalid.contains(target) ? 5 : 0;
+        }
+        void removeGroupTargets(List<TopicKey> targets) {
+            removeCalls++;
+            removed.addAll(targets);
+        }
+    }
+
+    final Picker picker = new Picker();
+    final Set<TopicKey> groupAdded = new HashSet<>();
+    List<String> displayed = List.of();
+    boolean loading;
+    boolean active() { return true; }
+    boolean readyToSend() { return !loading; }
+    void report(List<String> errors) { displayed = errors; }
+    String title(TopicKey target) { return target.toString(); }
+    String reason(int error) { return "blocked"; }
+
+    // CHECK_TARGETS
+
+    public static void main(String[] args) {
+        TopicKey first = TopicKey.of(-42, 1), stale = TopicKey.of(-42, 2), manual = TopicKey.of(53, 0);
+        var input = new ForwardingOptions.Snapshot(List.of(first, stale, manual), "note", true);
+        var check = new TargetValidationTest();
+        check.groupAdded.addAll(List.of(first, stale));
+        check.picker.invalid.add(stale);
+        check.loading = true;
+        if (!check.checkTargets(input).targets.isEmpty() || check.picker.removeCalls != 0) {
+            throw new AssertionError("Wait for target resolution before sending or removing choices");
+        }
+        check.loading = false;
+        var blocked = check.checkTargets(input);
+        if (!blocked.targets.isEmpty() || !blocked.comment.equals("note") || !blocked.hideSource
+                || !check.picker.removed.equals(List.of(stale)) || check.picker.removeCalls != 1
+                || !check.groupAdded.equals(Set.of(first)) || check.picker.checked != 2
+                || !check.displayed.equals(List.of("-42/2 · blocked"))) {
+            throw new AssertionError("A partial restriction must abort the batch and remove only the unavailable choice");
+        }
+        var retry = new ForwardingOptions.Snapshot(List.of(first, manual), "note", true);
+        if (check.checkTargets(retry) != retry || check.picker.removeCalls != 1) {
+            throw new AssertionError("A second, explicit submission keeps surviving group and manual choices");
+        }
+        System.out.println("PASS actual grouped-target check aborts the first batch, reports the reason, and preserves surviving choices.");
+    }
+}
+"""
+
 
 def main():
     parser = ArgumentParser(description=__doc__)
@@ -261,6 +332,12 @@ def main():
             "org/telegram/ui/ForwardGroupTargets.java": args.source.read_text(encoding="utf-8"),
             "org/telegram/ui/SelectionTest.java": BASELINE if args.baseline else TEST,
         }
+        if not args.baseline:
+            forward_group = SOURCE.with_name("ForwardGroups.java").read_text(encoding="utf-8")
+            start = forward_group.index("    ForwardingOptions.Snapshot checkTargets(")
+            end = forward_group.index("    boolean readyToSend()", start)
+            files["org/telegram/ui/TargetValidationTest.java"] = VALIDATION.replace("// CHECK_TARGETS",
+                                                                                   forward_group[start:end])
         for relative, contents in files.items():
             path = temp / relative
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -268,6 +345,8 @@ def main():
         run([args.jdk / "bin" / ("javac" + suffix), "-encoding", "UTF-8", "-d", classes,
              *(temp.rglob("*.java"))], check=True)
         run([args.jdk / "bin" / ("java" + suffix), "-cp", classes, "org.telegram.ui.SelectionTest"], check=True)
+        if not args.baseline:
+            run([args.jdk / "bin" / ("java" + suffix), "-cp", classes, "org.telegram.ui.TargetValidationTest"], check=True)
 
 
 if __name__ == "__main__":

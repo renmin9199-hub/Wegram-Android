@@ -1,3 +1,8 @@
+/*
+ * Wegram project contribution: the stable unread-first dialog list projection.
+ * See COPYRIGHT.md in the repository root for provenance and rights-holder status.
+ */
+
 package org.telegram.messenger;
 
 import org.telegram.tgnet.TLRPC;

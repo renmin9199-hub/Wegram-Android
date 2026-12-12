@@ -1,3 +1,8 @@
+/*
+ * Wegram project contribution: device-local contact folder storage and account scoping.
+ * See COPYRIGHT.md in the repository root for provenance and rights-holder status.
+ */
+
 package org.telegram.messenger;
 
 import android.content.ContentValues;
@@ -236,16 +241,6 @@ public final class WegramContactFolders {
             for (long member : members) {
                 if (insertMember(db, id, member, position) != -1) position++;
             }
-            return true;
-        });
-    }
-
-    public boolean removeMembers(long id, Collection<Long> userIds) {
-        LinkedHashSet<Long> members = contactIds(userIds);
-        if (id <= 0 || members == null) return false;
-        return write(db -> {
-            if (!owns(db, id)) return false;
-            for (long member : members) removeMember(db, id, member);
             return true;
         });
     }

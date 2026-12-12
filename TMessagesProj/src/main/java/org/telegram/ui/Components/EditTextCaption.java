@@ -892,6 +892,10 @@ public class EditTextCaption extends EditTextBoldCursor implements FloatingToolb
 
     }
 
+    protected boolean performCustomContextMenuAction(ActionMode mode, MenuItem item) {
+        return false;
+    }
+
     private void updateComposerUndoItem(Menu menu) {
         if (composerHistory == null) return;
         menu.removeItem(android.R.id.redo);
@@ -929,6 +933,9 @@ public class EditTextCaption extends EditTextBoldCursor implements FloatingToolb
 
             @Override
             public boolean onActionItemClicked(ActionMode mode, MenuItem item) {
+                if (performCustomContextMenuAction(mode, item)) {
+                    return true;
+                }
                 if (composerHistory != null && item.getItemId() == android.R.id.undo) {
                     if (mode == floatingActionMode && item.isEnabled() && isComposerMenuActive() && composerHistory.canUndo()) {
                         // Native action-mode cleanup may collapse the selection before history restores it.

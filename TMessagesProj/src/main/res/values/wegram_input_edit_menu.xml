@@ -1,7 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="WgInputEditMenu">Input editing menu</string>
-    <string name="WgInputEditMenuSummary">Choose and reorder your favorite editing actions. Other actions are available in More.</string>
     <string name="WgInputEditMenuInfo">Checked actions appear first. Other actions are available in More. Drag to reorder.</string>
     <string name="WgInputCut">Cut</string>
     <string name="WgInputPastePlain">Paste as plain text</string>

@@ -8,7 +8,9 @@
 
 package org.telegram.messenger;
 
+import android.appwidget.AppWidgetManager;
 import android.content.BroadcastReceiver;
+import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 
@@ -24,6 +26,9 @@ public class AppStartReceiver extends BroadcastReceiver {
         if (Intent.ACTION_MY_PACKAGE_REPLACED.equals(intent.getAction())) {
             LauncherIconController.tryFixLauncherIconIfNeeded(context);
             ApplicationLoader.onBackgroundServiceStartOpportunity();
+            // Existing RemoteViews can retain the old, unscoped click template across an upgrade.
+            refreshWidgetClicks(context, ChatsWidgetProvider.class);
+            refreshWidgetClicks(context, ContactsWidgetProvider.class);
         } else if (Intent.ACTION_BOOT_COMPLETED.equals(intent.getAction())) {
             AndroidUtilities.runOnUIThread(() -> {
                 SharedConfig.loadConfig();
@@ -33,6 +38,19 @@ public class AppStartReceiver extends BroadcastReceiver {
                 }
                 ApplicationLoader.onBackgroundServiceStartOpportunity();
             });
+        }
+    }
+
+    private static void refreshWidgetClicks(Context context, Class<? extends BroadcastReceiver> provider) {
+        AppWidgetManager widgets = AppWidgetManager.getInstance(context);
+        if (widgets == null) {
+            return;
+        }
+        int[] ids = widgets.getAppWidgetIds(new ComponentName(context, provider));
+        if (ids.length != 0) {
+            Intent refresh = new Intent(context, provider).setAction(AppWidgetManager.ACTION_APPWIDGET_UPDATE);
+            refresh.putExtra(AppWidgetManager.EXTRA_APPWIDGET_IDS, ids);
+            context.sendBroadcast(refresh);
         }
     }
 }

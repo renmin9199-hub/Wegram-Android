@@ -1,3 +1,8 @@
+/*
+ * Wegram project contribution: the device-local unread-first preference.
+ * See COPYRIGHT.md in the repository root for provenance and rights-holder status.
+ */
+
 package org.telegram.messenger;
 
 import android.content.SharedPreferences;

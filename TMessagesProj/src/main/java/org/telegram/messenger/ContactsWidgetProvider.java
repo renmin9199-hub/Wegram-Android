@@ -111,6 +111,10 @@ public class ContactsWidgetProvider extends AppWidgetProvider {
         intent.setAction("com.tmessages.openchat" + Math.random() + Integer.MAX_VALUE);
         intent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP);
         intent.addCategory(Intent.CATEGORY_LAUNCHER);
+        int widgetAccount = preferences.getInt("account" + appWidgetId, -1);
+        if (UserConfig.isAccountActivated(widgetAccount)) {
+            NotificationAccountIdentity.attach(intent, widgetAccount);
+        }
         PendingIntent contentIntent = PendingIntent.getActivity(ApplicationLoader.applicationContext, 0, intent, PendingIntent.FLAG_MUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
 
         rv.setPendingIntentTemplate(R.id.list_view, contentIntent);

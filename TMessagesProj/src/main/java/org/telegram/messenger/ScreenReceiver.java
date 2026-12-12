@@ -23,6 +23,7 @@ public class ScreenReceiver extends BroadcastReceiver {
                 FileLog.d("screen off");
             }
             ApplicationLoader.isScreenOn = false;
+            WegramPrivateChatProtection.onForegroundAccountChanged();
             BackgroundConnectionPolicy.onForegroundStateChanged();
             ConnectionsManager.getInstance(UserConfig.selectedAccount).setAppPaused(true, true);
         } else if (intent.getAction().equals(Intent.ACTION_SCREEN_ON)) {
@@ -32,6 +33,7 @@ public class ScreenReceiver extends BroadcastReceiver {
             ApplicationLoader.isScreenOn = true;
             BackgroundConnectionPolicy.onForegroundStateChanged();
             ConnectionsManager.getInstance(UserConfig.selectedAccount).setAppPaused(false, true);
+            WegramPrivateChatProtection.onForegroundAccountChanged();
         }
         NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.screenStateChanged);
     }

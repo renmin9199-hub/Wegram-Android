@@ -44,6 +44,7 @@ import android.view.ViewGroup;
 import android.webkit.CookieManager;
 import android.webkit.WebStorage;
 import android.webkit.WebView;
+import android.widget.Button;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
@@ -101,6 +102,7 @@ import org.telegram.ui.ActionBar.INavigationLayout;
 import org.telegram.ui.ActionBar.SimpleTextView;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.ActionBar.ThemeBind;
+import org.telegram.ui.Cells.HeaderCell;
 import org.telegram.ui.Cells.SettingsSearchCell;
 import org.telegram.ui.Components.AlertsCreator;
 import org.telegram.ui.Components.AnimatedEmojiDrawable;
@@ -160,6 +162,7 @@ public class SettingsActivity extends BaseFragment implements NotificationCenter
 
     private SizeNotifierFrameLayout contentView;
     private UniversalRecyclerView listView;
+    private AccountsHeader accountsHeader;
 
     private ActionBarMenuItem searchItem, otherItem;
     private String query;
@@ -190,7 +193,6 @@ public class SettingsActivity extends BaseFragment implements NotificationCenter
     private View actionBarFadeView;
 
     private static final int WE_SETTINGS_ROW = 8901;
-    private static final int SLEEPING_ACCOUNTS_ROW = 8902;
     private static final int ADD_ACCOUNT_ROW = 8903;
 
     private int versionViewPressCount = 0;
@@ -326,6 +328,8 @@ public class SettingsActivity extends BaseFragment implements NotificationCenter
         };
         search.loadFaqWebPage();
 
+        accountsHeader = new AccountsHeader(context, getResourceProvider(),
+                () -> presentSettingFragment(new SleepingAccountsActivity(currentAccount)));
         listView = new UniversalRecyclerView(this, this::fillItems, this::onClick, this::onLongClick);
         listView.setCaptureSectionsDecoratorAllowed(true);
         listView.adapter.setApplyBackground(false);
@@ -775,12 +779,11 @@ public class SettingsActivity extends BaseFragment implements NotificationCenter
         }
 
         if (UserConfig.isAccountActivated(currentAccount)) {
-            items.add(UItem.asHeader(getString(R.string.SettingsAccounts)));
+            accountsHeader.updateText();
+            items.add(UItem.asCustom(accountsHeader, LayoutHelper.WRAP_CONTENT));
             for (int account : accountNumbers) {
-                items.add(AccountCell.Factory.of(account, this));
+                items.add(AccountCell.Factory.of(account));
             }
-            items.add(UItem.asButton(SLEEPING_ACCOUNTS_ROW, R.drawable.menu_night_mode_24,
-                    SleepingAccountsActivity.getSleepingEntryTitle(getContext())));
             items.add(UItem.asButton(ADD_ACCOUNT_ROW, R.drawable.outline_add_account, getString(R.string.AddAccount)).accent());
             items.add(UItem.asShadow(null));
         }
@@ -921,9 +924,6 @@ public class SettingsActivity extends BaseFragment implements NotificationCenter
             return;
         }
         switch (item.id) {
-            case SLEEPING_ACCOUNTS_ROW:
-                presentSettingFragment(new SleepingAccountsActivity(currentAccount));
-                break;
             case ADD_ACCOUNT_ROW:
                 SleepingAccountsActivity.addAccount(this);
                 break;
@@ -1082,6 +1082,61 @@ public class SettingsActivity extends BaseFragment implements NotificationCenter
         return WindowInsetsCompat.CONSUMED;
     }
 
+    static final class AccountsHeader extends LinearLayout {
+        private final HeaderCell title;
+        private final TextView manageButton;
+
+        AccountsHeader(Context context, Theme.ResourcesProvider resourcesProvider, Runnable openAccounts) {
+            super(context);
+            setOrientation(HORIZONTAL);
+            setGravity(Gravity.CENTER_VERTICAL);
+            setBaselineAligned(false);
+
+            title = new HeaderCell(context, resourcesProvider);
+            addView(title, LayoutHelper.createLinear(0, LayoutHelper.WRAP_CONTENT, 1f));
+
+            FrameLayout action = new FrameLayout(context);
+            addView(action, LayoutHelper.createLinear(0, LayoutHelper.WRAP_CONTENT, 1f));
+            manageButton = new TextView(context) {
+                @Override
+                public CharSequence getAccessibilityClassName() {
+                    return Button.class.getName();
+                }
+            };
+            manageButton.setTextSize(14);
+            manageButton.setGravity(Gravity.CENTER);
+            manageButton.setMinWidth(dp(48));
+            manageButton.setMinHeight(dp(48));
+            manageButton.setMaxLines(2);
+            manageButton.setEllipsize(TextUtils.TruncateAt.END);
+            manageButton.setFocusable(true);
+            ThemeBind.textColor(manageButton, Theme.key_windowBackgroundWhiteBlueText, resourcesProvider);
+            ThemeBind.selectorBackground(manageButton, Theme.createSelectorDrawable(
+                    Theme.getColor(Theme.key_listSelector, resourcesProvider), Theme.RIPPLE_MASK_ALL),
+                    null, ThemeBind.of(Theme.key_listSelector), resourcesProvider);
+            manageButton.setPadding(dp(8), 0, dp(8), 0);
+            manageButton.setOnClickListener(v -> openAccounts.run());
+            FrameLayout.LayoutParams buttonParams = LayoutHelper.createFrame(
+                    LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, Gravity.END | Gravity.CENTER_VERTICAL);
+            buttonParams.setMarginEnd(dp(12));
+            action.addView(manageButton, buttonParams);
+        }
+
+        void updateText() {
+            final int layoutDirection = LocaleController.isRTL ? LAYOUT_DIRECTION_RTL : LAYOUT_DIRECTION_LTR;
+            final boolean directionChanged = getLayoutDirection() != layoutDirection;
+            setLayoutDirection(layoutDirection);
+            final String titleText = getString(R.string.SettingsAccounts);
+            if (directionChanged || !TextUtils.equals(title.getTextView().getText(), titleText)) {
+                title.setText(titleText);
+            }
+            final String manageText = WegramUi.text(getContext(), R.string.WgManageAccounts);
+            if (!TextUtils.equals(manageButton.getText(), manageText)) {
+                manageButton.setText(manageText);
+            }
+        }
+    }
+
     public static class AccountCell extends LinearLayout implements Theme.Colorable {
 
         private final Theme.ResourcesProvider resourcesProvider;
@@ -1089,7 +1144,6 @@ public class SettingsActivity extends BaseFragment implements NotificationCenter
         private BackupImageView avatarView;
         private SimpleTextView textView;
         private TextView counterView;
-        private final TextView sleepButton;
 
         private final AnimatedEmojiDrawable.SwapAnimatedEmojiDrawable botDrawable;
         private final AnimatedEmojiDrawable.SwapAnimatedEmojiDrawable emojiStatusDrawable;
@@ -1133,13 +1187,9 @@ public class SettingsActivity extends BaseFragment implements NotificationCenter
             ThemeBind.textColor(counterView, Theme.key_featuredStickers_buttonText, resourcesProvider);
             ThemeBind.fillBackground(counterView, Theme.createRoundRectDrawable(dp(10), Theme.getColor(Theme.key_featuredStickers_addButton, resourcesProvider)), ThemeBind.of(Theme.key_featuredStickers_addButton), resourcesProvider);
 
-            sleepButton = SleepingAccountsActivity.createSleepButton(context, resourcesProvider);
-
             if (LocaleController.isRTL) {
                 textView.setGravity(Gravity.CENTER_VERTICAL | Gravity.RIGHT);
-                addView(sleepButton, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.MATCH_PARENT, 0,
-                        Gravity.CENTER_VERTICAL | Gravity.LEFT, 8, 0, 4, 0));
-                addView(counterView, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, 20, 0, Gravity.CENTER_VERTICAL, 0, 0, 0, 0));
+                addView(counterView, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, 20, 0, Gravity.CENTER_VERTICAL, 18, 0, 0, 0));
                 addView(textView, LayoutHelper.createLinear(0, LayoutHelper.MATCH_PARENT, 1f, Gravity.FILL, 18, 0, 0, 0));
                 addView(avatarView, LayoutHelper.createLinear(28, 28, Gravity.CENTER_VERTICAL | Gravity.RIGHT, 18, 0, 18, 0));
 
@@ -1148,9 +1198,7 @@ public class SettingsActivity extends BaseFragment implements NotificationCenter
 
                 addView(avatarView, LayoutHelper.createLinear(28, 28, Gravity.CENTER_VERTICAL | Gravity.LEFT, 18, 0, 18, 0));
                 addView(textView, LayoutHelper.createLinear(0, LayoutHelper.MATCH_PARENT, 1f, Gravity.FILL, 0, 0, 18, 0));
-                addView(counterView, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, 20, 0, Gravity.CENTER_VERTICAL, 0, 0, 0, 0));
-                addView(sleepButton, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.MATCH_PARENT, 0,
-                        Gravity.CENTER_VERTICAL | Gravity.RIGHT, 4, 0, 8, 0));
+                addView(counterView, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, 20, 0, Gravity.CENTER_VERTICAL, 0, 0, 18, 0));
             }
         }
 
@@ -1159,7 +1207,6 @@ public class SettingsActivity extends BaseFragment implements NotificationCenter
             textView.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlackText, resourcesProvider));
             Theme.setDrawableColor(counterView.getBackground(), Theme.getColor(Theme.key_featuredStickers_addButton, resourcesProvider));
             counterView.invalidate();
-            sleepButton.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlueText, resourcesProvider));
             emojiStatusDrawable.setColor(Theme.getColor(Theme.key_profile_verifiedBackground, resourcesProvider));
             updateBotDrawableColor();
         }
@@ -1180,12 +1227,10 @@ public class SettingsActivity extends BaseFragment implements NotificationCenter
         @Override
         public void addColorKeys(HashSet<Integer> colors) {
             colors.add(Theme.key_profile_verifiedBackground);
-            colors.add(Theme.key_windowBackgroundWhiteBlueText);
         }
 
-        public void set(int account, BaseFragment owner) {
+        public void set(int account) {
             final TLRPC.User user = UserConfig.getInstance(account).getCurrentUser();
-            sleepButton.setOnClickListener(v -> SleepingAccountsActivity.confirmSleep(owner, account, user));
 
             avatarDrawable.setInfo(account, user);
             avatarView.getImageReceiver().setCurrentAccount(account);
@@ -1236,14 +1281,13 @@ public class SettingsActivity extends BaseFragment implements NotificationCenter
 
             @Override
             public void bindView(View view, UItem item, boolean divider, UniversalAdapter adapter, UniversalRecyclerView listView) {
-                ((AccountCell) view).set(item.intValue, (BaseFragment) item.object);
+                ((AccountCell) view).set(item.intValue);
             }
 
-            public static UItem of(int account, BaseFragment owner) {
+            public static UItem of(int account) {
                 final UItem item = UItem.ofFactory(AccountCell.Factory.class);
                 item.id = account;
                 item.intValue = account;
-                item.object = owner;
                 return item;
             }
 

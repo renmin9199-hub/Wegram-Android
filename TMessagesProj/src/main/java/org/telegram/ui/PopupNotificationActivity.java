@@ -45,6 +45,7 @@ import org.telegram.messenger.ImageLocation;
 import org.telegram.messenger.LocaleController;
 import org.telegram.messenger.MediaController;
 import org.telegram.messenger.MessagesController;
+import org.telegram.messenger.NotificationAccountIdentity;
 import org.telegram.PhoneFormat.PhoneFormat;
 import org.telegram.messenger.NotificationsController;
 import org.telegram.messenger.SendMessagesHelper;
@@ -1280,7 +1281,7 @@ public class PopupNotificationActivity extends Activity implements NotificationC
         } else if (DialogObject.isChatDialog(dialogId)) {
             intent.putExtra("chatId", -dialogId);
         }
-        intent.putExtra("currentAccount", currentMessageObject.currentAccount);
+        NotificationAccountIdentity.attach(intent, currentMessageObject.currentAccount);
         intent.setAction("com.tmessages.openchat" + Math.random() + Integer.MAX_VALUE);
         intent.setFlags(Intent.FLAG_ACTIVITY_CLEAR_TASK);
         startActivity(intent);

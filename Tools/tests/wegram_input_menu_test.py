@@ -42,22 +42,24 @@ public class InputMenuHarness {
         Native quote = new Native(QUOTE, "引用");
         Native clear = new Native(CLEAR_FORMATTING, "Clear");
         Native undo = new Native(UNDO, "撤销");
+        Native cleanup = new Native(CLEAR_DELETED_ACCOUNTS, "Clear Deleted Accounts");
         Native external = new Native(987654, "Dictionary");
         Native secondExternal = new Native(789456, "OEM action");
         List<Native> available = Arrays.asList(paste, quote, external, copy, clear, plain, secondExternal);
         SharedPreferences store = WegramLocal.settings("input_edit_menu", 0);
         SharedPreferences messageMenu = WegramLocal.settings("message_menu", 0);
 
-        check(InputMenuPreferences.catalog().size() == 16 && InputMenuPreferences.catalog().containsAll(List.of(FORMATTED_DATE, UNDO)), "catalog contains native operations and Undo");
+        check(InputMenuPreferences.catalog().size() == 17 && InputMenuPreferences.catalog().containsAll(List.of(FORMATTED_DATE, UNDO, CLEAR_DELETED_ACCOUNTS)), "catalog contains native operations, Undo, and deleted-account cleanup");
         check(UNDO.menuItemId == android.R.id.undo && InputMenuPreferences.Action.forMenuItemId(undo.id) == UNDO, "reuse Android's Undo action");
         check(InputMenuPreferences.Action.forMenuItemId(copy.id) == COPY, "native action mapping");
         check(InputMenuPreferences.Action.forMenuItemId(external.id) == null, "unknown action type stays uncataloged");
         check(!InputMenuPreferences.load().custom && InputMenuPreferences.project(available, Native::id) == null, "fresh profile leaves native rendering unchanged");
         check(store.getAll().isEmpty(), "native read never writes preferences");
         check(InputMenuPreferences.load().favorites.contains(COPY) && !InputMenuPreferences.load().favorites.contains(QUOTE), "default settings preview");
-        InputMenuPreferences.observeNativeLayout(Arrays.asList(quote, paste, copy), List.of(copy), Native::id);
+        InputMenuPreferences.observeNativeLayout(Arrays.asList(quote, paste, copy, cleanup), List.of(copy), Native::id);
         InputMenuPreferences.Layout observed = InputMenuPreferences.load();
         check(observed.favorites.contains(QUOTE) && !observed.favorites.contains(COPY), "reflect measured native main and overflow");
+        check(!observed.favorites.contains(CLEAR_DELETED_ACCOUNTS), "cleanup remains a default overflow action");
         check(observed.order.indexOf(QUOTE) < observed.order.indexOf(PASTE) && observed.order.indexOf(PASTE) < observed.order.indexOf(COPY), "reflect the order of observed native actions");
         InputMenuPreferences.observeNativeLayout(List.of(paste), Collections.emptyList(), Native::id);
         check(InputMenuPreferences.load().favorites.contains(QUOTE) && !InputMenuPreferences.load().favorites.contains(COPY), "caret observation keeps unobserved selection actions");
@@ -89,11 +91,14 @@ public class InputMenuHarness {
         custom = InputMenuPreferences.load();
         check(custom.custom && custom.order.subList(0, 2).equals(Arrays.asList(QUOTE, COPY)), "partially supported stored layouts keep earlier action order");
         check(custom.favorites.equals(EnumSet.of(COPY)), "explicit false preserved and unseen new actions start in More");
-        check(custom.order.get(custom.order.size() - 1) == UNDO && !custom.favorites.contains(UNDO), "introduce Undo in More without moving saved actions");
-        projection = InputMenuPreferences.project(Arrays.asList(quote, copy, new Native(FORMATTED_DATE, "new"), external, undo), Native::id);
-        check(projection.favorites.equals(List.of(copy)) && projection.more.size() == 4 && projection.more.contains(undo), "previously unchecked, newly added, and unknown operations all remain accessible");
+        check(custom.order.indexOf(UNDO) < custom.order.indexOf(CLEAR_DELETED_ACCOUNTS) && !custom.favorites.contains(UNDO), "keep Undo ahead of the new overflow action without moving saved actions");
+        projection = InputMenuPreferences.project(Arrays.asList(quote, copy, new Native(FORMATTED_DATE, "new"), external, undo, cleanup), Native::id);
+        check(projection.favorites.equals(List.of(copy)) && projection.more.size() == 5 && projection.more.containsAll(List.of(undo, cleanup)), "previously unchecked, newly added, and unknown operations all remain accessible");
         check(InputMenuPreferences.save(custom.order, EnumSet.of(COPY, UNDO)), "Undo can become a favorite");
         check(InputMenuPreferences.project(List.of(undo, copy), Native::id).favorites.equals(List.of(copy, undo)), "same Undo object and saved order when promoted");
+        check(InputMenuPreferences.save(custom.order, EnumSet.of(COPY, UNDO, CLEAR_DELETED_ACCOUNTS)), "cleanup can become a favorite explicitly");
+        check(InputMenuPreferences.project(List.of(cleanup, undo, copy), Native::id).favorites.equals(List.of(copy, undo, cleanup)), "cleanup follows existing favorite order when promoted");
+        check(InputMenuPreferences.project(List.of(copy, undo), Native::id).favorites.equals(List.of(copy, undo)), "a saved favorite cannot synthesize cleanup outside its owning composer");
         check(store.getString("layout_v1", "").contains("future_action:1") && !store.getString("layout_v1", "").contains("redo:"), "retired Redo is dropped while unknown preferences persist");
         String persisted = store.getString("layout_v1", "");
         store.failNextCommit();
@@ -267,8 +272,10 @@ def main():
     args = parser.parse_args()
     model = (JAVA / "messenger/InputMenuPreferences.java").read_text(encoding="utf-8")
     native = (JAVA / "ui/ChatActivity.java").read_text(encoding="utf-8")
+    composer = (JAVA / "ui/Components/ChatActivityEnterView.java").read_text(encoding="utf-8")
     for resource_id in re.findall(r"(?<!android\.)R\.id\.(\w+)", model):
-        assert f"R.id.{resource_id}," in native, f"Configured format lacks native action {resource_id}"
+        owner = composer if resource_id == "menu_clear_deleted_accounts" else native
+        assert f"R.id.{resource_id}," in owner, f"Configured editor action has no menu entry: {resource_id}"
     assert 'WegramLocal.settings("input_edit_menu", 0)' in model
 
     stubs = {

@@ -7,5 +7,5 @@
     "https://wegram.tech/en/"
   ],
   "mirrors": [],
-  "updateFeed": null
+  "updateFeed": "https://wegram.cc/updates/android.json"
 }

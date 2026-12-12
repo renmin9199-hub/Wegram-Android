@@ -63,11 +63,13 @@ import org.telegram.messenger.Utilities;
 import org.telegram.messenger.NotificationCenter;
 import org.telegram.messenger.R;
 import org.telegram.messenger.SharedConfig;
+import org.telegram.messenger.WegramNewsFollowing;
 import org.telegram.tgnet.TLObject;
 import org.telegram.tgnet.TLRPC;
 import org.telegram.tgnet.tl.TL_feed;
 import org.telegram.tgnet.tl.TL_update;
 import org.telegram.ui.ActionBar.ActionBar;
+import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.ActionBar.ActionBarMenuSubItem;
 import org.telegram.ui.ActionBar.ActionBarPopupWindow;
 import org.telegram.ui.ActionBar.SimpleActionBarMenu;
@@ -155,11 +157,18 @@ public class NewsActivity extends BaseFragment implements MainTabsActivity.TabFr
     private static final long FOR_YOU_OPEN_REFRESH_INTERVAL_MS = 10L * 60L * 1000L;
     private static final int RETRY = -1;
     private static final int RETRY_CATEGORIES = -2;
-    private static final int ADDED = 1, SEARCH = 2;
-    private static final int MODE_TOGGLE = 1;
+    private static final int ADDED = 1, FOLLOWING = 2, SEARCH = 3;
+    private static final int FOLLOWING_FILTER = -3, FOLLOWING_SETTINGS = -4;
+    private static final int MODE_TOGGLE = 1, STANDALONE_SETTINGS = 2;
     private static final String EXPANDED_KEY = "news_expanded";
     private static final float MORPH_STIFFNESS = 460f;
-    private final FeedState[] feeds = {new FeedState(), new FeedState(), new FeedState()};
+    private final FeedState[] feeds = {new FeedState(), new FeedState(), new FeedState(), new FeedState()};
+    private final boolean standalone;
+    final boolean withNativeFeeds;
+    private String followingWord;
+    private long followingOwner;
+    private long followingSession;
+    private boolean newsSurfaceVisible, followingLoaded;
     private final ArrayList<TL_feed.InterestCategory> categories = new ArrayList<>();
     private final HashSet<Integer> selectedCategories = new HashSet<>();
     private final HashSet<Integer> savedCategories = new HashSet<>();
@@ -190,9 +199,9 @@ public class NewsActivity extends BaseFragment implements MainTabsActivity.TabFr
     // Expanded posts whose Show more was tapped, for the screen's lifetime.
     private final HashMap<String, MorphValue> showMore = new HashMap<>();
     // What each list keeps in place while its rows change height.
-    private final Anchor[] anchors = new Anchor[3];
+    private final Anchor[] anchors = new Anchor[feeds.length];
     // Each list's reads (For you feed, Added added, the search's search), and the action timed until the user is back.
-    private final FeedReports.Reads[] reads = new FeedReports.Reads[3];
+    private final FeedReports.Reads[] reads = new FeedReports.Reads[feeds.length];
     private final Runnable telemetryTick = this::telemetryTick;
     private final FeedTelemetry.Timed timed = FeedReports.timed(currentAccount);
     private String timedLink;
@@ -252,8 +261,30 @@ public class NewsActivity extends BaseFragment implements MainTabsActivity.TabFr
     // [NEWS-ADS] For you's and Added's ads (feed.getSponsoredMessages, for_you as the tab); search has none.
     private final NewsAds.Queue[] adQueues = new NewsAds.Queue[2];
 
+    public NewsActivity() {
+        this(false);
+    }
+
+    NewsActivity(boolean standalone) {
+        this.standalone = standalone;
+        withNativeFeeds = !standalone && allowsNativeNews();
+    }
+
+    private boolean allowsNativeNews() {
+        return WegramNewsFollowing.canUseOfficialNews(currentAccount);
+    }
+
+    private int currentFeedPage() {
+        return withNativeFeeds ? pager == null ? shownTab : pager.getCurrentPosition() : FOLLOWING;
+    }
+
     @Override public boolean onFragmentCreate() {
         if (!super.onFragmentCreate()) return false;
+        followingOwner = getUserConfig().getClientUserId();
+        followingSession = getUserConfig().getLocalDataSession(followingOwner);
+        getNotificationCenter().addWeakObserver(this, NotificationCenter.wegramNewsFollowingChanged);
+        NotificationCenter.getGlobalInstance().addWeakObserver(this, NotificationCenter.reloadInterface);
+        if (!withNativeFeeds) return true;
         getNotificationCenter().addWeakObserver(this, NotificationCenter.channelNewsUpdated);
         getNotificationCenter().addWeakObserver(this, NotificationCenter.didReceiveNewMessages);
         getNotificationCenter().addWeakObserver(this, NotificationCenter.newsSettingsUpdated);
@@ -263,14 +294,22 @@ public class NewsActivity extends BaseFragment implements MainTabsActivity.TabFr
         // [NEWS-SETTINGS] the saved settings without loading a feed; News opens on the tab the user left it on
         shownTab = NewsSettings.isOpenAdded(currentAccount) ? 1 : 0;
         NewsSettings.load(currentAccount);
-        for (int i = 0; i < reads.length; i++) reads[i] = new FeedReports.Reads(currentAccount, surface(i));
+        for (int i = 0; i < reads.length; i++) if (i != FOLLOWING) reads[i] = new FeedReports.Reads(currentAccount, surface(i));
         AndroidUtilities.runOnUIThread(telemetryTick, 100);
         FeedReports.resume(currentAccount);
         return true;
     }
 
     @Override public void didReceivedNotification(int id, int account, Object... args) {
-        if (id == NotificationCenter.channelNewsUpdated) {
+        if (id == NotificationCenter.reloadInterface) {
+            if (fragmentView != null && tabs != null) {
+                tabs.removeTabs();
+                populateTabs(tabs);
+                updateFollowing();
+            }
+        } else if (id == NotificationCenter.wegramNewsFollowingChanged) {
+            updateFollowing();
+        } else if (id == NotificationCenter.channelNewsUpdated) {
             loadFeed(1, true);
         } else if (id == NotificationCenter.newsSettingsUpdated) {
             // [NEWS-SETTINGS] the server's settings differ from the device's (another session, or the first load)
@@ -354,17 +393,26 @@ public class NewsActivity extends BaseFragment implements MainTabsActivity.TabFr
         simpleActionBar.setActionBarMenuOnItemClick(new ActionBar.ActionBarMenuOnItemClick() {
             @Override public void onItemClick(int id) {
                 if (id == MODE_TOGGLE) setExpandedMode(!expandedMode);
-                else if (id == -1 && NewsAds.CONSTRUCTOR) showAdsMenu(); // [NEWS-ADS] the trial ads' constructor in the left corner
+                else if (id == STANDALONE_SETTINGS) openNewsSettings();
+                else if (id == -1 && standalone) finishFragment();
+                else if (id == -1 && NewsAds.CONSTRUCTOR && withNativeFeeds) showAdsMenu(); // [NEWS-ADS] the trial ads' constructor in the left corner
                 else if (id == -1) openNewsSettings(); // [NEWS-SETTINGS] the gear
             }
         });
         SimpleActionBarMenu menu = simpleActionBar.createMenu();
         headerMenu = menu;
         // One button in the corner island: it shows the mode a tap switches to.
-        modeToggle = menu.addItem(MODE_TOGGLE, expandedMode ? R.drawable.news_compact : R.drawable.news_expanded);
-        updateModeToggle(false);
+        if (standalone) {
+            menu.addItem(STANDALONE_SETTINGS, R.drawable.news_customize).setContentDescription(getString(R.string.NewsSettings));
+        } else {
+            modeToggle = menu.addItem(MODE_TOGGLE, expandedMode ? R.drawable.news_compact : R.drawable.news_expanded);
+            updateModeToggle(false);
+        }
         // [NEWS-ADS] The left corner island switches the trial ad designs.
-        if (NewsAds.CONSTRUCTOR) {
+        if (standalone) {
+            simpleActionBar.setBackButtonImage(R.drawable.ic_ab_back);
+            simpleActionBar.setBackButtonContentDescription(getString(R.string.Back));
+        } else if (NewsAds.CONSTRUCTOR && withNativeFeeds) {
             simpleActionBar.setBackButtonImage(R.drawable.msg_palette);
             simpleActionBar.setBackButtonContentDescription("Ad designs");
         } else {
@@ -379,16 +427,16 @@ public class NewsActivity extends BaseFragment implements MainTabsActivity.TabFr
             }
             // The user's own touch, wheel or key on News (the main tab bar is not News's).
             @Override public boolean dispatchTouchEvent(MotionEvent ev) {
-                for (FeedReports.Reads r : reads) r.tracker.userActivity();
-                timed.touch(ev.getDownTime());
+                for (FeedReports.Reads r : reads) if (r != null) r.tracker.userActivity();
+                if (withNativeFeeds) timed.touch(ev.getDownTime());
                 return super.dispatchTouchEvent(ev);
             }
             @Override public boolean dispatchGenericMotionEvent(MotionEvent ev) {
-                if (ev.getActionMasked() == MotionEvent.ACTION_SCROLL) for (FeedReports.Reads r : reads) r.tracker.userActivity();
+                if (ev.getActionMasked() == MotionEvent.ACTION_SCROLL) for (FeedReports.Reads r : reads) if (r != null) r.tracker.userActivity();
                 return super.dispatchGenericMotionEvent(ev);
             }
             @Override public boolean dispatchKeyEvent(KeyEvent event) {
-                for (FeedReports.Reads r : reads) r.tracker.userActivity();
+                for (FeedReports.Reads r : reads) if (r != null) r.tracker.userActivity();
                 return super.dispatchKeyEvent(event);
             }
         };
@@ -415,7 +463,8 @@ public class NewsActivity extends BaseFragment implements MainTabsActivity.TabFr
                 super.onTabAnimationUpdate(manual);
                 syncTabs();
                 updateSearchField();
-                int current = getCurrentPosition();
+                int current = currentFeedPage();
+                setFollowingVisible(newsSurfaceVisible && current == FOLLOWING);
                 prefetch(current);
                 if (current != shownTab && (current == 0 || current == 1)) {
                     shownTab = current;
@@ -454,12 +503,16 @@ public class NewsActivity extends BaseFragment implements MainTabsActivity.TabFr
         };
         pager.setAllowDisallowInterceptTouch(false);
         pager.setAdapter(new ViewPagerFixed.Adapter() {
-            @Override public int getItemCount() { return 2; }
-            @Override public int getItemViewType(int position) { return position; }
+            @Override public int getItemCount() { return withNativeFeeds ? 3 : 1; }
+            @Override public int getItemViewType(int position) { return withNativeFeeds ? position : FOLLOWING; }
             @Override public View createView(int viewType) {
                 FeedState state = feeds[viewType];
                 state.list = createFeedList(context, viewType);
                 state.scrollHelper = null;
+                if (viewType == FOLLOWING) {
+                    updateFollowing();
+                    return state.list;
+                }
                 state.refreshLayout = new FeedRefreshLayout(context, state.list, resourceProvider, () -> {
                     // [NEWS] a pull asks For you for new recommendations (feed.getForYou refresh)
                     feeds[viewType].pulled = true;
@@ -478,19 +531,22 @@ public class NewsActivity extends BaseFragment implements MainTabsActivity.TabFr
                 return state.refreshLayout;
             }
             @Override public void bindView(View view, int position, int viewType) {
-                feeds[position].list.adapter.update(false);
-                if (!feeds[position].loaded) {
-                    if (!feeds[position].cacheLoaded) loadFeedCache(position);
-                    else loadFeed(position, false);
+                feeds[viewType].list.adapter.update(false);
+                if (viewType == FOLLOWING) return;
+                if (!feeds[viewType].loaded) {
+                    if (!feeds[viewType].cacheLoaded) loadFeedCache(viewType);
+                    else loadFeed(viewType, false);
                 }
-                updateNewPostsPill(position, false);
+                updateNewPostsPill(viewType, false);
             }
         });
         root.addView(pager, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT, Gravity.FILL));
-        feeds[SEARCH].list = createFeedList(context, SEARCH);
-        feeds[SEARCH].list.setAlpha(0f);
-        feeds[SEARCH].list.setVisibility(View.GONE);
-        root.addView(feeds[SEARCH].list, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
+        if (withNativeFeeds) {
+            feeds[SEARCH].list = createFeedList(context, SEARCH);
+            feeds[SEARCH].list.setAlpha(0f);
+            feeds[SEARCH].list.setVisibility(View.GONE);
+            root.addView(feeds[SEARCH].list, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
+        }
         // The content scrolls under the header's glass, captured from whichever lists are on screen.
         getBaseSimpleGlass().setViews(root, pager, simpleActionBar, resourceProvider);
         // The header islands wear the chat list's top-panel glass (its fill tint, rim and shadow), as its folder tabs do.
@@ -531,9 +587,11 @@ public class NewsActivity extends BaseFragment implements MainTabsActivity.TabFr
         };
         headerFade.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         root.addView(headerFade, root.indexOfChild(simpleActionBar), LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 0, Gravity.TOP));
-        searchField = createSearchField(context);
-        // Under the header's fade, so it fades out as it scrolls beneath the tabs.
-        root.addView(searchField, root.indexOfChild(headerFade), LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, DialogsActivity.SEARCH_FIELD_HEIGHT, Gravity.TOP, 7, 0, 7, 0));
+        if (withNativeFeeds) {
+            searchField = createSearchField(context);
+            // Under the header's fade, so it fades out as it scrolls beneath the tabs.
+            root.addView(searchField, root.indexOfChild(headerFade), LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, DialogsActivity.SEARCH_FIELD_HEIGHT, Gravity.TOP, 7, 0, 7, 0));
+        }
         simpleActionBar.setBackground(null);
         tabs = createTabs(context);
         simpleActionBar.addView(tabs, LayoutHelper.createFrame(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, Gravity.CENTER_HORIZONTAL));
@@ -563,14 +621,14 @@ public class NewsActivity extends BaseFragment implements MainTabsActivity.TabFr
         root.addView(saveInterestsPill, LayoutHelper.createFrame(LayoutHelper.WRAP_CONTENT, 60, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL));
         saveInterestsPillVisible = null;
         updateInterestsButton(false);
-        loadCategories();
+        if (withNativeFeeds) loadCategories();
         Bulletin.addDelegate(this, new Bulletin.Delegate() {
             @Override public int getBottomOffset(int tag) {
                 return navigationBarHeight + dp(DialogsActivity.MAIN_TABS_HEIGHT_WITH_MARGINS + (isInterestsButtonVisible() ? 60 : 0));
             }
         });
         // [NEWS-SETTINGS] the tab the user left News on
-        if (pager.getCurrentPosition() != shownTab) {
+        if (withNativeFeeds && pager.getCurrentPosition() != shownTab) {
             restoringTab = true;
             pager.setPosition(shownTab);
             restoringTab = false;
@@ -580,6 +638,7 @@ public class NewsActivity extends BaseFragment implements MainTabsActivity.TabFr
 
     /** [NEWS-SETTINGS] The server remembers another tab: News opens there, unless the user is in it or picked one. */
     private void restoreTab() {
+        if (!withNativeFeeds || currentFeedPage() == FOLLOWING) return;
         int tab = NewsSettings.isOpenAdded(currentAccount) ? 1 : 0;
         if (tabChosen || wasSelected || tab == shownTab) return;
         shownTab = tab;
@@ -589,10 +648,74 @@ public class NewsActivity extends BaseFragment implements MainTabsActivity.TabFr
         restoringTab = false;
     }
 
+    private void updateFollowing() {
+        FeedState state = feeds[FOLLOWING];
+        if (followingWord != null && !WegramNewsFollowing.getWords(currentAccount).contains(followingWord)) {
+            followingWord = null;
+        }
+        if (state.list == null || !followingLoaded) return;
+        state.items.clear();
+        state.messageKeys.clear();
+        state.albums.clear();
+        for (MessageObject message : WegramNewsFollowing.getPosts(currentAccount, followingWord)) {
+            state.messageKeys.add(message.getDialogId() + ":" + message.getId());
+            if (message.messageOwner.grouped_id == 0 || !addToAlbum(state, message)) {
+                state.items.add(message);
+            }
+        }
+        state.list.adapter.update(false);
+    }
+
+    private void setFollowingVisible(boolean visible) {
+        if (followingLoaded == visible) return;
+        followingLoaded = visible;
+        if (visible) {
+            WegramNewsFollowing.load(currentAccount);
+            updateFollowing();
+        } else {
+            WegramNewsFollowing.unload(currentAccount);
+            FeedState state = feeds[FOLLOWING];
+            state.items.clear();
+            state.messageKeys.clear();
+            state.albums.clear();
+            if (state.list != null) state.list.adapter.update(false);
+        }
+    }
+
+    private void showFollowingFilter() {
+        List<String> words = WegramNewsFollowing.getWords(currentAccount);
+        CharSequence[] choices = new CharSequence[words.size() + 1];
+        choices[0] = WegramUi.text(getContext(), R.string.WgNewsFollowingAllWords);
+        for (int i = 0; i < words.size(); i++) choices[i + 1] = words.get(i);
+        showDialog(new AlertDialog.Builder(getContext(), resourceProvider)
+                .setTitle(WegramUi.text(getContext(), R.string.WgNewsFollowingFilter))
+                .setItems(choices, (dialog, which) -> {
+                    followingWord = which == 0 ? null : words.get(which - 1);
+                    updateFollowing();
+                    feeds[FOLLOWING].list.scrollToPosition(0);
+                }).create());
+    }
+
     private UniversalRecyclerView createFeedList(Context context, int page) {
         FeedState state = feeds[page];
         FeedList list = new FeedList(context, page, (items, adapter) -> {
             if (page == SEARCH && TextUtils.isEmpty(searchQuery)) return;
+            if (page == FOLLOWING) {
+                if (WegramNewsFollowing.getWords(currentAccount).isEmpty()) {
+                    items.add(UItem.asButton(FOLLOWING_SETTINGS, WegramUi.text(context, R.string.WgNewsFollowingAddWords)));
+                } else {
+                    CharSequence label = followingWord == null ? WegramUi.text(context, R.string.WgNewsFollowingAllWords) : followingWord;
+                    items.add(UItem.asButton(FOLLOWING_FILTER, label));
+                    for (Object item : state.items) {
+                        MessageObject message = (MessageObject) item;
+                        items.add(FeedItemCell.Factory.of(message, state.albums.get(message)));
+                    }
+                    if (state.items.isEmpty()) {
+                        items.add(UItem.asCenterShadow(WegramUi.text(context, R.string.WgNewsFollowingEmpty)));
+                    }
+                }
+                return;
+            }
             NewsAds.Queue adQueue = adQueue(page);
             int adDesign = adQueue == null ? NewsAds.DESIGN_OFF : NewsAds.getDesign();
             HashMap<String, NewsAds.Ad> adsAfter = new HashMap<>();
@@ -703,6 +826,8 @@ public class NewsActivity extends BaseFragment implements MainTabsActivity.TabFr
                 else if (cell != null && cell.isCut() && isShowMoreOnScreen(cell)) revealMore(page, message);
                 else openMessage(page, message);
             }
+            else if (item.id == FOLLOWING_FILTER) showFollowingFilter();
+            else if (item.id == FOLLOWING_SETTINGS) openNewsSettings();
             else if (item.id == RETRY) loadFeed(page, state.retryRefresh);
             else if (item.id == RETRY_CATEGORIES) loadCategories();
         }, (item, view, position, x, y) -> {
@@ -729,6 +854,7 @@ public class NewsActivity extends BaseFragment implements MainTabsActivity.TabFr
             }
             @Override public void onScrolled(RecyclerView recyclerView, int dx, int dy) {
                 if (settingsHint != null) settingsHint.invalidate(); // [TOOLTIP-GLASS] the frost follows the feed
+                if (page == FOLLOWING) return;
                 if (page != SEARCH) {
                     updateSearchField();
                     trackNewPostsSeen(page);
@@ -877,7 +1003,7 @@ public class NewsActivity extends BaseFragment implements MainTabsActivity.TabFr
         for (int i = 0; i < feeds.length; i++) {
             FeedState state = feeds[i];
             // The feeds start under the search pill; search results start under the header.
-            int listTop = (i == SEARCH ? getSearchFieldOpenTop() : getSearchFieldTop()) + dp(DialogsActivity.SEARCH_FIELD_HEIGHT);
+            int listTop = i == FOLLOWING ? top : (i == SEARCH ? getSearchFieldOpenTop() : getSearchFieldTop()) + dp(DialogsActivity.SEARCH_FIELD_HEIGHT);
             if (state.list != null && state.list.getPaddingTop() != listTop) {
                 state.list.setPadding(0, listTop, 0, state.list.getPaddingBottom());
             }
@@ -1029,8 +1155,8 @@ public class NewsActivity extends BaseFragment implements MainTabsActivity.TabFr
     }
 
     private void loadFeed(int page, boolean refresh) {
+        if (destroyed || page == FOLLOWING || !withNativeFeeds || !allowsNativeNews()) return;
         FeedState state = feeds[page];
-        if (destroyed) return;
         if (state.loading) {
             state.refreshPending |= refresh;
             return;
@@ -1072,7 +1198,7 @@ public class NewsActivity extends BaseFragment implements MainTabsActivity.TabFr
             request = req;
         }
         int requestId = getConnectionsManager().sendRequest(request, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
-            if (destroyed) return;
+            if (destroyed || !allowsNativeNews()) return;
             if (response instanceof TL_feed.FeedMessages) NewsSettings.apply(currentAccount, NewsSettings.settingsOf((TL_feed.FeedMessages) response));
             state.loading = false;
             if (state.refreshPending) {
@@ -1087,6 +1213,7 @@ public class NewsActivity extends BaseFragment implements MainTabsActivity.TabFr
                 return;
             }
             boolean cascade = refresh || !state.loaded;
+            boolean collectFollowing = page != SEARCH && cascade;
             state.loaded = true;
             state.refreshing = false;
             if (refresh && (response instanceof TL_feed.ForYouFeed || response instanceof TL_feed.TL_feedMessages)) {
@@ -1109,6 +1236,7 @@ public class NewsActivity extends BaseFragment implements MainTabsActivity.TabFr
                 TL_feed.ForYouFeed feed = (TL_feed.ForYouFeed) response;
                 Long recommendation = (feed.flags & 1) != 0 ? feed.recommendation_id : null;
                 cachePeers(feed.users, feed.chats);
+                if (collectFollowing) collectFollowingNews(feed);
                 count = feed.items.size();
                 int rank = 0;
                 for (TL_feed.FeedItem item : feed.items) {
@@ -1128,6 +1256,7 @@ public class NewsActivity extends BaseFragment implements MainTabsActivity.TabFr
             } else if (response instanceof TL_feed.TL_feedMessages) {
                 TL_feed.TL_feedMessages feed = (TL_feed.TL_feedMessages) response;
                 cachePeers(feed.users, feed.chats);
+                if (collectFollowing) collectFollowingAdded(feed);
                 if (feed.read_max_position != null && isNewer(feed.read_max_position, state.readPosition)) state.readPosition = feed.read_max_position;
                 count = feed.messages.size();
                 for (TLRPC.Message message : feed.messages) if (addMessage(state, message)) added++;
@@ -1203,21 +1332,38 @@ public class NewsActivity extends BaseFragment implements MainTabsActivity.TabFr
     }
 
     @Override public void onParentTabAppear() {
+        newsSurfaceVisible = true;
+        setFollowingVisible(currentFeedPage() == FOLLOWING);
         checkFontSize();
         // [NEWS-FIRST] News and Chats are swiped between: the feed stays exactly where it was (no cascade of its rows, no
         // interests block coming back) unless it loads something new.
         if (pager != null) {
-            maybeRefreshOnOpen(pager.getCurrentPosition());
+            maybeRefreshOnOpen(currentFeedPage());
         }
+    }
+
+    @Override public void onParentTabDisappear() {
+        newsSurfaceVisible = false;
+        setFollowingVisible(false);
     }
 
     @Override public void onResume() {
         super.onResume();
+        if (standalone || pager != null && pager.isAttachedToWindow()) {
+            newsSurfaceVisible = true;
+            setFollowingVisible(currentFeedPage() == FOLLOWING);
+        }
         if (parentLayout == null || !parentLayout.isInPreviewMode()) hidePreviewBlur();
         checkFontSize();
         if (wasSelected && pager != null) {
-            maybeRefreshOnOpen(pager.getCurrentPosition());
+            maybeRefreshOnOpen(currentFeedPage());
         }
+    }
+
+    @Override public void onPause() {
+        super.onPause();
+        newsSurfaceVisible = false;
+        setFollowingVisible(false);
     }
 
     private void checkFontSize() {
@@ -1331,8 +1477,40 @@ public class NewsActivity extends BaseFragment implements MainTabsActivity.TabFr
         getMessagesStorage().putUsersAndChats(users, chats, true, true);
     }
 
+    private void collectFollowingNews(TL_feed.ForYouFeed feed) {
+        if (WegramNewsFollowing.getWords(currentAccount).isEmpty()) return;
+        HashSet<Long> hiddenChannels = new HashSet<>(NewsSettings.getHiddenChannels(currentAccount));
+        ArrayList<MessageObject> posts = new ArrayList<>();
+        for (TL_feed.FeedItem item : feed.items) {
+            if (item instanceof TL_feed.TL_feedItemMessage) {
+                addFollowingPost(posts, ((TL_feed.TL_feedItemMessage) item).message, hiddenChannels);
+            } else if (item instanceof TL_feed.TL_feedItemMessageGroup) {
+                List<TLRPC.Message> group = ((TL_feed.TL_feedItemMessageGroup) item).messages;
+                if (group != null) for (TLRPC.Message message : group) addFollowingPost(posts, message, hiddenChannels);
+            }
+        }
+        WegramNewsFollowing.acceptNews(currentAccount, followingOwner, followingSession, posts);
+    }
+
+    private void collectFollowingAdded(TL_feed.TL_feedMessages feed) {
+        if (WegramNewsFollowing.getWords(currentAccount).isEmpty()) return;
+        ArrayList<MessageObject> posts = new ArrayList<>();
+        for (TLRPC.Message message : feed.messages) {
+            if (message != null && !NewsSettings.isExcludedFromAdded(currentAccount, MessageObject.getDialogId(message))) {
+                addFollowingPost(posts, message, null);
+            }
+        }
+        WegramNewsFollowing.acceptNews(currentAccount, followingOwner, followingSession, posts);
+    }
+
+    private void addFollowingPost(ArrayList<MessageObject> posts, TLRPC.Message message, HashSet<Long> hiddenChannels) {
+        if (!(message instanceof TLRPC.TL_message) || !(message.peer_id instanceof TLRPC.TL_peerChannel)
+                || (hiddenChannels != null && hiddenChannels.contains(message.peer_id.channel_id))) return;
+        posts.add(new MessageObject(currentAccount, message, false, false));
+    }
+
     private void loadCategories() {
-        if (categoriesLoading || destroyed) return;
+        if (categoriesLoading || destroyed || !withNativeFeeds || !allowsNativeNews()) return;
         categoriesLoading = true;
         categoriesError = false;
         int id = getConnectionsManager().sendRequest(new TL_feed.TL_feed_getInterestCategories(), (response, error) -> AndroidUtilities.runOnUIThread(() -> {
@@ -1368,7 +1546,7 @@ public class NewsActivity extends BaseFragment implements MainTabsActivity.TabFr
     }
 
     private int getListBottomPadding(int page) {
-        int padding = navigationBarHeight + dp(DialogsActivity.MAIN_TABS_HEIGHT_WITH_MARGINS + (isInterestsButtonVisible() ? 60 : 0));
+        int padding = navigationBarHeight + dp((standalone ? 0 : DialogsActivity.MAIN_TABS_HEIGHT_WITH_MARGINS) + (isInterestsButtonVisible() ? 60 : 0));
         return page == SEARCH ? Math.max(padding, imeHeight) : padding;
     }
 
@@ -1377,7 +1555,7 @@ public class NewsActivity extends BaseFragment implements MainTabsActivity.TabFr
     /** What the floating Save island saves now: the interests, or a changed folders / languages card. */
     private int floatingSaveKind() {
         if (searching) return SAVE_NONE;
-        int page = pager != null ? pager.getCurrentPosition() : 0;
+        int page = currentFeedPage();
         if (page == 0) {
             if (savingCategories || hasCategories(feeds[0]) && !categories.isEmpty() && !selectedCategories.isEmpty() && !selectedCategories.equals(savedCategories)) return SAVE_INTERESTS;
             if (translateStep == 1 && !translateFolding) return SAVE_LANGUAGES;
@@ -1889,7 +2067,7 @@ public class NewsActivity extends BaseFragment implements MainTabsActivity.TabFr
         // the tail's tip on the button's centre, 4dp under its circle
         hint.setPadding(Math.round(gear.getLeft() + simpleActionBar.getLeft()), 0, dp(8), 0);
         // [TOOLTIP-GLASS] frosted over the feed (Android 12+), else the header hints' glass
-        FeedState current = feeds[pager != null ? pager.getCurrentPosition() : 0];
+        FeedState current = feeds[currentFeedPage()];
         if (Build.VERSION.SDK_INT >= 31 && current.list != null) hint.setFrostedBackdrop(current.list);
         else hint.setGlass(getBaseSimpleGlass().factory);
         android.text.SpannableStringBuilder text = new android.text.SpannableStringBuilder(getString(R.string.NewsSettingsSaved));
@@ -1987,6 +2165,7 @@ public class NewsActivity extends BaseFragment implements MainTabsActivity.TabFr
      */
     private void prepareChat(int page, MessageObject message, ChatActivity chat) {
         FeedTelemetry.Event event = feedEvent(page, message, "open_post", null);
+        if (event == null) return;
         if (event.attr != null) chat.feedVisit = FeedReports.newVisit(event.attr, new int[] {event.msgId}, message.messageOwner.grouped_id); // no slate (Added, search today): a channel opened by itself
         chat.feedOpenPost = event;
     }
@@ -2005,7 +2184,7 @@ public class NewsActivity extends BaseFragment implements MainTabsActivity.TabFr
     }
 
     @Override public void onParentScrollToTop() {
-        int page = searchResultsVisible ? SEARCH : pager != null ? pager.getCurrentPosition() : -1;
+        int page = searchResultsVisible ? SEARCH : pager != null ? currentFeedPage() : -1;
         if (page < 0 || feeds[page].list == null) return;
         if (page == 1 && feeds[1].hasNewer) {
             onNewPostsPillClick(1);
@@ -2041,7 +2220,7 @@ public class NewsActivity extends BaseFragment implements MainTabsActivity.TabFr
     private static final int PREFETCH_POSTS = 6;
     /** Pictures asked ahead, by file name: their post, to drop them once the post has left the feed. */
     private final HashMap<String, Prefetch> prefetches = new HashMap<>();
-    private final int[] prefetchedFrom = {-1, -1, -1};
+    private final int[] prefetchedFrom = {-1, -1, -1, -1};
 
     private static class Prefetch {
         final MessageObject message;
@@ -2061,7 +2240,7 @@ public class NewsActivity extends BaseFragment implements MainTabsActivity.TabFr
      * priority, which the loader raises.
      */
     private void prefetch(int page) {
-        if (destroyed || page < 0 || page >= feeds.length) return;
+        if (destroyed || page == FOLLOWING || page < 0 || page >= feeds.length) return;
         FeedState state = feeds[page];
         UniversalRecyclerView list = state.list;
         if (list == null || list.adapter == null || state.items.isEmpty()) return;
@@ -2122,13 +2301,14 @@ public class NewsActivity extends BaseFragment implements MainTabsActivity.TabFr
     }
 
     @Override public void onFragmentDestroy() {
+        setFollowingVisible(false);
         for (Prefetch prefetch : prefetches.values()) getFileLoader().cancelLoadFile(prefetch.size);
         prefetches.clear();
         hidePreviewBlur(); // News dropped under its preview (news_feed turned off): the tab bar comes back
         destroyed = true;
         AndroidUtilities.cancelRunOnUIThread(telemetryTick);
         timed.close();
-        for (FeedReports.Reads r : reads) r.finish();
+        for (FeedReports.Reads r : reads) if (r != null) r.finish();
         mode.cancel();
         for (MorphValue value : rowModes.values()) value.cancel();
         for (MorphValue value : showMore.values()) value.cancel();
@@ -2141,6 +2321,8 @@ public class NewsActivity extends BaseFragment implements MainTabsActivity.TabFr
         getNotificationCenter().removeObserver(this, NotificationCenter.newsSettingsUpdated);
         getNotificationCenter().removeObserver(this, NotificationCenter.newsFeedRead);
         getNotificationCenter().removeObserver(this, NotificationCenter.dialogsNeedReload);
+        getNotificationCenter().removeObserver(this, NotificationCenter.wegramNewsFollowingChanged);
+        NotificationCenter.getGlobalInstance().removeObserver(this, NotificationCenter.reloadInterface);
         Bulletin.removeDelegate(this);
         super.onFragmentDestroy();
         for (FeedState state : feeds) {
@@ -2163,6 +2345,7 @@ public class NewsActivity extends BaseFragment implements MainTabsActivity.TabFr
     }
 
     private boolean isFullPageLoading(int page) {
+        if (page == FOLLOWING) return false;
         if (page == SEARCH && TextUtils.isEmpty(searchQuery)) return false;
         FeedState state = feeds[page];
         if (page != SEARCH && !state.cacheLoaded) return false;
@@ -2178,7 +2361,7 @@ public class NewsActivity extends BaseFragment implements MainTabsActivity.TabFr
     private void showPostMenu(int page, FeedItemCell cell, MessageObject message, ArrayList<MessageObject> album) {
         if (isRowMorphing(page, message) || fragmentView == null) return;
         // Added is the user's own channels; only recommendations take feedback.
-        boolean recommended = page != 1;
+        boolean recommended = page != ADDED && page != FOLLOWING;
         ArrayList<MessageObject> messages = album != null && !album.isEmpty() ? album : new ArrayList<>(Collections.singletonList(message));
         // [NEWS-PREVIEW] A compact row previews its channel as the chat list previews a chat (the post on the chat's
         // wallpaper, the menu under it); an expanded post lifts as a card. Both offer the same actions.
@@ -2202,7 +2385,8 @@ public class NewsActivity extends BaseFragment implements MainTabsActivity.TabFr
         int[] location = new int[2];
         fragmentView.getLocationInWindow(location);
         int insetTop = location[1] + getHeaderHeight();
-        int insetBottom = fragmentView.getRootView().getHeight() - location[1] - fragmentView.getHeight() + navigationBarHeight + dp(DialogsActivity.MAIN_TABS_HEIGHT_WITH_MARGINS);
+        int insetBottom = fragmentView.getRootView().getHeight() - location[1] - fragmentView.getHeight()
+                + navigationBarHeight + dp(standalone ? 0 : DialogsActivity.MAIN_TABS_HEIGHT_WITH_MARGINS);
         int width = cell.getWidth();
         // [NEWS-PREVIEW] 8dp margins at the sides; a taller post moves with a drag (setMoveScrimScrollable), not shrunk to fit.
         float scale = (width - dp(16)) / (float) width;
@@ -3119,7 +3303,7 @@ public class NewsActivity extends BaseFragment implements MainTabsActivity.TabFr
     private boolean isRowSwipeCandidate(boolean forward) {
         // Rows reveal Expand / Collapse by a swipe toward the start of the line.
         if (LocaleController.isRTL != forward) return false;
-        UniversalRecyclerView list = searchResultsVisible ? feeds[SEARCH].list : pager != null ? feeds[pager.getCurrentPosition()].list : null;
+        UniversalRecyclerView list = searchResultsVisible ? feeds[SEARCH].list : pager != null ? feeds[currentFeedPage()].list : null;
         return list instanceof FeedList && ((FeedList) list).isSwipeCandidate();
     }
 
@@ -3145,6 +3329,7 @@ public class NewsActivity extends BaseFragment implements MainTabsActivity.TabFr
         wasSelected = selected;
         boolean counting = false;
         for (int page = 0; page < reads.length; page++) {
+            if (reads[page] == null) continue;
             boolean on = visible && FeedReports.isHalfOnScreen(feeds[page].list);
             counting |= on;
             if (on) markAdsViewed(page);
@@ -3219,6 +3404,7 @@ public class NewsActivity extends BaseFragment implements MainTabsActivity.TabFr
     }
 
     private FeedTelemetry.Event feedEvent(int page, MessageObject message, String action, String kind) {
+        if (page == FOLLOWING) return null;
         TLRPC.Chat chat = getMessagesController().getChat(-message.getDialogId());
         return new FeedTelemetry.Event(message.getDialogId(), chat != null && !chat.min ? chat.access_hash : 0, postId(feeds[page], message), action, kind,
             surface(page), slate(feeds[page], message), FeedReports.now(currentAccount), Utilities.random.nextLong());
@@ -3231,12 +3417,14 @@ public class NewsActivity extends BaseFragment implements MainTabsActivity.TabFr
 
     /** An action with no duration; the timed one still waiting ends first. */
     private void report(FeedTelemetry.Event event) {
+        if (event == null) return;
         timed.end();
         FeedReports.event(currentAccount, event);
     }
 
     /** An action timed until the user is back (FeedTelemetry.Timed; leaving the tab ends it too). */
     private void beginTimed(FeedTelemetry.Event event, boolean media, String ivUrl) {
+        if (event == null) return;
         timed.begin(event, media, PhotoViewer.hasInstance() && PhotoViewer.getInstance().isVisible());
         FeedReports.hold(currentAccount, event, ivUrl); // a kill sends it untimed
     }
@@ -3881,6 +4069,7 @@ public class NewsActivity extends BaseFragment implements MainTabsActivity.TabFr
     private float searchFieldCollapse(int page) {
         int max = dp(DialogsActivity.SEARCH_FIELD_HEIGHT);
         if (page < 0 || page >= SEARCH) return 0;
+        if (page == FOLLOWING) return max;
         UniversalRecyclerView list = feeds[page].list;
         if (list == null || list.getChildCount() == 0) return 0;
         if (list.layoutManager.findFirstVisibleItemPosition() > 0) return max;
@@ -3980,9 +4169,12 @@ public class NewsActivity extends BaseFragment implements MainTabsActivity.TabFr
                 int width = 2 * dp(23.5f - 12) + getPaddingLeft() + getPaddingRight(), tabs = 0;
                 for (int i = 0; i < getTabsCount(); i++) tabs += getTab(i).getWidth(false) + dp(24);
                 // each tab 25% wider than its text + padding (designer 11-20)
-                final int extra = getTabsCount() > 0 ? Math.round(tabs * .25f / getTabsCount()) : 0;
+                final int available = MeasureSpec.getMode(widthMeasureSpec) == MeasureSpec.UNSPECIFIED
+                        ? Integer.MAX_VALUE : Math.max(dp(100), MeasureSpec.getSize(widthMeasureSpec) - dp(96));
+                final int extra = getTabsCount() > 0
+                        ? Math.max(0, Math.min(Math.round(tabs * .25f / getTabsCount()), (available - width - tabs) / getTabsCount())) : 0;
                 setExtraTabWidth(extra);
-                width += tabs + extra * getTabsCount();
+                width = Math.min(available, width + tabs + extra * getTabsCount());
                 super.onMeasure(MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY), heightMeasureSpec);
             }
             @Override public boolean onInterceptTouchEvent(MotionEvent ev) {
@@ -4018,11 +4210,19 @@ public class NewsActivity extends BaseFragment implements MainTabsActivity.TabFr
                 return !searching;
             }
         });
-        view.addTab(0, 0, getString(R.string.NewsForYou), false, false, false);
-        view.addTab(1, 1, getString(R.string.Added), false, false, false);
-        view.finishAddingTabs(false);
-        view.selectTabWithId(0, 1f);
+        populateTabs(view);
         return view;
+    }
+
+    private void populateTabs(FilterTabsView view) {
+        if (withNativeFeeds) {
+            view.addTab(0, 0, getString(R.string.NewsForYou), false, false, false);
+            view.addTab(1, 1, getString(R.string.Added), false, false, false);
+        }
+        view.addTab(withNativeFeeds ? FOLLOWING : 0, FOLLOWING,
+                WegramUi.text(view.getContext(), R.string.WgNewsFollowingTab), false, false, false);
+        view.finishAddingTabs(false);
+        view.selectTabWithId(pager == null ? 0 : pager.getCurrentPosition(), 1f);
     }
 
     private static boolean hasPostRows(ArrayList<UItem> items) {
@@ -4129,7 +4329,7 @@ public class NewsActivity extends BaseFragment implements MainTabsActivity.TabFr
      * and prepends it above the cached posts while keeping the visible posts in place under the New posts pill.
      */
     private void maybeRefreshOnOpen(int page) {
-        if (destroyed || page != 0 && page != 1) return;
+        if (destroyed || !withNativeFeeds || !allowsNativeNews() || page != 0 && page != 1) return;
         FeedState state = feeds[page];
         if (!state.cacheLoaded) {
             state.wantsOpenRefresh = true;
@@ -4155,7 +4355,7 @@ public class NewsActivity extends BaseFragment implements MainTabsActivity.TabFr
     }
 
     private void loadFeedOpenRefresh(int page) {
-        if (destroyed || page != 0 && page != 1) return;
+        if (destroyed || !withNativeFeeds || !allowsNativeNews() || page != 0 && page != 1) return;
         FeedState state = feeds[page];
         if (state.openRefreshInFlight || state.loading) return;
         state.openRefreshInFlight = true;
@@ -4171,7 +4371,7 @@ public class NewsActivity extends BaseFragment implements MainTabsActivity.TabFr
             request = req;
         }
         int requestId = getConnectionsManager().sendRequest(request, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
-            if (destroyed) return;
+            if (destroyed || !allowsNativeNews()) return;
             if (response instanceof TL_feed.FeedMessages) NewsSettings.apply(currentAccount, NewsSettings.settingsOf((TL_feed.FeedMessages) response));
             state.openRefreshInFlight = false;
             if (state.loading && state.refreshing) return;
@@ -4193,6 +4393,7 @@ public class NewsActivity extends BaseFragment implements MainTabsActivity.TabFr
                 TL_feed.ForYouFeed feed = (TL_feed.ForYouFeed) response;
                 Long recommendation = (feed.flags & 1) != 0 ? feed.recommendation_id : null;
                 cachePeers(feed.users, feed.chats);
+                collectFollowingNews(feed);
                 int insertIndex = 0;
                 int rank = 0;
                 ArrayList<String> newKeys = new ArrayList<>();
@@ -4244,6 +4445,7 @@ public class NewsActivity extends BaseFragment implements MainTabsActivity.TabFr
             } else if (page == 1 && response instanceof TL_feed.TL_feedMessages) {
                 TL_feed.TL_feedMessages feed = (TL_feed.TL_feedMessages) response;
                 cachePeers(feed.users, feed.chats);
+                collectFollowingAdded(feed);
                 if (feed.read_max_position != null && isNewer(feed.read_max_position, state.readPosition)) {
                     state.readPosition = feed.read_max_position;
                 }

@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="WgNewsFollowingTitle">News Following</string>
+    <string name="WgNewsFollowingWords">Follow Keywords</string>
+    <string name="WgNewsFollowingAlerts">Notify About Matching Posts</string>
+    <string name="WgNewsFollowingWordsHint">One keyword per line, up to 100.</string>
+    <string name="WgNewsFollowingWordsLimit">Enter no more than 100 keywords, one per line.</string>
+    <string name="WgNewsFollowingWordTooLong">Each keyword can contain up to 256 characters.</string>
+</resources>

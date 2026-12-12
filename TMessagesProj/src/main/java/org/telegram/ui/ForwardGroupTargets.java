@@ -1,3 +1,8 @@
+/*
+ * Wegram project contribution: selection bookkeeping for saved forwarding groups.
+ * See COPYRIGHT.md in the repository root for provenance and rights-holder status.
+ */
+
 package org.telegram.ui;
 
 import org.telegram.messenger.AndroidUtilities;

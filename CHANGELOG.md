@@ -1,5 +1,26 @@
 # Changelog
 
+<!-- wegram-release:74309 -->
+## 13.4.6 (74309)
+
+### English
+
+- Added Anti-Spam Settings to the chat list menu. Rules apply to strangers and are processed locally per account.
+- Telegram Business greetings, away messages and connected-business-bot replies do not count as manual replies.
+- Added confirmation-based cleanup for chats with deleted accounts to the All Chats long-press menu.
+- Added per-account local Groups and Channels folders where an equivalent Telegram folder is absent.
+- Added per-folder Freeze Position for muted groups while preserving message updates, unread badges and native pins.
+- Added an optional Unreplied folder with a per-account count of private conversations awaiting a manual reply.
+
+### 中文
+
+- 聊天列表右上角新增防骚扰设置。规则仅适用于陌生人，并按账号在本地处理。
+- Telegram 官方欢迎消息、离线自动回复和商业机器人代发不计入人工交流。
+- 长按所有聊天可独立清理已注销账户，删除前需要确认。
+- 未发现同类 Telegram 文件夹时，按账号提供本地群组和频道分类。
+- 支持按文件夹设置静音群的位置静止，消息、未读角标和原生置顶继续照常更新。
+- 新增可按账号启用的待回复分类，角标统计尚未人工回复的私聊会话数。
+
 <!-- wegram-release:74299 -->
 ## 13.4.6 (74299)
 

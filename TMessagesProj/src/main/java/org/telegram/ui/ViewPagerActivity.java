@@ -440,6 +440,9 @@ public abstract class ViewPagerActivity extends BaseFragment {
             if (lastVisibilityByViewPage <= 0 && visibilityByViewPage > 0 && parentIsResumed && fragment instanceof MainTabsActivity.TabFragmentDelegate) {
                 ((MainTabsActivity.TabFragmentDelegate) fragment).onParentTabAppear();
             }
+            if (lastVisibilityByViewPage > 0 && visibilityByViewPage <= 0 && fragment instanceof MainTabsActivity.TabFragmentDelegate) {
+                ((MainTabsActivity.TabFragmentDelegate) fragment).onParentTabDisappear();
+            }
             lastVisibilityByViewPage = visibilityByViewPage;
             final float oldVisibility = lastVisibility;
             final float newVisibility = visibilityByViewPage * visibilityByParent;

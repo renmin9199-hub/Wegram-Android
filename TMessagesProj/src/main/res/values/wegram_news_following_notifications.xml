@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="WgNewsFollowingNotificationTitle">News Following</string>
+    <string name="WgNewsFollowingNotificationText">A new post matches a word you follow.</string>
+</resources>

@@ -168,6 +168,7 @@ import java.util.Collections;
 import java.util.Date;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -175,6 +176,8 @@ import java.util.Objects;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.BooleanSupplier;
+import java.util.function.LongUnaryOperator;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
@@ -2406,88 +2409,162 @@ public class AlertsCreator {
     }
 
     public static boolean ensurePaidMessagesMultiConfirmationTopicKeys(int currentAccount, ArrayList<MessagesStorage.TopicKey> topicKeys, int messagesCount, Utilities.Callback<HashMap<Long, Long>> confirmed) {
-        HashSet<Long> dialogIds = new HashSet<>();
+        return ensurePaidMessagesMultiConfirmationWithCounts(currentAccount, countPaidTopicMessages(topicKeys, messagesCount), confirmed);
+    }
+
+    private static Map<Long, Integer> countPaidTopicMessages(ArrayList<MessagesStorage.TopicKey> topicKeys, int messagesCount) {
+        Map<Long, Integer> counts = new LinkedHashMap<>();
+        HashSet<MessagesStorage.TopicKey> distinctTopics = new HashSet<>();
         if (topicKeys != null) {
             for (MessagesStorage.TopicKey key : topicKeys) {
-                dialogIds.add(key.dialogId);
+                if (key != null && distinctTopics.add(key)) {
+                    addPaidMessages(counts, key.dialogId, Math.max(1, messagesCount));
+                }
             }
         }
-        return ensurePaidMessagesMultiConfirmation(currentAccount, new ArrayList<>(dialogIds), messagesCount, confirmed);
+        return counts;
     }
 
     public static boolean ensurePaidMessagesMultiConfirmation(int currentAccount, ArrayList<Long> dialogIds, int messagesCount, Utilities.Callback<HashMap<Long, Long>> confirmed) {
+        Map<Long, Integer> counts = new LinkedHashMap<>();
+        if (dialogIds != null) {
+            for (long dialogId : dialogIds) {
+                addPaidMessages(counts, dialogId, Math.max(1, messagesCount));
+            }
+        }
+        return ensurePaidMessagesMultiConfirmationWithCounts(currentAccount, counts, confirmed);
+    }
+
+    private static void addPaidMessages(Map<Long, Integer> counts, long dialogId, int count) {
+        int before = counts.getOrDefault(dialogId, 0);
+        counts.put(dialogId, before < 0 || count > Integer.MAX_VALUE - before ? -1 : before + count);
+    }
+
+    private record PaidMessagesQuote(HashMap<Long, Long> unitPrices, int totalPrice, int totalChats, int totalMessages, long firstPaidDialogId) {}
+
+    private static PaidMessagesQuote quotePaidMessages(Map<Long, Integer> counts, LongUnaryOperator getUnitPrice) {
+        HashMap<Long, Long> prices = new HashMap<>();
+        int totalPrice = 0;
+        int totalChats = 0;
+        int totalMessages = 0;
+        long firstPaidDialogId = 0;
+        for (Map.Entry<Long, Integer> entry : counts.entrySet()) {
+            final long dialogId = entry.getKey();
+            final int count = entry.getValue();
+            if (count <= 0) return null;
+            final long price = Math.max(0, getUnitPrice.applyAsLong(dialogId));
+            prices.put(dialogId, price);
+            if (price == 0) continue;
+            if (price > (Integer.MAX_VALUE - totalPrice) / count || count > Integer.MAX_VALUE - totalMessages) {
+                return null;
+            }
+            if (totalChats == 0) firstPaidDialogId = dialogId;
+            totalChats++;
+            totalMessages += count;
+            totalPrice += (int) (price * count);
+        }
+        return new PaidMessagesQuote(prices, totalPrice, totalChats, totalMessages, firstPaidDialogId);
+    }
+
+    private static long getPaidMessageUnitPrice(MessagesController controller, long dialogId) {
+        long price = controller.getSendPaidMessagesStars(dialogId);
+        if (price <= 0 && dialogId > 0) {
+            price = DialogObject.getMessagesStarsPrice(controller.isUserContactBlocked(dialogId));
+        }
+        return Math.max(0, price);
+    }
+
+    private static boolean isPaidMessagesQuoteCurrent(MessagesController controller, PaidMessagesQuote quote) {
+        for (Map.Entry<Long, Long> entry : quote.unitPrices.entrySet()) {
+            if (getPaidMessageUnitPrice(controller, entry.getKey()) != entry.getValue()) return false;
+        }
+        return true;
+    }
+
+    public static boolean ensurePaidMessagesMultiConfirmationWithCounts(int currentAccount, Map<Long, Integer> messagesByDialog, Utilities.Callback<HashMap<Long, Long>> confirmed) {
         if (confirmed == null) return false;
-        if (dialogIds == null || dialogIds.isEmpty()) {
+        if (messagesByDialog == null || messagesByDialog.isEmpty()) {
             confirmed.run(new HashMap<>());
             return false;
         }
 
-        boolean allDontAsk = true;
-        long _totalPrice = 0;
-        HashMap<Long, Long> prices = new HashMap<>();
-        int _totalChatsCount = 0;
-        for (long did : dialogIds) {
-            long price = MessagesController.getInstance(currentAccount).getSendPaidMessagesStars(did);
-            if (price <= 0 && did > 0) {
-                price = DialogObject.getMessagesStarsPrice(MessagesController.getInstance(currentAccount).isUserContactBlocked(did));
-            }
-            prices.put(did, price);
-            _totalPrice += price;
-            StarsController.getInstance(currentAccount).sendingMessagesCount.put(did, messagesCount);
+        final Map<Long, Integer> counts = new LinkedHashMap<>(messagesByDialog);
+        final MessagesController controller = MessagesController.getInstance(currentAccount);
+        final PaidMessagesQuote quote = quotePaidMessages(counts, dialogId -> getPaidMessageUnitPrice(controller, dialogId));
+        final BaseFragment lastFragment = LaunchActivity.getSafeLastFragment();
+        if (quote == null) {
+            showSimpleAlert(lastFragment, getString(R.string.ErrorOccurred));
+            return true;
+        }
 
-            if (price > 0) {
-                _totalChatsCount++;
+        final StarsController stars = StarsController.getInstance(currentAccount);
+        final UserConfig config = UserConfig.getInstance(currentAccount);
+        final long owner = config.getClientUserId();
+        final long session = config.getLocalDataSession(owner);
+        final BooleanSupplier applyQuote = () -> {
+            if (session == 0 || config.getLocalDataSession(owner) != session) return true;
+            if (!isPaidMessagesQuoteCurrent(controller, quote)) {
+                return ensurePaidMessagesMultiConfirmationWithCounts(currentAccount, counts, confirmed);
             }
-            if (price > 0 && allDontAsk) {
-                long askedPrice = MessagesController.getInstance(currentAccount).getMainSettings().getLong("ask_paid_message_" + did + "_price", 0L);
-                if (askedPrice < price) {
-                    allDontAsk = false;
-                }
+            stars.sendingMessagesCount.putAll(counts);
+            confirmed.run(quote.unitPrices);
+            return false;
+        };
+
+        boolean allDontAsk = true;
+        final SharedPreferences settings = controller.getMainSettings();
+        for (Map.Entry<Long, Long> entry : quote.unitPrices.entrySet()) {
+            if (entry.getValue() > 0 && settings.getLong("ask_paid_message_" + entry.getKey() + "_price", 0L) < entry.getValue()) {
+                allDontAsk = false;
+                break;
             }
         }
-        final long totalPrice = _totalPrice * Math.max(1, messagesCount);
-        final int totalChats = _totalChatsCount;
-
-        if (allDontAsk || totalPrice <= 0) {
-            confirmed.run(prices);
-            return false;
+        if (allDontAsk || quote.totalPrice == 0) {
+            return applyQuote.getAsBoolean();
         }
 
         final Activity activity = AndroidUtilities.getActivity();
-        final BaseFragment lastFragment = LaunchActivity.getSafeLastFragment();
+        if (activity == null) return true;
         final Theme.ResourcesProvider resourcesProvider = PhotoViewer.getInstance().isVisible() || lastFragment != null && lastFragment.hasShownSheet() ? new DarkThemeResourceProvider() : (lastFragment != null ? lastFragment.getResourceProvider() : null);
 
         SpannableStringBuilder sb = new SpannableStringBuilder();
-        sb.append(replaceTags(LocaleController.formatPluralStringComma("MessageLockedStarsConfirmMessageMulti1", totalChats)));
+        sb.append(replaceTags(LocaleController.formatPluralStringComma("MessageLockedStarsConfirmMessageMulti1", quote.totalChats)));
         sb.append(" ");
-        sb.append(replaceTags(LocaleController.formatPluralStringComma("MessageLockedStarsConfirmMessageMulti2", (int) totalPrice, LocaleController.formatPluralStringComma("MessageLockedStarsConfirmMessageMulti2Messages", messagesCount * Math.max(1, totalChats)))));
-        showAlertWithCheckboxWithBalance(activity, getString(R.string.MessageLockedStarsConfirmTitle), sb, getString(R.string.MessageLockedStarsConfirmMessageDontAsk), LocaleController.formatPluralStringComma("MessageLockedStarsConfirmMessagePay", messagesCount), dontAsk -> {
+        sb.append(replaceTags(LocaleController.formatPluralStringComma("MessageLockedStarsConfirmMessageMulti2", quote.totalPrice,
+                LocaleController.formatPluralStringComma("MessageLockedStarsConfirmMessageMulti2Messages", quote.totalMessages))));
+        showAlertWithCheckboxWithBalance(activity, getString(R.string.MessageLockedStarsConfirmTitle), sb, getString(R.string.MessageLockedStarsConfirmMessageDontAsk), LocaleController.formatPluralStringComma("MessageLockedStarsConfirmMessagePay", quote.totalMessages), dontAsk -> {
+            if (session == 0 || config.getLocalDataSession(owner) != session) return;
+            if (!isPaidMessagesQuoteCurrent(controller, quote)) {
+                ensurePaidMessagesMultiConfirmationWithCounts(currentAccount, counts, confirmed);
+                return;
+            }
             if (dontAsk) {
-                SharedPreferences.Editor e = MessagesController.getInstance(currentAccount).getMainSettings().edit();
-                for (long dialogId : dialogIds) {
-                    long price = MessagesController.getInstance(currentAccount).getSendPaidMessagesStars(dialogId);
-                    if (price <= 0 && dialogId > 0) {
-                        price = DialogObject.getMessagesStarsPrice(MessagesController.getInstance(currentAccount).isUserContactBlocked(dialogId));
+                SharedPreferences.Editor editor = settings.edit();
+                for (Map.Entry<Long, Long> entry : quote.unitPrices.entrySet()) {
+                    if (entry.getValue() > 0) {
+                        editor.putLong("ask_paid_message_" + entry.getKey() + "_price", entry.getValue());
+                        stars.justAgreedToNotAskDialogs.put(entry.getKey(), System.currentTimeMillis());
                     }
-                    e.putLong("ask_paid_message_" + dialogId + "_price", price);
-                    StarsController.getInstance(currentAccount).justAgreedToNotAskDialogs.put(dialogId, System.currentTimeMillis());
                 }
-                e.apply();
+                editor.apply();
             }
             final Runnable gotBalance = () -> {
-                final long balance = StarsController.getInstance(currentAccount).getBalance().amount;
-                if (balance < totalPrice) {
-                    if (activity == null) return;
-                    final long dialogId = dialogIds.get(0);
-                    new StarsIntroActivity.StarsNeededSheet(activity, resourcesProvider, totalPrice, StarsIntroActivity.StarsNeededSheet.TYPE_PRIVATE_MESSAGE, DialogObject.getShortName(currentAccount, dialogId), () -> {
-                        confirmed.run(prices);
-                    }, dialogId).show();
+                if (config.getLocalDataSession(owner) != session) return;
+                if (!isPaidMessagesQuoteCurrent(controller, quote)) {
+                    ensurePaidMessagesMultiConfirmationWithCounts(currentAccount, counts, confirmed);
+                    return;
+                }
+                if (stars.getBalance().amount < quote.totalPrice) {
+                    final long dialogId = quote.firstPaidDialogId;
+                    new StarsIntroActivity.StarsNeededSheet(activity, resourcesProvider, quote.totalPrice,
+                            StarsIntroActivity.StarsNeededSheet.TYPE_PRIVATE_MESSAGE,
+                            DialogObject.getShortName(currentAccount, dialogId), applyQuote::getAsBoolean, dialogId).show();
                 } else {
-                    confirmed.run(prices);
+                    applyQuote.getAsBoolean();
                 }
             };
-            if (!StarsController.getInstance(currentAccount).balanceAvailable()) {
-                StarsController.getInstance(currentAccount).invalidateBalance(gotBalance);
+            if (!stars.balanceAvailable()) {
+                stars.invalidateBalance(gotBalance);
             } else {
                 gotBalance.run();
             }

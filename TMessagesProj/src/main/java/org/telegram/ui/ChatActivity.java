@@ -4,6 +4,9 @@
  * You should have received a copy of the license in this archive (see LICENSE).
  *
  * Copyright Nikolai Kudashov, 2013-2018.
+ *
+ * Wegram changes recorded through 2026-12-10: client-side entry points for Wegram forwarding groups.
+ * See COPYRIGHT.md in the repository root for the development record.
  */
 
 package org.telegram.ui;
@@ -168,6 +171,7 @@ import org.telegram.messenger.FactCheckController;
 import org.telegram.messenger.FileLoader;
 import org.telegram.messenger.FileLog;
 import org.telegram.messenger.ForwardingOptions;
+import org.telegram.messenger.ForwardReceipt;
 import org.telegram.messenger.FlagSecureReason;
 import org.telegram.messenger.HashtagSearchController;
 import org.telegram.messenger.ImageLoader;
@@ -200,6 +204,7 @@ import org.telegram.messenger.Timer;
 import org.telegram.messenger.TranslateController;
 import org.telegram.messenger.UserConfig;
 import org.telegram.messenger.WegramChatPreferences;
+import org.telegram.messenger.WegramNewsFollowing;
 import org.telegram.messenger.UserObject;
 import org.telegram.messenger.Utilities;
 import org.telegram.messenger.VideoEditedInfo;
@@ -17892,7 +17897,8 @@ public class ChatActivity extends BaseFragment implements
 
     /** A channel with the News membership button and menu; without News for this user (news_feed app config) it's the plain Join / Mute button. */
     private boolean isNewsChannel() {
-        return ChatObject.isChannelAndNotMegaGroup(currentChat) && !isThreadChat() && chatMode == MODE_DEFAULT && getMessagesController().newsFeedAllowed();
+        return ChatObject.isChannelAndNotMegaGroup(currentChat) && !isThreadChat() && chatMode == MODE_DEFAULT
+                && WegramNewsFollowing.canUseOfficialNews(currentAccount);
     }
 
     // MARK: [NEWS-ADD-CHATS]
@@ -36588,6 +36594,10 @@ public class ChatActivity extends BaseFragment implements
         }
         final ArrayList<MessageObject> fmessages = snapshot == null ? collectForwardingMessages() : snapshot.copyMessages();
         if (!fragment.isQuote && fmessages.isEmpty()) return false;
+        if (!fragment.isQuote && ForwardingOptions.resolveTopics(snapshot.account, dids) == null) {
+            fragment.showForwardingIssue(false, null);
+            return false;
+        }
         for (int j = 0; j < dids.size(); j++) {
             TLRPC.Chat chat = getMessagesController().getChat(-dids.get(j).dialogId);
             if (chat != null) {
@@ -36603,34 +36613,55 @@ public class ChatActivity extends BaseFragment implements
 
         if (!fragment.isQuote && (dids.size() > 1 || dids.get(0).dialogId == getUserConfig().getClientUserId() || message != null || scheduleDate != 0 || !notify)) {
             final int forwardingAccount = snapshot.account;
-            final ArrayList<MessageObject> replyTopics = new ArrayList<>();
-            final ArrayList<Long> monoForumPeers = new ArrayList<>();
-            for (MessagesStorage.TopicKey target : dids) {
-                MessageObject replyTopic = null;
-                long monoForumPeer = target.dialogId == dialog_id ? sourceMonoForumPeer : 0;
-                if (target.topicId != 0) {
-                    TLRPC.TL_forumTopic topic = MessagesController.getInstance(forwardingAccount).getTopicsController().findTopic(-target.dialogId, target.topicId);
-                    boolean monoForum = MessagesController.getInstance(forwardingAccount).isMonoForum(target.dialogId);
-                    if (topic == null || !monoForum && topic.topicStartMessage == null) {
-                        if (fragment.getParentActivity() != null) {
-                            fragment.showDialog(new AlertDialog.Builder(fragment.getParentActivity(), fragment.getResourceProvider())
-                                    .setTitle(getString(R.string.AppName)).setMessage(WegramStrings.getString(fragment.getParentActivity(), R.string.WegramForwardingUnavailable))
-                                    .setPositiveButton(getString(R.string.OK), null).create());
-                        }
-                        return false;
-                    }
-                    if (monoForum) {
-                        monoForumPeer = DialogObject.getPeerDialogId(topic.from_id);
-                    } else {
-                        replyTopic = new MessageObject(forwardingAccount, topic.topicStartMessage, false, false);
-                        replyTopic.isTopicMainMessage = true;
-                    }
+            final boolean hasComment = !TextUtils.isEmpty(message);
+            final int expected = fmessages.size() + (hasComment ? 1 : 0);
+            boolean[] submittedSynchronously = {false};
+            AlertsCreator.ensurePaidMessagesMultiConfirmationTopicKeys(forwardingAccount, dids, expected, prices -> {
+                if (fragment.isFinished || fragment.checkGroupTargets(snapshot).copyTargets().isEmpty()
+                        || !checkForwardingAllowed(snapshot, fragment)) return;
+                ArrayList<ForwardingOptions.TopicDestination> topics = ForwardingOptions.resolveTopics(forwardingAccount, dids);
+                if (topics == null) {
+                    fragment.showForwardingIssue(false, null);
+                    return;
                 }
-                replyTopics.add(replyTopic);
-                monoForumPeers.add(monoForumPeer);
-            }
-            return !AlertsCreator.ensurePaidMessagesMultiConfirmationTopicKeys(forwardingAccount, dids, fmessages.size() + (TextUtils.isEmpty(message) ? 0 : 1), prices -> {
-                if (!checkForwardingAllowed(snapshot, fragment) || !snapshot.beginSend()) return;
+                if (!snapshot.beginSend()) return;
+                ForwardReceipt receipt = ForwardReceipt.start(snapshot, expected);
+                SendMessagesHelper sender = SendMessagesHelper.getInstance(forwardingAccount);
+                int sentTargets = 0;
+                boolean partial = false;
+                try {
+                    for (int i = 0; i < dids.size(); i++) {
+                        MessagesStorage.TopicKey target = dids.get(i);
+                        ForwardingOptions.TopicDestination destination = topics.get(i);
+                        long did = target.dialogId;
+                        MessageObject reply = destination.reply(forwardingAccount);
+                        long monoPeer = target.topicId == 0 && did == dialog_id ? sourceMonoForumPeer : destination.monoForumPeer();
+                        long payStars = prices == null ? 0 : prices.getOrDefault(did, 0L);
+                        ForwardingOptions.TargetResult result = ForwardingOptions.submitTarget(forwardingAccount, target, fmessages.size(),
+                                receipt, () -> sender.sendMessage(fmessages, did, snapshot.hideSource, false, notify, scheduleDate,
+                                        scheduleRepeatPeriod, reply, -1, payStars, monoPeer, suggestion),
+                                hasComment ? () -> {
+                                    SendMessagesHelper.SendMessageParams params = SendMessagesHelper.SendMessageParams.of(message,
+                                            did, reply, reply, null, WegramChatPreferences.isLinkPreviewEnabled(),
+                                            snapshot.copyCommentEntities(), null, null, notify, scheduleDate, scheduleRepeatPeriod, null, false);
+                                    params.sendMessageChatArguments = sendArguments;
+                                    params.payStars = payStars;
+                                    params.monoForumPeer = monoPeer;
+                                    params.suggestionParams = suggestion;
+                                    sender.sendMessage(params);
+                                } : null);
+                        if (result.submitted()) sentTargets++;
+                        partial |= !result.complete();
+                    }
+                } finally {
+                    ForwardReceipt.end();
+                }
+                if (sentTargets == 0) {
+                    snapshot.allowRetryIfNotSubmitted();
+                    fragment.showForwardingIssue(false, null);
+                    return;
+                }
+                submittedSynchronously[0] = true;
                 if (fragment.resetDelegate) {
                     fragment.setDelegate(null);
                 }
@@ -36651,23 +36682,10 @@ public class ChatActivity extends BaseFragment implements
 
                 messagePreviewParams = null;
                 hideFieldPanel(false);
-                org.telegram.messenger.ForwardReceipt receipt = org.telegram.messenger.ForwardReceipt.start(snapshot, fmessages.size() + (message == null ? 0 : 1));
-                try {
-                    for (int a = 0; a < dids.size(); a++) {
-                        if (receipt != null) receipt.select(dids.get(a));
-                        final long did = dids.get(a).dialogId;
-                        final Long price = prices == null ? (Long) 0L : prices.get(did);
-                        if (message != null) {
-                            final SendMessagesHelper.SendMessageParams params = SendMessagesHelper.SendMessageParams.of(message, did, replyTopics.get(a), replyTopics.get(a), null, WegramChatPreferences.isLinkPreviewEnabled(), snapshot.copyCommentEntities(), null, null, notify, scheduleDate, scheduleRepeatPeriod, null, false);
-                            params.sendMessageChatArguments = sendArguments;
-                            params.payStars = price == null ? 0 : price;
-                            params.monoForumPeer = monoForumPeers.get(a);
-                            params.suggestionParams = suggestion;
-                            SendMessagesHelper.getInstance(forwardingAccount).sendMessage(params);
-                        }
-                        SendMessagesHelper.getInstance(forwardingAccount).sendMessage(fmessages, did, snapshot.hideSource, false, notify, scheduleDate, scheduleRepeatPeriod, replyTopics.get(a), -1, price == null ? 0 : price, monoForumPeers.get(a), suggestion);
-                    }
-                } finally { org.telegram.messenger.ForwardReceipt.end(); }
+                if (partial) {
+                    fragment.showForwardingIssue(true, fragment::finishFragment);
+                    return;
+                }
                 fragment.finishFragment();
                 createUndoView();
                 if (undoView != null) {
@@ -36680,6 +36698,7 @@ public class ChatActivity extends BaseFragment implements
                     }
                 }
             });
+            return submittedSynchronously[0];
         } else {
             if (forwardingMessage != null) {
                 forwardingMessage = null;

@@ -978,8 +978,11 @@ def main():
     for name in ("ChatEditActivity", "DialogsActivity"):
         code = read_java(name)
         for signature in ("onPause()", "onFragmentDestroy()", "onTransitionAnimationStart(boolean isOpen, boolean backward)", "onBeginSlide()", "onSlideProgress(boolean isOpen, float progress)"):
-            body = code.split("public void " + signature + " {", 1)[1]
-            assert body.lstrip().startswith("ChelpEntry.cancel(this);"), f"{name}.{signature} cancellation missing"
+            body = code.split("public void " + signature + " {", 1)[1].lstrip()
+            save_folder_order = "persistLocalFolderTabOrder();"
+            if name == "DialogsActivity" and signature == "onPause()" and body.startswith(save_folder_order):
+                body = body[len(save_folder_order):].lstrip()
+            assert body.startswith("ChelpEntry.cancel(this);"), f"{name}.{signature} cancellation missing"
     profile = read_java("UserInfoActivity")
     row = profile.index("items.add(InfoCell.Factory.of(BUTTON_CLONE_SUPPORT")
     assert profile.index("UItem.asShadow(-3, getString(R.string.EditProfileChatAutomationInfo)") < row < profile.index("final boolean hasAddAccount")
@@ -1032,8 +1035,7 @@ def main():
         values.update({value.attrib["name"]: value.text for value in tools.findall("string")})
         assert tuple(values[key] for key in expected_keys) == expected, (folder, "Incorrect exact labels")
         assert all(values.get(key) for key in (
-            "WgCloneUnavailable", "WgShowManaged", "WgCurrentAccountScope", "WgDeviceScope", "WgNotificationScope",
-            "WgNotifyAll", "WgNotifySelected", "WgNotificationScopeInfo", "WgNewAccountDownloads",
+            "WgCloneUnavailable", "WgShowManaged", "WgDeviceScope",
             "WgMenuFavorites", "WgMenuExtra", "WgMenuRestore", "WgMenuUnknownAction",
         )), (folder, "Incomplete settings or robot language resources")
     print("PASS native entry locations, display-only live language refresh and exact robot/WE Settings strings in four bundled locales.")

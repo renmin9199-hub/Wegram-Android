@@ -5,12 +5,28 @@ import org.telegram.tgnet.TLRPC;
 
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.function.IntSupplier;
 
 /** A view of native outgoing records for the latest multi-target forward. No delivery queue. */
 public final class ForwardReceipt implements NotificationCenter.NotificationCenterDelegate {
+    public record Submission(int sendResult, int capturedCount) {}
+
+    private static final class SubmissionScope {
+        final int account;
+        final long dialogId;
+        final Set<Long> randomIds = new HashSet<>();
+
+        SubmissionScope(int account, long dialogId) {
+            this.account = account;
+            this.dialogId = dialogId;
+        }
+    }
+
     public static final class Entry {
         private MessageObject message;
         private final long dialogId;
@@ -42,11 +58,13 @@ public final class ForwardReceipt implements NotificationCenter.NotificationCent
             + " OR EXISTS (SELECT 1 FROM scheduled_messages_v2 m WHERE m.mid = r.mid AND m.uid = r.uid AND m.send_state = 0)) LIMIT 1";
     private static final ForwardReceipt[] latest = new ForwardReceipt[UserConfig.MAX_ACCOUNT_COUNT];
     private static final ThreadLocal<ForwardReceipt> capturing = new ThreadLocal<>();
+    private static final ThreadLocal<SubmissionScope> submitting = new ThreadLocal<>();
     private final ForwardingOptions.Snapshot snapshot;
     public final Map<MessagesStorage.TopicKey, List<Entry>> targets = new LinkedHashMap<>();
     public final int expected;
     private final Map<Long, Entry> byRandom = new LinkedHashMap<>();
     private final Map<Integer, Entry> byLocalId = new HashMap<>();
+    private final Set<MessagesStorage.TopicKey> locallyRejected = new HashSet<>();
     private List<Entry> target;
     private long dialog;
     private Runnable listener;
@@ -97,7 +115,42 @@ public final class ForwardReceipt implements NotificationCenter.NotificationCent
         capturing.remove();
     }
 
+    /** Counts native outgoing rows created synchronously by this specific forwarding call. */
+    public static Submission submitBody(int account, long dialogId, IntSupplier nativeSend) {
+        SubmissionScope previous = submitting.get();
+        SubmissionScope scope = new SubmissionScope(account, dialogId);
+        submitting.set(scope);
+        try {
+            int sendResult = nativeSend.getAsInt();
+            return new Submission(sendResult, scope.randomIds.size());
+        } finally {
+            if (previous == null) submitting.remove();
+            else submitting.set(previous);
+        }
+    }
+
+    static boolean isSubmittingBody(int account, long dialogId) {
+        SubmissionScope scope = submitting.get();
+        return scope != null && scope.account == account && scope.dialogId == dialogId;
+    }
+
+    public void recordLocalRejection(MessagesStorage.TopicKey key, int sendResult) {
+        if (sendResult != 0 && latest(snapshot.account) == this && targets.containsKey(key) && locallyRejected.add(key)) {
+            notifyChanged();
+        }
+    }
+
+    public int localRejectionCount(MessagesStorage.TopicKey key) {
+        List<Entry> entries = targets.get(key);
+        return entries != null && locallyRejected.contains(key) ? Math.max(0, expected - entries.size()) : 0;
+    }
+
     static void capture(MessageObject message, long price) {
+        SubmissionScope submission = submitting.get();
+        if (submission != null && submission.account == message.currentAccount && submission.dialogId == message.getDialogId()
+                && message.messageOwner.random_id != 0) {
+            submission.randomIds.add(message.messageOwner.random_id);
+        }
         ForwardReceipt receipt = capturing.get();
         if (receipt == null || receipt.target == null || latest(message.currentAccount) != receipt
                 || message.getDialogId() != receipt.dialog || message.messageOwner.random_id == 0) return;

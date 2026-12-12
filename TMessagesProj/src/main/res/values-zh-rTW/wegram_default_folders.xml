@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="WgDefaultGroupsFolder">群組</string>
+    <string name="WgDefaultChannelsFolder">頻道</string>
+    <string name="WgDefaultFolderSaveFailed">無法儲存分類變更，請再試一次。</string>
+</resources>

@@ -307,7 +307,7 @@ public class UserInfoActivity extends UniversalFragment implements NotificationC
     private static final int BUTTON_LOGOUT = 11;
     private static final int BUTTON_CLONE_SUPPORT = 12;
     private static final int BUTTON_DELETE_ACCOUNT = 13;
-    private static final int BUTTON_SLEEPING_ACCOUNTS = 15;
+    private static final int BUTTON_MANAGE_ACCOUNTS = 15;
     private static final int INFO_USER_ID = 14;
 
     @Keep
@@ -426,10 +426,10 @@ public class UserInfoActivity extends UniversalFragment implements NotificationC
         if (UserConfig.isAccountActivated(currentAccount)) {
             items.add(UItem.asHeader(getString(R.string.SettingsAccounts)));
             for (int account : enabledAccounts) {
-                items.add(SettingsActivity.AccountCell.Factory.of(account, this));
+                items.add(SettingsActivity.AccountCell.Factory.of(account));
             }
-            items.add(InfoCell.Factory.of(BUTTON_SLEEPING_ACCOUNTS, R.drawable.menu_night_mode_24,
-                    SleepingAccountsActivity.getSleepingEntryTitle(getContext()), null, 0));
+            items.add(InfoCell.Factory.of(BUTTON_MANAGE_ACCOUNTS, R.drawable.msg_contacts,
+                    WegramUi.text(getContext(), R.string.WgManageAccounts), null, 0));
             addAccountRow = items.size();
             items.add(InfoCell.Factory.of(BUTTON_ADD_ACCOUNT, R.drawable.outline_add_account, getString(R.string.AddAccount), null, 0).accent());
             items.add(UItem.asShadow(null));
@@ -472,7 +472,7 @@ public class UserInfoActivity extends UniversalFragment implements NotificationC
             }
         } else if (item.id == BUTTON_CLONE_SUPPORT) {
             ChelpEntry.open(this, ChelpEntry.BotTarget.CLONE_SUPPORT);
-        } else if (item.instanceOf(InfoCell.Factory.class) && item.id == BUTTON_SLEEPING_ACCOUNTS) {
+        } else if (item.instanceOf(InfoCell.Factory.class) && item.id == BUTTON_MANAGE_ACCOUNTS) {
             presentFragment(new SleepingAccountsActivity(currentAccount));
         } else if (item.id == BUTTON_ADD_ACCOUNT) {
             SleepingAccountsActivity.addAccount(this);

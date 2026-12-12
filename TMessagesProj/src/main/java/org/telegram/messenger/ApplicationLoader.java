@@ -432,7 +432,7 @@ public class ApplicationLoader extends Application {
 
         applicationHandler = new Handler(applicationContext.getMainLooper());
 
-        if (WegramDeveloperTools.isEnabled(applicationContext)) {
+        if (WegramDeveloperTools.isEnabled(applicationContext) || WegramTestUpdatePackage.isPublicBetaAvailable(applicationContext)) {
             Utilities.globalQueue.postRunnable(() -> WegramTestUpdatePackage.cleanupExpiredFiles(applicationContext));
         }
         AndroidUtilities.runOnUIThread(ApplicationLoader::startPushService);

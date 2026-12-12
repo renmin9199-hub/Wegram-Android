@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="WgGroupSettings">Group Settings</string>
+    <string name="WgFreezeGroupPosition">Freeze Position</string>
+    <string name="WgFreezeGroupPositionHint">New messages in muted groups do not move those groups up in this folder, even with Unread First on. Other chats keep their usual sorting. Messages and unread counts still update normally.</string>
+    <string name="WgFreezeGroupPositionSaveFailed">Could not save the group setting. Please try again.</string>
+</resources>

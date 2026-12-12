@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="WgDefaultGroupsFolder">Groups</string>
+    <string name="WgDefaultChannelsFolder">Channels</string>
+    <string name="WgDefaultFolderSaveFailed">Could not save the folder change. Please try again.</string>
+</resources>

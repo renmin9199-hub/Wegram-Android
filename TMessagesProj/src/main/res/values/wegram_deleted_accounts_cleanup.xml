@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <item name="menu_clear_deleted_accounts" type="id"/>
+    <string name="WgClearDeletedAccounts">Clear Deleted Accounts</string>
+    <string name="WgClearDeletedAccountsConfirm">Found %d deleted accounts. Delete their private chats and message history from this account, including archived chats? The deletion syncs to your other devices and cannot be undone.</string>
+    <string name="WgClearDeletedAccountsComplete">Cleanup complete. Chats with %d deleted accounts have been removed.</string>
+    <string name="WgClearDeletedAccountsNone">No deleted accounts to clear.</string>
+    <string name="WgClearDeletedAccountsScanning">Scanning for deleted accounts…</string>
+    <string name="WgClearDeletedAccountsProgress">Processing %1$d of %2$d deleted accounts…</string>
+    <string name="WgClearDeletedAccountsIncomplete">Removed chats with %1$d deleted accounts. Wegram could not confirm removal for %2$d accounts. Scan again to retry.</string>
+    <string name="WgClearDeletedAccountsScanFailed">Could not finish checking for deleted accounts. Please try again.</string>
+    <string name="WgClearDeletedAccountsUnverified">Wegram could not verify %1$d chats and will leave them unchanged.</string>
+</resources>

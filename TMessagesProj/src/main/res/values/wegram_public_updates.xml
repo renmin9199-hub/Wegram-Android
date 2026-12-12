@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="WgPublicUpdatesCheck">Check for updates</string>
+    <string name="WgPublicUpdatesChecking">Checking for updates…</string>
+    <string name="WgPublicUpdatesAvailable">Update available</string>
+    <string name="WgPublicUpdatesInstall">Install update</string>
+    <string name="WgPublicUpdatesNoUpdate">You’re up to date.</string>
+    <string name="WgPublicUpdatesFeedInvalid">The update information could not be verified. Try again later.</string>
+    <string name="WgPublicUpdatesTooLarge">This update is too large for the app to download. Get it from the Wegram website.</string>
+    <string name="WgPublicUpdatesChecksum">The download failed its integrity check. Check for updates again to retry.</string>
+    <string name="WgPublicUpdatesWrongPackage">This update is incompatible with the installed app.</string>
+    <string name="WgPublicUpdatesSigner">The signing certificate does not match the installed app.</string>
+    <string name="WgPublicUpdatesVersion">This update no longer matches the available version. Check for updates again.</string>
+    <string name="WgPublicUpdatesUnsupportedAbi">This device does not support the ARM64 update.</string>
+    <string name="WgPublicUpdatesIo">Unable to check for or download the update. Check your connection and try again.</string>
+    <string name="WgPublicUpdatesInstallerUnavailable">Unable to open the Android system installer.</string>
+    <string name="WgPublicUpdatesInstallFailed">Android couldn’t install the update. Check for updates again to retry.</string>
+</resources>

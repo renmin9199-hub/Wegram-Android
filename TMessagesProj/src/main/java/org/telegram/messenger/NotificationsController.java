@@ -13,6 +13,7 @@ import android.annotation.TargetApi;
 import android.app.Activity;
 import android.app.ActivityManager;
 import android.app.AlarmManager;
+import android.app.KeyguardManager;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationChannelGroup;
@@ -46,6 +47,7 @@ import android.os.Build;
 import android.os.PowerManager;
 import android.os.SystemClock;
 import android.provider.Settings;
+import android.service.notification.StatusBarNotification;
 import android.text.TextPaint;
 import android.text.TextUtils;
 import android.util.Pair;
@@ -84,6 +86,7 @@ import org.telegram.ui.PopupNotificationActivity;
 import org.telegram.ui.Stories.recorder.StoryEntry;
 import org.telegram.ui.Wallet.GramWallet;
 import org.telegram.ui.Wallet.CurrenciesController;
+import org.telegram.utils.localization.WegramStrings;
 
 import java.io.File;
 import java.io.FileOutputStream;
@@ -105,6 +108,7 @@ public class NotificationsController extends BaseController implements Notificat
 
     public static final String EXTRA_VOICE_REPLY = "extra_voice_reply";
     public static String OTHER_NOTIFICATIONS_CHANNEL = null;
+    private static final String WEGRAM_NEWS_FOLLOWING_CHANNEL = "wegram_news_following";
 
     private static final DispatchQueue2 notificationsQueue = new DispatchQueue2("notificationsQueue");
     private final ArrayList<MessageObject> pushMessages = new ArrayList<>();
@@ -433,6 +437,97 @@ public class NotificationsController extends BaseController implements Notificat
         });
     }
 
+    static void notifyWegramNewsFollowingPost(int account, long owner, long session, int alertsSince, boolean official,
+                                               long channelId, int messageId, String preview) {
+        if (!UserConfig.isValidAccount(account) || channelId <= 0 || messageId <= 0 || session == 0
+                || UserConfig.getInstance(account).getLocalDataSession(owner) != session) {
+            return;
+        }
+        NotificationsController controller = getInstance(account);
+        notificationsQueue.postRunnable(() -> {
+            if (!WegramNewsFollowing.canDeliverAlert(account, owner, session, alertsSince, official, preview)
+                    || !AccountNotificationScope.allowsAccount(account)
+                    || !notificationManager.areNotificationsEnabled()) {
+                return;
+            }
+            try {
+                controller.showWegramNewsFollowingPost(owner, session, alertsSince, official, channelId, messageId, preview);
+            } catch (RuntimeException e) {
+                FileLog.e(e);
+            }
+        });
+    }
+
+    private void showWegramNewsFollowingPost(long owner, long session, int alertsSince, boolean official,
+                                             long channelId, int messageId, String preview) {
+        Context context = ApplicationLoader.applicationContext;
+        String title = WegramStrings.getString(context, R.string.WgNewsFollowingNotificationTitle);
+        String genericText = WegramStrings.getString(context, R.string.WgNewsFollowingNotificationText);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            systemNotificationManager.createNotificationChannel(
+                    new NotificationChannel(WEGRAM_NEWS_FOLLOWING_CHANNEL, title, NotificationManager.IMPORTANCE_DEFAULT));
+        }
+        Intent intent = new Intent(context, LaunchActivity.class);
+        intent.setAction("com.tmessages.openchat.wegram.following");
+        intent.setFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        intent.putExtra("chatId", channelId);
+        intent.putExtra("message_id", messageId);
+        setNotificationIntentIdentity(intent, "wegram-news-following-" + messageId, channelId);
+        PendingIntent contentIntent = PendingIntent.getActivity(context, 0, intent,
+                PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+
+        SharedPreferences previews = getAccountInstance().getNotificationsSettings();
+        KeyguardManager keyguard = context.getSystemService(KeyguardManager.class);
+        boolean hidePreview = AndroidUtilities.needShowPasscode() || SharedConfig.isWaitingForPasscodeEnter
+                || keyguard == null || keyguard.isDeviceLocked()
+                || !previews.getBoolean("EnablePreviewChannel", true)
+                || !previews.getBoolean("content_preview_" + (-channelId), true);
+        NotificationCompat.Builder builder = new NotificationCompat.Builder(context, WEGRAM_NEWS_FOLLOWING_CHANNEL)
+                .setSmallIcon(R.drawable.notification)
+                .setContentTitle(title)
+                .setContentText(hidePreview || TextUtils.isEmpty(preview) ? genericText : preview)
+                .setCategory(NotificationCompat.CATEGORY_EVENT)
+                .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+                .setPublicVersion(new NotificationCompat.Builder(context, WEGRAM_NEWS_FOLLOWING_CHANNEL)
+                        .setSmallIcon(R.drawable.notification)
+                        .setContentTitle(title)
+                        .setContentText(genericText)
+                        .build())
+                .setContentIntent(contentIntent)
+                .setAutoCancel(true);
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+            builder.setDefaults(NotificationCompat.DEFAULT_SOUND | NotificationCompat.DEFAULT_VIBRATE);
+        }
+        Notification notification = builder.build();
+        if (!WegramNewsFollowing.canDeliverAlert(currentAccount, owner, session, alertsSince, official, preview)
+                || !NotificationAccountIdentity.isCurrent(intent, currentAccount)
+                || !AccountNotificationScope.allowsAccount(currentAccount)) {
+            return;
+        }
+        String tag = wegramNewsFollowingNotificationPrefix() + owner + "_" + session + "_" + channelId;
+        notificationManager.notify(tag, messageId, notification);
+        if (getUserConfig().getLocalDataSession(owner) != session || !AccountNotificationScope.allowsAccount(currentAccount)) {
+            notificationManager.cancel(tag, messageId);
+        }
+    }
+
+    private String wegramNewsFollowingNotificationPrefix() {
+        return WEGRAM_NEWS_FOLLOWING_CHANNEL + "_" + currentAccount + "_";
+    }
+
+    private void cancelWegramNewsFollowingNotifications() {
+        try {
+            String prefix = wegramNewsFollowingNotificationPrefix();
+            for (StatusBarNotification notification : systemNotificationManager.getActiveNotifications()) {
+                if (notification.getTag() != null && notification.getTag().startsWith(prefix)) {
+                    notificationManager.cancel(notification.getTag(), notification.getId());
+                }
+            }
+        } catch (RuntimeException e) {
+            FileLog.e(e);
+        }
+    }
+
     private String getGramTransferNotification(MessageObject messageObject, String name) {
         TLRPC.TL_messageActionGramTransfer action = (TLRPC.TL_messageActionGramTransfer) messageObject.messageOwner.action;
         boolean unknown = UserObject.isService(messageObject.getDialogId());
@@ -453,6 +548,7 @@ public class NotificationsController extends BaseController implements Notificat
         channelGroupsCreated = false;
         notificationsQueue.postRunnable(() -> {
             notificationManager.cancel("wallet_tonconnect", currentAccount);
+            cancelWegramNewsFollowingNotifications();
             openedDialogId = 0;
             openedTopicId = 0;
             total_unread_count = 0;
@@ -1101,6 +1197,10 @@ public class NotificationsController extends BaseController implements Notificat
                 showOrUpdateNotification(false);
             }
         });
+    }
+
+    void processLivePrivateChatUpdates(ArrayList<MessageObject> messages, boolean isLast) {
+        processNewMessages(WegramPrivateChatProtection.beforeNotifications(currentAccount, messages), isLast, false, null);
     }
 
     public void processNewMessages(ArrayList<MessageObject> messageObjects, boolean isLast, boolean isFcm, CountDownLatch countDownLatch) {
@@ -3424,6 +3524,7 @@ public class NotificationsController extends BaseController implements Notificat
 
     private void cancelDisplayedNotifications() {
         try {
+            cancelWegramNewsFollowingNotifications();
             notificationManager.cancel(summaryNotificationTag, notificationId);
             lastWearNotifiedMessageId.clear();
             for (int a = 0; a < wearNotificationsIds.size(); a++) {

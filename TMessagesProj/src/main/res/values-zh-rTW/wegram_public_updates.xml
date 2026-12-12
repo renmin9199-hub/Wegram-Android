@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="WgPublicUpdatesCheck">檢查更新</string>
+    <string name="WgPublicUpdatesChecking">正在檢查更新…</string>
+    <string name="WgPublicUpdatesAvailable">有新版本可用</string>
+    <string name="WgPublicUpdatesInstall">安裝更新</string>
+    <string name="WgPublicUpdatesNoUpdate">目前已是最新版本。</string>
+    <string name="WgPublicUpdatesFeedInvalid">無法驗證更新資訊，請稍後再試。</string>
+    <string name="WgPublicUpdatesTooLarge">更新檔案過大，請前往 Wegram 官網下載。</string>
+    <string name="WgPublicUpdatesChecksum">下載檔案驗證失敗，請重新檢查更新並下載。</string>
+    <string name="WgPublicUpdatesWrongPackage">此更新套件與已安裝的應用程式不相容。</string>
+    <string name="WgPublicUpdatesSigner">更新簽章憑證與已安裝的應用程式不符。</string>
+    <string name="WgPublicUpdatesVersion">更新套件與可用版本不符，請重新檢查更新。</string>
+    <string name="WgPublicUpdatesUnsupportedAbi">此裝置不支援 ARM64 更新套件。</string>
+    <string name="WgPublicUpdatesIo">無法檢查或下載更新，請確認網路連線後再試。</string>
+    <string name="WgPublicUpdatesInstallerUnavailable">無法開啟 Android 系統安裝程式。</string>
+    <string name="WgPublicUpdatesInstallFailed">Android 無法安裝更新，請重新檢查更新並再試一次。</string>
+</resources>

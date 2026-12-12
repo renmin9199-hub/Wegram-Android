@@ -17,8 +17,10 @@ import org.telegram.messenger.UnreadFirstSettings;
 import org.telegram.messenger.UserConfig;
 import org.telegram.messenger.WegramChatPreferences;
 import org.telegram.messenger.WegramDeveloperTools;
+import org.telegram.messenger.WegramTestUpdatePackage;
 import org.telegram.messenger.WegramDisplayPreferences;
 import org.telegram.messenger.WegramLinks;
+import org.telegram.messenger.WegramUnrepliedStore;
 import org.telegram.messenger.browser.Browser;
 import org.telegram.tgnet.ConnectionsManager;
 import org.telegram.tgnet.TLRPC;
@@ -38,8 +40,6 @@ public final class WegramSettingsActivity extends UniversalFragment implements N
     private static final int MANAGED = 1;
     private static final int MESSAGE_MENU = 4;
     private static final int UNREAD_FIRST = 5;
-    private static final int HIDE_ALL_TAB = 6;
-    private static final int HIDE_FOLDER_TABS = 7;
     private static final int DISABLE_NEXT_CHANNEL = 8;
     private static final int TEXT_LINK_PREVIEW = 9;
     private static final int HIDE_OWN_BIRTHDAY = 10;
@@ -56,10 +56,13 @@ public final class WegramSettingsActivity extends UniversalFragment implements N
     private static final int FORWARD_GROUPS = 21;
     private static final int TEST_UPDATES = 22;
     private static final int BOT_BOX = 23;
+    private static final int PUBLIC_UPDATES = 24;
+    private static final int UNREPLIED = 25;
     private static final int SECTION_GAP = 8;
     private static final long CHANNEL_RESOLVE_TIMEOUT_MS = 20_000L;
 
     private long owner;
+    private long session;
     private ChannelOpen pendingChannel;
 
     public WegramSettingsActivity(int account) {
@@ -70,6 +73,7 @@ public final class WegramSettingsActivity extends UniversalFragment implements N
     public boolean onFragmentCreate() {
         if (!super.onFragmentCreate()) return false;
         owner = getUserConfig().getClientUserId();
+        session = getUserConfig().getLocalDataSession(owner);
         NotificationCenter.getGlobalInstance().addObserver(this, NotificationCenter.reloadInterface);
         getNotificationCenter().addObserver(this, NotificationCenter.wegramManagedFolderVisibilityChanged);
         return true;
@@ -158,14 +162,13 @@ public final class WegramSettingsActivity extends UniversalFragment implements N
         items.add(WegramSettingsRows.header(text(R.string.WgChatListSection)));
         items.add(WegramSettingsRows.toggle(MANAGED, text(R.string.WgShowManaged), ManagedFolderPrefs.isVisible(currentAccount),
                 IconBackgroundColors.BLUE, R.drawable.wg_settings_managed));
-        items.add(WegramSettingsRows.toggle(HIDE_ALL_TAB, text(R.string.WgHideAllTab), WegramChatPreferences.hideAllTab(currentAccount),
-                IconBackgroundColors.BLUE_DEEP, R.drawable.wg_settings_hide_all));
-        items.add(WegramSettingsRows.toggle(HIDE_FOLDER_TABS, text(R.string.WgHideFolderTabs), WegramChatPreferences.hideFolderTabs(currentAccount),
-                IconBackgroundColors.BLUE_DEEP, R.drawable.wg_settings_hide_folders));
+        items.add(WegramSettingsRows.toggle(UNREPLIED, text(R.string.WgShowUnreplied), WegramUnrepliedStore.isVisible(currentAccount),
+                IconBackgroundColors.BLUE_LIGHT, R.drawable.msg_msgbubble));
         items.add(WegramSettingsRows.toggle(DISABLE_NEXT_CHANNEL, text(R.string.WgDisableNextChannel), WegramChatPreferences.isNextChannelDisabled(),
                 IconBackgroundColors.PURPLE, R.drawable.wg_settings_disable_next_channel));
         items.add(WegramSettingsRows.toggle(UNREAD_FIRST, text(R.string.WgUnreadFirst), UnreadFirstSettings.isEnabled(),
                 IconBackgroundColors.BLUE_LIGHT, R.drawable.wg_settings_unread_first));
+        items.add(WegramSettingsRows.hint(text(R.string.WgUnrepliedDescription)));
 
         items.add(UItem.asSpace(SECTION_GAP));
 
@@ -208,6 +211,10 @@ public final class WegramSettingsActivity extends UniversalFragment implements N
                 text(R.string.WgSupportPrivacyPolicy), null));
         items.add(WegramAboutActivity.infoLink(ABOUT, IconBackgroundColors.CYAN, R.drawable.msg_info,
                 text(R.string.WgAboutWegram), null));
+        if (WegramTestUpdatePackage.isPublicBetaAvailable(getContext())) {
+            items.add(WegramSettingsRows.action(PUBLIC_UPDATES, text(R.string.WgPublicUpdatesCheck),
+                    IconBackgroundColors.BLUE, R.drawable.msg_download));
+        }
         if (BuildConfig.WEGRAM_DEVELOPER_FEATURES && WegramDeveloperTools.isEnabled(getContext())) {
             items.add(WegramSettingsRows.action(TEST_UPDATES, text(R.string.WgTestUpdatesTitle), text(R.string.WgTestUpdatesSummary)));
         }
@@ -231,18 +238,27 @@ public final class WegramSettingsActivity extends UniversalFragment implements N
                     refreshSettings(false);
                 }
                 return;
+            case UNREPLIED:
+                if (currentAccount != UserConfig.selectedAccount || session == 0 || getUserConfig().getLocalDataSession(owner) != session) {
+                    return;
+                }
+                if (item.checked != WegramUnrepliedStore.isVisible(currentAccount)) {
+                    refreshSettings(false);
+                    return;
+                }
+                if (WegramUnrepliedStore.setVisible(currentAccount, owner, session, !item.checked)) {
+                    getNotificationCenter().postNotificationName(NotificationCenter.wegramChatTabsPreferenceChanged);
+                    refreshSettings(true);
+                } else {
+                    BulletinFactory.of(this).createErrorBulletin(text(R.string.ErrorOccurred)).show();
+                }
+                return;
             case UNREAD_FIRST: {
                 boolean enabled = !UnreadFirstSettings.isEnabled();
                 ((TextCheckCell) view).setChecked(enabled);
                 UnreadFirstSettings.setEnabled(enabled);
                 break;
             }
-            case HIDE_ALL_TAB:
-                WegramChatPreferences.setHideAllTab(currentAccount, !WegramChatPreferences.hideAllTab(currentAccount));
-                break;
-            case HIDE_FOLDER_TABS:
-                WegramChatPreferences.setHideFolderTabs(currentAccount, !WegramChatPreferences.hideFolderTabs(currentAccount));
-                break;
             case DISABLE_NEXT_CHANNEL:
                 WegramChatPreferences.setNextChannelDisabled(!WegramChatPreferences.isNextChannelDisabled());
                 break;
@@ -294,6 +310,11 @@ public final class WegramSettingsActivity extends UniversalFragment implements N
             case TEST_UPDATES:
                 if (BuildConfig.WEGRAM_DEVELOPER_FEATURES && WegramDeveloperTools.isEnabled(getContext())) {
                     presentFragment(new WegramTestingUpdatesActivity(currentAccount));
+                }
+                return;
+            case PUBLIC_UPDATES:
+                if (WegramTestUpdatePackage.isPublicBetaAvailable(getContext())) {
+                    presentFragment(new WegramTestingUpdatesActivity(currentAccount, true));
                 }
                 return;
             default:

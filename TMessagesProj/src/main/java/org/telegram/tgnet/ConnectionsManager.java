@@ -47,6 +47,8 @@ import org.telegram.messenger.PushListenerController;
 import org.telegram.messenger.SharedConfig;
 import org.telegram.messenger.StatsController;
 import org.telegram.messenger.UserConfig;
+import org.telegram.messenger.WegramPrivateChatProtection;
+import org.telegram.messenger.WegramUnreplied;
 import org.telegram.messenger.Utilities;
 import org.telegram.tgnet.tl.TL_ephemeral;
 import org.telegram.utils.proxy.WebProxyConnectionTester;
@@ -1038,7 +1040,13 @@ public class ConnectionsManager extends BaseController {
 
     public static void onConnectionStateChanged(final int state, final int currentAccount) {
         AndroidUtilities.runOnUIThread(() -> {
-            getInstance(currentAccount).connectionState = state;
+            ConnectionsManager connections = getInstance(currentAccount);
+            int previousState = connections.connectionState;
+            connections.connectionState = state;
+            if (state == ConnectionStateConnected && previousState != state) {
+                WegramPrivateChatProtection.onConnectionRestored(currentAccount);
+                WegramUnreplied.onConnectionRestored(currentAccount);
+            }
             FeedReports.connectionChanged(currentAccount, state); // reads in flight at a drop (O7)
             AccountInstance.getInstance(currentAccount).getNotificationCenter().postNotificationName(NotificationCenter.didUpdateConnectionState);
         });

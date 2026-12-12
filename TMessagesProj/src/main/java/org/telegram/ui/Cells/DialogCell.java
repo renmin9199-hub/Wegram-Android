@@ -85,6 +85,7 @@ import org.telegram.messenger.SharedConfig;
 import org.telegram.messenger.UserConfig;
 import org.telegram.messenger.UserObject;
 import org.telegram.messenger.Utilities;
+import org.telegram.messenger.WegramUnreplied;
 import org.telegram.messenger.utils.DrawableUtils;
 import org.telegram.tgnet.ConnectionsManager;
 import org.telegram.tgnet.TLObject;
@@ -3335,6 +3336,14 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
         return update(mask, true);
     }
 
+    private TLRPC.Dialog getCellDialog() {
+        TLRPC.Dialog dialog = MessagesController.getInstance(currentAccount).dialogs_dict.get(currentDialogId);
+        if (dialog == null && dialogsType == DialogsActivity.DIALOGS_TYPE_WEGRAM_UNREPLIED) {
+            dialog = WegramUnreplied.localDialog(currentAccount, currentDialogId);
+        }
+        return dialog;
+    }
+
     public boolean update(int mask, boolean animated) {
         boolean requestLayout = false;
         boolean rebuildLayout = false;
@@ -3377,13 +3386,16 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
             hasUnmutedCommunityDialogs = false;
             readOutboxMaxId = -1;
             if (isDialogCell) {
-                TLRPC.Dialog dialog = MessagesController.getInstance(currentAccount).dialogs_dict.get(currentDialogId);
+                TLRPC.Dialog dialog = getCellDialog();
                 if (dialog != null) {
                     readOutboxMaxId = dialog.read_outbox_max_id;
                     ttlPeriod = dialog.ttl_period;
                     if (mask == 0) {
                         clearingDialog = MessagesController.getInstance(currentAccount).isClearingDialog(dialog.id);
                         groupMessages = MessagesController.getInstance(currentAccount).dialogMessage.get(dialog.id);
+                        if ((groupMessages == null || groupMessages.isEmpty()) && dialogsType == DialogsActivity.DIALOGS_TYPE_WEGRAM_UNREPLIED) {
+                            groupMessages = WegramUnreplied.localPreview(currentAccount, dialog);
+                        }
                         message = groupMessages != null && groupMessages.size() > 0 ? groupMessages.get(0) : null;
                         lastUnreadState = message != null && message.isUnread();
                         TLRPC.Chat localChat = MessagesController.getInstance(currentAccount).getChat(-dialog.id);
@@ -3430,6 +3442,10 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
                         }
                     }
                 } else {
+                    if (dialogsType == DialogsActivity.DIALOGS_TYPE_WEGRAM_UNREPLIED) {
+                        groupMessages = null;
+                        message = null;
+                    }
                     unreadCount = 0;
                     mentionCount = 0;
                     reactionMentionCount = 0;
@@ -3561,7 +3577,7 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
                         continueUpdate = true;
                     }
                     if (isDialogCell) {
-                        TLRPC.Dialog dialog = MessagesController.getInstance(currentAccount).dialogs_dict.get(currentDialogId);
+                        TLRPC.Dialog dialog = getCellDialog();
                         int newCount;
                         int newMentionCount;
                         int newReactionCout = 0;
@@ -6369,7 +6385,7 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
 
 
         public boolean update() {
-            TLRPC.Dialog dialog = MessagesController.getInstance(currentAccount).dialogs_dict.get(currentDialogId);
+            TLRPC.Dialog dialog = getCellDialog();
             if (dialog == null) {
                 if (dialogsType == DialogsActivity.DIALOGS_TYPE_FORWARD && lastDrawnDialogId != currentDialogId) {
                     lastDrawnDialogId = currentDialogId;

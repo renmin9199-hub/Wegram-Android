@@ -2282,6 +2282,10 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
                 currentPayStars = DialogObject.getMessagesStarsPrice(getMessagesController().isUserContactBlocked(peer));
             }
             if (currentPayStars != payStars) {
+                if (ForwardReceipt.isSubmittingBody(currentAccount, peer)) {
+                    // The enclosing batch must be quoted again as a whole.
+                    return -1;
+                }
                 ForwardingOptions options = new ForwardingOptions();
                 options.setHideSource(forwardFromMyName);
                 ArrayList<MessagesStorage.TopicKey> targets = new ArrayList<>();
@@ -2296,7 +2300,7 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
             if (DialogObject.isUserDialog(peer)) {
                 TLRPC.User sendToUser = getMessagesController().getUser(peer);
                 if (sendToUser == null) {
-                    return 0;
+                    return ForwardReceipt.isSubmittingBody(currentAccount, peer) ? -1 : 0;
                 }
                 chat = null;
 
@@ -3001,6 +3005,9 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
         } else {
             boolean canSendVoiceMessages = true;
             TLRPC.EncryptedChat encryptedChat = getMessagesController().getEncryptedChat((int) peer);
+            if (encryptedChat == null && ForwardReceipt.isSubmittingBody(currentAccount, peer)) {
+                return -1;
+            }
             long userId = encryptedChat.user_id;
             if (DialogObject.isUserDialog(userId)) {
                 TLRPC.User sendToUser = getMessagesController().getUser(userId);

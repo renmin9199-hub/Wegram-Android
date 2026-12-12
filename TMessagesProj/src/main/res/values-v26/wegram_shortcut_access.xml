@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- LauncherApps starts modern shortcuts as the publishing app. -->
+    <bool name="legacy_chat_shortcut_exported">false</bool>
+</resources>

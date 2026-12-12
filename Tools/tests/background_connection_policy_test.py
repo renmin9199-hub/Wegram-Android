@@ -423,7 +423,7 @@ public class BackgroundPolicyHarness {
     private static void serviceLifecycle() {
         reset(false);
         update();
-        check(!hasActiveAccounts() && !shouldRunService(), "empty installation has no foreground service");
+        check(!shouldRunService(), "empty installation has no foreground service");
         check(context().foregroundStarts == 0 && context().stops == 0, "empty startup does not issue spurious service calls");
         activate(1 << 9, 9);
         for (int i = 0; i < 10; i++) ApplicationLoader.startPushService();

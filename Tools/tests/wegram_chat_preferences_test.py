@@ -1,4 +1,4 @@
-"""Exercise account/device chat preferences and next-channel safeguards using a host JVM."""
+"""Exercise device chat preferences and next-channel safeguards using a host JVM."""
 
 import argparse
 from pathlib import Path
@@ -31,37 +31,12 @@ public class ChatPreferencesHarness {
         SharedPreferences device = stored(0);
         SharedPreferences accountA = stored(101);
         SharedPreferences accountB = stored(202);
-        require(!WegramChatPreferences.hideAllTab(0) && !WegramChatPreferences.hideFolderTabs(0), "fresh A enables neither hide option");
-        require(!WegramChatPreferences.hideAllTab(1) && !WegramChatPreferences.hideFolderTabs(1), "fresh B enables neither hide option");
         require(!WegramChatPreferences.isNextChannelDisabled() && WegramChatPreferences.isLinkPreviewEnabled(), "native defaults for both device features");
         require(device.getAll().isEmpty() && accountA.getAll().isEmpty() && accountB.getAll().isEmpty(), "reading defaults performs no writes");
-
-        WegramChatPreferences.setHideAllTab(0, false);
-        require(accountA.contains("hide_all_tab") && !accountA.getBoolean("hide_all_tab", true), "explicit off is stored by stable identity");
-        require(NotificationCenter.posts == 0, "no visible-setting notification for matching default");
-        WegramChatPreferences.setHideAllTab(0, true);
-        WegramChatPreferences.setHideFolderTabs(1, true);
-        require(WegramChatPreferences.hideAllTab(0) && !WegramChatPreferences.hideFolderTabs(0), "A independent flags");
-        require(!WegramChatPreferences.hideAllTab(1) && WegramChatPreferences.hideFolderTabs(1), "B independent flags");
-        require(NotificationCenter.posts == 2 && NotificationCenter.lastAccount == 1, "one update routed to each owning slot");
-        WegramChatPreferences.setHideAllTab(0, true);
-        require(NotificationCenter.posts == 2, "idempotent setting");
-
-        accountA.failNextCommit();
-        WegramChatPreferences.setHideAllTab(0, false);
-        require(WegramChatPreferences.hideAllTab(0) && NotificationCenter.posts == 2 && FileLog.errors == 1, "failed storage returns prior value");
-        SharedPreferences accountC = stored(303);
-        UserConfig.owners[0] = 303;
-        require(!WegramChatPreferences.hideAllTab(0) && !WegramChatPreferences.hideFolderTabs(0), "a different user reusing A's slot starts from defaults");
-        accountC.failNextCommit();
-        WegramChatPreferences.setHideFolderTabs(0, true);
-        require(!accountC.contains("hide_folder_tabs") && NotificationCenter.posts == 2 && FileLog.errors == 2, "failed first write restores absent state");
-        UserConfig.owners[0] = 0;
-        WegramChatPreferences.setHideFolderTabs(0, true);
-        require(!WegramChatPreferences.hideFolderTabs(0) && device.getAll().isEmpty(), "logged-out slot cannot write the device file");
-        UserConfig.owners[0] = 202;
-        UserConfig.owners[1] = 101;
-        require(WegramChatPreferences.hideFolderTabs(0) && WegramChatPreferences.hideAllTab(1), "choices follow identity when slots change");
+        accountA.edit().putBoolean("hide_all_tab", true).apply();
+        accountB.edit().putBoolean("hide_folder_tabs", true).apply();
+        require(!WegramChatPreferences.isNextChannelDisabled() && WegramChatPreferences.isLinkPreviewEnabled(),
+                "old folder preferences have no effect on the retained device preferences");
 
         ChatGate channel = new ChatGate(false);
         ChatGate topic = new ChatGate(true);
@@ -81,16 +56,14 @@ public class ChatPreferencesHarness {
         require(!WegramChatPreferences.isLinkPreviewEnabled() && device.contains("text_link_preview") && !accountB.contains("text_link_preview"), "preview choice is independently device-wide");
         ApplicationLoader.applicationContext = new Context("installation");
         require(WegramChatPreferences.isNextChannelDisabled() && !WegramChatPreferences.isLinkPreviewEnabled(), "device choices remain under a recreated context backed by same storage");
-        require(WegramChatPreferences.hideFolderTabs(0) && WegramChatPreferences.hideAllTab(1), "account choices remain under a recreated context");
         WegramChatPreferences.setNextChannelDisabled(false);
         require(channel.allowsPull() && !WegramChatPreferences.isLinkPreviewEnabled(), "gesture can be reenabled without affecting preview");
         channel.release();
         require(channel.navigationCount == 2, "native navigation path reenabled on same object");
         device.failNextCommit();
         WegramChatPreferences.setLinkPreviewEnabled(true);
-        require(!WegramChatPreferences.isLinkPreviewEnabled() && FileLog.errors == 3, "failed device write keeps previous preview choice");
-        require(NotificationCenter.posts == 2, "device-only controls emit no account-folder refresh");
-        System.out.println("PASS " + checks + " stable-account/device prefs and native channel gate assertions (Android APIs stubbed).");
+        require(!WegramChatPreferences.isLinkPreviewEnabled() && FileLog.errors == 1, "failed device write keeps previous preview choice");
+        System.out.println("PASS " + checks + " device prefs and native channel gate assertions (Android APIs stubbed).");
     }
 }
 
@@ -138,8 +111,10 @@ def main():
     assert "if (pullingDownDrawable == null || !isNextChatPullEnabled())" in animate
 
     settings = read("ui/WegramSettingsActivity.java")
-    for method_name in ("setHideAllTab(currentAccount", "setHideFolderTabs(currentAccount", "setNextChannelDisabled(", "setLinkPreviewEnabled("):
+    for method_name in ("setNextChannelDisabled(", "setLinkPreviewEnabled("):
         assert "WegramChatPreferences." + method_name in settings
+    for removed in ("hideAllTab", "hideFolderTabs", "hide_all_tab", "hide_folder_tabs"):
+        assert removed not in read("messenger/WegramChatPreferences.java")
     local = read("messenger/WegramLocal.java")
     stubs = {
         "android/content/SharedPreferences.java": runpy.run_path(str(Path(__file__).with_name("wegram_settings_test.py")))["PREFS"],
@@ -157,7 +132,8 @@ def main():
             }""",
         "org/telegram/messenger/WegramChatPreferences.java": read("messenger/WegramChatPreferences.java"),
         "org/telegram/messenger/WegramLocal.java": "package org.telegram.messenger; import android.content.*; public class WegramLocal {" +
-            method(local, "public static SharedPreferences settings(") + method(local, "public static long owner(") + "}",
+            method(local, "public static SharedPreferences settings(") + method(local, "private static String settingsName(") +
+            method(local, "public static long owner(") + "}",
         "org/telegram/messenger/ApplicationLoader.java": """package org.telegram.messenger;
             class ApplicationLoader { static android.content.Context applicationContext = new android.content.Context("installation"); }""",
         "org/telegram/messenger/UserConfig.java": """package org.telegram.messenger;
@@ -167,19 +143,6 @@ def main():
                 UserConfig(int slot) { this.slot = slot; }
                 static UserConfig getInstance(int slot) { return new UserConfig(slot); }
                 long getClientUserId() { return owners[slot]; }
-            }""",
-        "org/telegram/messenger/NotificationCenter.java": """package org.telegram.messenger;
-            class NotificationCenter {
-                static final int wegramChatTabsPreferenceChanged = 1;
-                static int posts, lastAccount;
-                final int account;
-                NotificationCenter(int account) { this.account = account; }
-                static NotificationCenter getInstance(int account) { return new NotificationCenter(account); }
-                void postNotificationName(int event) {
-                    if (event != wegramChatTabsPreferenceChanged) throw new AssertionError("incorrect event");
-                    posts++;
-                    lastAccount = account;
-                }
             }""",
         "org/telegram/messenger/FileLog.java": "package org.telegram.messenger; class FileLog { static int errors; static void e(String message) { errors++; }}",
         "org/telegram/messenger/ChatPreferencesHarness.java": harness,

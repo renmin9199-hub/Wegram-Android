@@ -72,6 +72,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.Objects;
 import java.io.FileInputStream;
 import java.util.concurrent.CountDownLatch;
@@ -87,6 +88,9 @@ public class MessagesStorage extends BaseController {
 
     private DispatchQueue2 storageQueue;
     private SQLiteDatabase database;
+    private SQLiteDatabase privateChatProtectionInboxDatabase;
+    private long privateChatProtectionPrunedSession;
+    private int privateChatProtectionPrunedBefore;
     private File cacheFile;
     private File walCacheFile;
     private File shmCacheFile;
@@ -1260,6 +1264,9 @@ public class MessagesStorage extends BaseController {
             database.close();
             database = null;
         }
+        privateChatProtectionInboxDatabase = null;
+        privateChatProtectionPrunedSession = 0;
+        privateChatProtectionPrunedBefore = 0;
         if (deleteFiles) {
             if (cacheFile != null) {
                 cacheFile.delete();
@@ -5201,12 +5208,67 @@ public class MessagesStorage extends BaseController {
     }
 
     public void deleteDialog(long did, int messagesOnly) {
+        deleteDialog(did, messagesOnly, 0, 0, 0, false);
+    }
+
+    void deleteAcknowledgedPrivateDialogIfUnchanged(long owner, long session, long did, int maxMessageId) {
+        if (session != 0 && maxMessageId > 0) {
+            deleteDialog(did, 0, owner, session, maxMessageId, true);
+        }
+    }
+
+    void deleteAcknowledgedProtectedDialogIfUnchanged(long owner, long session, long did, int maxMessageId) {
+        if (session != 0 && maxMessageId > 0) {
+            deleteDialog(did, 0, owner, session, maxMessageId, false);
+        }
+    }
+
+    private void deleteDialog(long did, int messagesOnly, long expectedOwner, long expectedSession, int maxMessageId,
+                              boolean requireDeletedUser) {
+        long unrepliedOwner = getUserConfig().getClientUserId();
+        long unrepliedSession = getUserConfig().getLocalDataSession(unrepliedOwner);
         storageQueue.postRunnable(() -> {
             SQLiteCursor cursor = null;
             SQLiteCursor cursor2 = null;
             SQLitePreparedStatement state5 = null;
             SQLitePreparedStatement state6 = null;
+            boolean cleanupSavepoint = false;
             try {
+                int unrepliedHistoryBound = 0;
+                if (database != null && expectedSession == 0 && (messagesOnly == 0 || messagesOnly == 1)
+                        && WegramUnrepliedStore.isTracking(currentAccount, unrepliedOwner, unrepliedSession)
+                        && isOrdinaryPrivateDialog(unrepliedOwner, did)) {
+                    try {
+                        Integer bound = readDeletedPrivateDialogHistoryBound(did);
+                        unrepliedHistoryBound = bound == null ? 0 : bound;
+                    } catch (SQLiteException storageError) {
+                        FileLog.e(storageError);
+                    }
+                }
+                if (expectedSession != 0) {
+                    if (database == null || getUserConfig().getLocalDataSession(expectedOwner) != expectedSession
+                            || requireDeletedUser && UserConfig.selectedAccount != currentAccount
+                            || !isOrdinaryPrivateDialog(expectedOwner, did)) {
+                        return;
+                    }
+                    boolean confirmed;
+                    if (requireDeletedUser) {
+                        cursor = database.queryFinalized(
+                                "SELECT u.data FROM dialogs AS d JOIN users AS u ON u.uid = d.did WHERE d.did = ?", did);
+                        confirmed = cursor.next()
+                                && isConfirmedDeletedPrivateDialogUser(expectedOwner, did, readPrivateDialogUser(cursor, 0));
+                        cursor.dispose();
+                        cursor = null;
+                    } else {
+                        confirmed = !hasUnsentPrivateMessages(did);
+                    }
+                    Integer currentMax = confirmed ? readDeletedPrivateDialogHistoryBound(did) : null;
+                    if (currentMax == null || currentMax > maxMessageId) {
+                        return;
+                    }
+                    database.executeFast("SAVEPOINT wegram_deleted_dialog").stepThis().dispose();
+                    cleanupSavepoint = true;
+                }
                 if (messagesOnly == 3) {
                     int lastMid = -1;
                     cursor = database.queryFinalized("SELECT last_mid FROM dialogs WHERE did = " + did);
@@ -5323,11 +5385,26 @@ public class MessagesStorage extends BaseController {
                 database.executeFast("DELETE FROM media_v4 WHERE uid = " + did).stepThis().dispose();
                 database.executeFast("DELETE FROM messages_holes WHERE uid = " + did).stepThis().dispose();
                 database.executeFast("DELETE FROM media_holes_v2 WHERE uid = " + did).stepThis().dispose();
+                if (cleanupSavepoint) {
+                    database.executeFast("RELEASE wegram_deleted_dialog").stepThis().dispose();
+                    cleanupSavepoint = false;
+                }
+                if (unrepliedHistoryBound > 0) {
+                    WegramUnreplied.historyRemoved(currentAccount, unrepliedOwner, unrepliedSession, did, unrepliedHistoryBound);
+                }
                 getMediaDataController().clearBotKeyboard(did);
                 AndroidUtilities.runOnUIThread(() -> getNotificationCenter().postNotificationName(NotificationCenter.needReloadRecentDialogsSearch));
                 resetAllUnreadCounters(false);
                 updateWidgets(did);
             } catch (Exception e) {
+                if (cleanupSavepoint) {
+                    try {
+                        database.executeFast("ROLLBACK TO wegram_deleted_dialog").stepThis().dispose();
+                        database.executeFast("RELEASE wegram_deleted_dialog").stepThis().dispose();
+                    } catch (SQLiteException rollbackError) {
+                        checkSQLException(rollbackError);
+                    }
+                }
                 checkSQLException(e);
             } finally {
                 if (cursor != null) {
@@ -11899,6 +11976,753 @@ public class MessagesStorage extends BaseController {
         state.dispose();
     }
 
+    public static final class DeletedPrivateDialogsScan {
+        public final boolean available;
+        public final ArrayList<Long> userIds;
+        public final int unresolvedCount;
+
+        private DeletedPrivateDialogsScan(boolean available, ArrayList<Long> userIds, int unresolvedCount) {
+            this.available = available;
+            this.userIds = userIds;
+            this.unresolvedCount = unresolvedCount;
+        }
+    }
+
+    static boolean isOrdinaryPrivateDialog(long selfId, long dialogId) {
+        return selfId > 0 && DialogObject.isUserDialog(dialogId) && dialogId != selfId
+                && !UserObject.isService(dialogId) && !UserObject.isReplyUser(dialogId)
+                && dialogId != UserObject.ANONYMOUS && dialogId != UserObject.VERIFY && dialogId != UserObject.OAUTH;
+    }
+
+    private static boolean hasFullPrivateDialogUser(long dialogId, TLRPC.User user) {
+        return user != null && user.id == dialogId && !(user instanceof TLRPC.TL_userEmpty) && !user.min;
+    }
+
+    public static boolean isConfirmedDeletedPrivateDialogUser(long selfId, long dialogId, TLRPC.User user) {
+        return isOrdinaryPrivateDialog(selfId, dialogId) && hasFullPrivateDialogUser(dialogId, user)
+                && user.deleted && !UserObject.isUserSelf(user) && !MessagesController.isSupportUser(user);
+    }
+
+    /** Scans local chat rows across all folders. Missing or partial user data cannot establish deletion. */
+    public void scanDeletedPrivateDialogs(long selfId, Utilities.Callback<DeletedPrivateDialogsScan> callback) {
+        final long session = getUserConfig().getLocalDataSession(selfId);
+        storageQueue.postRunnable(() -> scanDeletedPrivateDialogsPage(
+                database, selfId, session, 0, new ArrayList<>(), 0, callback));
+    }
+
+    private void scanDeletedPrivateDialogsPage(SQLiteDatabase scanDatabase, long selfId, long session, long after,
+            ArrayList<Long> userIds, int unresolved, Utilities.Callback<DeletedPrivateDialogsScan> callback) {
+        final int pageSize = 128;
+        int readCount = 0;
+        SQLiteCursor cursor = null;
+        boolean available = scanDatabase != null && scanDatabase == database && session != 0
+                && getUserConfig().getLocalDataSession(selfId) == session;
+        if (available) {
+            try {
+                cursor = scanDatabase.queryFinalized(
+                        "SELECT d.did, u.data FROM dialogs AS d LEFT JOIN users AS u ON u.uid = d.did "
+                                + "WHERE d.did > ? ORDER BY d.did LIMIT ?", after, pageSize);
+                while (cursor.next()) {
+                    after = cursor.longValue(0);
+                    readCount++;
+                    if (!isOrdinaryPrivateDialog(selfId, after)) {
+                        continue;
+                    }
+                    final TLRPC.User user = readPrivateDialogUser(cursor, 1);
+                    if (isConfirmedDeletedPrivateDialogUser(selfId, after, user)) {
+                        userIds.add(after);
+                    } else if (!hasFullPrivateDialogUser(after, user)) {
+                        unresolved++;
+                    }
+                }
+            } catch (SQLiteException e) {
+                FileLog.e(e);
+                available = false;
+            } finally {
+                if (cursor != null) {
+                    cursor.dispose();
+                }
+            }
+        }
+        if (available && readCount == pageSize) {
+            final long next = after;
+            final int unresolvedSoFar = unresolved;
+            // Let ordinary storage writes run between pages without retaining a cursor.
+            storageQueue.postRunnable(() -> scanDeletedPrivateDialogsPage(
+                    scanDatabase, selfId, session, next, userIds, unresolvedSoFar, callback));
+            return;
+        }
+        final DeletedPrivateDialogsScan unavailable = new DeletedPrivateDialogsScan(false, new ArrayList<>(), 0);
+        final DeletedPrivateDialogsScan result = available ? new DeletedPrivateDialogsScan(true, userIds, unresolved) : unavailable;
+        AndroidUtilities.runOnUIThread(() -> callback.run(
+                getUserConfig().getLocalDataSession(selfId) == session ? result : unavailable));
+    }
+
+    /** Reads the current on-disk peer only while the ordinary dialog is still in local storage. */
+    public void loadDeletedPrivateDialogUser(long selfId, long userId, Utilities.Callback<TLRPC.User> callback) {
+        final long session = getUserConfig().getLocalDataSession(selfId);
+        storageQueue.postRunnable(() -> {
+            TLRPC.User user = null;
+            SQLiteCursor cursor = null;
+            if (database != null && session != 0 && getUserConfig().getLocalDataSession(selfId) == session
+                    && isOrdinaryPrivateDialog(selfId, userId)) {
+                try {
+                    cursor = database.queryFinalized(
+                            "SELECT u.data FROM dialogs AS d JOIN users AS u ON u.uid = d.did WHERE d.did = ?", userId);
+                    if (cursor.next()) {
+                        user = readPrivateDialogUser(cursor, 0);
+                    }
+                } catch (SQLiteException e) {
+                    FileLog.e(e);
+                } finally {
+                    if (cursor != null) {
+                        cursor.dispose();
+                    }
+                }
+            }
+            final TLRPC.User confirmed = isConfirmedDeletedPrivateDialogUser(selfId, userId, user) ? user : null;
+            AndroidUtilities.runOnUIThread(() -> callback.run(
+                    getUserConfig().getLocalDataSession(selfId) == session ? confirmed : null));
+        });
+    }
+
+    private static TLRPC.User readPrivateDialogUser(SQLiteCursor cursor, int column) throws SQLiteException {
+        try {
+            return cursor.tlObjectValue(column, TLRPC.User::TLdeserialize, true);
+        } catch (RuntimeException malformed) {
+            // A truncated or unknown TL constructor cannot be trusted as a deleted user.
+            return null;
+        }
+    }
+
+    void getDeletedPrivateDialogHistoryBound(long owner, long dialogId, Utilities.Callback<Integer> callback) {
+        final long session = getUserConfig().getLocalDataSession(owner);
+        storageQueue.postRunnable(() -> {
+            Integer bound = null;
+            if (database != null && session != 0 && getUserConfig().getLocalDataSession(owner) == session
+                    && isOrdinaryPrivateDialog(owner, dialogId)) {
+                try {
+                    bound = readDeletedPrivateDialogHistoryBound(dialogId);
+                } catch (SQLiteException e) {
+                    checkSQLException(e);
+                }
+            }
+            final Integer result = bound;
+            AndroidUtilities.runOnUIThread(() -> callback.run(
+                    getUserConfig().getLocalDataSession(owner) == session ? result : null));
+        });
+    }
+
+    private Integer readDeletedPrivateDialogHistoryBound(long dialogId) throws SQLiteException {
+        SQLiteCursor cursor = database.queryFinalized(
+                "SELECT MAX(0, COALESCE(d.last_mid, 0), COALESCE(d.inbox_max, 0), COALESCE(d.outbox_max, 0), " +
+                        "COALESCE((SELECT MAX(mid) FROM messages_v2 WHERE uid = d.did), 0)) FROM dialogs AS d WHERE d.did = ?",
+                dialogId);
+        try {
+            if (!cursor.next()) {
+                return null;
+            }
+            long bound = cursor.longValue(0);
+            return bound <= Integer.MAX_VALUE ? (int) bound : null;
+        } finally {
+            cursor.dispose();
+        }
+    }
+
+    private boolean hasUnsentPrivateMessages(long dialogId) throws SQLiteException {
+        SQLiteCursor cursor = database.queryFinalized(
+                "SELECT 1 FROM messages_v2 WHERE uid = ? AND mid <= 0 AND out != 0 LIMIT 1", dialogId);
+        try {
+            return cursor.next();
+        } finally {
+            cursor.dispose();
+        }
+    }
+
+    static final class PrivateChatProtectionCheck {
+        final int bound;
+        final boolean needsFullHistory;
+        final ArrayList<Integer> unresolvedOutgoing;
+
+        PrivateChatProtectionCheck(int bound, boolean needsFullHistory, ArrayList<Integer> unresolvedOutgoing) {
+            this.bound = bound;
+            this.needsFullHistory = needsFullHistory;
+            this.unresolvedOutgoing = unresolvedOutgoing;
+        }
+    }
+
+    private static final int PRIVATE_CHAT_PROTECTION_PAGE_LIMIT = 32;
+
+    static final class PrivateChatProtectionInboxEntry {
+        final long sequence;
+        final long peer;
+        final int messageId;
+        final TLRPC.Message message;
+        final TLRPC.User user;
+
+        private PrivateChatProtectionInboxEntry(long sequence, long peer, int messageId,
+                TLRPC.Message message, TLRPC.User user) {
+            this.sequence = sequence;
+            this.peer = peer;
+            this.messageId = messageId;
+            this.message = message;
+            this.user = user;
+        }
+    }
+
+    private boolean canAccessPrivateChatProtectionInbox(long owner, long session) {
+        return database != null && session != 0 && getUserConfig().getLocalDataSession(owner) == session;
+    }
+
+    private void ensurePrivateChatProtectionInbox() throws SQLiteException {
+        if (privateChatProtectionInboxDatabase == database) {
+            return;
+        }
+        database.executeFast("CREATE TABLE IF NOT EXISTS wegram_private_chat_inbox ("
+                + "seq INTEGER PRIMARY KEY AUTOINCREMENT, owner INTEGER NOT NULL, peer INTEGER NOT NULL, "
+                + "mid INTEGER NOT NULL, edit_date INTEGER NOT NULL, content_date INTEGER NOT NULL, "
+                + "UNIQUE(owner, peer, mid))").stepThis().dispose();
+        database.executeFast("CREATE INDEX IF NOT EXISTS wegram_private_chat_inbox_owner_seq "
+                + "ON wegram_private_chat_inbox(owner, seq)").stepThis().dispose();
+        privateChatProtectionInboxDatabase = database;
+    }
+
+    /** Journal references to native live updates. The message body stays in Telegram's message table. */
+    void capturePrivateChatProtection(long owner, long session, int enabledAt, List<TLRPC.Message> messages,
+            Utilities.Callback<Boolean> completion) {
+        executeInStorageQueue(() -> completion.run(capturePrivateChatProtectionInternal(owner, session, enabledAt, messages)));
+    }
+
+    private static final class PrivateChatProtectionCapture {
+        final long owner;
+        final long session;
+        final int enabledAt;
+        boolean captured;
+
+        private PrivateChatProtectionCapture(long owner, long session, int enabledAt) {
+            this.owner = owner;
+            this.session = session;
+            this.enabledAt = enabledAt;
+        }
+    }
+
+    private PrivateChatProtectionCapture preparePrivateChatProtectionCapture(long owner, long session,
+            List<TLRPC.Message> messages) {
+        if (!canAccessPrivateChatProtectionInbox(owner, session)) {
+            return null;
+        }
+        int enabledAt = 0;
+        for (TLRPC.Message message : messages) {
+            if (privateChatProtectionInboxPeer(owner, message) == 0) {
+                continue;
+            }
+            if (enabledAt == 0) {
+                // A cold configuration lookup and lazy schema setup happen before native transactions.
+                enabledAt = WegramPrivateChatProtectionStore.activationForCapture(currentAccount, owner, session);
+                if (enabledAt <= 0) {
+                    return null;
+                }
+            }
+            int contentDate = message.edit_date > 0 ? message.edit_date : message.date;
+            if (contentDate <= enabledAt) {
+                continue;
+            }
+            try {
+                ensurePrivateChatProtectionInbox();
+                return new PrivateChatProtectionCapture(owner, session, enabledAt);
+            } catch (SQLiteException e) {
+                FileLog.e(e);
+                return null;
+            }
+        }
+        return null;
+    }
+
+    private void capturePrivateChatProtectionBeforeCommit(PrivateChatProtectionCapture capture,
+            List<TLRPC.Message> messages) {
+        if (capture != null) {
+            capture.captured = capturePrivateChatProtectionInternal(capture.owner, capture.session, capture.enabledAt, messages);
+        }
+    }
+
+    private void writeCompactPrivateChatProtectionMessage(SQLitePreparedStatement messageWrite,
+            PrivateChatProtectionCapture capture, TLRPC.Message message) throws SQLiteException {
+        // Keep a compact update's standalone write behavior for all other storage work.
+        // Only this row and its protection reference need to share a commit.
+        database.executeFast("SAVEPOINT wegram_private_chat_native_message").stepThis().dispose();
+        try {
+            messageWrite.step();
+            capturePrivateChatProtectionBeforeCommit(capture, Collections.singletonList(message));
+        } finally {
+            database.executeFast("RELEASE wegram_private_chat_native_message").stepThis().dispose();
+        }
+    }
+
+    private boolean capturePrivateChatProtectionInternal(long owner, long session, int enabledAt,
+            List<TLRPC.Message> messages) {
+        if (enabledAt <= 0 || !canAccessPrivateChatProtectionInbox(owner, session)) {
+            return false;
+        }
+        SQLitePreparedStatement statement = null;
+        boolean saving = false;
+        try {
+            for (TLRPC.Message message : messages) {
+                final long peer = privateChatProtectionInboxPeer(owner, message);
+                final int contentDate = peer == 0 ? 0 : message.edit_date > 0 ? message.edit_date : message.date;
+                if (contentDate <= enabledAt) {
+                    continue;
+                }
+                if (statement == null) {
+                    ensurePrivateChatProtectionInbox();
+                    database.executeFast("SAVEPOINT wegram_private_chat_capture").stepThis().dispose();
+                    saving = true;
+                    // Replacing an older edit assigns a fresh sequence. A delayed acknowledgment for
+                    // the older sequence must never discard a newly arrived edit.
+                    statement = database.executeFast("INSERT OR REPLACE INTO wegram_private_chat_inbox "
+                            + "(owner, peer, mid, edit_date, content_date) SELECT ?, ?, ?, ?, ? "
+                            + "WHERE EXISTS (SELECT 1 FROM messages_v2 WHERE uid = ? AND mid = ? AND out = 0) "
+                            + "AND NOT EXISTS (SELECT 1 FROM wegram_private_chat_inbox "
+                            + "WHERE owner = ? AND peer = ? AND mid = ? AND edit_date >= ?)");
+                }
+                statement.requery();
+                statement.bindLong(1, owner);
+                statement.bindLong(2, peer);
+                statement.bindInteger(3, message.id);
+                statement.bindInteger(4, message.edit_date);
+                statement.bindInteger(5, contentDate);
+                statement.bindLong(6, peer);
+                statement.bindInteger(7, message.id);
+                statement.bindLong(8, owner);
+                statement.bindLong(9, peer);
+                statement.bindInteger(10, message.id);
+                statement.bindInteger(11, message.edit_date);
+                statement.step();
+            }
+            if (saving) {
+                database.executeFast("RELEASE wegram_private_chat_capture").stepThis().dispose();
+                saving = false;
+            }
+            return canAccessPrivateChatProtectionInbox(owner, session);
+        } catch (SQLiteException | RuntimeException e) {
+            FileLog.e(e);
+            return false;
+        } finally {
+            if (statement != null) {
+                statement.dispose();
+            }
+            if (saving) {
+                try {
+                    database.executeFast("ROLLBACK TO wegram_private_chat_capture").stepThis().dispose();
+                    database.executeFast("RELEASE wegram_private_chat_capture").stepThis().dispose();
+                } catch (SQLiteException e) {
+                    FileLog.e(e);
+                }
+            }
+        }
+    }
+
+    private static long privateChatProtectionInboxPeer(long owner, TLRPC.Message message) {
+        if (!(message instanceof TLRPC.TL_message) || message.out || message.from_scheduled || message.id <= 0
+                || message.guestchat_via_from != null || !(message.peer_id instanceof TLRPC.TL_peerUser)
+                || message.from_id != null && !(message.from_id instanceof TLRPC.TL_peerUser)) {
+            return 0;
+        }
+        final long peer = message.from_id == null ? message.peer_id.user_id : message.from_id.user_id;
+        return isOrdinaryPrivateDialog(owner, peer) && MessageObject.getDialogId(message) == peer ? peer : 0;
+    }
+
+    /** Runs on this account's storage queue. A null page means storage or session could not be verified. */
+    void loadPrivateChatProtectionPage(long owner, long session, int enabledAt, long afterSequence, int limit,
+            Utilities.Callback<ArrayList<PrivateChatProtectionInboxEntry>> completion) {
+        executeInStorageQueue(() -> completion.run(readPrivateChatProtectionPage(
+                owner, session, enabledAt, afterSequence, limit)));
+    }
+
+    private ArrayList<PrivateChatProtectionInboxEntry> readPrivateChatProtectionPage(
+            long owner, long session, int enabledAt, long afterSequence, int limit) {
+        if (enabledAt <= 0 || !canAccessPrivateChatProtectionInbox(owner, session)) {
+            return null;
+        }
+        final int pageSize = Math.min(Math.max(1, limit), PRIVATE_CHAT_PROTECTION_PAGE_LIMIT);
+        final ArrayList<PrivateChatProtectionInboxEntry> page = new ArrayList<>(pageSize);
+        SQLiteCursor cursor = null;
+        try {
+            if (privateChatProtectionInboxDatabase != database && !database.tableExists("wegram_private_chat_inbox")) {
+                return page;
+            }
+            if (privateChatProtectionPrunedSession != session || privateChatProtectionPrunedBefore != enabledAt) {
+                SQLitePreparedStatement prune = database.executeFast(
+                        "DELETE FROM wegram_private_chat_inbox WHERE owner = ? AND content_date <= ?");
+                try {
+                    prune.bindLong(1, owner);
+                    prune.bindInteger(2, enabledAt);
+                    prune.step();
+                    privateChatProtectionPrunedSession = session;
+                    privateChatProtectionPrunedBefore = enabledAt;
+                } finally {
+                    prune.dispose();
+                }
+            }
+            cursor = database.queryFinalized(
+                    "SELECT q.seq, q.peer, q.mid, q.edit_date, m.mid, m.data, u.data "
+                            + "FROM wegram_private_chat_inbox AS q "
+                            + "LEFT JOIN messages_v2 AS m ON m.uid = q.peer AND m.mid = q.mid AND m.out = 0 "
+                            + "LEFT JOIN users AS u ON u.uid = q.peer "
+                            + "WHERE q.owner = ? AND q.seq > ? AND q.content_date > ? ORDER BY q.seq LIMIT ?",
+                    owner, afterSequence, enabledAt, pageSize);
+            while (cursor.next()) {
+                final long sequence = cursor.longValue(0);
+                final long peer = cursor.longValue(1);
+                final int messageId = cursor.intValue(2);
+                final int editDate = cursor.intValue(3);
+                final boolean missing = cursor.isNull(4);
+                TLRPC.Message message = null;
+                TLRPC.User user = null;
+                if (!missing && isOrdinaryPrivateDialog(owner, peer)) {
+                    try {
+                        TLRPC.Message loaded = cursor.tlObjectValue(5, TLRPC.Message::TLdeserialize, true);
+                        if (privateChatProtectionInboxPeer(owner, loaded) == peer && loaded.id == messageId
+                                && loaded.edit_date == editDate) {
+                            int contentDate = editDate > 0 ? editDate : loaded.date;
+                            if (contentDate > enabledAt) {
+                                message = loaded;
+                                user = readPrivateDialogUser(cursor, 6);
+                            }
+                        }
+                    } catch (RuntimeException malformed) {
+                        // An unreadable row cannot authorize deletion.
+                    }
+                }
+                page.add(new PrivateChatProtectionInboxEntry(sequence, peer, messageId, message, user));
+            }
+            return canAccessPrivateChatProtectionInbox(owner, session) ? page : null;
+        } catch (SQLiteException e) {
+            FileLog.e(e);
+            return null;
+        } finally {
+            if (cursor != null) {
+                cursor.dispose();
+            }
+        }
+    }
+
+    void acknowledgePrivateChatProtection(long owner, long session, long sequence) {
+        acknowledgePrivateChatProtection(owner, session, Collections.singletonList(sequence));
+    }
+
+    void acknowledgePrivateChatProtection(long owner, long session, List<Long> sequences) {
+        if (sequences.isEmpty()) {
+            return;
+        }
+        executeInStorageQueue(() -> {
+            if (!canAccessPrivateChatProtectionInbox(owner, session)) {
+                return;
+            }
+            SQLitePreparedStatement statement = null;
+            try {
+                statement = database.executeFast("DELETE FROM wegram_private_chat_inbox WHERE owner = ? AND seq IN ("
+                        + TextUtils.join(",", sequences) + ")");
+                statement.bindLong(1, owner);
+                statement.step();
+            } catch (SQLiteException e) {
+                FileLog.e(e);
+            } finally {
+                if (statement != null) {
+                    statement.dispose();
+                }
+            }
+        });
+    }
+
+
+    // Runs on the storage queue after normal Telegram writes. A short update is
+    // indistinguishable from a full row once serialized, so only positive automation
+    // markers and IDs checked against full server history can clear an outgoing row.
+    PrivateChatProtectionCheck readPrivateChatProtectionBound(long owner, long session, long did, int messageId,
+            int editDate, boolean wholeChat, java.util.Set<Integer> verifiedAutomated) {
+        if (database == null || session == 0 || getUserConfig().getLocalDataSession(owner) != session
+                || !isOrdinaryPrivateDialog(owner, did) || messageId <= 0) {
+            return null;
+        }
+        SQLiteCursor cursor = null;
+        try {
+            cursor = database.queryFinalized("SELECT data FROM messages_v2 WHERE uid = ? AND mid = ? AND out = 0",
+                    did, messageId);
+            TLRPC.Message persisted = cursor.next()
+                    ? cursor.tlObjectValue(0, TLRPC.Message::TLdeserialize, true) : null;
+            cursor.dispose();
+            cursor = null;
+            if (persisted == null || persisted.id != messageId || persisted.edit_date != editDate) {
+                return null;
+            }
+            cursor = database.queryFinalized(
+                    "SELECT 1 FROM messages_holes WHERE uid = ? AND start = 1 AND end = 1"
+                    + " AND NOT EXISTS (SELECT 1 FROM messages_holes WHERE uid = ? AND (start = 0 OR end > start))",
+                    did, did);
+            boolean needsFullHistory = verifiedAutomated == null && !cursor.next();
+            cursor.dispose();
+            cursor = database.queryFinalized(
+                    "SELECT mid, data FROM messages_v2 WHERE uid = ? AND out != 0 ORDER BY mid DESC LIMIT ?",
+                    did, WegramPrivateChatSenderHistory.MAX_REMOTE_MESSAGES + 1);
+            int inspected = 0;
+            ArrayList<Integer> unresolvedOutgoing = new ArrayList<>();
+            while (cursor.next()) {
+                long mid = cursor.longValue(0);
+                if (mid <= 0 || mid > Integer.MAX_VALUE || ++inspected > WegramPrivateChatSenderHistory.MAX_REMOTE_MESSAGES) {
+                    return null;
+                }
+                TLRPC.Message outgoing = cursor.tlObjectValue(1, TLRPC.Message::TLdeserialize, true);
+                if (outgoing == null || !outgoing.out || outgoing.id != mid) {
+                    return null;
+                }
+                WegramPrivateChatSenderHistory.Evidence source = WegramPrivateChatSenderHistory.classify(outgoing, false);
+                if (source == WegramPrivateChatSenderHistory.Evidence.AUTOMATED
+                        || source == WegramPrivateChatSenderHistory.Evidence.NOT_OUTGOING
+                        || verifiedAutomated != null && verifiedAutomated.contains((int) mid)) {
+                    continue;
+                }
+                if (verifiedAutomated == null) {
+                    needsFullHistory = true;
+                } else if (mid > messageId) {
+                    // A newer compact update can arrive after the complete history check.
+                    unresolvedOutgoing.add((int) mid);
+                } else {
+                    return null;
+                }
+            }
+            cursor.dispose();
+            cursor = null;
+            if (!wholeChat) {
+                return new PrivateChatProtectionCheck(messageId, needsFullHistory, unresolvedOutgoing);
+            }
+            Integer bound = readDeletedPrivateDialogHistoryBound(did);
+            return bound != null && bound >= messageId && !hasUnsentPrivateMessages(did)
+                    ? new PrivateChatProtectionCheck(bound, needsFullHistory, unresolvedOutgoing) : null;
+        } catch (SQLiteException | RuntimeException e) {
+            FileLog.e(e);
+            return null;
+        } finally {
+            if (cursor != null) {
+                cursor.dispose();
+            }
+        }
+    }
+
+    /** Queued behind the normal deletion; verify both the conversation row and its message history are gone. */
+    public void checkDeletedPrivateDialogRemoved(long userId, Utilities.Callback<Boolean> callback) {
+        final long selfId = getUserConfig().getClientUserId();
+        final long session = getUserConfig().getLocalDataSession(selfId);
+        storageQueue.postRunnable(() -> {
+            boolean removed = false;
+            SQLiteCursor cursor = null;
+            if (database != null && session != 0 && getUserConfig().getLocalDataSession(selfId) == session
+                    && isOrdinaryPrivateDialog(selfId, userId)) {
+                try {
+                    cursor = database.queryFinalized("SELECT 1 FROM dialogs WHERE did = ? UNION ALL "
+                            + "SELECT 1 FROM messages_v2 WHERE uid = ? LIMIT 1", userId, userId);
+                    removed = !cursor.next();
+                } catch (SQLiteException e) {
+                    FileLog.e(e);
+                } finally {
+                    if (cursor != null) {
+                        cursor.dispose();
+                    }
+                }
+            }
+            final boolean result = removed;
+            AndroidUtilities.runOnUIThread(() -> callback.run(
+                    result && getUserConfig().getLocalDataSession(selfId) == session));
+        });
+    }
+
+    void loadWegramUnrepliedDetails(long owner, long session, long version, ArrayList<Long> peers,
+                                    Utilities.Callback<TLRPC.messages_Dialogs> completion) {
+        storageQueue.postRunnable(() -> {
+            TLRPC.messages_Dialogs loaded = null;
+            if (database != null && UserConfig.selectedAccount == currentAccount
+                    && WegramUnrepliedStore.isTrackingVersion(currentAccount, owner, session, version)) {
+                try {
+                    ArrayList<Long> users = new ArrayList<>(peers);
+                    ArrayList<Long> chats = new ArrayList<>();
+                    TLRPC.messages_Dialogs dialogs = loadDialogsByIds(TextUtils.join(",", peers), users, chats, new ArrayList<>());
+                    getUsersInternal(users, dialogs.users);
+                    if (!chats.isEmpty()) getChatsInternal(TextUtils.join(",", chats), dialogs.chats);
+                    loaded = dialogs;
+                } catch (Exception error) {
+                    FileLog.e(error);
+                }
+            }
+            TLRPC.messages_Dialogs result = loaded;
+            AndroidUtilities.runOnUIThread(() -> completion.run(result));
+        });
+    }
+
+    void seedWegramUnreplied(long owner, long session, long version, WegramUnrepliedStore.Snapshot snapshot, Runnable completion) {
+        Map<Integer, Long> candidates = new LinkedHashMap<>();
+        storageQueue.postRunnable(() -> seedWegramUnrepliedPage(owner, session, version, snapshot, candidates, 0, completion));
+    }
+
+    private void seedWegramUnrepliedPage(long owner, long session, long version, WegramUnrepliedStore.Snapshot snapshot,
+                                        Map<Integer, Long> candidates, long after, Runnable completion) {
+        if (database == null || UserConfig.selectedAccount != currentAccount
+                || !WegramUnrepliedStore.isTrackingVersion(currentAccount, owner, session, version)) {
+            AndroidUtilities.runOnUIThread(completion);
+            return;
+        }
+        ArrayList<WegramUnrepliedStore.Event> events = new ArrayList<>();
+        long last = after;
+        int count = 0;
+        SQLiteCursor cursor = null;
+        try {
+            cursor = database.queryFinalized(
+                    "SELECT d.did, u.data, m.data FROM dialogs AS d JOIN users AS u ON u.uid = d.did"
+                    + " JOIN messages_v2 AS m ON m.uid = d.did AND m.mid = d.last_mid"
+                    + " WHERE d.did > ? AND d.last_mid > 0 ORDER BY d.did LIMIT 96", after);
+            while (cursor.next()) {
+                last = cursor.longValue(0);
+                count++;
+                if (!WegramUnreplied.eligibleUser(owner, last, readPrivateDialogUser(cursor, 1))) {
+                    continue;
+                }
+                boolean reconcile = snapshot.reconcile;
+                TLRPC.Message message = cursor.tlObjectValue(2, TLRPC.Message::TLdeserialize, false);
+                TLRPC.Message dialogTop = message;
+                if (WegramPrivateChatSenderHistory.classify(message, false)
+                        == WegramPrivateChatSenderHistory.Evidence.AUTOMATED) {
+                    message = readUnrepliedBeforeAutomation(last, message.id, reconcile);
+                }
+                // An unclear outgoing, gap, or missing top message is not an initialization candidate.
+                if (WegramUnreplied.incoming(message, last)) {
+                    events.add(WegramUnrepliedStore.Event.incoming(last, message.id, message.date));
+                } else if (reconcile && hasLocalSendReceipt(last, message)) {
+                    events.add(WegramUnrepliedStore.Event.manualOutgoing(last, message));
+                } else if (reconcile && dialogTop != null && dialogTop.out && candidates.size() < WegramUnreplied.MAX_OUTGOING_PROOFS) {
+                    WegramUnrepliedStore.Pending pending = snapshot.get(last);
+                    if (pending != null && dialogTop.id > pending.messageId) {
+                        collectWegramUnrepliedOutgoing(last, pending.messageId, candidates);
+                    }
+                }
+            }
+        } catch (SQLiteException | RuntimeException error) {
+            FileLog.e(error);
+            AndroidUtilities.runOnUIThread(completion);
+            return;
+        } finally {
+            if (cursor != null) {
+                cursor.dispose();
+            }
+        }
+        final long next = last;
+        final boolean more = count == 96;
+        WegramUnrepliedStore.recordInitializationBatch(currentAccount, owner, session, version, events, written -> {
+            if (!written) {
+                AndroidUtilities.runOnUIThread(completion);
+            } else if (more) {
+                storageQueue.postRunnable(() -> seedWegramUnrepliedPage(owner, session, version, snapshot, candidates, next, completion));
+            } else {
+                WegramUnrepliedStore.completeInitialization(currentAccount, owner, session, version, initialized -> {
+                    if (initialized) {
+                        WegramUnreplied.queueExactOutgoing(currentAccount, owner, session, version, candidates);
+                    }
+                    completion.run();
+                });
+            }
+        });
+    }
+
+    private void collectWegramUnrepliedOutgoing(long peer, int after, Map<Integer, Long> candidates) throws SQLiteException {
+        SQLiteCursor cursor = database.queryFinalized(
+                "SELECT data FROM messages_v2 WHERE uid = ? AND mid > ? AND out = 1 AND send_state = 0 ORDER BY mid DESC LIMIT 8",
+                peer, after);
+        try {
+            while (candidates.size() < WegramUnreplied.MAX_OUTGOING_PROOFS && cursor.next()) {
+                TLRPC.Message message = cursor.tlObjectValue(0, TLRPC.Message::TLdeserialize, false);
+                if (WegramUnreplied.canCheckExactOutgoing(message, peer, after)) {
+                    candidates.putIfAbsent(message.id, peer);
+                }
+            }
+        } finally {
+            cursor.dispose();
+        }
+    }
+
+    private boolean hasLocalSendReceipt(long peer, TLRPC.Message message) throws SQLiteException {
+        // A cached TL_message alone is not evidence of who sent it: compact updates omit automation flags.
+        // Native random-ID rows identify messages sent by this installation, and send_state confirms delivery.
+        if (WegramPrivateChatSenderHistory.classify(message, true) != WegramPrivateChatSenderHistory.Evidence.MANUAL
+                || message.peer_id.user_id != peer) return false;
+        SQLiteCursor cursor = database.queryFinalized(
+                "SELECT 1 FROM randoms_v2 AS r JOIN messages_v2 AS m ON m.uid = r.uid AND m.mid = r.mid"
+                        + " WHERE r.uid = ? AND r.mid = ? AND r.random_id != 0 AND m.send_state = 0 LIMIT 1",
+                peer, message.id);
+        try {
+            return cursor.next();
+        } finally {
+            cursor.dispose();
+        }
+    }
+
+    private TLRPC.Message readUnrepliedBeforeAutomation(long peer, int topId, boolean reconcile) throws SQLiteException {
+        SQLiteCursor cursor = database.queryFinalized(
+                "SELECT data FROM messages_v2 WHERE uid = ? AND mid > 0 AND mid < ? ORDER BY mid DESC LIMIT 32",
+                peer, topId);
+        TLRPC.Message incoming = null;
+        try {
+            while (cursor.next()) {
+                TLRPC.Message prior = cursor.tlObjectValue(0, TLRPC.Message::TLdeserialize, false);
+                if (WegramUnreplied.incoming(prior, peer) || reconcile && hasLocalSendReceipt(peer, prior)) {
+                    incoming = prior;
+                    break;
+                }
+                if (WegramPrivateChatSenderHistory.classify(prior, false)
+                        != WegramPrivateChatSenderHistory.Evidence.AUTOMATED) {
+                    break;
+                }
+            }
+        } finally {
+            cursor.dispose();
+        }
+        if (incoming == null) {
+            return null;
+        }
+        cursor = database.queryFinalized("SELECT 1 FROM messages_holes WHERE uid = ? AND start < ? AND end > ? LIMIT 1",
+                peer, topId, incoming.id);
+        try {
+            return cursor.next() ? null : incoming;
+        } finally {
+            cursor.dispose();
+        }
+    }
+    void reconcileWegramUnrepliedDeletedMessage(long owner, long session, long peer, int removedId) {
+        long version = WegramUnrepliedStore.trackingVersion(currentAccount, owner, session);
+        reconcileWegramUnrepliedDeletedMessages(owner, session, version, Collections.singletonMap(peer, removedId));
+    }
+
+    private void reconcileWegramUnrepliedDeletedMessages(long owner, long session, long version, Map<Long, Integer> withdrawn) {
+        storageQueue.postRunnable(() -> {
+            if (database == null || !WegramUnrepliedStore.isTrackingVersion(currentAccount, owner, session, version)) {
+                return;
+            }
+            List<WegramUnrepliedStore.Event> events = new ArrayList<>(withdrawn.size());
+            try {
+                for (Map.Entry<Long, Integer> entry : withdrawn.entrySet()) {
+                    long peer = entry.getKey();
+                    int removedId = entry.getValue();
+                    if (!isOrdinaryPrivateDialog(owner, peer)
+                            || database.executeInt("SELECT 1 FROM dialogs WHERE did = ?", peer) == null) continue;
+                    // Run after native deletion so older IDs, not the stale dialog top, determine the fallback.
+                    TLRPC.Message prior = readUnrepliedBeforeAutomation(peer, removedId, false);
+                    if (WegramUnreplied.incoming(prior, peer)) {
+                        events.add(WegramUnrepliedStore.Event.reconcilePrevious(peer, prior.id, prior.date, removedId));
+                    }
+                }
+                WegramUnrepliedStore.recordEvents(currentAccount, owner, session, version, events, null);
+            } catch (SQLiteException | RuntimeException error) {
+                FileLog.e(error);
+            }
+        });
+    }
+
     public void getUsersInternal(ArrayList<Long> userIds, ArrayList<TLRPC.User> result) throws Exception {
         getUsersInternal(userIds, result, false);
     }
@@ -12816,7 +13640,8 @@ public class MessagesStorage extends BaseController {
 
     }
 
-    private void putMessagesInternal(ArrayList<TLRPC.Message> messages, boolean withTransaction, boolean doNotUpdateDialogDate, int downloadMask, boolean ifNoLastMessage, int mode, long threadMessageId) {
+    private void putMessagesInternal(ArrayList<TLRPC.Message> messages, boolean withTransaction, boolean doNotUpdateDialogDate, int downloadMask,
+            boolean ifNoLastMessage, int mode, long threadMessageId, PrivateChatProtectionCapture protectionCapture) {
         if (messages != null) {
             ArrayList<TL_ephemeral.EphemeralMessage> ephemeralMessages = null;
             for (TLRPC.Message message : messages) {
@@ -13678,7 +14503,11 @@ public class MessagesStorage extends BaseController {
                         } else {
                             statement.bindInteger(pointer++, 0);
                         }
-                        statement.step();
+                        if (!withTransaction && !isTopic && protectionCapture != null) {
+                            writeCompactPrivateChatProtectionMessage(statement, protectionCapture, message);
+                        } else {
+                            statement.step();
+                        }
 
                         if (repliesData != null) {
                             repliesData.reuse();
@@ -14172,6 +15001,7 @@ public class MessagesStorage extends BaseController {
                 }
 
                 if (withTransaction) {
+                    capturePrivateChatProtectionBeforeCommit(protectionCapture, messages);
                     database.commitTransaction();
                     databaseInTransaction = false;
                 }
@@ -14316,9 +15146,32 @@ public class MessagesStorage extends BaseController {
             return;
         }
         if (useQueue) {
-            storageQueue.postRunnable(() -> putMessagesInternal(messages, withTransaction, doNotUpdateDialogDate, downloadMask, ifNoLastMessage, mode, threadMessageId));
+            storageQueue.postRunnable(() -> putMessagesInternal(messages, withTransaction, doNotUpdateDialogDate,
+                    downloadMask, ifNoLastMessage, mode, threadMessageId, null));
         } else {
-            putMessagesInternal(messages, withTransaction, doNotUpdateDialogDate, downloadMask, ifNoLastMessage, mode, threadMessageId);
+            putMessagesInternal(messages, withTransaction, doNotUpdateDialogDate, downloadMask,
+                    ifNoLastMessage, mode, threadMessageId, null);
+        }
+    }
+
+    void putLiveMessagesForPrivateChatProtection(ArrayList<TLRPC.Message> messages, boolean withTransaction,
+            boolean useQueue, int downloadMask, Utilities.Callback<Boolean> completion) {
+        if (messages == null || messages.isEmpty()) {
+            return;
+        }
+        final long owner = getUserConfig().getClientUserId();
+        final long session = getUserConfig().getLocalDataSession(owner);
+        Runnable write = () -> {
+            PrivateChatProtectionCapture capture = preparePrivateChatProtectionCapture(owner, session, messages);
+            putMessagesInternal(messages, withTransaction, false, downloadMask, false, 0, 0, capture);
+            if (canAccessPrivateChatProtectionInbox(owner, session)) {
+                completion.run(capture != null && capture.captured);
+            }
+        };
+        if (useQueue) {
+            storageQueue.postRunnable(write);
+        } else {
+            write.run();
         }
     }
 
@@ -15473,6 +16326,13 @@ public class MessagesStorage extends BaseController {
     private ArrayList<Long> markMessagesAsDeletedInternal(long dialogId, ArrayList<Integer> messages, boolean deleteFiles, int mode, int threadMessageId) {
         SQLiteCursor cursor = null;
         SQLitePreparedStatement state = null;
+        long unrepliedOwner = getUserConfig().getClientUserId();
+        long unrepliedSession = getUserConfig().getLocalDataSession(unrepliedOwner);
+        long unrepliedVersion = mode == 0 && (dialogId == 0 || isOrdinaryPrivateDialog(unrepliedOwner, dialogId))
+                ? WegramUnrepliedStore.trackingVersion(currentAccount, unrepliedOwner, unrepliedSession)
+                : WegramUnrepliedStore.NO_TRACKING;
+        Map<Long, Set<Integer>> deletedPrivate = null;
+        Set<Integer> missingNonChannel = Collections.emptySet();
         try {
             if (getUserConfig().getClientUserId() == dialogId) {
                 database.executeFast(String.format(Locale.US, "DELETE FROM tag_message_id WHERE mid IN(%s)", TextUtils.join(",", messages))).stepThis().dispose();
@@ -16033,6 +16893,20 @@ public class MessagesStorage extends BaseController {
                 if (topicUpdatesInUi != null) {
                     getMessagesController().getTopicsController().processUpdate(topicUpdatesInUi);
                 }
+                if (unrepliedVersion != WegramUnrepliedStore.NO_TRACKING) {
+                    deletedPrivate = new HashMap<>();
+                    if (dialogId != 0) {
+                        deletedPrivate.put(dialogId, new HashSet<>(messages));
+                    } else {
+                        for (int i = 0; i < messagesByDialogs.size(); i++) {
+                            long peer = messagesByDialogs.keyAt(i);
+                            if (isOrdinaryPrivateDialog(unrepliedOwner, peer)) {
+                                deletedPrivate.put(peer, new HashSet<>(messagesByDialogs.valueAt(i)));
+                            }
+                        }
+                        missingNonChannel = new HashSet<>(unknownMessages);
+                    }
+                }
             }
             return dialogsIds;
         } catch (Exception e) {
@@ -16046,6 +16920,11 @@ public class MessagesStorage extends BaseController {
             }
             if (state != null) {
                 state.dispose();
+            }
+            if (deletedPrivate != null) {
+                WegramUnrepliedStore.recordNativeDeletions(currentAccount, unrepliedOwner, unrepliedSession,
+                        unrepliedVersion, deletedPrivate, missingNonChannel, withdrawn ->
+                                reconcileWegramUnrepliedDeletedMessages(unrepliedOwner, unrepliedSession, unrepliedVersion, withdrawn));
             }
         }
         return null;
@@ -17037,7 +17916,21 @@ public class MessagesStorage extends BaseController {
 
     // put messages in data base while load history
     public void putMessages(TLRPC.messages_Messages messages, long dialogId, int load_type, int max_id, boolean createDialog, int mode, long threadMessageId) {
+        putMessages(messages, dialogId, load_type, max_id, createDialog, mode, threadMessageId, null);
+    }
+
+    void putEditedMessagesForPrivateChatProtection(TLRPC.messages_Messages messages, long dialogId,
+            Utilities.Callback<Boolean> completion) {
+        putMessages(messages, dialogId, -2, 0, false, 0, 0, completion);
+    }
+
+    private void putMessages(TLRPC.messages_Messages messages, long dialogId, int load_type, int max_id,
+            boolean createDialog, int mode, long threadMessageId, Utilities.Callback<Boolean> protectionCompletion) {
+        final long protectionOwner = protectionCompletion == null ? 0 : getUserConfig().getClientUserId();
+        final long protectionSession = protectionCompletion == null ? 0 : getUserConfig().getLocalDataSession(protectionOwner);
         storageQueue.postRunnable(() -> {
+            final PrivateChatProtectionCapture protectionCapture = protectionCompletion == null ? null
+                    : preparePrivateChatProtectionCapture(protectionOwner, protectionSession, messages.messages);
             SQLitePreparedStatement state_messages = null;
             SQLitePreparedStatement state_messages_topics = null;
             SQLitePreparedStatement state_media = null;
@@ -17604,6 +18497,7 @@ public class MessagesStorage extends BaseController {
                         updateDialogs = true;
                     }
 
+                    capturePrivateChatProtectionBeforeCommit(protectionCapture, messages.messages);
                     database.commitTransaction();
 
                     if (createDialog || updateDialogs) {
@@ -17651,6 +18545,9 @@ public class MessagesStorage extends BaseController {
                 }
                 if (cursor != null) {
                     cursor.dispose();
+                }
+                if (protectionCompletion != null && canAccessPrivateChatProtectionInbox(protectionOwner, protectionSession)) {
+                    protectionCompletion.run(protectionCapture != null && protectionCapture.captured);
                 }
             }
         });

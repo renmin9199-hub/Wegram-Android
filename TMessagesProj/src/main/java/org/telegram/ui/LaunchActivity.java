@@ -131,6 +131,7 @@ import org.telegram.messenger.NotificationCenter;
 import org.telegram.messenger.NotificationAccountIdentity;
 import org.telegram.messenger.NotificationsController;
 import org.telegram.messenger.OpenAttachedMenuBotReceiver;
+import org.telegram.messenger.OpenChatReceiver;
 import org.telegram.messenger.PushAccountRouter;
 import org.telegram.messenger.PushListenerController;
 import org.telegram.messenger.R;
@@ -140,6 +141,8 @@ import org.telegram.messenger.SharedPrefsHelper;
 import org.telegram.messenger.TopicsController;
 import org.telegram.messenger.UserConfig;
 import org.telegram.messenger.WegramChatPreferences;
+import org.telegram.messenger.WegramPrivateChatProtection;
+import org.telegram.messenger.WegramUnreplied;
 import org.telegram.messenger.UserObject;
 import org.telegram.messenger.Utilities;
 import org.telegram.messenger.browser.Browser;
@@ -1276,6 +1279,8 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
             showTosActivity(account, UserConfig.getInstance(account).unacceptedTermsOfService);
         }
         updateCurrentConnectionState(currentAccount);
+        WegramPrivateChatProtection.onForegroundAccountChanged();
+        WegramUnreplied.onConnectionStateChanged(currentAccount);
 
         switchingAccount = false;
     }
@@ -1555,7 +1560,14 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
 
     @SuppressLint("Range")
     private boolean handleIntent(Intent intent, boolean isNew, boolean restore, boolean fromPassword, Browser.Progress progress, boolean rebuildFragments, boolean openedTelegram) {
-        if (NotificationAccountIdentity.isStale(intent)) {
+        final boolean attachedBotShortcut = OpenAttachedMenuBotReceiver.isShortcutAction(intent);
+        if (NotificationAccountIdentity.isStale(intent)
+                || (OpenChatReceiver.isOpenChatAction(intent) || attachedBotShortcut)
+                && !NotificationAccountIdentity.isCurrent(intent, intent.getIntExtra("currentAccount", -1))) {
+            return false;
+        }
+        final long shortcutBotId = attachedBotShortcut ? OpenAttachedMenuBotReceiver.getShortcutBotId(intent) : 0;
+        if (attachedBotShortcut && shortcutBotId == 0) {
             return false;
         }
         if (GiftInfoBottomSheet.handleIntent(intent, progress)) {
@@ -1622,7 +1634,6 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
         boolean newContactAlert = false;
         boolean scanQr = false;
         boolean openBot = false;
-        long botId = 0;
         long botType = -1;
         String searchQuery = null;
         String callSearchQuery = null;
@@ -2929,7 +2940,7 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
                     open_settings = 1;
                 } else if (intent.getAction().equals("new_dialog")) {
                     open_new_dialog = 1;
-                } else if (intent.getAction().startsWith("com.tmessages.openchat")) {
+                } else if (OpenChatReceiver.isOpenChatAction(intent)) {
 //                    Integer chatIdInt = intent.getIntExtra("chatId", 0);
                     long chatId = intent.getLongExtra("chatId", 0);
 //                    Integer userIdInt = intent.getIntExtra("userId", 0);
@@ -2997,11 +3008,8 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
                             showDialogsList = true;
                         }
                     }
-                } else if (intent.getAction().startsWith(OpenAttachedMenuBotReceiver.ACTION)) {
-                    botId = intent.getLongExtra("botId", 0);
-                    if (botId != 0) {
-                        openBot = true;
-                    }
+                } else if (attachedBotShortcut) {
+                    openBot = true;
                 } else if (intent.getAction().equals("com.tmessages.openplayer")) {
                     showPlayer = true;
                 } else if (intent.getAction().equals("org.tmessages.openlocations")) {
@@ -3343,7 +3351,8 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
                 }
                 pushOpened = true;
             } else if (openBot) {
-                processAttachedMenuBotFromShortcut(botId);
+                final int shortcutAccount = intentAccount[0];
+                AndroidUtilities.runOnUIThread(() -> processAttachedMenuBotFromShortcut(shortcutBotId, shortcutAccount, intent));
                 pushOpened = false;
             }
         }
@@ -5764,7 +5773,15 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
 
     }
 
-    private void processAttachedMenuBotFromShortcut(long botId) {
+    private boolean canOpenAttachedBotShortcut(Intent shortcut, int account) {
+        return !isFinishing() && !isDestroyed() && currentAccount == account
+                && NotificationAccountIdentity.isCurrent(shortcut, account);
+    }
+
+    private void processAttachedMenuBotFromShortcut(long botId, int account, Intent shortcut) {
+        if (!canOpenAttachedBotShortcut(shortcut, account)) {
+            return;
+        }
         for (int i = 0; i < visibleDialogs.size(); i++) {
             if (visibleDialogs.get(i) instanceof BotWebViewSheet) {
                 BotWebViewSheet addedDialog = (BotWebViewSheet) visibleDialogs.get(i);
@@ -5789,20 +5806,43 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
                 }
             }
         }
-        Utilities.Callback<TLRPC.User> open = user -> {
-            MessagesController.getInstance(currentAccount).openApp(user, 0);
+        final BaseFragment destination = actionBarLayout.getSafeLastFragment();
+        if (destination == null || destination.getCurrentAccount() != account) {
+            return;
+        }
+        MessagesController controller = MessagesController.getInstance(account);
+        Utilities.Callback<TLRPC.User> open = stored -> {
+            if (!canOpenAttachedBotShortcut(shortcut, account) || actionBarLayout.getSafeLastFragment() != destination) {
+                return;
+            }
+            TLRPC.User cached = controller.getUser(botId);
+            TLRPC.User bot = cached == null ? stored : cached;
+            if (bot == null || bot.id != botId || !bot.bot) {
+                return;
+            }
+            if (cached == null) {
+                controller.putUser(bot, true);
+            }
+            // The native Mini App flow can load bot info before opening. Recheck at that boundary too.
+            Browser.Progress opening = new Browser.Progress() {
+                @Override
+                public void end() {
+                    if (!canOpenAttachedBotShortcut(shortcut, account) || actionBarLayout.getSafeLastFragment() != destination) {
+                        cancel();
+                    }
+                }
+            };
+            controller.openApp(destination, bot, null, destination.getClassGuid(), opening);
         };
-        TLRPC.User bot = MessagesController.getInstance(currentAccount).getUser(botId);
+        TLRPC.User bot = controller.getUser(botId);
         if (bot != null) {
             open.run(bot);
             return;
         }
-        MessagesStorage.getInstance(currentAccount).getStorageQueue().postRunnable(() -> {
-            TLRPC.User user = MessagesStorage.getInstance(currentAccount).getUser(botId);
-            AndroidUtilities.runOnUIThread(() -> {
-                MessagesController.getInstance(currentAccount).putUser(user, true);
-                open.run(user);
-            });
+        MessagesStorage storage = MessagesStorage.getInstance(account);
+        storage.getStorageQueue().postRunnable(() -> {
+            TLRPC.User user = storage.getUser(botId);
+            AndroidUtilities.runOnUIThread(() -> open.run(user));
         });
     }
 
@@ -6960,6 +7000,7 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
         }
         ApplicationLoader.mainInterfaceVisibleInSplitScreen = keepSplitScreenConnection;
         ApplicationLoader.mainInterfacePaused = true;
+        WegramPrivateChatProtection.onForegroundAccountChanged();
         BackgroundConnectionPolicy.onForegroundStateChanged();
         int account = currentAccount;
         Utilities.stageQueue.postRunnable(() -> {
@@ -7326,6 +7367,8 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
         ApplicationLoader.mainInterfaceVisibleInSplitScreen = false;
         ApplicationLoader.mainInterfacePaused = false;
         BackgroundConnectionPolicy.onForegroundStateChanged();
+        WegramPrivateChatProtection.onForegroundAccountChanged();
+        WegramUnreplied.onConnectionStateChanged(currentAccount);
         MessagesController.getInstance(currentAccount).sortDialogs(null);
         showLanguageAlert();
         Utilities.stageQueue.postRunnable(() -> {

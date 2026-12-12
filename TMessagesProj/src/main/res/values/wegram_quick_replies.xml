@@ -1,7 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="WgQuickReplies">Quick Replies</string>
-    <string name="WgQuickRepliesSummary">Manage replies for this account</string>
     <string name="WgQuickReplyAdd">Add Quick Reply</string>
     <string name="WgQuickReplyEdit">Edit Quick Reply</string>
     <string name="WgQuickReplyEmpty">Save a reply to find it by command or keyword while typing in a chat.</string>

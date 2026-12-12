@@ -4,7 +4,7 @@ import hashlib
 import json
 import unittest
 
-from public_release import APK_FIELDS, Response, verify_github, verify_preflight, verify_public
+from public_release import APK_FIELDS, Response, verify_github, verify_preflight, verify_public, verify_update_feed
 from release_common import format_release_notes
 
 
@@ -29,7 +29,8 @@ CDN = "https://release-assets.githubusercontent.com/asset/identity?signature=syn
 ZH = "https://wegram.cc/"
 EN = "https://wegram.cc/en/"
 MIRROR = f"https://download.wegram.cc/{NAME}"
-FEED = "https://wegram.cc/android/update.json"
+FEED = "https://wegram.cc/updates/android.json"
+FEED_HEADERS = {"Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store"}
 TIME = "2026-12-05T12:00:00Z"
 
 
@@ -102,9 +103,18 @@ class PublicReleaseTests(unittest.TestCase):
         self.transport.set(MIRROR, ASSET)
         self.transport.set(ZH, website(self.manifest))
         self.transport.set(EN, website(self.manifest, locale="en"))
-        self.transport.set(FEED, {"packageName": self.manifest["packageName"], "versionCode": self.manifest["versionCode"],
-                                  "sizeBytes": len(ASSET), "sha256": self.manifest["apkSha256"], "apkUrl": MIRROR})
+        self.set_feed()
         self.checked_apks = []
+
+    def set_feed(self, *, final=None, headers=FEED_HEADERS, **changes):
+        data = {
+            "schemaVersion": 1, "releaseChannel": "public-beta",
+            "packageName": "app.wegram.android.beta", "versionName": "13.2.2", "versionCode": 73859,
+            "abi": "arm64-v8a", "sizeBytes": len(ASSET), "sha256": self.manifest["apkSha256"],
+            "signingCertificateSha256": self.manifest["signingCertificateSha256"], "apkUrl": DOWNLOAD,
+        }
+        data.update(changes)
+        self.transport.set(FEED, data, final=final, headers=headers)
 
     def set_tag(self, sha):
         self.transport.set(GITHUB_REF, {"ref": f"refs/tags/{TAG}", "object": {"type": "commit", "sha": sha}})
@@ -133,6 +143,7 @@ class PublicReleaseTests(unittest.TestCase):
     def test_normal_public_all_surfaces(self):
         result = self.public()
         self.assertEqual(result["updateFeed"]["status"], "PASS")
+        self.assertEqual(result["updateFeed"]["apkUrl"], DOWNLOAD)
         self.assertEqual(len(result["websitePages"]), 2)
         self.assertEqual(result["githubApk"]["finalUrl"], CDN.split("?")[0])
         self.assertEqual(result["mirrors"][0]["sha256"], self.manifest["apkSha256"])
@@ -264,10 +275,35 @@ class PublicReleaseTests(unittest.TestCase):
             self.github()
 
     def test_update_feed_different_apk(self):
-        self.transport.set(FEED, {"packageName": self.manifest["packageName"], "versionCode": self.manifest["versionCode"],
-                                  "sizeBytes": len(ASSET), "sha256": self.manifest["apkSha256"], "apkUrl": "https://other.invalid/old.apk"})
-        with self.assertRaisesRegex(ValueError, "different build or a non-inventoried APK"):
+        for changed in (
+                {"apkUrl": MIRROR}, {"apkUrl": "https://other.invalid/old.apk"}, {"versionCode": 73849},
+                {"releaseChannel": "test"}, {"packageName": "app.wegram.android"},
+                {"signingCertificateSha256": "0" * 64}, {"abi": "x86_64"}, {"schemaVersion": True}):
+            with self.subTest(changed=changed):
+                self.set_feed(**changed)
+                with self.assertRaisesRegex(ValueError, "does not match the verified GitHub release"):
+                    self.public()
+
+    def test_update_feed_cannot_cache_or_redirect(self):
+        for headers in ({}, {**FEED_HEADERS, "Cache-Control": "public, max-age=600"}):
+            with self.subTest(headers=headers):
+                self.set_feed(headers=headers)
+                with self.assertRaisesRegex(ValueError, "Cache-Control: no-store"):
+                    self.public()
+        self.set_feed(final="https://wegram.cc/latest/android.json")
+        with self.assertRaisesRegex(ValueError, "update feed redirected"):
             self.public()
+
+    def test_github_stage_does_not_need_the_website_update_feed(self):
+        self.transport.set(FEED, b"", status=404)
+        self.assertEqual(self.github()["githubApk"]["sha256"], self.manifest["apkSha256"])
+        self.assertNotIn(FEED, self.transport.requests)
+
+    def test_update_feed_rejects_an_apk_the_client_cannot_download(self):
+        self.manifest["apkSize"] = 256 * 1024 * 1024 + 1
+        with self.assertRaisesRegex(ValueError, "updater's download size limit"):
+            verify_update_feed(FEED, self.manifest, self.transport)
+        self.assertNotIn(FEED, self.transport.requests)
 
 
 if __name__ == "__main__":

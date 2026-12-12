@@ -55,6 +55,9 @@ def check_release(args, report):
     required = read_json(CONFIG)
     require(config['repository'] == REPOSITORY and set(required['websitePages']) <= set(config['websitePages']),
             "The configured release repository or public website inventory is incomplete.")
+    if args.mode == 'public' and args.public_phase == 'all':
+        require(config.get('updateFeed') == required['updateFeed'],
+                "The public release gate must verify the configured application update feed.")
     if args.mode == 'preflight':
         report['checks']['preflight'] = verify_preflight(m, config=config)
         require(git(repo, args.git, 'rev-parse', 'HEAD').decode().strip() == m['gitCommit']
