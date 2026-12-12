@@ -23,8 +23,12 @@ test -f "$apk"
 mkdir "$output"
 export JAVA_HOME="$JAVA_HOME_21_X64"
 export PATH="$JAVA_HOME/bin:$PATH"
-export ANDROID_AVD_HOME="$RUNNER_TEMP/wegram-android-avd"
-mkdir "$ANDROID_AVD_HOME"
+# Keep older SDK tools and the current emulator on the same disposable Android home.
+export ANDROID_SDK_HOME="$RUNNER_TEMP/wegram-android-home"
+export ANDROID_USER_HOME="$ANDROID_SDK_HOME/.android"
+export ANDROID_EMULATOR_HOME="$ANDROID_USER_HOME"
+export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+mkdir -p "$ANDROID_AVD_HOME"
 unset ADB_SERVER_SOCKET ADB_SERVER_HOST ADB_SERVER_PORT ANDROID_ADB_SERVER_PORT \
     ANDROID_ADB_SERVER_ADDRESS ANDROID_SERIAL
 
@@ -37,7 +41,16 @@ avd='wegram-testdc-api35'
 
 sdkmanager --sdk_root="$sdk" --install 'emulator' "$image" </dev/null
 "$emulator" -accel-check | tee "$output/kvm-check.txt"
-printf 'no\n' | avdmanager create avd --name "$avd" --package "$image" --abi x86_64
+# Start the daemon locally. ADB treats an explicit -H as a remote server and will not start it.
+"$adb_program" -P 5037 start-server
+printf 'no\n' | avdmanager create avd -n "$avd" -k "$image" -p "$ANDROID_AVD_HOME/$avd.avd"
+test -f "$ANDROID_AVD_HOME/$avd.ini"
+test -f "$ANDROID_AVD_HOME/$avd.avd/config.ini"
+"$emulator" -list-avds | tee "$output/avd-list.txt"
+if ! grep -Fxq "$avd" "$output/avd-list.txt"; then
+    printf 'Emulator did not find the created AVD %s.\n' "$avd" >&2
+    exit 2
+fi
 
 "$emulator" -avd "$avd" -port 5554 -accel on -no-window -no-snapshot -no-audio \
     -no-boot-anim -gpu swiftshader -memory 3072 -cores 2 > "$output/emulator.log" 2>&1 &

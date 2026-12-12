@@ -162,9 +162,11 @@ def read_private_api(path):
 
 def isolated_environment(scratch, jdk, sdk, api=None):
     stripped = {"GRADLE_OPTS", "JAVA_OPTS", "JAVA_TOOL_OPTIONS", "JDK_JAVA_OPTIONS", "_JAVA_OPTIONS",
-                "CLASSPATH", "WEGRAM_DEV_PROPERTIES_FILE", "ANDROID_SDK_HOME", "ANDROID_AVD_HOME"}
+                "CLASSPATH", "ANDROID_SDK_HOME", "ANDROID_AVD_HOME", "GH_TOKEN", "GITHUB_TOKEN",
+                "SSH_AUTH_SOCK", "GOOGLE_APPLICATION_CREDENTIALS", "ACTIONS_RUNTIME_TOKEN",
+                "ACTIONS_ID_TOKEN_REQUEST_TOKEN", "ACTIONS_ID_TOKEN_REQUEST_URL"}
     env = {key: value for key, value in os.environ.items()
-           if key.upper() not in stripped and not key.upper().startswith("ORG_GRADLE_PROJECT_")}
+           if key.upper() not in stripped and not key.upper().startswith(("ORG_GRADLE_PROJECT_", "WEGRAM_"))}
     env.update(JAVA_HOME=str(jdk), ANDROID_HOME=str(sdk), ANDROID_SDK_ROOT=str(sdk),
                ANDROID_USER_HOME=str(scratch / "android-home"), GRADLE_USER_HOME=str(scratch / "gradle-home"),
                CMAKE_BUILD_PARALLEL_LEVEL="2",

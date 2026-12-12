@@ -49,6 +49,7 @@ jobs:
         timeout-minutes: 10
         run: |
           python3 -B Tools/tests/android_emulator_smoke_test.py
+          python3 -B Tools/tests/wegram_test_dc_builder_test.py
           export JAVA_HOME="$JAVA_HOME_21_X64"
           export PATH="$JAVA_HOME/bin:$PATH"
           sdk_tools="$ANDROID_SDK_ROOT/cmdline-tools/latest/bin"
@@ -63,6 +64,7 @@ jobs:
             'platforms;android-36' 'build-tools;36.0.0' 'ndk;27.2.12479018' 'cmake;3.22.1' </dev/null
 
       - name: Build isolated x86_64 Test DC APK with no Telegram login configuration
+        id: test-apk
         timeout-minutes: 55
         run: |
           python3 -B Tools/tests/build_telegram_test_dc.py \
@@ -72,6 +74,7 @@ jobs:
           df -h "$RUNNER_TEMP" "$ANDROID_SDK_ROOT"
 
       - name: Boot native x86_64 system image and run offline smoke
+        id: runtime
         timeout-minutes: 15
         run: |
           bash Tools/tests/run_github_android_emulator.sh \
@@ -81,15 +84,26 @@ jobs:
 
       - name: Summarize smoke and unverified flows
         if: always()
+        env:
+          APK_OUTCOME: ${{ steps.test-apk.outcome }}
+          RUNTIME_OUTCOME: ${{ steps.runtime.outcome }}
         run: |
           report="$RUNNER_TEMP/wegram-android-evidence/runtime/report.json"
           if [[ -f "$report" ]]; then
             result="$(jq -r '.status' "$report")"
+          elif [[ "$RUNTIME_OUTCOME" == failure ]]; then
+            result=FAIL
           else
             result=PARTIAL
           fi
+          case "$APK_OUTCOME" in
+            success) apk_result=PASS ;;
+            failure) apk_result=FAIL ;;
+            *) apk_result=PARTIAL ;;
+          esac
           {
             printf '## x86_64 Test DC emulator smoke · %s\n\n' "$result"
+            printf 'Isolated x86_64 APK build and preflight: %s.\n\n' "$apk_result"
             printf 'Page size requested: %s bytes. See job steps and runtime report for evidence.\n\n' "$QA_PAGE_SIZE"
             printf 'PARTIAL: Telegram login, account switching with real sessions, message delivery, production-signed ARM64 and Play-distributed builds are outside this run.\n'
           } >> "$GITHUB_STEP_SUMMARY"
@@ -102,6 +116,7 @@ jobs:
           path: |
             ${{ runner.temp }}/wegram-testdc-build/testdc-build.json
             ${{ runner.temp }}/wegram-android-evidence/kvm-check.txt
+            ${{ runner.temp }}/wegram-android-evidence/avd-list.txt
             ${{ runner.temp }}/wegram-android-evidence/emulator.log
             ${{ runner.temp }}/wegram-android-evidence/testdc-runtime-marker.txt
             ${{ runner.temp }}/wegram-android-evidence/runtime/report.json
