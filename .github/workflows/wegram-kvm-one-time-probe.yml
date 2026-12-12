@@ -1,4 +1,4 @@
-name: Wegram one-time KVM preflight
+name: Wegram one-time 16 KiB KVM preflight
 on:
   push:
     branches: [qa/wegram-kvm-probe-74309]
@@ -21,7 +21,7 @@ jobs:
           sdkmanager_bin=$(find "$ANDROID_HOME/cmdline-tools" -type f -name sdkmanager -print | sort -V | tail -n 1)
           test -x "$sdkmanager_bin"
           avdmanager_bin="${sdkmanager_bin%/*}/avdmanager"
-          image='system-images;android-35;google_apis;x86_64'
+          image='system-images;android-35;google_apis_ps16k;x86_64'
           "$sdkmanager_bin" --sdk_root="$ANDROID_HOME" --install "emulator" "platform-tools" "$image" > "$RUNNER_TEMP/sdk-install.log" 2>&1 || { tail -n 50 "$RUNNER_TEMP/sdk-install.log"; exit 1; }
           df -h "$ANDROID_HOME"
           emulator -accel-check
@@ -41,7 +41,9 @@ jobs:
             if [ "$(adb -s emulator-5554 shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ]; then
               adb -s emulator-5554 shell getprop ro.build.version.sdk
               adb -s emulator-5554 shell uname -m
-              adb -s emulator-5554 shell getconf PAGE_SIZE
+              page_size="$(adb -s emulator-5554 shell getconf PAGE_SIZE | tr -d '\r')"
+              printf 'Runtime page size: %s\n' "$page_size"
+              test "$page_size" = 16384
               exit 0
             fi
             kill -0 "$emulator_pid" 2>/dev/null || break
