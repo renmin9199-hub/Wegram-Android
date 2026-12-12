@@ -54,9 +54,11 @@ gh workflow run android-emulator-smoke.yml -R renmin9199-hub/Wegram-Android --re
 gh workflow run android-emulator-smoke.yml -R renmin9199-hub/Wegram-Android --ref main -f mode=source
 ```
 
+默认分支按改动选中的 10 个主机检查已通过。本轮只针对工作流、账号连接及 Test DC 隔离改动验收。[默认分支源码选测](https://github.com/renmin9199-hub/Wegram-Android/actions/runs/48937820501)
+
 已在标准 Runner 上实际启动 Android API 35 的 x86_64 4 KiB 与 16 KiB 镜像，两次均确认 KVM 可用及运行时页大小。环境探针只覆盖模拟器启动。[4 KiB 启动证据](https://github.com/renmin9199-hub/Wegram-Android/actions/runs/48928633884) · [16 KiB 启动证据](https://github.com/renmin9199-hub/Wegram-Android/actions/runs/48928870721)
 
-已在独立 QA 分支用公开源码基线 `2bfab26371b77beb75e625c8b984eec7088dba08` 完成 x86_64 4 KiB 冒烟。独立签名、安装、启动、引导页从第 1 页切换到第 2 页、崩溃缓冲检查及 Test DC 启动标记均通过。x86_64 16 KiB 与 ARM64 的 Wegram 应用运行尚待对应的实际验收。[Wegram 云端运行](https://github.com/renmin9199-hub/Wegram-Android/actions/runs/48930652054)
+独立 QA 分支提交 `79eed9a` 基于公开源码 `2bfab26371b77beb75e625c8b984eec7088dba08`。x86_64 4 KiB 冒烟已在前轮通过。本轮使用实际页大小为 16,384 字节的 Android API 35 x86_64 镜像，关闭页大小兼容模式。Wegram `13.4.6 / 74299` 隔离测试包通过安装、启动、引导页切换和 Test DC 启动标记检查，崩溃缓冲区新增 0 条记录。官网 ARM64 包的 16 KiB 应用运行单独验收。[4 KiB 应用冒烟](https://github.com/renmin9199-hub/Wegram-Android/actions/runs/48930652054) · [16 KiB 应用冒烟](https://github.com/renmin9199-hub/Wegram-Android/actions/runs/48936048332)
 
 普通界面冒烟选 `4096`。有页大小相关改动时选 `16384`。任务先检查 `/dev/kvm`，安装所需 SDK 组件，以 `-accel on` 启动 x86_64 模拟器。验收脚本检查 APK、系统和内核的实际 ABI，记录 `getconf PAGE_SIZE`。ARM64 官网发布包仍单独验收。云端任务构建一次性测试签名的 x86_64 安装包，使用空白 AVD，执行安装、启动、离线界面步骤及崩溃日志检查。Actions 只保留三天的合成界面、日志和校验报告。APK 与临时签名仅用于该次任务。帐号会话和真实 API 配置不得传入公开工作流。[GitHub 托管 Runner](https://docs.github.com/en/actions/reference/runners/github-hosted-runners) · [GitHub 手动工作流](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/manually-run-a-workflow)
 
@@ -80,7 +82,7 @@ python -B Tools/tests/telegram_test_dc_isolation_test.py --release-apk 'C:\Wegra
 
 后续公开候选需在专用环境使用合成 `tgnet.dat` 状态验证初始化。覆盖空白安装、既有生产主文件、生产备份恢复、Test DC 主文件、仅 Test DC 备份以及生产主文件带 Test DC 备份。确认生产账号可覆盖升级，拒绝的账号槽位保留文件且无法恢复网络，并分别验证默认原生路径及 Rust 引擎。APK 标记检查和设备覆盖升级分别记结果。
 
-本地可用 `python -B Tools/tests/run_wegram_regressions.py --suite account-backend-isolation --jdk $jdk` 运行真实文件夹具。安装了 WebAssembly 工具链及 Node.js 时，自动执行原生夹具。Windows 可向 `Tools/tests/wegram_account_backend_isolation_test.py` 另传 `--clang` 指向 NDK 的 `clang++.exe`。本轮通过 26 项 Java 元数据检查及 24 项实际 C++ 配置读写和启动校验用例，覆盖生产及 Test DC 两种模式。新签名发行候选的 APK 和覆盖升级结果单独留档。
+本地可用 `python -B Tools/tests/run_wegram_regressions.py --suite account-backend-isolation --jdk $jdk` 运行真实文件夹具。安装了 WebAssembly 工具链及 Node.js 时，自动执行原生夹具。Windows 可向 `Tools/tests/wegram_account_backend_isolation_test.py` 另传 `--clang` 指向 NDK 的 `clang++.exe`。本轮在本机及 GitHub Runner 上通过 26 项 Java 元数据检查及 24 项实际 C++ 配置读写和启动校验用例，覆盖生产及 Test DC 两种模式。新签名发行候选的 APK 和覆盖升级结果单独留档。[默认分支后端隔离回归](https://github.com/renmin9199-hub/Wegram-Android/actions/runs/48938302297)
 
 真实网络验收在私有 AVD 执行。安装后用独立的 `--provision-api` 操作读取仓库外的 JSON 文件，文件包含获准用于测试的 `apiId` 和 `apiHash`。脚本拒绝 CI 和生产安装包，核对已安装 APK 的摘要后通过标准输入写入专用应用私有数据。启动后核对运行时 Test DC 标记 `WEGRAM_TEST_DC_ONLY_V1`，再按官方文档登录两个合成测试帐号。私有配置、测试密钥、会话和 AVD 快照留在私有环境。测试报告只保留去标识后的结果。禁止恢复正式帐号备份、使用正式业务帐号或向生产环境批量发消息。云端离线冒烟和主机模拟的结果单独记录。[Telegram 官方测试账号说明](https://core.telegram.org/api/auth#test-accounts)
 
