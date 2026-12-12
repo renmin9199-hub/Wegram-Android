@@ -17,10 +17,11 @@ jobs:
           sudo chmod a+rw /dev/kvm
           test -w /dev/kvm
           export PATH="$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
-          emulator -accel-check
           image='system-images;android-35;google_apis;x86_64'
-          sdkmanager --install "$image"
-          echo no | avdmanager create avd -n wegram-kvm-probe -k "$image"
+          sdkmanager --install "emulator" "platform-tools" "$image" > "$RUNNER_TEMP/sdk-install.log" 2>&1 || { tail -n 50 "$RUNNER_TEMP/sdk-install.log"; exit 1; }
+          emulator -accel-check
+          adb start-server
+          avdmanager create avd -n wegram-kvm-probe -k "$image" <<< 'no'
           emulator -avd wegram-kvm-probe -port 5554 -accel on -no-window -no-audio -no-snapshot -gpu swiftshader -no-boot-anim > "$RUNNER_TEMP/kvm-probe.log" 2>&1 &
           trap 'adb -s emulator-5554 emu kill >/dev/null 2>&1 || true' EXIT
           for attempt in $(seq 1 120); do
