@@ -2,16 +2,113 @@
 
 ## 先核对公开版
 
-以同一轮签名 Public Beta APK 和对应源码作为基线。记录 Git 提交、APK 的 `versionName`、`versionCode`、包名、SHA-256 和签名证书指纹。检查最终 Manifest、ARM64 原生库、独立安装及同签名覆盖安装，再在设备上确认公开版没有开发者调试入口和「测试版更新」。公开版仍使用已有的液态玻璃透明度配置。正式构建、源码对应关系及发行验收沿用 [公开版构建说明](BUILD.md)。
+以同一轮签名 Public Beta APK 和对应源码作为基线。记录 Git 提交、APK 的 `versionName`、`versionCode`、包名、SHA-256 和签名证书指纹。按实际改动选择功能回归，发行阶段继续检查最终 Manifest、ARM64 原生库、独立安装及同签名覆盖安装，并确认公开版没有开发者调试入口和「测试版更新」。正式构建、源码对应关系及发行验收沿用 [公开版构建说明](BUILD.md)。
 
 开发版采用显式启用的 `wegramDev` 变体。它使用与当前公开版相同的 `app.wegram.android.beta` 和发行证书，开发功能由该变体的 `app.wegram.android.DEVELOPER_TOOLS` Manifest 标记开启。开发版 APK、测试更新源与构建回执留在开发交付目录。正式发行使用 `assembleAfatRelease` 和正式流程。
+
+## 按改动选择回归
+
+每轮先核对 Git 改动。入口默认比较 `HEAD` 和当前工作区，包含暂存、未暂存及未跟踪文件。检查已提交的分支差异时提供 `--base`。用 `--path` 单独检查某些文件，或用 `--suite` 指定已知专项。共享消息、登录和存储路径会同时选中受影响的功能。未映射的源码或测试工具改动会列入报告，按实际依赖补查。仅在同步大版本、修改共享底层或制定新基线时扩大回归范围。
+
+```powershell
+$jdk = 'C:\Android\jdk-21'
+$gradleHome = 'C:\Android\gradle-cache'
+python -B Tools/tests/run_wegram_regressions.py --list
+python -B Tools/tests/run_wegram_regressions.py --base HEAD --plan
+python -B Tools/tests/run_wegram_regressions.py --base HEAD --jdk $jdk --gradle-home $gradleHome --report ../wegram-host-report.json
+```
+
+入口使用 Python 3.11+。JDK 也可由 `JAVA_HOME` 提供。`--gradle-home` 指向已有缓存目录，可用 `--gson`、`--re2j` 指定现成 JAR。工具只使用本机依赖。报告将源码结构断言、JVM 模拟和 SQLite 回归分别标记。普通开发默认运行有关的测试组，原有专用脚本仍可单独运行。
+
+| 改动范围 | 优先验收及证据 |
+| --- | --- |
+| 30 个账号、10 个后台连接、注销和槽位复用 | 主机执行连接上限、账号隔离、登录会话、FCM 注册状态和写入失败回滚。生产推送的延迟与送达率独立实测。 |
+| 防骚扰、已注销账户清理和待回复 | 主机使用生产规则、查询、SQLite 状态写入和请求处理代码。夹具覆盖自动回复与人工回复、归档、单侧删除、限流、乱序、失败回滚及迟到回调。真实收发和服务端处理使用 Telegram Test DC。 |
+| 未读优先、群组位置静止、新闻关注 | 主机验证生产排序、置顶、静音群、跨账号缓存裁剪与相册乱序。列表菜单、布局、切号后的显示在模拟器中留截图。原生新闻权限与后台更新使用可用的对应测试环境验证。 |
+| 录屏、耗电、流畅度、通知、休眠、硬件和 ABI | 根据改动选用可验证的页大小和 ABI 环境。真实耗电、生产推送、厂商后台行为及物理硬件功能保留专项真机验证。 |
+
+新增用例直接调用生产类、从当前源码加载实际方法或执行生产 SQL。模拟账号、普通私聊、消息、时间和网络响应都使用本地合成夹具。替身只实现外部网络、Android 系统接口或调度，业务判定由实际代码执行。用例放在 `Tools/tests`，禁止将测试账号、测试入口或消息注入代码放进公开构建源集。
+
+## Android 模拟器验收
+
+先确认具备 SDK `emulator`、合适的系统镜像和一个专用 AVD。运行 `emulator -accel-check` 并记录宿主架构及虚拟化结果。ABI 以 Android 运行时和 APK 内的原生库实测为准。16 KB 使用实际 `adb shell getconf PAGE_SIZE` 输出 `16384`，并检查页大小兼容模式已关闭。验证官网 ARM64 原生包时，使用真实 ARM64 运行环境。x86_64 模拟器配套可安装的测试包适用于界面和相应 ABI 的冒烟验证。[Android 模拟器硬件加速](https://developer.android.com/studio/run/emulator-acceleration) · [Android 16 KB 测试说明](https://developer.android.com/guide/practices/page-sizes)
+
+已有专用 AVD 时，从本机 SDK 启动并确认 `adb devices -l`。下面示例先用 `--dry-run` 核对目标、APK、签名、ABI 和页大小；验收时移除该参数。使用空的证据输出目录，保留测试截图、崩溃日志和 `report.json`。
+
+```powershell
+$sdk = 'C:\Android\sdk'
+$candidate = 'C:\WegramPrivate\candidate.apk'
+python -B Tools/tests/android_emulator_smoke.py --adb "$sdk\platform-tools\adb.exe" --serial emulator-5554 --apk $candidate --package app.wegram.android.beta --build-tools "$sdk\build-tools\36.0.0" --java "$jdk\bin\java.exe" --output ../wegram-avd-preflight --dry-run
+```
+
+- 覆盖升级使用 `--upgrade-from <已安装 versionCode>` 或 `--base-apk <已签名旧包>`，明确提供预期起点。用 `--before-steps` 和 `--steps` 检查升级前后的设置和会话。脚本限定显式指定的本机模拟器，保留数据，记录失败现场。
+- 预先在专用模拟器准备合成测试身份和界面。JSON 步骤可按确切文案或资源 ID 点击、断言和截图，例如 `[{"op":"tap","by":"text","value":"QA Account B"},{"op":"assert","by":"text","value":"QA Account B"}]`。只有验证了具体界面或目标账户身份才能将对应场景记为通过。
+- ARM64、16 KB 专项同时启用 `--require-native-abi arm64-v8a --require-page-size 16384 --require-no-16kb-compat`，将运行证据与签名包静态检查分开记录。
+
+### GitHub Actions 托管模拟器
+
+长期入口为 [Wegram Android Emulator smoke](../.github/workflows/android-emulator-smoke.yml)，使用标准 `ubuntu-24.04` 托管 Runner 和 KVM，按需触发。在 Actions 中选择要测的源码分支。界面或页大小改动选择 `emulator`，普通源码改动选择 `source`。源码模式按基准提交选测，默认比较当前提交的第一父提交。跨多个提交验收时传入完整的基准提交 SHA。
+
+```powershell
+gh workflow run android-emulator-smoke.yml -R renmin9199-hub/Wegram-Android --ref main -f mode=emulator -f page_size=16384
+gh workflow run android-emulator-smoke.yml -R renmin9199-hub/Wegram-Android --ref main -f mode=source
+```
+
+已在标准 Runner 上实际启动 Android API 35 的 x86_64 4 KiB 与 16 KiB 镜像，两次均确认 KVM 可用及运行时页大小。环境探针只覆盖模拟器启动。[4 KiB 启动证据](https://github.com/renmin9199-hub/Wegram-Android/actions/runs/48928633884) · [16 KiB 启动证据](https://github.com/renmin9199-hub/Wegram-Android/actions/runs/48928870721)
+
+已在独立 QA 分支用公开源码基线 `2bfab26371b77beb75e625c8b984eec7088dba08` 完成 x86_64 4 KiB 冒烟。独立签名、安装、启动、引导页从第 1 页切换到第 2 页、崩溃缓冲检查及 Test DC 启动标记均通过。x86_64 16 KiB 与 ARM64 的 Wegram 应用运行尚待对应的实际验收。[Wegram 云端运行](https://github.com/renmin9199-hub/Wegram-Android/actions/runs/48930652054)
+
+普通界面冒烟选 `4096`。有页大小相关改动时选 `16384`。任务先检查 `/dev/kvm`，安装所需 SDK 组件，以 `-accel on` 启动 x86_64 模拟器。验收脚本检查 APK、系统和内核的实际 ABI，记录 `getconf PAGE_SIZE`。ARM64 官网发布包仍单独验收。云端任务构建一次性测试签名的 x86_64 安装包，使用空白 AVD，执行安装、启动、离线界面步骤及崩溃日志检查。Actions 只保留三天的合成界面、日志和校验报告。APK 与临时签名仅用于该次任务。帐号会话和真实 API 配置不得传入公开工作流。[GitHub 托管 Runner](https://docs.github.com/en/actions/reference/runners/github-hosted-runners) · [GitHub 手动工作流](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/manually-run-a-workflow)
+
+Firebase Test Lab 只作补充。经批准后，使用独立的 Spark 项目和单个测试目标，先用 `gcloud firebase test android models list` 核对 ARM 目标与系统版本。当前 Spark 每日限额为 10 次虚拟设备、5 次真机测试。额度用尽就等待恢复。Robo 用于空白安装与基础页面。真实 Test DC 帐号流程及截图留在私有环境。云端模型名、ABI 和 Android 版本无法代替 16 KB 实测。[Firebase Test Lab 虚拟设备](https://firebase.google.com/docs/test-lab/android/avds) · [免费额度与计费](https://firebase.google.com/docs/test-lab/usage-quotas-pricing)
+
+## Telegram Test DC 与公开包隔离
+
+当前 `afatWegramDev` 继承公开 Beta 的包名和发行签名，且关闭了 Test Backend 入口。专用入口 `Tools/tests/build_telegram_test_dc.py` 在公开源码目录之外准备隔离副本，使用独立包名 `app.wegram.android.testdc.beta`、测试签名和系统应用数据目录。副本在原生初始化前强制选 Test DC，并拒绝复用其他 backend 的状态。关闭 Firebase、地图和备份。云端默认产物缺少 Telegram 登录 API 配置，只做离线安装和界面验收。
+
+```powershell
+python -B Tools/tests/build_telegram_test_dc.py --jdk $jdk --sdk $sdk --output-root 'C:\WegramPrivate\testdc-job' --build --allow-dependency-downloads
+```
+
+验证测试包和公开包时使用实际构建产物。严格隔离检查将拒绝含已知测试夹具、调试标记、Instrumentation 或原生 Test DC 切换符号的公开 APK。可同时传入 `--dev-apk` 检查独立测试构建。暂时只有源码时可省略 APK 参数，产物检查应记为待验证。
+
+```powershell
+python -B Tools/tests/telegram_test_dc_isolation_test.py --release-apk 'C:\WegramPrivate\Public-Beta.apk' --aapt2 "$sdk\build-tools\36.0.0\aapt2.exe" --dexdump "$sdk\build-tools\36.0.0\dexdump.exe" --strict-native
+```
+
+历史官网 74299 通过已知测试标记与 Manifest 检查。四个 DEX 中，登录页切换调用已被裁剪。资料页仍有一个回调，切换行在公开包中保持无效位置。已检查的 Manifest 和深链无公开测试入口。原生初始化仍可加载有效的既有 Test DC 状态，公开包缺少隔离这一路径的强制检查，严格结论保留 `FAIL`。后续候选使用本轮实际产物重新核对调用和入口。
+
+真实网络验收在私有运行环境执行。构建时可用 `--api-config` 指向仓库外的 JSON 文件，包含获准用于测试的 `apiId` 和 `apiHash`。脚本在 CI 环境拒绝该参数。先验证专用包名、签名和运行时 Test DC 标记 `WEGRAM_TEST_DC_ONLY_V1`，再按官方文档使用两个合成测试帐号。禁止恢复正式帐号备份、使用正式业务帐号或向生产环境批量发消息。私有 API 配置、测试密钥、登录号码、验证码、会话及完整截图留在运行环境，证据只保留去标识后的步骤和结果。云端离线冒烟和主机模拟的结果单独记录。[Telegram 官方测试账号说明](https://core.telegram.org/api/auth#test-accounts)
+
+在专用模拟器安装该 APK 时，使用 `android_emulator_smoke.py` 的 `--package app.wegram.android.testdc.beta --allow-test-only --require-native-abi x86_64` 参数，并在私有输出目录保存证据。
+
+| 场景 | Test DC 通过条件 |
+| --- | --- |
+| 消息收发 | 两账号发送和接收同一轮的合成消息标识，换向后再验证一次。 |
+| 防骚扰、自动删除 | 非联系人命中规则后出现已确认回执，只在收件方删除。联系人、白名单与未命中消息仍保留。 |
+| 拉黑 | 在专用测试会话确认高风险选项后，确认 Test DC 返回拉黑成功，发送方和收件方的状态与预期一致。 |
+| 待回复 | 收到消息后进入分类，已读后仍保留，人工回复确认后移出。测试账号具备所需 Business 配置时，再验证自动回复不会移出。 |
+| 群组和频道 | 创建临时测试群组和频道，确认普通私聊规则不会误处理其中消息。 |
+
+## 记录验收结果
+
+每次报告记录源码提交、测试用例或脚本、环境和结论。涉及 APK 时附包名、版本、SHA-256、签名和证据路径。真实推送注明构建渠道和账号条件。模拟器记录 API、ABI、页大小及兼容模式。Test DC 单独记录测试包身份和真实请求结果。生产真机记录设备、网络和实测范围。
+
+| 证据层 | 可填写的结果 |
+| --- | --- |
+| 源码静态、JVM 模拟或 SQLite | 报告实际通过的断言、模拟边界和未覆盖路径。 |
+| Android 模拟器或 Test Lab | 报告实际安装、覆盖、界面、截图和崩溃日志。 |
+| Telegram Test DC | 报告测试服务端实际完成的发送、删除、拉黑及群组/频道操作。 |
+| 正式环境真机 | 报告生产推送、真实耗电、硬件功能及需真机验证的场景。 |
+
+`PASS` 表示本层已运行并通过，`FAIL` 表示实测或可执行门禁发现问题，`PARTIAL` 表示设备、依赖、测试账号或部分证据缺失。源码选测入口的退出码为 0（通过或无相关用例）、1（测试失败）、2（依赖或范围待核对）。同时看报告中的 `status`，无匹配用例显示 `NOT_RUN`。本层结果只覆盖实际执行的场景。
 
 ## 同步 Telegram 官方源码
 
 1. 从 [官方 Android 源码库](https://github.com/TelegramMessenger/Telegram-Android) 核对目标版本、官方构建号及完整提交。按 [Telegram 可复现构建说明](https://core.telegram.org/reproducible-builds) 核对正式 APK 的版本、构建号和发布渠道，并记录对应的公开标签或可验证的提交。只核实到分支源码时，将目标记录为公开源码候选，等待发行对应关系核验。
 2. 从当前通过验收的 Wegram 提交创建独立的 `sync/telegram-<version>-<build>` 分支。在该分支整合从 [已记录的上游基线](../UPSTREAM.md) 到目标提交的官方差异。当前仓库从平铺的供应源码快照开始，可将官方源码取到独立工作树，按新旧官方提交生成差异，再对 Wegram 修改做三方合并。单独核对上游子模块版本及相应的已入库文件，并保留 Wegram 补丁、同步提交及冲突处理记录。
 3. 将 Wegram 功能、主题覆盖和 `wegram_*` 资源集中维护，核心页面只保留接入所需的改动。Telegram 原生界面继续使用原资源键和原生语言包加载机制。核对各中文语言包的版本、官方词条、缓存回退及其他语言显示。WE 专属文案使用独立资源。
-4. 在同步分支整合完成后、合入发布分支前，验证官方新增功能、十账号切换与通知、官方设置和 WE 设置、液态玻璃与雾面冰川主题、联系人搜索及机器人入口。记录实际检查结果及待验证项。
+4. 在同步分支整合完成后、合入发布分支前，按上游实际改动验证官方新增功能、账号切换与通知、官方设置与 WE 设置、联系人搜索及机器人入口。主题相关改动检查现有主题和旧液态玻璃日间主题迁移到雾面冰川的路径。记录实际检查结果及待验证项。
 5. 发布候选继续使用现有应用标识与发行签名，递增最终 APK 的 `versionCode`。从上一发行版覆盖安装，确认账号、通知、语言、主题及 WE 设置仍保留。更新 [上游及供应源码记录](../UPSTREAM.md) 和随包源码清单，在构建回执记录本次 Wegram 提交、树 SHA、APK 版本、SHA-256 及签名指纹。
 
 ## 在 Windows 构建开发版
@@ -88,11 +185,3 @@ $apkUrl = [uri](Read-Host '输入候选 APK 的 HTTPS 地址')
 ```
 
 脚本在本地输出 APK 和 `update-*.json`。按内部测试范围分别上传到受控 HTTPS 地址，确认清单中的地址实际返回本次 APK，再在设备填写清单地址。验收时先使用真实的新版本验证成功路径，再用同版本、错误 SHA-256 或不匹配签名的测试包验证拒绝路径，并确认失败后原版本仍可启动。
-
-## 验证液态玻璃开发参数
-
-1. 在开发版选择「液态玻璃」主题。进入「设置 → 聊天设置」，点击带「自定义透明度」副标题的「液态玻璃」，再打开「玻璃参数调试」。记录同一屏幕的初始状态和应用内模糊开关。
-2. 每次只调一项。调整背景与按钮透明度，观察预览中的底栏、面板和选中按钮。调整高光，观察轮廓亮度。用同一位置比较模糊与折射的低值和高值。
-3. 模糊和折射驱动液态玻璃的水光采样器。实测使用 Android 13 或更高版本、支持硬件采样且已开启应用内模糊的设备。可用资料或聊天界面确认效果，同时检查正文、媒体、原有点击和通知。其他主题及 Telegram 独立镜头预设沿用原有逻辑。
-4. 退出再进入调试页并重启开发版，核对调试值是否保留。选择「重置开发者参数」，确认开发者覆盖值恢复为普通设置和默认材质，并检查普通透明度滑块的保存值。
-5. 在正式候选包中检查同样页面。公开版继续显示原有透明度设置，开发者覆盖值不参与公开版绘制。把设备、版本、主题、设置状态、截图和尚未验证的场景记录到独立验收报告。

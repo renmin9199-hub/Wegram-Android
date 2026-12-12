@@ -1,0 +1,202 @@
+name: Wegram Android Emulator smoke
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: Test scope
+        type: choice
+        options:
+          - emulator
+          - source
+        default: emulator
+        required: true
+      page_size:
+        description: Native x86_64 emulator page size
+        type: choice
+        options:
+          - '4096'
+          - '16384'
+        default: '4096'
+        required: true
+      source_base:
+        description: Source mode comparison base (full commit SHA, or blank for the first parent)
+        type: string
+        required: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: wegram-android-emulator-smoke
+  cancel-in-progress: false
+
+jobs:
+  scoped-source:
+    if: inputs.mode == 'source'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      SOURCE_BASE: ${{ inputs.source_base }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Select and run changed-area host regressions
+        shell: bash
+        run: |
+          set -euo pipefail
+          base="${SOURCE_BASE:-HEAD^}"
+          if [[ -n "$SOURCE_BASE" ]]; then
+            [[ "$SOURCE_BASE" =~ ^[0-9a-fA-F]{40}$ ]] || {
+              echo 'Source mode requires a full base commit SHA.' >&2
+              exit 2
+            }
+            if ! git cat-file -e "$base^{commit}" 2>/dev/null; then
+              git fetch --no-tags --depth=1 origin "$base"
+            fi
+          fi
+          out="$RUNNER_TEMP/wegram-scoped-source"
+          mkdir "$out"
+          python3 -B Tools/tests/run_wegram_regressions.py --base "$base" --plan | tee "$out/plan.txt"
+          jars=()
+          fetch_jar() {
+            local url="$1" digest="$2" file="$3"
+            curl --fail --silent --show-error --retry 2 --retry-delay 5 --max-time 30 "$url" -o "$file" &&
+              printf '%s  %s\n' "$digest" "$file" | sha256sum --check --status
+          }
+          central='https://repo.maven.apache.org/maven2'
+          if grep -Eq '^PLAN (private_chat_protection_store_test|wegram_quick_reply_test)\.py ' "$out/plan.txt"; then
+            if fetch_jar "$central/com/google/code/gson/gson/2.11.0/gson-2.11.0.jar" 57928d6e5a6edeb2abd3770a8f95ba44dce45f3b23b7a9dc2b309c581552a78b "$RUNNER_TEMP/wegram-gson.jar"; then
+              jars+=(--gson "$RUNNER_TEMP/wegram-gson.jar")
+            else
+              echo 'Pinned Gson unavailable; selected checks will report missing dependencies.'
+            fi
+          fi
+          if grep -q '^PLAN private_chat_protection_store_test\.py ' "$out/plan.txt"; then
+            if fetch_jar "$central/com/google/re2j/re2j/1.8/re2j-1.8.jar" 7b52c72156dd7f98b3237a5b35c1d34fba381b21048c89208913ad80a45dfbd7 "$RUNNER_TEMP/wegram-re2j.jar"; then
+              jars+=(--re2j "$RUNNER_TEMP/wegram-re2j.jar")
+            else
+              echo 'Pinned RE2J unavailable; selected checks will report missing dependencies.'
+            fi
+          fi
+          python3 -B Tools/tests/run_wegram_regressions.py --base "$base" --jdk "$JAVA_HOME_21_X64" \
+            --report "$out/report.json" "${jars[@]}"
+
+      - name: Retain only source selection and results
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: wegram-scoped-source-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/wegram-scoped-source/plan.txt
+            ${{ runner.temp }}/wegram-scoped-source/report.json
+          if-no-files-found: ignore
+          retention-days: 3
+
+  emulator-smoke:
+    if: inputs.mode == 'emulator'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 85
+    env:
+      QA_PAGE_SIZE: ${{ inputs.page_size }}
+    steps:
+      - name: Verify hosted acceleration is exposed
+        run: |
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$(uname -m)" = x86_64
+          test -c /dev/kvm
+          if [[ ! -r /dev/kvm || ! -w /dev/kvm ]]; then
+            sudo setfacl -m "u:$(id -un):rw" /dev/kvm
+          fi
+          test -r /dev/kvm
+          test -w /dev/kvm
+          df -h "$RUNNER_TEMP" "$GITHUB_WORKSPACE" "$ANDROID_SDK_ROOT"
+
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+
+      - name: Check emulator tool guard rails and prepare Android build SDK
+        timeout-minutes: 10
+        run: |
+          python3 -B Tools/tests/android_emulator_smoke_test.py
+          python3 -B Tools/tests/wegram_test_dc_builder_test.py
+          export JAVA_HOME="$JAVA_HOME_21_X64"
+          export PATH="$JAVA_HOME/bin:$PATH"
+          sdk_tools="$ANDROID_SDK_ROOT/cmdline-tools/latest/bin"
+          if [[ ! -x "$sdk_tools/sdkmanager" ]]; then
+            sdk_managers=( "$ANDROID_SDK_ROOT"/cmdline-tools/*/bin/sdkmanager )
+            sdk_tools="$(dirname "${sdk_managers[0]}")"
+          fi
+          test -x "$sdk_tools/sdkmanager"
+          test -x "$sdk_tools/avdmanager"
+          printf '%s\n' "$sdk_tools" >> "$GITHUB_PATH"
+          "$sdk_tools/sdkmanager" --sdk_root="$ANDROID_SDK_ROOT" --install \
+            'platforms;android-36' 'build-tools;36.0.0' 'ndk;27.2.12479018' 'cmake;3.22.1' </dev/null
+
+      - name: Build isolated x86_64 Test DC APK with no Telegram login configuration
+        id: test-apk
+        timeout-minutes: 55
+        run: |
+          python3 -B Tools/tests/build_telegram_test_dc.py \
+            --jdk "$JAVA_HOME_21_X64" --sdk "$ANDROID_SDK_ROOT" \
+            --output-root "$RUNNER_TEMP/wegram-testdc-build" \
+            --build --discard-build-tree --allow-dependency-downloads
+          df -h "$RUNNER_TEMP" "$ANDROID_SDK_ROOT"
+
+      - name: Boot native x86_64 system image and run offline smoke
+        id: runtime
+        timeout-minutes: 15
+        run: |
+          bash Tools/tests/run_github_android_emulator.sh \
+            "$RUNNER_TEMP/wegram-testdc-build/Wegram-testdc-x86_64.apk" \
+            "$RUNNER_TEMP/wegram-android-evidence" \
+            "$QA_PAGE_SIZE"
+
+      - name: Summarize smoke and unverified flows
+        if: always()
+        env:
+          APK_OUTCOME: ${{ steps.test-apk.outcome }}
+          RUNTIME_OUTCOME: ${{ steps.runtime.outcome }}
+        run: |
+          report="$RUNNER_TEMP/wegram-android-evidence/runtime/report.json"
+          if [[ -f "$report" ]]; then
+            result="$(jq -r '.status' "$report")"
+          elif [[ "$RUNTIME_OUTCOME" == failure ]]; then
+            result=FAIL
+          else
+            result=PARTIAL
+          fi
+          case "$APK_OUTCOME" in
+            success) apk_result=PASS ;;
+            failure) apk_result=FAIL ;;
+            *) apk_result=PARTIAL ;;
+          esac
+          {
+            printf '## x86_64 Test DC emulator smoke · %s\n\n' "$result"
+            printf 'Isolated x86_64 APK build and preflight: %s.\n\n' "$apk_result"
+            printf 'Page size requested: %s bytes. See job steps and runtime report for evidence.\n\n' "$QA_PAGE_SIZE"
+            printf 'PARTIAL: Telegram login, account switching with real sessions, message delivery, production-signed ARM64 and Play-distributed builds are outside this run.\n'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Retain only emulator evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: wegram-android-smoke-${{ inputs.page_size }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/wegram-testdc-build/testdc-build.json
+            ${{ runner.temp }}/wegram-android-evidence/kvm-check.txt
+            ${{ runner.temp }}/wegram-android-evidence/avd-list.txt
+            ${{ runner.temp }}/wegram-android-evidence/emulator.log
+            ${{ runner.temp }}/wegram-android-evidence/testdc-runtime-marker.txt
+            ${{ runner.temp }}/wegram-android-evidence/runtime/report.json
+            ${{ runner.temp }}/wegram-android-evidence/runtime/candidate.png
+            ${{ runner.temp }}/wegram-android-evidence/runtime/candidate-step-04.png
+            ${{ runner.temp }}/wegram-android-evidence/runtime/new-crash-buffer.txt
+          if-no-files-found: ignore
+          retention-days: 3
+

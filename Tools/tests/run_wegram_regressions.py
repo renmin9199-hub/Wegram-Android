@@ -1,0 +1,284 @@
+#!/usr/bin/env python3
+"""Select and run existing Wegram host regressions, without building the app."""
+
+import argparse
+from dataclasses import dataclass
+import fnmatch
+import json
+import locale
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import time
+
+
+TESTS = Path(__file__).resolve().parent
+REPO = TESTS.parents[1]
+JARS = {
+    "gson": ("com.google.code.gson", "gson", "2.11.0"),
+    "re2j": ("com.google.re2j", "re2j", "1.8"),
+}
+
+
+@dataclass(frozen=True)
+class Check:
+    file: str
+    tools: str = "jdk"
+    evidence: str = "host_simulation"
+    options: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class Suite:
+    paths: tuple[str, ...]
+    checks: tuple[Check, ...]
+
+
+def static(file):
+    return Check(file, "none", "source_static")
+
+
+SUITES = {
+    "accounts": Suite(
+        ("UserConfig.java", "BackgroundConnectionPolicy.java", "ApplicationLoader.java", "ConnectionsManager.java",
+         "Notifications*.java", "PushListenerController.java", "FirebasePushState.java", "SleepingAccountsActivity.java",
+         "AccountNotificationScope.java", "NotificationAccountIdentity.java", "LaunchActivity.java", "ScreenReceiver.java",
+         "MessagesController.java", "MessagesStorage.java", "LoginActivity.java", "AndroidManifest.xml",
+         "Tools/tests/push_registration_integration_test.py"),
+        (Check("background_connection_policy_test.py", "bin"), Check("notification_identity_test.py", "bin"),
+         Check("dormant_account_entry_points_test.py", "bin"), Check("push_registration_integration_test.py", "bin"),
+         Check("firebase_push_state_test.py", "bin"))),
+    "protection": Suite(
+        ("WegramPrivateChat*.java", "MessagesController.java", "MessagesStorage.java", "NotificationsController.java",
+         "ConnectionsManager.java", "UserConfig.java", "LaunchActivity.java", "ScreenReceiver.java", "DialogsActivity.java",
+         "WegramLocal.java", "wegram_private_chat_protection.xml"),
+        (Check("private_chat_protection_scan_test.py"), Check("private_chat_protection_store_test.py", "rules"),
+         static("wegram_protection_history_test.py"))),
+    "deleted-chats": Suite(
+        ("WegramDeleted*.java", "MessagesController.java", "MessagesStorage.java", "UserObject.java",
+         "DialogsActivity.java", "UserConfig.java", "wegram_deleted_accounts_cleanup.xml"),
+        (Check("deleted_private_dialog_cleanup_test.py"),)),
+    "unreplied": Suite(
+        ("WegramUnreplied*.java", "WegramPrivateChatSenderHistory.java", "WegramPrivateChatProtection.java",
+         "UserConfig.java", "MessagesController.java", "MessagesStorage.java", "SendMessagesHelper.java",
+         "ConnectionsManager.java", "LaunchActivity.java", "DialogsActivity.java", "DialogsAdapter.java",
+         "WegramSettingsActivity.java", "wegram_unreplied.xml"),
+        (Check("wegram_unreplied_outgoing_retry_test.py", "bin"),
+         Check("wegram_unreplied_store_test.py", "none", "host_sqlite"))),
+    "unread-first": Suite(
+        ("UnreadFirst*.java", "DialogsActivity.java", "DialogsAdapter.java", "FilterTabsView.java",
+         "WegramChatPreferences.java", "WegramSettingsActivity.java", "wegram_tools.xml"),
+        (Check("unread_first_projection_test.py"), Check("unread_first_dialogs_wiring_test.py"))),
+    "group-freeze": Suite(
+        ("WegramGroup*.java", "WegramDefaultFolders.java", "DialogsActivity.java", "DialogsAdapter.java",
+         "MessagesController.java", "FilterTabsView.java", "wegram_group*.xml", "wegram_default_folders.xml"),
+        (Check("group_position_freeze_test.py"),)),
+    "news": Suite(
+        ("WegramNewsFollowing*.java", "NewsActivity.java", "NewsSettingsActivity.java", "MainTabsActivity.java",
+         "MessagesController.java", "MessagesStorage.java", "NotificationsController.java", "DialogsActivity.java",
+         "LaunchActivity.java", "ChatActivity.java", "CallLogActivity.java", "wegram_news_following*.xml",
+         "Tools/tests/WegramNewsFollowingAlbumFixture.java.in"),
+        (Check("wegram_news_following_test.py", "bin", "host_sqlite_and_simulation"),)),
+    "forwarding": Suite(
+        ("Forward*.java", "LegacyForwardErrors.java", "AlertsCreator.java", "SendMessagesHelper.java", "ChatActivity.java",
+         "ShareAlert.java", "DialogsActivity.java", "SharedMediaLayout.java", "SearchViewPager.java",
+         "wegram_forwarding.xml"),
+        (static("verify_forwarding_entry_wiring.py"), Check("forwarding_options_test.py"),
+         Check("forward_group_selection_test.py"), Check("forward_group_store_test.py"), Check("forward_receipt_test.py"),
+         Check("forward_submission_test.py"), Check("forward_error_cleanup_test.py"), Check("wegram_paid_forward_quote_test.py"))),
+    "local-settings": Suite(
+        ("WegramLocal.java", "WegramSettings*.java", "WegramChatPreferences.java", "WegramDisplayPreferences.java",
+         "ManagedFolderPrefs.java", "InputMenuPreferences.java", "QuickReply*.java", "WegramContactFolders*.java",
+         "wegram_input_edit_menu.xml", "wegram_quick_replies.xml", "wegram_display_reminders.xml", "wegram_tools.xml"),
+        (Check("wegram_chat_preferences_test.py"), Check("wegram_birthday_preferences_test.py"),
+         Check("managed_folder_test.py"), Check("wegram_input_menu_test.py"), Check("wegram_quick_reply_test.py", "gson"),
+         Check("wegram_contact_folder_membership_test.py"), Check("account_deletion_test.py", "repo"))),
+    "appearance-upgrade": Suite(
+        ("Theme.java", "LauncherIconController.java", "AppStartReceiver.java", "AndroidManifest.xml",
+         "wegram_launcher*.xml", "wegram_frosted_glacier*"),
+        (Check("wegram_upgrade_test.py"),)),
+    "test-selection": Suite(
+        ("Tools/tests/run_wegram_regressions.py", "Tools/tests/wegram_host_fixtures.py",
+         ".github/workflows/android-emulator-smoke.yml", "docs/WEGRAM_DEV_WORKFLOW.md"),
+        (Check("test_run_wegram_regressions.py", "none", "host_tool_simulation"),)),
+    "emulator-tooling": Suite(
+        ("Tools/tests/android_emulator_smoke.py", "Tools/tests/run_github_android_emulator.sh",
+         ".github/workflows/android-emulator-smoke.yml"),
+        (Check("android_emulator_smoke_test.py", "none", "host_tool_simulation"),)),
+    "test-dc-isolation": Suite(
+        ("TMessagesProj/build.gradle", "TMessagesProj_App/build.gradle", "gradle/wegram.gradle",
+         "BuildVars.java", "LoginActivity.java", "ProfileActivity.java", "AndroidManifest.xml",
+         "Tools/tests/build_telegram_test_dc.py"),
+        (Check("telegram_test_dc_isolation_test.py", "none", "source_static", ("--source-only",)),
+         Check("wegram_test_dc_builder_test.py", "none", "host_tool_simulation"))),
+}
+
+
+def git(*arguments):
+    return subprocess.run(["git", *arguments], cwd=REPO, check=True, stdout=subprocess.PIPE).stdout
+
+
+def changed_paths(base):
+    tree = git("rev-parse", "--verify", "--end-of-options", base + "^{commit}").decode("ascii").strip()
+    paths = git("diff", "--name-only", "-z", "--no-renames", tree, "--")
+    untracked = git("ls-files", "--others", "--exclude-standard", "-z")
+    return sorted({os.fsdecode(item) for item in (paths + untracked).split(b"\0") if item})
+
+
+def suites_for(path):
+    name = path.rsplit("/", 1)[-1]
+    matched = set()
+    if path.startswith(("TMessagesProj/", "TMessagesProj_App/")) and name in {
+        "build.gradle", "AndroidManifest.xml",
+    }:
+        matched.add("accounts")
+    for group, suite in SUITES.items():
+        if path.startswith("Tools/tests/") and any(check.file == name for check in suite.checks):
+            matched.add(group)
+        for pattern in suite.paths:
+            if "/" in pattern and fnmatch.fnmatchcase(path, pattern):
+                matched.add(group)
+            elif "/" not in pattern and path.startswith(("TMessagesProj/", "TMessagesProj_App/")):
+                if fnmatch.fnmatchcase(name, pattern):
+                    matched.add(group)
+    return matched
+
+
+def source_needing_review(path):
+    return path.startswith(("TMessagesProj", "Tools/tests/", ".github/workflows/")) or path in {
+        "build.gradle", "settings.gradle", "gradle.properties", "WEGRAM_SOURCE_MANIFEST.json",
+    }
+
+
+def selection(paths, explicit=(), all_suites=False):
+    groups, review = set(explicit), []
+    if all_suites:
+        groups.update(SUITES)
+    for path in paths:
+        matching = suites_for(path)
+        groups.update(matching)
+        if not matching and source_needing_review(path):
+            review.append(path)
+    return [group for group in SUITES if group in groups], review
+
+
+def executable(jdk, name):
+    return jdk / "bin" / (name + (".exe" if os.name == "nt" else ""))
+
+
+def dependency_jars(args):
+    cache = args.gradle_home or Path(os.environ.get("GRADLE_USER_HOME", Path.home() / ".gradle"))
+    jars = {}
+    for key, (group, artifact, version) in JARS.items():
+        jar = getattr(args, key)
+        if jar is None:
+            root = cache / "caches/modules-2/files-2.1" / group / artifact / version
+            jar = next((x for x in sorted(root.glob(f"*/{artifact}-{version}.jar")) if x.is_file()), None)
+        jars[key] = jar.resolve() if jar and jar.is_file() else None
+    return jars
+
+
+def command(check, jdk, jars):
+    script = TESTS / check.file
+    if not script.is_file():
+        return None, "test file missing"
+    tool = check.tools
+    if tool != "none" and (jdk is None or not all(executable(jdk, name).is_file() for name in ("java", "javac"))):
+        return None, "JDK 21 required; use --jdk or JAVA_HOME"
+    arguments = []
+    if tool == "bin":
+        arguments.extend(("--javac", str(executable(jdk, "javac")), "--java", str(executable(jdk, "java"))))
+    elif tool != "none":
+        arguments.extend(("--jdk", str(jdk)))
+    if tool == "repo":
+        arguments.extend(("--repo", str(REPO)))
+    for key in (("gson", "re2j") if tool == "rules" else ("gson",) if tool == "gson" else ()):
+        if jars[key] is None:
+            return None, f"{key} {JARS[key][2]} required; use --{key} or --gradle-home"
+        arguments.extend((f"--{key}", str(jars[key])))
+    return [sys.executable, "-B", str(script), *arguments, *check.options], None
+
+
+def execute(check, jdk, jars):
+    args, missing = command(check, jdk, jars)
+    result = {"check": check.file, "evidence": check.evidence}
+    if missing:
+        return dict(result, status="PARTIAL", detail=missing)
+    start = time.monotonic()
+    try:
+        process = subprocess.run(args, cwd=REPO, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                 timeout=180)
+    except subprocess.TimeoutExpired as error:
+        output = decode_output(error.stdout or b"")
+        return dict(result, status="FAIL", detail="host process timed out", output=output)
+    return dict(result, status="PASS" if process.returncode == 0 else "FAIL", exit_code=process.returncode,
+                seconds=round(time.monotonic() - start, 2), output=decode_output(process.stdout).strip())
+
+
+def decode_output(raw):
+    try:
+        return raw.decode("utf-8")
+    except UnicodeDecodeError:
+        return raw.decode(locale.getpreferredencoding(False), errors="replace")
+
+
+def main():
+    sys.stdout.reconfigure(errors="backslashreplace")
+    parser = argparse.ArgumentParser(description=__doc__)
+    path_input = parser.add_mutually_exclusive_group()
+    path_input.add_argument("--base", help="Include committed, staged and unstaged changes relative to a Git ref")
+    path_input.add_argument("--path", action="append", help="Select using an explicit repository-relative path; repeatable")
+    parser.add_argument("--suite", action="append", choices=SUITES, default=[], help="Explicitly include a suite")
+    parser.add_argument("--all", action="store_true", help="Run the whole curated host catalog")
+    parser.add_argument("--list", action="store_true", help="List suite names")
+    parser.add_argument("--plan", action="store_true", help="Show the selected tests without executing them")
+    parser.add_argument("--report", type=Path, help="Write a JSON evidence report")
+    parser.add_argument("--jdk", type=Path)
+    parser.add_argument("--gradle-home", type=Path, help="Read existing Gradle caches without downloading")
+    parser.add_argument("--gson", type=Path)
+    parser.add_argument("--re2j", type=Path)
+    args = parser.parse_args()
+    if args.list:
+        print("\n".join(SUITES))
+        return 0
+    if args.path:
+        paths = [path.replace("\\", "/").removeprefix("./") for path in args.path]
+    elif args.base or not (args.suite or args.all):
+        paths = changed_paths(args.base or "HEAD")
+    else:
+        paths = []
+    groups, review = selection(paths, args.suite, args.all)
+    checks = list(dict.fromkeys(check for group in groups for check in SUITES[group].checks))
+    print("Selected suites: " + (", ".join(groups) or "(none)"), flush=True)
+    for path in review:
+        print(f"Review unmapped path: {path}")
+    if args.plan:
+        for check in checks:
+            print(f"PLAN {check.file} [{check.evidence}]")
+        return 0
+    java_home = os.environ.get("JAVA_HOME")
+    javac = shutil.which("javac")
+    jdk = args.jdk or (Path(java_home) if java_home else Path(javac).resolve().parent.parent if javac else None)
+    jars = dependency_jars(args)
+    results = []
+    for check in checks:
+        result = execute(check, jdk, jars)
+        results.append(result)
+        print(f"{result['status']} {check.file} [{check.evidence}] {result.get('detail', '')}".rstrip())
+        if result.get("output"):
+            print(result["output"])
+    statuses = {result["status"] for result in results}
+    status = "FAIL" if "FAIL" in statuses else "PARTIAL" if review or "PARTIAL" in statuses else "PASS" if results else "NOT_RUN"
+    report = {"layer": "host", "status": status, "git_head": git("rev-parse", "HEAD").decode("ascii").strip(),
+              "base": args.base, "paths": paths, "suites": groups, "unmapped_paths": review, "checks": results}
+    if args.report:
+        args.report.parent.mkdir(parents=True, exist_ok=True)
+        args.report.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    print(f"{status} host checks. Emulator, Telegram Test DC and production devices require separate evidence.")
+    return {"FAIL": 1, "PARTIAL": 2}.get(status, 0)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
