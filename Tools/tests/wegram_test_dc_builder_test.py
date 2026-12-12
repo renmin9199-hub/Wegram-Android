@@ -1,13 +1,14 @@
 """Check the Test DC builder's private inputs and the actual scratch overlay."""
 
 import json
+import io
 import os
 from pathlib import Path
 import shutil
 import sys
 from tempfile import TemporaryDirectory
 import unittest
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -72,6 +73,22 @@ class TestDcBuilderTest(unittest.TestCase):
             for file in (inputs[1], inputs[4]):
                 self.assertNotIn(builder.NATIVE_MARKER, (builder.SOURCE / file).read_text(encoding="utf-8"))
                 self.assertNotIn(builder.MANIFEST_MARKER, (builder.SOURCE / file).read_text(encoding="utf-8"))
+
+    def test_http_429_reuses_the_same_gradle_workspace(self):
+        def attempt(code, *lines):
+            wrapper = MagicMock()
+            process = wrapper.__enter__.return_value
+            process.stdout = iter(lines)
+            process.wait.return_value = code
+            return wrapper
+
+        console = io.TextIOWrapper(io.BytesIO(), encoding="utf-8")
+        requests = [attempt(1, b"Received status code 429 from server: Too Many Requests\n"), attempt(0)]
+        with patch.object(builder.sys, "stdout", console), patch.object(builder.time, "sleep") as sleep:
+            with patch.object(builder.subprocess, "Popen", side_effect=requests) as popen:
+                builder.run_gradle(["gradle"], Path("sandbox"), {}, True)
+        sleep.assert_called_once_with(30)
+        self.assertEqual(popen.call_args_list[0], popen.call_args_list[1])
 
 
 if __name__ == "__main__":

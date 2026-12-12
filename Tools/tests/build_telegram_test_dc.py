@@ -11,6 +11,7 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 from zipfile import BadZipFile, ZipFile
 
 if __name__ == "__main__":
@@ -219,6 +220,23 @@ def validate_build_tools(args):
              f"Offline build lacks {gradle} in its seeded wrapper cache")
 
 
+def run_gradle(task, source, env, allow_downloads):
+    for delay in (30, 60, 0) if allow_downloads else (0,):
+        throttled = False
+        with subprocess.Popen(task, cwd=source, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as process:
+            for line in process.stdout:
+                sys.stdout.buffer.write(line)
+                sys.stdout.buffer.flush()
+                throttled |= b"Received status code 429" in line
+            code = process.wait()
+        if code == 0:
+            return
+        if not (throttled and delay):
+            raise subprocess.CalledProcessError(code, task)
+        print(f"Dependency server returned HTTP 429. Retrying this build after {delay}s.", flush=True)
+        time.sleep(delay)
+
+
 def build(scratch, source, output, args, api):
     executable = ".exe" if os.name == "nt" else ""
     java = args.jdk / "bin" / ("java" + executable)
@@ -251,7 +269,7 @@ def build(scratch, source, output, args, api):
         task += ["-PWEGRAM_ALLOW_UNCONFIGURED_API=true"]
     if not args.allow_dependency_downloads:
         task += ["--offline"]
-    run(*task, cwd=source, env=isolated_environment(scratch, args.jdk, args.sdk, api))
+    run_gradle(task, source, isolated_environment(scratch, args.jdk, args.sdk, api), args.allow_dependency_downloads)
     module = source / "TMessagesProj_App/build"
     matches = sorted((module / "outputs/apk/afat/debug").glob("*.apk"))
     if not matches:
