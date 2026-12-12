@@ -26,8 +26,16 @@ jobs:
           df -h "$ANDROID_HOME"
           emulator -accel-check
           adb start-server
-          "$avdmanager_bin" create avd -n wegram-kvm-probe -k "$image" <<< 'no'
+          export ANDROID_USER_HOME="$RUNNER_TEMP/wegram-kvm-android"
+          export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          "$avdmanager_bin" create avd --name wegram-kvm-probe --package "$image" --path "$ANDROID_AVD_HOME/wegram-kvm-probe.avd" --force <<< 'no'
+          printf 'Probe AVD registry:\n'
+          ls -l "$ANDROID_AVD_HOME"
+          emulator -list-avds
+          emulator -list-avds | grep -Fx wegram-kvm-probe
           emulator -avd wegram-kvm-probe -port 5554 -accel on -no-window -no-audio -no-snapshot -gpu swiftshader -no-boot-anim > "$RUNNER_TEMP/kvm-probe.log" 2>&1 &
+          emulator_pid=$!
           trap 'adb -s emulator-5554 emu kill >/dev/null 2>&1 || true' EXIT
           for attempt in $(seq 1 120); do
             if [ "$(adb -s emulator-5554 shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ]; then
@@ -36,6 +44,7 @@ jobs:
               adb -s emulator-5554 shell getconf PAGE_SIZE
               exit 0
             fi
+            kill -0 "$emulator_pid" 2>/dev/null || break
             sleep 2
           done
           tail -n 25 "$RUNNER_TEMP/kvm-probe.log"
