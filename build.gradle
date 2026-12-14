@@ -30,6 +30,9 @@ apply from: 'gradle/wegram.gradle'
 subprojects {
     plugins.withId('com.android.application') {
         android {
+            defaultConfig {
+                manifestPlaceholders.put('wegramMapsKey', rootProject.wegramMapsKey)
+            }
             androidResources {
                 // Chelp uses separate Android resources for its app-selected Chinese locale.
                 localeFilters += ["zh", "zh-rCN", "zh-rTW"]

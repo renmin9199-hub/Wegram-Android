@@ -103,7 +103,9 @@ public class ChatAttachAlertBotWebViewLayout extends ChatAttachAlert.AttachAlert
     private boolean needCloseConfirmation;
 
     private boolean destroyed;
+    private org.telegram.messenger.LocalAccountSession webLogin;
     private Runnable pollRunnable = () -> {
+        if (webLogin == null || !webLogin.isCurrent()) return;
         if (!destroyed) {
             TLRPC.TL_messages_prolongWebView prolongWebView = new TLRPC.TL_messages_prolongWebView();
             prolongWebView.bot = MessagesController.getInstance(currentAccount).getInputUser(botId);
@@ -497,6 +499,9 @@ public class ChatAttachAlertBotWebViewLayout extends ChatAttachAlert.AttachAlert
     }
 
     public void requestWebView(int currentAccount, long peerId, long botId, boolean silent, int replyToMsgId, String startCommand, long monoforumTopicId) {
+        final org.telegram.messenger.LocalAccountSession login = org.telegram.messenger.LocalAccountSession.capture(currentAccount);
+        if (!login.isCurrent()) return;
+        this.webLogin = login;
         this.currentAccount = currentAccount;
         this.peerId = peerId;
         this.botId = botId;
@@ -557,6 +562,7 @@ public class ChatAttachAlertBotWebViewLayout extends ChatAttachAlert.AttachAlert
         }
 
         ConnectionsManager.getInstance(currentAccount).sendRequest(req, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
+            if (webLogin != login || !login.isCurrent()) return;
             if (response instanceof TLRPC.TL_webViewResultUrl) {
                 TLRPC.TL_webViewResultUrl resultUrl = (TLRPC.TL_webViewResultUrl) response;
                 queryId = resultUrl.query_id;

@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="WgWebClearAll">清除网站数据和缓存</string>
+    <string name="WgWebClearStorage">清除网站数据</string>
+    <string name="WgWebClearAllInfo">将清除当前账号的网页和小程序网站数据，包括缓存和 Cookie。部分网站可能需要重新登录，其他账号不受影响。</string>
+    <string name="WgWebClearStorageInfo">将清除当前账号的网站存储。此 WebView 版本不支持按账号清除网络缓存。</string>
+    <string name="WgWebClearCookiesInfo">要清除当前账号的网页和小程序 Cookie 吗？部分网站可能需要重新登录。</string>
+    <string name="WgWebSharedProfile">此版本的 WebView 可能在账号之间共用网站登录。为避免影响其他账号，已停用清理网站数据的操作。</string>
+    <string name="WgWebFailed">未能清理网站数据，请重试。</string>
+</resources>

@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="WgThemeSoftComfort">Soft Comfort</string>
-    <string name="WgThemeMidnightSoft">Midnight Soft</string>
-    <string name="WgThemeTwilightRose">Twilight Rose</string>
-    <string name="WgThemeFrostedGlacier">Frosted Glacier</string>
-    <string name="WgThemeMorningAmber">Morning Amber</string>
-    <string name="WgThemeSpringGreen">Spring Green</string>
+    <string name="WgThemeBookPavilion">Book Pavilion</string>
+    <string name="WgThemeObsidianGold">Obsidian Gold</string>
+    <string name="WgThemeAmberSky">Amber Sky</string>
+    <string name="WgThemePistachioCherry">Pistachio Cherry</string>
+    <string name="WgThemeApricotRose">Lavender Rose</string>
+    <string name="WgThemeMistyCeladon">Misty Celadon</string>
 </resources>

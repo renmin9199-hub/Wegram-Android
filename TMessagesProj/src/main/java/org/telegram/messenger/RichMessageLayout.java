@@ -297,54 +297,11 @@ public class RichMessageLayout {
     public void checkQuoteLine(TLRPC.User currentUser, TLRPC.Chat currentChat) {
         quoteLine.check(messageObject, currentUser, currentChat, resourcesProvider, ReplyMessageLine.TYPE_QUOTE);
         if (messageObject == null || messageObject.isOutOwner() || messageObject.shouldDrawWithoutBackground()
-                || hasCustomIncomingQuoteColor(currentUser, currentChat)) {
+                || Theme.isWegramMistyCeladon(resourcesProvider) || ReplyMessageLine.hasCustomIncomingQuoteColor(messageObject, currentUser, currentChat)) {
             return;
         }
         final boolean dark = resourcesProvider != null ? resourcesProvider.isDark() : Theme.isCurrentThemeDark();
         quoteLine.setSimpleColor(Theme.getColor(Theme.key_featuredStickers_addButton, resourcesProvider), dark);
-    }
-
-    private boolean hasCustomIncomingQuoteColor(TLRPC.User currentUser, TLRPC.Chat currentChat) {
-        if (messageObject.overrideLinkColor >= 0 || messageObject.overrideLinkPeerColor != null) {
-            return true;
-        }
-        if (messageObject.isSponsored() && messageObject.sponsoredColor != null
-                && messageObject.sponsoredColor.color != -1) {
-            return true;
-        }
-        if (messageObject.messageOwner != null && messageObject.messageOwner.fwd_from != null
-                && messageObject.messageOwner.fwd_from.from_id != null) {
-            final long dialogId = DialogObject.getPeerDialogId(messageObject.messageOwner.fwd_from.from_id);
-            if (dialogId < 0) {
-                final TLRPC.Chat chat = MessagesController.getInstance(currentAccount).getChat(-dialogId);
-                return chat != null && hasCustomPeerColor(chat.color);
-            } else {
-                final TLRPC.User user = MessagesController.getInstance(currentAccount).getUser(dialogId);
-                return user != null && hasCustomPeerColor(user.color);
-            }
-        }
-        if (DialogObject.isEncryptedDialog(messageObject.getDialogId()) || messageObject.isFromUser()) {
-            return currentUser != null && hasCustomPeerColor(currentUser.color);
-        }
-        if (messageObject.isFromChannel() && currentChat != null) {
-            if (currentChat.signature_profiles) {
-                final long dialogId = messageObject.getFromChatId();
-                if (dialogId >= 0) {
-                    final TLRPC.User user = MessagesController.getInstance(currentAccount).getUser(dialogId);
-                    return user != null && hasCustomPeerColor(user.color);
-                } else {
-                    final TLRPC.Chat chat = MessagesController.getInstance(currentAccount).getChat(-dialogId);
-                    return chat != null && hasCustomPeerColor(chat.color);
-                }
-            }
-            return hasCustomPeerColor(currentChat.color);
-        }
-        return false;
-    }
-
-    private static boolean hasCustomPeerColor(TLRPC.PeerColor color) {
-        return color instanceof TLRPC.TL_peerColorCollectible
-                || color instanceof TLRPC.TL_peerColor && (color.flags & 1) != 0;
     }
 
     public void setChatMessageCellDelegate(ChatMessageCell cell, ChatMessageCell.ChatMessageCellDelegate delegate) {
@@ -5462,9 +5419,9 @@ public class RichMessageLayout {
             if (isOutInDarkWithGradient && colors == Theme.IvButtonColors.PRIMARY) {
                 backgroundColor = backgroundPressedColor = layout.getThemedColor(textColorKey);
                 needSaveLayer = true;
-            } else if (Theme.hasThemeKey(backgroundColorKey) || colors == Theme.IvButtonColors.PRIMARY) {
+            } else if (Theme.hasThemeKey(backgroundColorKey, resourcesProvider) || colors == Theme.IvButtonColors.PRIMARY) {
                 backgroundColor = layout.getThemedColor(backgroundColorKey);
-                if (Theme.hasThemeKey(backgroundPressedColorKey)) {
+                if (Theme.hasThemeKey(backgroundPressedColorKey, resourcesProvider)) {
                     backgroundPressedColor = layout.getThemedColor(backgroundPressedColorKey);
                 } else {
                     backgroundPressedColor = ColorUtils.blendARGB(backgroundColor, textColor, 0.1f);
@@ -10081,8 +10038,7 @@ public class RichMessageLayout {
     }
 
     private int getMessageLinkColor() {
-        final int original = getThemedColor(isOut() ? Theme.key_chat_messageLinkOut : Theme.key_chat_messageLinkIn);
-        return Theme.getWegramMessageLinkColor(original, resourcesProvider);
+        return getThemedColor(isOut() ? Theme.key_chat_messageLinkOut : Theme.key_chat_messageLinkIn);
     }
 
     private Drawable getThemedDrawable(String key) {

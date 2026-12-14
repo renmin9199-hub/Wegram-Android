@@ -1244,7 +1244,7 @@ public class TopicsTabsView extends FrameLayout implements NotificationCenter.No
                         AndroidUtilities.rectTmp.set(cx - w / 2f, cy - r, cx + w / 2f, cy + r);
                         canvas.drawRoundRect(AndroidUtilities.rectTmp, r, r, backgroundPaint.setByKey(counterBackgroundColorKey, counterAlpha));
                         counterText.setBounds(AndroidUtilities.rectTmp);
-                        if (Theme.hasThemeKey(Theme.key_chats_unreadCounterMutedText)) {
+                        if (Theme.hasThemeKey(Theme.key_chats_unreadCounterMutedText, resourcesProvider)) {
                             int counterTextKey = counterBackgroundColorKey == Theme.key_chats_unreadCounter
                                     ? Theme.key_chats_unreadCounterText : Theme.key_chats_unreadCounterMutedText;
                             counterText.setTextColor(Theme.getColor(counterTextKey, resourcesProvider));
@@ -1776,13 +1776,18 @@ public class TopicsTabsView extends FrameLayout implements NotificationCenter.No
                         AndroidUtilities.rectTmp.set(0, 0, width, getHeight());
                         canvas.save();
                         canvas.scale(counterScale, counterScale, AndroidUtilities.rectTmp.centerX(), AndroidUtilities.rectTmp.centerY());
-                        Paint badgePaint = backgroundPaint.setByKey(counterBackgroundColorKey).blendTo(getTextColor(), selectT).multAlpha(counterAlpha);
+                        final boolean muted = counterBackgroundColorKey == Theme.key_chats_unreadCounterMuted;
+                        final boolean usePreset = WegramUnreadBadgeColors.usesPreset(resourcesProvider)
+                                && (muted || counterBackgroundColorKey == Theme.key_chats_unreadCounter);
+                        Paint badgePaint = usePreset
+                                ? backgroundPaint.setByKey(WegramUnreadBadgeColors.backgroundKey(muted), counterAlpha)
+                                : backgroundPaint.setByKey(counterBackgroundColorKey).blendTo(getTextColor(), selectT).multAlpha(counterAlpha);
                         canvas.drawRoundRect(AndroidUtilities.rectTmp, dp(8.33f), dp(8.33f), badgePaint);
                         // canvas.translate(0, -dp(1));
                         counterText.setBounds(AndroidUtilities.rectTmp);
                         counterText.setAlpha((int) (0xFF * counterAlpha));
-                        int counterColor = Theme.getColor(Theme.key_chats_unreadCounterText, resourcesProvider);
-                        if (Theme.hasThemeKey(Theme.key_chats_unreadCounterMutedText)) {
+                        int counterColor = Theme.getColor(WegramUnreadBadgeColors.textKey(usePreset && muted), resourcesProvider);
+                        if (!usePreset && Theme.hasThemeKey(Theme.key_chats_unreadCounterMutedText, resourcesProvider)) {
                             int mutedText = Theme.getColor(Theme.key_chats_unreadCounterMutedText, resourcesProvider);
                             int background = badgePaint.getColor() | 0xff000000;
                             if (ColorUtils.calculateContrast(mutedText, background) > ColorUtils.calculateContrast(counterColor, background)) {

@@ -138,10 +138,23 @@ public class StoriesController {
     private boolean firstLoad = true;
     private TL_stories.TL_storiesStealthMode stealthMode;
 
+    private final org.telegram.messenger.NativeAccountCache storyCache;
+    private volatile boolean retired;
+
+    private boolean currentLogin() {
+        return !retired && storyCache.current();
+    }
+
+    /** False once the slot's login changed after this controller was created (e.g. created before sign-in). */
+    public boolean belongsTo(org.telegram.messenger.LocalAccountSession login) {
+        return !retired && storyCache.belongsTo(login);
+    }
+
     public StoriesController(int currentAccount) {
         this.currentAccount = currentAccount;
+        storyCache = org.telegram.messenger.NativeAccountCache.get(currentAccount);
         storiesStorage = new StoriesStorage(currentAccount);
-        mainSettings = MessagesController.getInstance(currentAccount).getMainSettings();
+        mainSettings = storyCache.preferences("stories");
         state = mainSettings.getString("last_stories_state", "");
         stateHidden = mainSettings.getString("last_stories_state_hidden", "");
         totalStoriesCountHidden = mainSettings.getInt("total_stores_hidden", 0);
@@ -149,15 +162,18 @@ public class StoriesController {
         storiesReadLoaded = mainSettings.getBoolean("read_loaded", false);
         unsupportedStoriesChecked = new HashSet<>(mainSettings.getStringSet("unsupported_stories_checked", new HashSet<>()));
         stealthMode = readStealthMode(mainSettings.getString("stories_stealth_mode", null));
-        storiesStorage.getMaxReadIds(longSparseIntArray -> dialogIdToMaxReadId = longSparseIntArray);
+        storiesStorage.getMaxReadIds(longSparseIntArray -> {
+            if (currentLogin()) dialogIdToMaxReadId = longSparseIntArray;
+        });
 
         sortStoriesRunnable = () -> {
+            if (!currentLogin()) return;
             sortDialogStories(dialogListStories);
             sortDialogStories(hiddenListStories);
             NotificationCenter.getInstance(currentAccount).postNotificationName(NotificationCenter.storiesUpdated);
         };
 
-        draftsController = new DraftsController(currentAccount);
+        draftsController = new DraftsController(currentAccount, this);
     }
 
     private TL_stories.TL_storiesStealthMode readStealthMode(String string) {
@@ -176,7 +192,7 @@ public class StoriesController {
     }
 
     private void writeStealthMode(TL_stories.TL_storiesStealthMode mode) {
-        SharedPreferences.Editor editor = MessagesController.getInstance(currentAccount).getMainSettings().edit();
+        SharedPreferences.Editor editor = mainSettings.edit();
         if (mode == null) {
             editor.remove("stories_stealth_mode").apply();
             return;
@@ -194,17 +210,20 @@ public class StoriesController {
     }
 
     private void loadStoriesRead() {
+        if (!currentLogin()) return;
         if (storiesReadLoaded) {
             return;
         }
         TL_stories.TL_stories_getAllReadPeerStories allReadUserStories = new TL_stories.TL_stories_getAllReadPeerStories();
         ConnectionsManager.getInstance(currentAccount).sendRequest(allReadUserStories, (response, error) -> {
+            if (!currentLogin()) return;
             TLRPC.Updates updates = (TLRPC.Updates) response;
             if (updates == null) {
                 return;
             }
             MessagesController.getInstance(currentAccount).processUpdateArray(updates.updates, updates.users, updates.chats, false, updates.date);
             AndroidUtilities.runOnUIThread(() -> {
+                if (!currentLogin()) return;
                 storiesReadLoaded = true;
                 mainSettings.edit().putBoolean("read_loaded", true).apply();
             });
@@ -285,9 +304,11 @@ public class StoriesController {
     }
 
     public void loadStories() {
+        if (!currentLogin()) return;
         if (firstLoad) {
             loadingFromDatabase = true;
             storiesStorage.getAllStories(allStories -> {
+                if (!currentLogin()) return;
                 loadingFromDatabase = false;
                 if (allStories != null) {
                     processAllStoriesResponse(allStories, false, true, false);
@@ -396,6 +417,7 @@ public class StoriesController {
         req.include_hidden = hidden;
         boolean finalIsNext = isNext;
         ConnectionsManager.getInstance(currentAccount).sendRequest(req, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
+            if (!currentLogin()) return;
             if (hidden) {
                 loadingFromServerHidden = false;
             } else {
@@ -712,6 +734,7 @@ public class StoriesController {
     }
 
     public void putUploadingDrafts(ArrayList<StoryEntry> entries) {
+        if (!currentLogin()) return;
         for (StoryEntry entry : entries) {
             UploadingStory uploadingStory = new UploadingStory(entry);
             long dialogId = uploadingStory.dialogId;
@@ -1499,7 +1522,33 @@ public class StoriesController {
         return (uploadingStories != null && !uploadingStories.isEmpty()) || (editingStoriesMap != null && !editingStoriesMap.isEmpty());
     }
 
+    public void retire() {
+        retired = true;
+        AndroidUtilities.cancelRunOnUIThread(sortStoriesRunnable);
+        stopAllPollers();
+        pollingViewsForSelfStoriesRequester.clear();
+        for (int i = 0; i < uploadingAndEditingStories.size(); i++) {
+            for (UploadingStory story : uploadingAndEditingStories.valueAt(i)) story.unsubscribeOnLogout();
+        }
+        uploadingAndEditingStories.clear();
+        uploadingStoriesByDialogId.clear();
+        editingStories.clear();
+        dialogListStories.clear();
+        hiddenListStories.clear();
+        allStoriesMap.clear();
+        selfViewsModel.clear();
+        storiesCollections.clear();
+        storiesAlbumsLists.clear();
+        attachedSearchLists.clear();
+        for (HashMap<Long, StoriesList> list : storiesLists) if (list != null) list.clear();
+        blocklist.clear();
+        sendAs.clear();
+        stealthMode = null;
+        AndroidUtilities.runOnUIThread(draftsController::retire);
+    }
+
     public void cleanup() {
+        if (!currentLogin()) return;
         allStoriesLoaded = false;
         allHiddenStoriesLoaded = false;
         storiesReadLoaded = false;
@@ -2088,13 +2137,18 @@ public class StoriesController {
             }
         }
 
-        public void cleanup() {
+        private void unsubscribeOnLogout() {
             NotificationCenter.getInstance(currentAccount).removeObserver(this, NotificationCenter.fileUploaded);
             NotificationCenter.getInstance(currentAccount).removeObserver(this, NotificationCenter.fileUploadFailed);
             NotificationCenter.getInstance(currentAccount).removeObserver(this, NotificationCenter.fileUploadProgressChanged);
             NotificationCenter.getInstance(currentAccount).removeObserver(this, NotificationCenter.filePreparingFailed);
             NotificationCenter.getInstance(currentAccount).removeObserver(this, NotificationCenter.filePreparingStarted);
             NotificationCenter.getInstance(currentAccount).removeObserver(this, NotificationCenter.fileNewChunkAvailable);
+        }
+
+        public void cleanup() {
+            unsubscribeOnLogout();
+            if (!currentLogin()) return;
             if (!failed) {
                 ArrayList<UploadingStory> list = uploadingStoriesByDialogId.get(dialogId);
                 if (list != null) {
@@ -2142,6 +2196,7 @@ public class StoriesController {
 
         @Override
         public void didReceivedNotification(int id, int account, Object... args) {
+            if (!currentLogin()) return;
             if (id == NotificationCenter.filePreparingStarted) {
                 if (args[0] == messageObject) {
                     this.path = (String) args[1];

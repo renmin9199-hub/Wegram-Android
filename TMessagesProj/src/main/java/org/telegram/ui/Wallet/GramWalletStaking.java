@@ -56,10 +56,10 @@ public class GramWalletStaking {
 
     public static GramWalletStaking getInstance(int account) {
         GramWalletStaking instance = instances[account];
-        if (instance == null) {
+        if (instance == null || !instance.stakingCache.current()) {
             synchronized (GramWalletStaking.class) {
                 instance = instances[account];
-                if (instance == null) {
+                if (instance == null || !instance.stakingCache.current()) {
                     instances[account] = instance = new GramWalletStaking(account);
                 }
             }
@@ -81,9 +81,15 @@ public class GramWalletStaking {
     private int noPendingSince;
     /** A wallet.stake / wallet.unstake is in flight: it ends in a signed send or an error. */
     private boolean preparing;
+    /** The in-flight wallet.stake / wallet.unstake request and its delayed retry, cancelled on logout. */
+    private int prepareRequestId = -1;
+    private Runnable prepareRetry;
+
+    private final org.telegram.messenger.NativeAccountCache stakingCache;
 
     private GramWalletStaking(int account) {
         currentAccount = account;
+        stakingCache = org.telegram.messenger.NativeAccountCache.get(account);
         info = readCache();
         noPendingSince = prefs().getInt("no_pending_since", 0);
     }
@@ -146,13 +152,24 @@ public class GramWalletStaking {
 
     public static void cleanup(int account) {
         final GramWalletStaking instance = instances[account];
-        if (instance != null) instance.reset();
+        if (instance != null) {
+            instances[account] = null;
+            instance.reset();
+        }
     }
 
     private void reset() {
         if (requestId >= 0) {
             ConnectionsManager.getInstance(currentAccount).cancelRequest(requestId, true);
             requestId = -1;
+        }
+        if (prepareRequestId >= 0) {
+            ConnectionsManager.getInstance(currentAccount).cancelRequest(prepareRequestId, true);
+            prepareRequestId = -1;
+        }
+        if (prepareRetry != null) {
+            AndroidUtilities.cancelRunOnUIThread(prepareRetry);
+            prepareRetry = null;
         }
         AndroidUtilities.cancelRunOnUIThread(pollRunnable);
         AndroidUtilities.cancelRunOnUIThread(roundClosed);
@@ -167,10 +184,12 @@ public class GramWalletStaking {
     }
 
     public void load(boolean force) {
+        if (!stakingCache.current()) return;
         if (!isEnabled() || requestId >= 0) return;
         if (!force && info != null && SystemClock.elapsedRealtime() - loadedAt < FRESH_MS) return;
         requestId = ConnectionsManager.getInstance(currentAccount).sendRequestTyped(new TL_wallet.getStakingInfo(), AndroidUtilities::runOnUIThread, (res, err) -> {
             requestId = -1;
+            if (!stakingCache.current()) return;
             if (res != null) {
                 setInfo(res);
             } else if (err != null) {
@@ -183,6 +202,7 @@ public class GramWalletStaking {
     }
 
     private void setInfo(TL_wallet.walletStakingInfo res) {
+        if (!stakingCache.current()) return;
         final long previousPending = info != null ? info.pending_ton : 0;
         info = res;
         loadedAt = SystemClock.elapsedRealtime();
@@ -219,7 +239,7 @@ public class GramWalletStaking {
     }
 
     private void poll() {
-        if (pollStep < 0) return;
+        if (pollStep < 0 || !stakingCache.current()) return;
         load(true);
         pollStep++;
         if (pollStep >= POLL_DELAYS_MS.length) {
@@ -251,6 +271,7 @@ public class GramWalletStaking {
 
     private void onRoundClosed() {
         scheduledRoundClose = 0;
+        if (!stakingCache.current()) return;
         load(true);
         GramWallet.getInstance(currentAccount).invalidateState();
     }
@@ -317,6 +338,9 @@ public class GramWalletStaking {
             sent.run("WALLET_STAKING_DISABLED");
             return;
         }
+        // A send must never outlive the login that requested it: after logout the slot may already
+        // hold another account, whose wallet would otherwise sign this prepared message.
+        if (!stakingCache.current()) return;
         if (retry) {
             if (isUpdating()) {
                 sent.run("WALLET_STAKING_BUSY");
@@ -327,14 +351,21 @@ public class GramWalletStaking {
         }
         final Utilities.Callback<String> whenSent = error -> {
             preparing = false;
+            if (!stakingCache.current()) return;
             NotificationCenter.getInstance(currentAccount).postNotificationName(NotificationCenter.walletStakingUpdate);
             sent.run(error);
         };
-        ConnectionsManager.getInstance(currentAccount).sendRequestTyped(req, AndroidUtilities::runOnUIThread, (prepared, err) -> {
+        prepareRequestId = ConnectionsManager.getInstance(currentAccount).sendRequestTyped(req, AndroidUtilities::runOnUIThread, (prepared, err) -> {
+            prepareRequestId = -1;
+            if (!stakingCache.current()) return;
             if (err != null || prepared == null) {
                 final String error = err != null ? err.text : "NULL_RESPONSE";
                 if (retry && "WALLET_STAKING_POOL_UNREACHABLE".equals(error)) {
-                    AndroidUtilities.runOnUIThread(() -> prepare(req, false, check, action, amount, sent), 1500);
+                    prepareRetry = () -> {
+                        prepareRetry = null;
+                        prepare(req, false, check, action, amount, sent);
+                    };
+                    AndroidUtilities.runOnUIThread(prepareRetry, 1500);
                     return;
                 }
                 whenSent.run(error);
@@ -361,6 +392,7 @@ public class GramWalletStaking {
                 .withPendingStaking(action.run(prepared), amount.run(prepared));
             final TL_wallet.walletStakingInfo base = info;
             wallet.sendPreparedMessage(message, whenSent, success -> {
+                if (!stakingCache.current()) return;
                 if (success) {
                     pollAfterSend(base);
                 } else {
@@ -368,14 +400,16 @@ public class GramWalletStaking {
                     load(true);
                 }
                 wallet.invalidateState();
-            }, () -> pollAfterSend(base));
+            }, () -> {
+                if (stakingCache.current()) pollAfterSend(base);
+            });
         });
     }
 
     // ---- cache
 
     private SharedPreferences prefs() {
-        return ApplicationLoader.applicationContext.getSharedPreferences("wallet_staking_" + currentAccount, Context.MODE_PRIVATE);
+        return stakingCache.preferences("staking_cache");
     }
 
     private TL_wallet.walletStakingInfo readCache() {

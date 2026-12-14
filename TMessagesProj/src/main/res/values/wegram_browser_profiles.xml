@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="WgWebClearAll">Clear website data and cache</string>
+    <string name="WgWebClearStorage">Clear website data</string>
+    <string name="WgWebClearAllInfo">This will remove the current account’s website and Mini App data, including cache and cookies. You may be signed out of websites. Other accounts will not be affected.</string>
+    <string name="WgWebClearStorageInfo">This will remove website storage for this account. This WebView version cannot clear the network cache separately for an account.</string>
+    <string name="WgWebClearCookiesInfo">Clear the current account’s website and Mini App cookies? You may be signed out of websites.</string>
+    <string name="WgWebSharedProfile">This WebView version may share website logins across accounts. Clearing this data is unavailable because other accounts could be affected.</string>
+    <string name="WgWebFailed">Could not clear website data. Please try again.</string>
+</resources>

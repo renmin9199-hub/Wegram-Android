@@ -1,31 +1,89 @@
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Predicate;
 
 /** Host stubs for the production album methods inserted by wegram_news_following_test.py. */
 class WegramNewsFollowingAlbumFixture {
     private static final class TLRPC {
         private record Message(int id, int date, String restriction_reason) {}
-        private record Chat(long id) {}
+        private static class Chat {
+            final long id;
+            boolean min, megagroup, kicked, left, isPublic;
+            boolean broadcast = true;
+            String restriction_reason;
+            Chat(long id) { this.id = id; }
+        }
+        private static final class TL_channel extends Chat {
+            TL_channel(long id) { super(id); }
+        }
     }
 
-    private record Rules(int wordsSince, List<String> folded) {}
+    private record MessageObject(TLRPC.Message messageOwner) {}
+
+    private record UserConfig(int account) {
+        static int selectedAccount;
+        static UserConfig getInstance(int account) { return new UserConfig(account); }
+        long getClientUserId() { return account + 1; }
+        long getLocalDataSession(long owner) { return owner == getClientUserId() ? 3 : 0; }
+    }
+
+    private static final class ChatObject {
+        static boolean isNotInChat(TLRPC.Chat chat) { return chat.left; }
+        static boolean isPublic(TLRPC.Chat chat) { return chat.isPublic; }
+    }
 
     private static final class MessagesController {
+        final Map<Long, TLRPC.Chat> chats = new HashMap<>();
+        static MessagesController getInstance(int unused) { return CONTROLLER; }
+        TLRPC.Chat getChat(long id) { return chats.get(id); }
+        void putChat(TLRPC.Chat chat, boolean cached) { chats.put(chat.id, chat); }
         String getRestrictionReason(String value) { return value; }
     }
 
     private static final class Storage {
         static final LinkedHashMap<AlbumKey, PendingAlbum> pendingAlbums = new LinkedHashMap<>();
+        static WegramNewsFollowingStore store() { return new WegramNewsFollowingStore(); }
+    }
+
+    private static final class WegramNewsFollowingStore {
+        SQLiteDatabase getWritableDatabase() { return new SQLiteDatabase(1, ""); }
+        void removeNonMatching(long owner, Predicate<String> matches) {
+            if (failPrune) throw new IllegalStateException("fixture delete failure");
+        }
+        void prune(long owner, int cutoff) {}
+    }
+
+    private static final class AndroidUtilities {
+        static void runOnUIThread(Runnable task) { task.run(); }
+    }
+
+    private static final class NotificationCenter {
+        static final int wegramNewsFollowingChanged = 1;
+        static NotificationCenter getInstance(int account) { return new NotificationCenter(); }
+        void postNotificationName(int event) { changes++; }
+    }
+
+    private static final class FileLog {
+        static void e(String reason, RuntimeException error) { pruneErrors++; }
     }
 
     // PRODUCTION ALBUM STAGING
+    // PRODUCTION DISPLAY
 
     private record SQLiteDatabase(long owner, String lengths) {
         Cursor rawQuery(String sql, String[] arguments) {
             if (arguments.length != 1 || Long.parseLong(arguments[0]) != owner) throw new AssertionError(sql);
             return new Cursor(lengths);
         }
+        void beginTransactionNonExclusive() {}
+        void setTransactionSuccessful() {}
+        void endTransaction() { pruneTransactions++; }
     }
 
     private static final class Cursor implements AutoCloseable {
@@ -46,11 +104,22 @@ class WegramNewsFollowingAlbumFixture {
 
     // PRODUCTION POST QUOTA
 
-    private static final Rules RULES = new Rules(1, List.of("subject"));
+    private static final Rules RULES = new Rules(current(0), List.of("subject"), 1, 0);
     private static final MessagesController CONTROLLER = new MessagesController();
+    private static final AtomicReference<Session> requested = new AtomicReference<>();
+    private static final AtomicReference<Snapshot> snapshot = new AtomicReference<>();
+    private static Rules currentRules;
+    private static boolean failPrune;
+    private static int changes, pruneErrors, pruneTransactions, publications;
+
+    private static Rules rules(Session session) { return currentRules; }
+    private static boolean dataExists() { return true; }
+    private static int retentionCutoff(int account) { return 0; }
+    private static boolean canUseOfficialNews(int account) { return false; }
+    private static void publish(Session session) { publications++; }
 
     private static Candidate part(long channel, int id) {
-        return new Candidate(new TLRPC.Message(id, 50, null), new TLRPC.Chat(channel));
+        return new Candidate(new TLRPC.Message(id, 50, null), new TLRPC.TL_channel(channel));
     }
 
     private static List<Integer> stage(AlbumKey key, Rules rules, long time, Candidate... candidates) {
@@ -63,6 +132,88 @@ class WegramNewsFollowingAlbumFixture {
         if (!actual.equals(List.of(expected))) {
             throw new AssertionError("Expected " + List.of(expected) + ", got " + actual);
         }
+    }
+
+    private static List<Integer> displayed(int account, String word) {
+        return getPosts(account, word).stream().map(post -> post.messageOwner.id).toList();
+    }
+
+    private static Item item(int id, String body, TLRPC.Chat channel, String restriction) {
+        return new Item(body, new MessageObject(new TLRPC.Message(id, 50, restriction)), channel);
+    }
+
+    private static void verifyDisplay() {
+        Session session = current(0);
+        requested.set(session);
+        Rules both = new Rules(session, List.of("subject", "obsolete"), 1, 0);
+        currentRules = both;
+        TLRPC.Chat channel = new TLRPC.TL_channel(10);
+        TLRPC.Chat left = new TLRPC.TL_channel(20);
+        left.left = true;
+        snapshot.set(new Snapshot(both, List.of(item(1, "subject detail", channel, null),
+                item(2, "obsolete detail", channel, null), item(3, "subject", channel, null),
+                item(4, "subject", channel, "restricted"), item(5, "subject", left, null))));
+        expect(displayed(0, null), 1, 2, 3);
+        expect(displayed(0, "OBSOLETE"), 2);
+
+        Rules withoutObsolete = new Rules(session, List.of("subject"), 1, 0);
+        currentRules = withoutObsolete;
+        expect(displayed(0, null));
+        refreshDisplayedPosts(session, withoutObsolete);
+        expect(displayed(0, null), 1, 3);
+        expect(displayed(0, "DETAIL"), 1);
+        if (changes != 1 || snapshot.get().posts.size() != 4) throw new AssertionError("Filtered snapshot event");
+
+        failPrune = true;
+        pruneRules(session);
+        if (pruneErrors != 1 || pruneTransactions != 1 || publications != 1) {
+            throw new AssertionError("Republish after a failed cleanup with its transaction released");
+        }
+        expect(displayed(0, null), 1, 3);
+        currentRules = new Rules(session, List.of("subject"), 1, 100);
+        expect(displayed(0, null), 1, 3);
+        channel.kicked = true;
+        expect(displayed(0, null));
+        channel.kicked = false;
+
+        UserConfig.selectedAccount = 1;
+        expect(displayed(1, null));
+        expect(displayed(0, null));
+        UserConfig.selectedAccount = 0;
+        Rules cleared = new Rules(session, List.of(), 0, 0);
+        currentRules = cleared;
+        refreshDisplayedPosts(session, cleared);
+        expect(displayed(0, null));
+        if (!snapshot.get().posts.isEmpty()) throw new AssertionError("Cleared words remove cached results");
+        System.out.println("PASS production display snapshot, rule edits, cleanup failure, selected filter and permissions");
+    }
+
+    private static void verifyFences() {
+        ReadFence<String> fences = new ReadFence<>();
+        try (var first = fences.acquire(1); var second = fences.acquire(2)) {
+            var firstBefore = first.current();
+            var secondBefore = second.current();
+            try (var writer = fences.acquire(1)) {
+                writer.begin("confirmed");
+                if (!"confirmed".equals(first.current().previous()) || second.current() != secondBefore) {
+                    throw new AssertionError("A same-owner reader sees confirmed state without affecting other owners");
+                }
+                try (var resumedOwner = fences.acquire(1)) {
+                    if (resumedOwner.current() != writer.current()) {
+                        throw new AssertionError("Owner fence follows a re-login across slots");
+                    }
+                }
+                writer.end();
+            }
+            if (first.current() == firstBefore || second.current() != secondBefore) {
+                throw new AssertionError("A finished write invalidates only an overlapping read of the same owner");
+            }
+        }
+        for (int owner = 3; owner < 60; owner++) {
+            try (var retired = fences.acquire(owner)) {}
+        }
+        if (!fences.active.isEmpty()) throw new AssertionError("Completed operations leave no retained owner fences");
+        System.out.println("PASS production write fence isolation, same-owner login and bounded lifetime");
     }
 
     public static void main(String[] args) {
@@ -87,9 +238,9 @@ class WegramNewsFollowingAlbumFixture {
         }
         expect(stage(source, RULES, 1999, part(10, 3)), 1, 2, 3);
         expect(stage(source, RULES, 2000, part(10, 4)), 4);
-        Rules changed = new Rules(1, List.of("different"));
+        Rules changed = new Rules(current(0), List.of("different"), 1, 0);
         expect(stage(source, changed, 2100, part(10, 5)), 5);
-        Candidate restricted = new Candidate(new TLRPC.Message(5, 50, "restricted"), new TLRPC.Chat(10));
+        Candidate restricted = new Candidate(new TLRPC.Message(5, 50, "restricted"), new TLRPC.TL_channel(10));
         expect(stage(source, changed, 2150, restricted, part(10, 6)), 6);
 
         Storage.pendingAlbums.clear();
@@ -108,5 +259,7 @@ class WegramNewsFollowingAlbumFixture {
             throw new AssertionError("Expected bounded eviction of the oldest album.");
         }
         System.out.println("PASS production album staging: split batches, duplicates, expiry, caps, access and session isolation");
+        verifyDisplay();
+        verifyFences();
     }
 }

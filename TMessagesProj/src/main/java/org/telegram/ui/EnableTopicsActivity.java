@@ -237,7 +237,7 @@ public class EnableTopicsActivity extends BaseFragment {
                 titleBackground.setPadding(dp(10), 0, dp(10), 0);
                 ThemeBind.fillBackground(titleBackground, Theme.createRoundRectDrawable(dp(13), Theme.getColor(Theme.key_featuredStickers_addButton, resourcesProvider)), ThemeBind.of(Theme.key_featuredStickers_addButton), resourcesProvider);
                 titleLayout.addView(titleBackground, LayoutHelper.createFrame(LayoutHelper.WRAP_CONTENT, 26, Gravity.CENTER));
-                final TextView titleSelected = TextHelper.makeTextView(context, 14, Theme.key_windowBackgroundCheckText, true);
+                final TextView titleSelected = TextHelper.makeTextView(context, 14, Theme.key_featuredStickers_buttonText, true);
                 titleSelected.setText(getString(TITLES[i]));
                 titleSelected.setSingleLine();
                 titleBackground.addView(titleSelected, LayoutHelper.createFrame(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, Gravity.CENTER));

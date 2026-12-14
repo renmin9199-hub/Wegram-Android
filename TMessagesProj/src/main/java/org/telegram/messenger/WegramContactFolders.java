@@ -15,6 +15,7 @@ import android.database.sqlite.SQLiteOpenHelper;
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
+import org.json.JSONTokener;
 import org.telegram.tgnet.TLRPC;
 
 import java.util.ArrayList;
@@ -37,6 +38,7 @@ public final class WegramContactFolders {
     private static final int MAX_FOLDERS_PER_OWNER = 250;
     private static final int MAX_MEMBERS_PER_FOLDER = 10_000;
     private static final int MAX_MEMBERS_PER_OWNER = 50_000;
+    public static final int MAX_NAME_LENGTH = 100;
     public static final int MAX_BACKUP_CHARS = 2 * 1024 * 1024;
     private static final Executor storage = Executors.newSingleThreadExecutor(
             task -> new Thread(task, "WegramContactFolders"));
@@ -125,7 +127,7 @@ public final class WegramContactFolders {
     }
 
     public boolean isMemberId(long userId) {
-        return userId > 0 && userId != ownerId;
+        return DialogObject.isUserDialog(userId) && userId != ownerId;
     }
 
     static boolean clearDeletedOwner(long ownerId) {
@@ -276,11 +278,27 @@ public final class WegramContactFolders {
     public String exportBackup() {
         List<Folder> folders = readFolders(0);
         if (folders == null) return null;
+        return encodeBackup(folders);
+    }
+
+    public String emptyBackup() {
+        return encodeBackup(Collections.emptyList());
+    }
+
+    private String encodeBackup(List<Folder> folders) {
+        if (folders.size() > MAX_FOLDERS_PER_OWNER) return null;
+        int total = 0;
         try {
             JSONArray result = new JSONArray();
             for (Folder folder : folders) {
+                total += folder.userIds.size();
+                if (normalizeName(folder.name) == null || folder.userIds.size() > MAX_MEMBERS_PER_FOLDER
+                        || total > MAX_MEMBERS_PER_OWNER) return null;
                 JSONArray members = new JSONArray();
-                for (long userId : folder.userIds) members.put(decimal(userId));
+                for (long userId : folder.userIds) {
+                    if (!isMemberId(userId)) return null;
+                    members.put(decimal(userId));
+                }
                 result.put(new JSONObject().put("name", folder.name).put("userIds", members));
             }
             String json = new JSONObject().put("version", BACKUP_VERSION)
@@ -291,42 +309,52 @@ public final class WegramContactFolders {
         }
     }
 
-    /** Restore after explicit user selection. Imported folders append without replacing existing ones. */
-    public boolean restoreBackup(String json) {
-        if (!isActive() || json == null || json.length() > MAX_BACKUP_CHARS) return false;
+    private List<Folder> parseBackup(String json) {
+        if (!isActive() || json == null || json.length() > MAX_BACKUP_CHARS) return null;
         ArrayList<Folder> imported = new ArrayList<>();
         try {
-            JSONObject backup = new JSONObject(json);
-            if (!Integer.valueOf(BACKUP_VERSION).equals(backup.get("version"))
-                    || !decimal(ownerId).equals(backup.get("ownerId"))) return false;
+            JSONTokener reader = new JSONTokener(json);
+            if (!(reader.nextValue() instanceof JSONObject backup) || reader.nextClean() != 0 || backup.length() != 3
+                    || !Integer.valueOf(BACKUP_VERSION).equals(backup.get("version"))
+                    || !decimal(ownerId).equals(backup.get("ownerId"))) return null;
             JSONArray folders = backup.getJSONArray("folders");
-            if (folders.length() > MAX_FOLDERS_PER_OWNER) return false;
+            if (folders.length() > MAX_FOLDERS_PER_OWNER) return null;
             int importedMembers = 0;
             for (int i = 0; i < folders.length(); i++) {
                 JSONObject folder = folders.getJSONObject(i);
+                if (folder.length() != 2) return null;
                 Object rawName = folder.get("name");
                 String name = rawName instanceof String ? normalizeName((String) rawName) : null;
-                if (name == null) return false;
+                if (name == null) return null;
                 JSONArray users = folder.getJSONArray("userIds");
                 importedMembers += users.length();
-                if (users.length() > MAX_MEMBERS_PER_FOLDER || importedMembers > MAX_MEMBERS_PER_OWNER) return false;
+                if (users.length() > MAX_MEMBERS_PER_FOLDER || importedMembers > MAX_MEMBERS_PER_OWNER) return null;
                 ArrayList<Long> members = new ArrayList<>(users.length());
                 for (int k = 0; k < users.length(); k++) {
                     Object value = users.get(k);
-                    if (!(value instanceof String)) return false;
+                    if (!(value instanceof String)) return null;
                     long member = Long.parseLong((String) value);
-                    if (!isMemberId(member) || !decimal(member).equals(value)) return false;
+                    if (!isMemberId(member) || !decimal(member).equals(value)) return null;
                     members.add(member);
                 }
-                if (new LinkedHashSet<>(members).size() != members.size()) return false;
+                if (new LinkedHashSet<>(members).size() != members.size()) return null;
                 imported.add(new Folder(0, name, members));
             }
-        } catch (JSONException | NumberFormatException e) {
+        } catch (JSONException | NumberFormatException | StackOverflowError e) {
             // The malformed backup can contain personal labels and IDs. Do not log its contents.
-            return false;
+            return null;
         }
+        return imported;
+    }
+
+    /** Restore after explicit user selection. Imported folders append without replacing existing ones. */
+    public boolean restoreBackup(String json) {
+        List<Folder> imported = parseBackup(json);
+        if (imported == null) return false;
+        if (imported.isEmpty()) return true;
         return write(db -> {
             List<Folder> existing = queryFolders(db, 0);
+            List<Folder> merged = new ArrayList<>(existing);
             int count = existing.size();
             long memberCount = ownedMemberCount(db);
             long order = nextFolderOrder(db);
@@ -342,13 +370,15 @@ public final class WegramContactFolders {
                 if (duplicate < 0) {
                     memberCount += folder.userIds.size();
                     if (++count > MAX_FOLDERS_PER_OWNER || memberCount > MAX_MEMBERS_PER_OWNER) return false;
+                    merged.add(folder);
                     insertFolder(db, folder.name, folder.userIds, order++);
                 } else {
                     // A backup can contain identical but distinct folders. Match each local one only once.
                     existing.remove(duplicate);
                 }
             }
-            return true;
+            // The same encoder enforces the combined backup limit before the transaction commits.
+            return encodeBackup(merged) != null;
         });
     }
 
@@ -512,7 +542,7 @@ public final class WegramContactFolders {
     private static String normalizeName(String value) {
         if (value == null) return null;
         String name = value.trim();
-        return name.isEmpty() ? null : name;
+        return name.isEmpty() || name.length() > MAX_NAME_LENGTH ? null : name;
     }
 
     private static String decimal(long id) {

@@ -6,6 +6,7 @@ on:
       - '.github/workflows/release-verification.yml'
       - 'Tools/release/**'
       - 'Tools/tests/**'
+      - 'TMessagesProj_App/build.gradle'
       - 'TMessagesProj/src/main/java/org/telegram/messenger/**'
       - 'TMessagesProj/src/main/java/org/telegram/ui/Forward*.java'
       - 'TMessagesProj/src/main/java/org/telegram/ui/ChatActivity.java'

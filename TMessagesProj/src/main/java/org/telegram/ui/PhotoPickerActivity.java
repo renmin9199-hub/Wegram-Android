@@ -18,7 +18,8 @@ import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.content.Context;
 import android.content.DialogInterface;
-import android.content.SharedPreferences;
+import org.json.JSONArray;
+import org.telegram.ui.web.BrowserHistory;
 import android.graphics.Canvas;
 import android.graphics.Outline;
 import android.graphics.Paint;
@@ -443,6 +444,7 @@ public class PhotoPickerActivity extends BaseFragment implements NotificationCen
         this.forceDarckTheme = forceDarkTheme;
 
         if (selectedAlbum == null) {
+            imageHistory = BrowserHistory.forAccount(chatActivity == null ? currentAccount : chatActivity.getCurrentAccount());
             loadRecentSearch();
         }
 
@@ -463,6 +465,11 @@ public class PhotoPickerActivity extends BaseFragment implements NotificationCen
 
     @Override
     public boolean onFragmentCreate() {
+        if (imageHistory != null && chatActivity == null && imageHistory.account() != currentAccount) {
+            imageHistory = BrowserHistory.forAccount(currentAccount);
+            recentSearches.clear();
+            loadRecentSearch();
+        }
         NotificationCenter.getInstance(currentAccount).addWeakObserver(this, NotificationCenter.closeChats);
         return super.onFragmentCreate();
     }
@@ -1317,29 +1324,28 @@ public class PhotoPickerActivity extends BaseFragment implements NotificationCen
         initialSearchString = text;
     }
 
+    private BrowserHistory imageHistory;
+
     private void saveRecentSearch() {
-        SharedPreferences.Editor editor = ApplicationLoader.applicationContext.getSharedPreferences("web_recent_search", Activity.MODE_PRIVATE).edit();
-        editor.clear();
-        editor.putInt("count", recentSearches.size());
-        for (int a = 0, N = recentSearches.size(); a < N; a++) {
-            editor.putString("recent" + a, recentSearches.get(a));
-        }
-        editor.commit();
+        if (imageHistory != null) imageHistory.writeSearches(true, new JSONArray(recentSearches).toString());
     }
 
     private void loadRecentSearch() {
-        SharedPreferences preferences = ApplicationLoader.applicationContext.getSharedPreferences("web_recent_search", Activity.MODE_PRIVATE);
-        int count = preferences.getInt("count", 0);
-        for (int a = 0; a < count; a++) {
-            String str = preferences.getString("recent" + a, null);
-            if (str == null) {
-                break;
+        String data = imageHistory.readSearches(true);
+        if (data == null) return;
+        try {
+            JSONArray terms = new JSONArray(data);
+            for (int i = 0; i < Math.min(20, terms.length()); ++i) {
+                String term = terms.optString(i, "");
+                if (!term.isEmpty()) recentSearches.add(term);
             }
-            recentSearches.add(str);
+        } catch (org.json.JSONException ignored) {
+            // Ignore a damaged local cache.
         }
     }
 
     private void addToRecentSearches(String query) {
+        if (imageHistory == null || !imageHistory.isCurrent() || TextUtils.isEmpty(query) || query.length() > 4096) return;
         for (int a = 0, N = recentSearches.size(); a < N; a++) {
             String str = recentSearches.get(a);
             if (str.equalsIgnoreCase(query)) {

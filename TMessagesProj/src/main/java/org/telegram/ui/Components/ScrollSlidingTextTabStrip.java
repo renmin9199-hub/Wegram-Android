@@ -663,8 +663,13 @@ public class ScrollSlidingTextTabStrip extends HorizontalScrollView implements T
                 )
             );
         }
-//        selectorDrawable.setColor(processColor(Theme.getColor(tabLineColorKey, resourcesProvider)));
-        selectorDrawable.setColor(Theme.multAlpha(processColor(Theme.getColor(activeTextColorKey, resourcesProvider)), .15f));
+        final boolean useThemeFill = (activeTextColorKey == Theme.key_actionBarTabActiveText
+                || activeTextColorKey == Theme.key_chat_attachActiveTab
+                || activeTextColorKey == Theme.key_profile_tabSelectedText)
+                && Theme.hasThemeKey(Theme.key_wegram_contentTabSelectedBackground, resourcesProvider);
+        selectorDrawable.setColor(useThemeFill
+                ? Theme.getColor(Theme.key_wegram_contentTabSelectedBackground, resourcesProvider)
+                : Theme.multAlpha(processColor(Theme.getColor(activeTextColorKey, resourcesProvider)), .15f));
         if (backgroundDrawable != null) {
             // glass background is drawn manually (not the view background), so the theme dispatcher does not reach it
             backgroundDrawable.updateColors();
@@ -674,6 +679,7 @@ public class ScrollSlidingTextTabStrip extends HorizontalScrollView implements T
     @Override
     public void addColorKeys(HashSet<Integer> colors) {
         colors.add(activeTextColorKey);
+        colors.add(Theme.key_wegram_contentTabSelectedBackground);
     }
 
     public int getCurrentTabId() {

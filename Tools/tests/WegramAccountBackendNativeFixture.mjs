@@ -9,6 +9,7 @@ const primary = "tgnet.dat";
 const backup = primary + ".bak";
 const isolated = backup + ".other-backend";
 const names = new Set([primary, backup, isolated]);
+const temporaryName = /^tgnet\.dat(?:\.tmp|\.bak\.other-backend)\.\d{6}$/;
 const yes = 0x997275b5;
 const no = 0xbc799737;
 
@@ -36,6 +37,7 @@ async function withConfig(module, initial, faults, test) {
     let memory;
     let lastError = 0;
     let primaryReads = 0;
+    let tempId = 0;
     const get = (name) => fs.existsSync(path.join(folder, name)) ? fs.readFileSync(path.join(folder, name)) : null;
     const text = (pointer) => {
         const bytes = Buffer.from(memory.buffer);
@@ -43,7 +45,7 @@ async function withConfig(module, initial, faults, test) {
     };
     const file = (pointer) => {
         const name = text(pointer);
-        assert(names.has(name), "fixture may only access its three account files");
+        assert(names.has(name) || temporaryName.test(name), "fixture must stay inside its account directory");
         return path.join(folder, name);
     };
     const operation = (run, failure = -1) => {
@@ -55,8 +57,18 @@ async function withConfig(module, initial, faults, test) {
             return failure;
         }
     };
+    const closeFile = (fd) => operation(() => { fs.closeSync(fd); descriptors.delete(fd); return 0; });
     const env = {
         hostErrno: () => lastError,
+        mkstemp: (pointer) => operation(() => {
+            const template = text(pointer);
+            assert(template === primary + ".tmp.XXXXXX" || template === isolated + ".XXXXXX");
+            const name = template.slice(0, -6) + String(++tempId).padStart(6, "0");
+            const fd = fs.openSync(path.join(folder, name), "wx+");
+            Buffer.from(memory.buffer).write(name, pointer);
+            descriptors.set(fd, { offset: 0, failed: false });
+            return fd;
+        }),
         fopen: (name, mode) => operation(() => {
             const filename = file(name);
             const read = text(mode) === "rb";
@@ -67,7 +79,9 @@ async function withConfig(module, initial, faults, test) {
             descriptors.set(fd, { offset: 0, failed: false });
             return fd;
         }, 0),
-        fclose: (fd) => operation(() => { fs.closeSync(fd); descriptors.delete(fd); return 0; }),
+        fdopen: (fd) => faults.openStreamFails ? 0 : fd,
+        fclose: closeFile,
+        close: closeFile,
         ftell: (fd) => descriptors.get(fd).offset,
         fseek: (fd, offset, from) => operation(() => {
             descriptors.get(fd).offset = offset + (from === 2 ? fs.fstatSync(fd).size : 0);
@@ -92,6 +106,7 @@ async function withConfig(module, initial, faults, test) {
             return Math.floor(bytesRead / size);
         },
         fwrite: (pointer, size, count, fd) => operation(() => {
+            if (faults.writeFails) return 0;
             const fileHandle = descriptors.get(fd);
             const source = Buffer.from(memory.buffer, pointer, size * count);
             const written = fs.writeSync(fd, source, 0, source.length, fileHandle.offset);
@@ -99,24 +114,32 @@ async function withConfig(module, initial, faults, test) {
             return Math.floor(written / size);
         }, 0),
         ferror: (fd) => +descriptors.get(fd).failed,
-        fsync: (fd) => operation(() => { fs.fsyncSync(fd); return 0; }),
+        fsync: (fd) => operation(() => {
+            if (faults.syncFails) return -1;
+            fs.fsyncSync(fd);
+            return 0;
+        }),
         rename: (oldName, newName) => operation(() => {
             if (faults.renameFails) return -1;
             fs.renameSync(file(oldName), file(newName));
             return 0;
         }),
         remove: (name) => operation(() => { fs.unlinkSync(file(name)); return 0; }),
-        link: (src, dest) => operation(() => { fs.linkSync(file(src), file(dest)); return 0; }),
-        chmod: (name, mode) => operation(() => { fs.chmodSync(file(name), mode); return 0; }),
+        fchmod: (fd, mode) => operation(() => { fs.fchmodSync(fd, mode); return 0; }),
     };
     try {
         for (const [name, bytes] of Object.entries(initial)) fs.writeFileSync(path.join(folder, name), bytes);
         const instance = await WebAssembly.instantiate(module, { env });
         memory = instance.exports.memory;
         await test(instance.exports, get);
+        assert.equal(descriptors.size, 0, "all opened configuration descriptors were closed");
+        assert(!fs.readdirSync(folder).some((name) => name.startsWith(primary + ".tmp.")), "no unsuccessful write remains");
     } finally {
         for (const fd of descriptors.keys()) fs.closeSync(fd);
-        for (const name of names) fs.rmSync(path.join(folder, name), { force: true });
+        for (const name of fs.readdirSync(folder)) {
+            assert(names.has(name) || temporaryName.test(name));
+            fs.rmSync(path.join(folder, name), { force: true });
+        }
         fs.rmdirSync(folder);
     }
 }
@@ -146,11 +169,16 @@ for (const [index, wasm] of process.argv.slice(2).entries()) {
         assert.deepEqual(read(primary), older);
         assert.equal(read(backup), null);
     });
-    await withConfig(module, { [primary]: malformed, [backup]: good }, { renameFails: true }, (native, read) => {
+    const recoveryFault = { renameFails: true };
+    await withConfig(module, { [primary]: malformed, [backup]: good }, recoveryFault, (native, read) => {
         assert.equal(native.startAccount(), success, "matching backup read in place after rename failure");
         native.saveAccount(42);
         assert.deepEqual(read(primary), malformed);
         assert.deepEqual(read(backup), good);
+        recoveryFault.renameFails = false;
+        native.saveAccount(42);
+        assert.deepEqual(read(primary), updated, "writing resumes after the backup can be restored");
+        assert.equal(read(backup), null);
     });
     await withConfig(module, { [primary]: good, [backup]: malformed }, {}, (native, read) => {
         assert.equal(native.startAccount(), success);
@@ -163,16 +191,37 @@ for (const [index, wasm] of process.argv.slice(2).entries()) {
         assert.deepEqual(read(backup), other, "read leaves the opposite backup intact");
         native.saveAccount(42);
         assert.deepEqual(read(primary), updated);
-        assert.deepEqual(read(isolated), other, "the opposite backup remains byte-identical");
+        assert.deepEqual(read(isolated + ".000001"), other, "the opposite backup remains byte-identical");
         assert.equal(read(backup), null);
     });
     await withConfig(module, { [primary]: good, [backup]: other, [isolated]: good }, {}, (native, read) => {
         assert.equal(native.startAccount(), success);
         native.saveAccount(42);
-        assert.deepEqual(read(primary), good, "preservation failure cannot erase valid primary");
-        assert.deepEqual(read(backup), other);
-        assert.deepEqual(read(isolated), good);
+        assert.deepEqual(read(primary), updated, "an earlier isolated backup cannot prevent saving");
+        assert.equal(read(backup), null);
+        assert.deepEqual(read(isolated), good, "previously isolated bytes are unchanged");
+        assert.deepEqual(read(isolated + ".000001"), other, "new isolation is preserved separately");
     });
+    await withConfig(module, { [primary]: good, [backup]: other }, { renameFails: true }, (native, read) => {
+        assert.equal(native.startAccount(), success);
+        native.saveAccount(42);
+        assert.deepEqual(read(primary), good, "isolation failure preserves the active file");
+        assert.deepEqual(read(backup), other, "isolation failure preserves the other backend's file");
+        assert.equal(read(isolated + ".000001"), null);
+    });
+    for (const fault of ["openStreamFails", "writeFails", "syncFails", "renameFails"]) {
+        const faults = { [fault]: true };
+        await withConfig(module, { [primary]: good }, faults, (native, read) => {
+            assert.equal(native.startAccount(), success);
+            native.saveAccount(42);
+            assert.deepEqual(read(primary), good, fault + " preserves the complete primary on failure");
+            assert.equal(read(backup), null, "no obsolete backup can roll the configuration back");
+            faults[fault] = false;
+            native.saveAccount(42);
+            assert.deepEqual(read(primary), updated, fault + " permits a clean retry");
+            assert.equal(read(backup), null);
+        });
+    }
     for (const existing of [
         { [primary]: other }, { [backup]: other }, { [primary]: other, [backup]: good },
         { [primary]: good, [backup]: newer },
@@ -193,5 +242,5 @@ for (const [index, wasm] of process.argv.slice(2).entries()) {
         native.saveAccount(42);
         assert.equal(read(primary), null);
     });
-    console.log(`PASS 12 exact native Config.cpp/startup fixture cases (${testBackend ? "Test DC" : "production"} binary)`);
+    console.log(`PASS 17 native Config.cpp/startup and retry cases (${testBackend ? "Test DC" : "production"} binary)`);
 }

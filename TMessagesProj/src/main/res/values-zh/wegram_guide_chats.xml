@@ -1,0 +1,154 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="WgGuideManagedChatsPurpose">集中查找自己创建或参与管理的群组和频道。</string>
+    <string name="WgGuideManagedChatsEntry">设置 → WE设置 → 聊天列表 → 显示「我管理的」。</string>
+    <string name="WgGuideManagedChatsUsage">在聊天列表打开「我管理的」，按会话类型及创建者或管理员身份筛选。长按标签可移动或隐藏。</string>
+    <string name="WgGuideManagedChatsRules">标签和结果均以当前账号为准。</string>
+    <string name="WgGuideManagedChatsAliases">我管理的 我创建的 我参与管理的 运营 管理员</string>
+
+    <string name="WgGuideUnrepliedPurpose">找出最新来信已经读过、仍需要手动回复的私聊。</string>
+    <string name="WgGuideUnrepliedEntry">设置 → WE设置 → 聊天列表 → 显示「待回复」。</string>
+    <string name="WgGuideUnrepliedUsage">打开「待回复」处理会话。无需回复时，长按会话，在更多菜单选择「无需回复」。长按「待回复」标签可确认标记当前全部为无需回复。</string>
+    <string name="WgGuideUnrepliedRules">有新未读消息时，会话先隐藏，读过后再判断是否待回复。手动回复后移出列表，自动回复不算。仅统计当前账号的普通私聊，排除机器人、收藏夹和已注销账号。</string>
+    <string name="WgGuideUnrepliedAliases">待回复 未回复 无需回复 自动回复 欢迎语 离开消息</string>
+
+    <string name="WgGuideUnreadFirstPurpose">让有通知的未读会话和收到提及的会话在适用列表中靠前。</string>
+    <string name="WgGuideUnreadFirstEntry">设置 → WE设置 → 聊天列表 → 未读通知消息优先。</string>
+    <string name="WgGuideUnreadFirstUsage">开启后返回聊天列表。提及优先于普通未静音的未读会话。</string>
+    <string name="WgGuideUnreadFirstRules">静音会话的普通未读消息保持常规顺序。此开关应用于本机各账号。</string>
+    <string name="WgGuideUnreadFirstAliases">未读优先 通知消息 提及 排序 静音</string>
+
+    <string name="WgGuideFreezeGroupPositionPurpose">收到新消息时，让文件夹里的静音群组保持原有位置。</string>
+    <string name="WgGuideFreezeGroupPositionEntry">聊天列表 → 长按「群组」或包含群组的文件夹 → 群组设置 → 位置静止。</string>
+    <string name="WgGuideFreezeGroupPositionUsage">在需要的位置分别开启「位置静止」。</string>
+    <string name="WgGuideFreezeGroupPositionRules">仅让该文件夹内的静音群组保持位置。消息和未读计数照常更新，其他会话按原规则排序。开启未读优先时仍生效。</string>
+    <string name="WgGuideFreezeGroupPositionAliases">群组位置静止 固定位置 静音群 文件夹 排序</string>
+
+    <string name="WgGuideLocalDialogCategoriesTitle">本地群组及频道分类</string>
+    <string name="WgGuideLocalDialogCategoriesPurpose">用本地文件夹分别查看群组和广播频道。</string>
+    <string name="WgGuideLocalDialogCategoriesEntry">聊天列表 → 「群组」或「频道」标签。长按标签打开文件夹操作。</string>
+    <string name="WgGuideLocalDialogCategoriesUsage">可重命名或调整本地文件夹顺序、将其中会话标为已读，或移除标签。群组文件夹菜单还可打开「群组设置」。</string>
+    <string name="WgGuideLocalDialogCategoriesRules">本地文件夹按账号保存于本机。如果已有同类 Telegram 文件夹，Wegram 使用现有入口。移除本地文件夹后，会话仍可在聊天列表查看。</string>
+    <string name="WgGuideLocalDialogCategoriesAliases">本地分类 群组 频道 文件夹 重命名 排序 全部已读</string>
+
+    <string name="WgGuideDisableNextChannelPurpose">避免在频道底部上滑时跳到下一个未读频道。</string>
+    <string name="WgGuideDisableNextChannelEntry">设置 → WE设置 → 聊天列表 → 禁用上滑切换未读频道。</string>
+    <string name="WgGuideDisableNextChannelUsage">打开后，在频道底部继续上滑会停留在当前频道。</string>
+    <string name="WgGuideDisableNextChannelRules">应用于本机各账号。话题之间的滑动按话题原有规则处理。</string>
+    <string name="WgGuideDisableNextChannelAliases">上滑 下一个未读频道 手势</string>
+
+    <string name="WgGuideClearDeletedAccountsPurpose">清理已确认注销账号的私聊及记录，包括归档会话。</string>
+    <string name="WgGuideClearDeletedAccountsEntry">聊天列表 → 长按「所有聊天」→ 清理已注销账户。聊天输入框的长按编辑菜单也可提供同一项操作。</string>
+    <string name="WgGuideClearDeletedAccountsUsage">等待扫描，核对会话数量，确认后再删除。</string>
+    <string name="WgGuideClearDeletedAccountsRules">只清理当前账号的会话，删除会同步到该账号的其他设备且不可撤销。无法核实的会话会被跳过。</string>
+    <string name="WgGuideClearDeletedAccountsAliases">已注销用户 清理 删除聊天 归档 输入框 长按</string>
+
+    <string name="WgGuideMessageActionsPurpose">调整消息菜单常用项目和更多项目的顺序。</string>
+    <string name="WgGuideMessageActionsEntry">设置 → WE设置 → 消息操作 → 调整消息操作菜单。</string>
+    <string name="WgGuideMessageActionsUsage">选择原生默认布局、频道运营预设或自定义常用项目。自定义时可点击切换常用和更多，或拖动排序。在聊天里长按消息查看结果。</string>
+    <string name="WgGuideMessageActionsRules">菜单仅列出这条消息允许且当前有权限执行的操作。无来源转发等操作只在符合条件的消息中显示。</string>
+    <string name="WgGuideMessageActionsAliases">消息长按 频道运营预设 自定义常用 更多菜单</string>
+
+    <string name="WgGuideInputEditingPurpose">把常用编辑操作放在文字编辑菜单的前面。</string>
+    <string name="WgGuideInputEditingEntry">设置 → WE设置 → 消息操作 → 调整输入框编辑菜单。</string>
+    <string name="WgGuideInputEditingUsage">勾选优先显示的操作并拖动排序。聊天里长按输入框或选中文字，其他操作位于「更多」。</string>
+    <string name="WgGuideInputEditingRules">应用于本机各账号。剪贴板和选区操作需要相应的内容。</string>
+    <string name="WgGuideInputEditingAliases">输入框 文本编辑 长按 剪贴板 自定义菜单</string>
+
+    <string name="WgGuideComposerUndoPurpose">误删文字或插入快捷回复后，可撤销本次编辑并恢复之前的草稿。</string>
+    <string name="WgGuideComposerUndoEntry">在聊天里长按输入框，选择「撤销」，也可在「更多」里查找。</string>
+    <string name="WgGuideComposerUndoUsage">每执行一次「撤销」恢复一个可撤销的编辑。如果草稿删空了，可长按空输入框恢复上一次编辑。</string>
+    <string name="WgGuideComposerUndoRules">只作用于当前草稿，需有可撤销的编辑记录。已发出的消息需使用会话中的相应操作。</string>
+    <string name="WgGuideComposerUndoAliases">撤销 回退 草稿 输入框 删空</string>
+
+    <string name="WgGuidePlainTextEditingPurpose">以纯文本粘贴，或去掉选中文字的格式。</string>
+    <string name="WgGuidePlainTextEditingEntry">在聊天里长按输入框或选中文字，在编辑菜单或「更多」中查找。</string>
+    <string name="WgGuidePlainTextEditingUsage">剪贴板有文字时选择「粘贴为纯文本」。要去掉草稿中的已有格式，选中文字后点「清除格式」。</string>
+    <string name="WgGuidePlainTextEditingRules">纯文本粘贴需要剪贴板中有文字，清除格式需要选中带格式的文字。</string>
+    <string name="WgGuidePlainTextEditingAliases">粘贴为纯文本 清除格式 剪贴板 去样式</string>
+
+    <string name="WgGuideKeywordQuickRepliesPurpose">复用预先保存的回复文本，减少重复输入。</string>
+    <string name="WgGuideKeywordQuickRepliesEntry">设置 → WE设置 → 消息操作 → 设置关键词快捷回复。</string>
+    <string name="WgGuideKeywordQuickRepliesUsage">保存回复，填写命令并按需添加关键词。在输入框键入 // 加命令，或输入匹配的关键词。点建议插入草稿，检查后手动发送。</string>
+    <string name="WgGuideKeywordQuickRepliesRules">快捷回复按账号保存在本机，最多 1,000 条，库容量上限为 2 MB。</string>
+    <string name="WgGuideKeywordQuickRepliesAliases">快捷回复 常用话术 命令 关键词 模板</string>
+
+    <string name="WgGuideForwardTargetGroupsPurpose">保存常用转发或分享目标，一次选择多个聊天或话题。</string>
+    <string name="WgGuideForwardTargetGroupsEntry">设置 → WE设置 → 消息操作 → 设置转发目标组。受支持的转发和分享面板里也有「我的目标组」。</string>
+    <string name="WgGuideForwardTargetGroupsUsage">新建目标组，填写名称，选择会话或论坛话题。转发时打开「我的目标组」选用，核对收件目标后再发送。</string>
+    <string name="WgGuideForwardTargetGroupsRules">每个账号在本机最多保存 100 个目标组，每组最多 250 个目标。发送时仍需当前权限。同一论坛可选择整群或单独的话题。需在转发或分享面板确认后才会发送。</string>
+    <string name="WgGuideForwardTargetGroupsAliases">批量转发 转发目标组 分享面板 论坛话题 多目标</string>
+
+    <string name="WgGuideForwardWithoutSourcePurpose">转发符合条件的消息时隐藏原发送者来源。</string>
+    <string name="WgGuideForwardWithoutSourceEntry">长按消息 → 无来源转发，也可在支持的转发选择界面选择「隐藏来源」。</string>
+    <string name="WgGuideForwardWithoutSourceUsage">选择目标，发送前检查预览。本次选择的各个目标均使用同一隐藏来源设置。</string>
+    <string name="WgGuideForwardWithoutSourceRules">能否使用由消息类型、目标和 Telegram 的转发权限决定。</string>
+    <string name="WgGuideForwardWithoutSourceAliases">无来源转发 隐藏来源 匿名转发 原作者</string>
+
+    <string name="WgGuideForwardReceiptPurpose">查看最近一次多目标转发中成功、失败和待确认的项目。</string>
+    <string name="WgGuideForwardReceiptEntry">支持的转发选择面板 → 我的目标组 → 最近一次多目标转发结果。有回执时会显示此项。</string>
+    <string name="WgGuideForwardReceiptUsage">打开回执核对各目标。对待确认的项目可点「同步核对」。只对界面允许的失败项点「重试消息」。</string>
+    <string name="WgGuideForwardReceiptRules">「待确认」不代表发送失败。再次发送前先核对，以免重复。</string>
+    <string name="WgGuideForwardReceiptAliases">转发回执 转发结果 失败 待确认 同步核对 重试</string>
+
+    <string name="WgGuideLinkPreviewsPurpose">控制输入或分享链接时是否默认生成预览。</string>
+    <string name="WgGuideLinkPreviewsEntry">设置 → WE设置 → 消息操作 → 显示链接预览。</string>
+    <string name="WgGuideLinkPreviewsUsage">开启或关闭默认预览。在输入框提供单条消息的预览选项时，仍可单独选择。</string>
+    <string name="WgGuideLinkPreviewsRules">默认设置应用于本机各账号。已经发送的消息保留原预览。</string>
+    <string name="WgGuideLinkPreviewsAliases">链接预览 网页卡片 URL 分享</string>
+
+    <string name="WgGuideContactFoldersPurpose">用本地分类整理联系人和符合条件的私聊。</string>
+    <string name="WgGuideContactFoldersEntry">联系人 → 点击分类栏的「＋」，也可长按分类标签。</string>
+    <string name="WgGuideContactFoldersUsage">创建分类并添加成员。在联系人列表长按一个联系人，点「分配到分类」可修改归属。在管理页点击或长按分类可重命名、调整顺序、管理成员或删除。</string>
+    <string name="WgGuideContactFoldersRules">按账号存于本机。同一联系人可以加入多个分类。每个账号最多 250 个分类，单个分类最多 10,000 名成员，累计成员记录最多 50,000 条。</string>
+    <string name="WgGuideContactFoldersAliases">联系人分类 联系人分组 私聊成员 分配到分类 管理成员</string>
+
+    <string name="WgGuideContactFolderBackupPurpose">通过备份文件迁移或恢复本地联系人分类。</string>
+    <string name="WgGuideContactFolderBackupEntry">联系人 → 分类栏「＋」→ 联系人分类 → 备份与恢复。</string>
+    <string name="WgGuideContactFolderBackupUsage">导出联系人分类并妥善保管文件。恢复时在同一区块选择备份文件。</string>
+    <string name="WgGuideContactFolderBackupRules">备份包含分类名称和数字用户 ID。恢复会合并到同一账号，仍受联系人分类及成员数量限制。</string>
+    <string name="WgGuideContactFolderBackupAliases">联系人备份 导出 导入 恢复 迁移</string>
+
+    <string name="WgGuideContactHistorySearchTitle">联系人聊天记录搜索</string>
+    <string name="WgGuideContactHistorySearchPurpose">在联系人页搜索姓名、用户名及匹配的聊天记录。</string>
+    <string name="WgGuideContactHistorySearchEntry">联系人 → 点击搜索，输入姓名、用户名或私聊中的关键词。</string>
+    <string name="WgGuideContactHistorySearchUsage">点联系人结果进入会话，点消息结果跳到对应消息。先选联系人分类可缩小搜索范围。</string>
+    <string name="WgGuideContactHistorySearchRules">适用于主联系人页。聊天记录通过 Telegram 搜索，结果限定为联系人或所选本地分类的有效成员。</string>
+    <string name="WgGuideContactHistorySearchAliases">联系人聊天记录搜索 搜消息 按关键词查找 私聊 联系人搜索</string>
+
+    <string name="WgGuideChannelNotePurpose">给频道添加本地备注，便于在会话中辨认。</string>
+    <string name="WgGuideChannelNoteEntry">打开广播频道资料 → 右上角菜单 → 设置备注。</string>
+    <string name="WgGuideChannelNoteUsage">填写备注并保存，可在分享面板用备注搜索能够发送到的频道。需要删除时，从同一入口清空并保存。</string>
+    <string name="WgGuideChannelNoteRules">按账号保存在本机。频道的公开名称保持原样。</string>
+    <string name="WgGuideChannelNoteAliases">频道备注 修改备注 本地别名 频道资料</string>
+
+    <string name="WgGuideProfileUserIdPurpose">在支持的用户资料页显示数字用户 ID，并可按需复制。</string>
+    <string name="WgGuideProfileUserIdEntry">设置 → WE设置 → 显示与提醒 → 显示数字用户 ID。</string>
+    <string name="WgGuideProfileUserIdUsage">开启后打开用户资料，点「用户 ID」即可复制。</string>
+    <string name="WgGuideProfileUserIdRules">该项目显示在支持的用户资料中。已注销用户和频道不显示此行。</string>
+    <string name="WgGuideProfileUserIdAliases">数字ID 用户ID UID 资料页 复制</string>
+
+    <string name="WgGuideNewsFollowingPurpose">集中查看命中关注关键词的新频道帖子。</string>
+    <string name="WgGuideNewsFollowingEntry">从「新闻」进入「关注」并点设置图标。账号没有新闻页时，可从聊天列表右上角菜单打开「关注」。</string>
+    <string name="WgGuideNewsFollowingUsage">在「新闻关注」设置页添加或编辑关注词。返回「关注」后，可按关注词筛选帖子。</string>
+    <string name="WgGuideNewsFollowingRules">关键词和结果按账号保存在本机。最多 100 个关键词，每个最多 256 个字符。没有原生新闻时，只匹配收到的已加入频道帖子。Telegram 新闻需要 Premium，且由服务器判定是否可用。Wegram 匹配客户端收到的合格帖子。</string>
+    <string name="WgGuideNewsFollowingAliases">新闻关注 关注关键词 新闻筛选 订阅频道 非会员 Premium 帖子</string>
+
+    <string name="WgGuideNewsFollowingNotificationsPurpose">收到符合关注关键词的新帖子时可获得提醒。</string>
+    <string name="WgGuideNewsFollowingNotificationsEntry">关注 → 设置图标 → 关注消息提醒。</string>
+    <string name="WgGuideNewsFollowingNotificationsUsage">先保存关注关键词，再开启匹配通知。收到提醒后点一下，可打开仍能访问的帖子。</string>
+    <string name="WgGuideNewsFollowingNotificationsRules">仅对开关启用后收到并命中的新帖子发出提醒。提醒受账号及系统通知状态影响，休眠账号可能较晚同步。</string>
+    <string name="WgGuideNewsFollowingNotificationsAliases">关键词提醒 匹配通知 新闻关注 推送</string>
+
+    <string name="WgGuideCloneStickersPurpose">把公开贴纸包链接交给独立克隆机器人。</string>
+    <string name="WgGuideCloneStickersEntry">在聊天中打开公开贴纸包预览 → 右上角菜单 → 克隆贴纸包。</string>
+    <string name="WgGuideCloneStickersUsage">点「克隆贴纸包」打开机器人并带入贴纸包链接，再按机器人提示操作。</string>
+    <string name="WgGuideCloneStickersRules">需要公开贴纸包链接及当前账号中的聊天。实际克隆由独立机器人提供，可用性和规则以机器人为准。</string>
+    <string name="WgGuideCloneStickersAliases">克隆贴纸包 复制贴纸包 表情包 机器人</string>
+
+    <string name="WgGuideCloneEmojiPurpose">把公开自定义表情包链接交给独立克隆机器人。</string>
+    <string name="WgGuideCloneEmojiEntry">在聊天中打开自定义表情包预览 → 右上角菜单 → 克隆表情包。</string>
+    <string name="WgGuideCloneEmojiUsage">点「克隆表情包」打开机器人并带入表情包链接，再按机器人提示操作。</string>
+    <string name="WgGuideCloneEmojiRules">需要公开表情包链接及当前账号中的聊天。实际克隆由独立机器人提供，可用性和规则以机器人为准。</string>
+    <string name="WgGuideCloneEmojiAliases">克隆表情包 自定义表情 动画表情 复制 机器人</string>
+</resources>

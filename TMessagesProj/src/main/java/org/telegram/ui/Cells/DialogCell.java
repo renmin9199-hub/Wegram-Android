@@ -129,6 +129,7 @@ import org.telegram.ui.Components.TypefaceSpan;
 import org.telegram.ui.Components.URLSpanNoUnderline;
 import org.telegram.ui.Components.URLSpanNoUnderlineBold;
 import org.telegram.ui.Components.VectorAvatarThumbDrawable;
+import org.telegram.ui.Components.WegramUnreadBadgeColors;
 import org.telegram.ui.Components.dialogs.DialogMediaIconsHelper;
 import org.telegram.ui.Components.spoilers.SpoilerEffect;
 import org.telegram.ui.DialogsActivity;
@@ -1343,7 +1344,8 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
             Theme.dialogs_messagePaint[1].setTextSize(dp(15));
             Theme.dialogs_messagePrintingPaint[1].setTextSize(dp(15));
 
-            Theme.dialogs_messagePaint[1].setColor(Theme.dialogs_messagePaint[1].linkColor = Theme.getColor(Theme.key_chats_message_threeLines, resourcesProvider));
+            Theme.dialogs_messagePaint[1].setColor(Theme.dialogs_messagePaint[1].linkColor =
+                    getWallpaperSecondaryTextColor(Theme.getColor(Theme.key_chats_message_threeLines, resourcesProvider)));
             paintIndex = 1;
             thumbSize = 18;
         } else {
@@ -1352,7 +1354,8 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
             Theme.dialogs_messagePaint[0].setTextSize(dp(16));
             Theme.dialogs_messagePrintingPaint[0].setTextSize(dp(16));
 
-            Theme.dialogs_messagePaint[0].setColor(Theme.dialogs_messagePaint[0].linkColor = Theme.getColor(Theme.key_chats_message, resourcesProvider));
+            Theme.dialogs_messagePaint[0].setColor(Theme.dialogs_messagePaint[0].linkColor =
+                    getWallpaperSecondaryTextColor(Theme.getColor(Theme.key_chats_message, resourcesProvider)));
             paintIndex = 0;
             thumbSize = 19;
         }
@@ -4316,7 +4319,11 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
 
                 final int tpColor = timeLayout.getPaint().getColor();
                 // the shared paint has the global theme's date colour; a cell with its own colours takes them
-                final int timeColor = timeTextPaint == Theme.dialogs_timePaint && resourcesProvider != null ? Theme.getColor(Theme.key_chats_date, resourcesProvider) : timeTextPaint.getColor();
+                int timeColor = timeTextPaint == Theme.dialogs_timePaint && resourcesProvider != null
+                        ? Theme.getColor(Theme.key_chats_date, resourcesProvider) : timeTextPaint.getColor();
+                if (timeTextPaint == Theme.dialogs_timePaint || timeTextPaint == Theme.dialogs_timePaintBold) {
+                    timeColor = getWallpaperSecondaryTextColor(timeColor);
+                }
                 final boolean updateTextColor = tpColor != timeColor;
                 if (updateTextColor) {
                     timeLayout.getPaint().setColor(timeColor);
@@ -4365,7 +4372,8 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
                         Theme.dialogs_messagePaint[paintIndex].setColor(Theme.dialogs_messagePaint[paintIndex].linkColor = Theme.getColor(Theme.key_chats_messageArchived, resourcesProvider));
                     }
                 } else {
-                    Theme.dialogs_messagePaint[paintIndex].setColor(Theme.dialogs_messagePaint[paintIndex].linkColor = Theme.getColor(Theme.key_chats_message, resourcesProvider));
+                    Theme.dialogs_messagePaint[paintIndex].setColor(Theme.dialogs_messagePaint[paintIndex].linkColor =
+                            getWallpaperSecondaryTextColor(Theme.getColor(Theme.key_chats_message, resourcesProvider)));
                 }
                 float top;
                 float typingAnimationOffset = dp(14);
@@ -4702,7 +4710,7 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
                         boolean mutedMention = drawCounterMuted && folderId != 0;
                         Paint paint = mutedMention ? Theme.dialogs_countGrayPaint : Theme.dialogs_countPaint;
                         canvas.drawRoundRect(rect, rect.height() / 2f, rect.height() / 2f, paint);
-                        boolean useMutedText = mutedMention && Theme.hasThemeKey(Theme.key_chats_unreadCounterMutedText);
+                        boolean useMutedText = mutedMention && Theme.hasThemeKey(Theme.key_chats_unreadCounterMutedText, resourcesProvider);
                         if (useMutedText) {
                             Theme.dialogs_countTextPaint2.setColor(Theme.getColor(Theme.key_chats_unreadCounterMutedText, resourcesProvider));
                         }
@@ -5108,6 +5116,11 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
         }
     }
 
+    private int getWallpaperSecondaryTextColor(int originalColor) {
+        return parentFragment == null || resourcesProvider != null ? originalColor
+                : parentFragment.getWallpaperSecondaryTextColor(originalColor);
+    }
+
     private TextPaint getTimeTextPaint() {
         return drawCount ? (isCounterMuted() ? Theme.dialogs_timePaintBold : Theme.dialogs_timePaintBoldAccent) : Theme.dialogs_timePaint;
     }
@@ -5438,7 +5451,7 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
                         Color.alpha(color) / 255f
                 ));
             }
-            if (unreadTopic) {
+            if (unreadTopic && !WegramUnreadBadgeColors.usesPreset(resourcesProvider)) {
                 if (topicCounterPaint == null) {
                     topicCounterPaint = new Paint();
                 }
@@ -5450,7 +5463,7 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
                 restoreCountTextPaint = true;
             } else {
                 paint = mutedCounter ? Theme.dialogs_countGrayPaint : Theme.dialogs_countPaint;
-                if (mutedCounter && Theme.hasThemeKey(Theme.key_chats_unreadCounterMutedText)) {
+                if (mutedCounter && Theme.hasThemeKey(Theme.key_chats_unreadCounterMutedText, resourcesProvider)) {
                     Theme.dialogs_countTextPaint2.setColor(Theme.getColor(Theme.key_chats_unreadCounterMutedText, resourcesProvider));
                     restoreCountTextPaint = true;
                 }

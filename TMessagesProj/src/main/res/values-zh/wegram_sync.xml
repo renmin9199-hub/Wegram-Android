@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="WgSyncTitle">跨设备同步</string>
+    <string name="WgSyncChoose">选择保存或恢复的内容</string>
+    <string name="WgSyncContacts">联系人分组</string>
+    <string name="WgSyncNotes">频道备注</string>
+    <string name="WgSyncTargets">转发目标组</string>
+    <string name="WgSyncReplies">快捷回复</string>
+    <string name="WgSyncProtection">防骚扰关键词</string>
+    <string name="WgSyncNews">新闻关注关键词</string>
+    <string name="WgSyncDetails">先在本机保存，再到登录同一账号的另一台设备勾选项目并恢复。空项目和包含秘密聊天的转发目标组会整组跳过。</string>
+    <string name="WgSyncSave">保存快照到收藏夹</string>
+    <string name="WgSyncRestore">从收藏夹恢复</string>
+    <string name="WgSyncVisibility">每次保存都会在收藏夹新增一份文件。文件没有额外加密或密码保护。任何已登录此账号的人都能读取或转发。旧快照需在收藏夹手动删除。</string>
+    <string name="WgSyncCloud">Telegram 自动同步</string>
+    <string name="WgSyncCloudInfo">云端聊天和草稿、普通聊天文件夹、账号隐私设置由 Telegram 同步。支持的新闻偏好和下载预设会从服务器刷新，设备之间可能有延迟。</string>
+    <string name="WgSyncDevice">仅保存在本机</string>
+    <string name="WgSyncDeviceInfo">待回复记录、本地分类顺序、授权、语言、本地主题、应用锁、后台连接和下载开关、本机通知、自定义菜单及缓存均不写入快照。</string>
+    <string name="WgSyncNone">请先勾选至少一项。</string>
+    <string name="WgSyncWorking">正在处理…</string>
+    <string name="WgSyncVerifyFailed">无法确认两步验证状态，未开始传输。请检查网络后重试。</string>
+    <string name="WgSyncVerify">请使用 Telegram 两步验证密码确认本次操作。验证仅用于授权操作，无法保护文件本身。</string>
+    <string name="WgSyncNoPassword">此账号未开启 Telegram 两步验证。是否不验证密码继续操作？</string>
+    <string name="WgSyncContinue">继续</string>
+    <string name="WgSyncTransferFailed">文件传输失败，请检查网络后重试。</string>
+    <string name="WgSyncDataError">无法读取数据，请检查账号、文件格式及大小。</string>
+    <string name="WgSyncMissing">收藏夹中未找到可用快照。</string>
+    <string name="WgSyncSelectFile">选择最近的快照</string>
+    <string name="WgSyncEmpty">所选项目没有可用数据。</string>
+    <string name="WgSyncSaved">快照已保存。请在另一台设备上手动恢复。</string>
+    <string name="WgSyncApply">恢复所选内容</string>
+    <string name="WgSyncMerge">请仅恢复可信快照。同名但成员不同的联系人分组将另行添加。备注、转发目标组和快捷回复冲突时保留本机内容。非空关键词列表会替换本机对应列表，防骚扰开关保持不变。</string>
+    <string name="WgSyncDisable">更换正在使用的防骚扰规则前，请先关闭防骚扰，恢复并核对规则后再手动开启。</string>
+    <string name="WgSyncPartial">未能完成恢复。部分项目可能已写入，请核对后重试。</string>
+    <string name="WgSyncDone">恢复完成，请核对本机所选内容。</string>
+    <string name="WgSyncGuidePurpose">在自己的设备之间迁移选定的 Wegram 设置。</string>
+    <string name="WgSyncGuideEntry">打开设置 → WE 设置 → 跨设备同步。</string>
+    <string name="WgSyncGuideUsage">勾选分组、备注、快捷回复或关键词等内容，保存至收藏夹。在另一台设备登录同一账号，勾选内容并选择快照恢复。</string>
+    <string name="WgSyncGuideRules">仅手动同步。已启用两步验证时需验证操作。文件不额外加密，所有已登录设备均可读取。恢复非空关键词列表会替换本机对应列表。</string>
+    <string name="WgSyncGuideAliases">备份 导入 导出 收藏夹 快照 迁移 换机</string>
+    <string name="WgSyncInterrupted">同步已中断，请返回此页后重试。</string>
+</resources>

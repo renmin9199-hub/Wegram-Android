@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="WgFeatureGuide">功能指南</string>
+    <string name="WgGuideSearch">搜索功能</string>
+    <string name="WgGuideEmpty">没有找到匹配的功能</string>
+    <string name="WgGuideChats">聊天列表与文件夹</string>
+    <string name="WgGuideMessages">消息操作</string>
+    <string name="WgGuideContacts">联系人与运营管理</string>
+    <string name="WgGuideSafety">安全与防骚扰</string>
+    <string name="WgGuideAccounts">多账号与通知</string>
+    <string name="WgGuideContent">新闻与内容</string>
+    <string name="WgGuideAppearance">个性化设置</string>
+    <string name="WgGuideServices">机器人盒子与生态服务</string>
+    <string name="WgGuidePurpose">功能用途</string>
+    <string name="WgGuideEntry">使用入口</string>
+    <string name="WgGuideUsage">使用方法</string>
+    <string name="WgGuideRules">规则及限制</string>
+    <string name="WgGuideOpenSettings">前往设置</string>
+    <string name="WgGuideFolderShowUnreadTitle">只看未读</string>
+    <string name="WgGuideFolderShowUnreadPurpose">临时只显示当前文件夹里的未读会话。</string>
+    <string name="WgGuideFolderShowUnreadEntry">聊天 → 长按「所有聊天」或支持此功能的文件夹 → 只看未读。</string>
+    <string name="WgGuideFolderShowUnreadUsage">点列表上方的筛选提示，或在文件夹菜单选择「显示所有聊天」，恢复完整列表。</string>
+    <string name="WgGuideFolderShowUnreadRules">已设为排除已读会话的文件夹继续使用自己的规则，不会另显示此筛选开关。</string>
+    <string name="WgGuideFolderShowUnreadAliases">只看未读 显示未读 仅看未读 已读 筛选 文件夹 长按</string>
+    <string name="WgGuideAddAccountTitle">添加账号</string>
+    <string name="WgGuideNotificationScopeTitle">通知范围</string>
+    <string name="WgGuideBackgroundConnectionTitle">后台连接</string>
+    <string name="WgGuideBackgroundNotificationsTitle">后台通知</string>
+</resources>

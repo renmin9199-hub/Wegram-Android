@@ -8,17 +8,5 @@
     <string name="WegramIntroDarkTheme">切換到深色主題</string>
     <string name="WegramIntroGetStarted">開始使用</string>
     <string name="WegramIntroPagePosition">第 %1$d 頁，共 %2$d 頁</string>
-    <string name="WegramIntroPage1Title">最多可登入 %1$d 個帳號</string>
-    <string name="WegramIntroPage1Description">最多 %1$d 個帳號可保持背景連線</string>
-    <string name="WegramIntroPage2Title">快速回覆與選單</string>
-    <string name="WegramIntroPage2Description">關鍵字快速回覆\n編輯選單排序 · 訊息選單排序</string>
-    <string name="WegramIntroPage3Title">聯絡人與訊息</string>
-    <string name="WegramIntroPage3Description">聯絡人分類 · 轉傳目標群組\n未讀訊息優先</string>
-    <string name="WegramIntroPage4Title">群組管理</string>
-    <string name="WegramIntroPage4Description">群組設定直達 @huwei</string>
-    <string name="WegramIntroPage5Title">頻道助手</string>
-    <string name="WegramIntroPage5Description">頻道設定直達 @chelp</string>
-    <string name="WegramIntroPage6Title">6 款自訂主題</string>
-    <string name="WegramIntroPage6Description">霧面冰川 · 柔和護眼\n晨曦暖橙等主題</string>
     <string name="WegramApiMissing">此安裝測試版尚未設定用戶端 API。開發者需補入 wegram 自己的 API ID 和 API Hash 後，才能測試 Telegram 登入。</string>
 </resources>

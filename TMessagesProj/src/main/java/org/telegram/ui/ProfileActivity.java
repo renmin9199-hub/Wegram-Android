@@ -92,9 +92,6 @@ import android.view.accessibility.AccessibilityNodeInfo;
 import android.view.animation.AccelerateInterpolator;
 import android.view.animation.DecelerateInterpolator;
 import android.view.animation.Interpolator;
-import android.webkit.CookieManager;
-import android.webkit.WebStorage;
-import android.webkit.WebView;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
@@ -1252,9 +1249,53 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
     private float backdropProgress;
     /** The colours' own progress, without the open/close transition's. */
     private float backdropColorProgress;
+    private float themedBackgroundProgress;
 
     private float getBackdropProgress() {
         return backdrop.isReady() ? backdropProgress : 0f;
+    }
+
+    private boolean hasThemedBackground() {
+        return userId > 0 && chatId == 0 && !isTopic && !isBot && !inBubbleMode && !inPreviewMode
+                && WegramDialogsHeader.usesAppTheme(getResourceProvider());
+    }
+
+    private float getThemedCaptureProgress() {
+        return themedBackgroundProgress > 0f && fragmentView != null
+                && hasThemedBackground() && Theme.getWegramDialogsHeaderAsset() != null
+                ? themedBackgroundProgress : 0f;
+    }
+
+    private void drawBaseProfileBackground(Canvas canvas, Paint paint, int width, int height, float transition, float colored) {
+        if (colored < 1f) {
+            // The gray under the profile's colors accounts for the open/close transition.
+            final float alpha = Utilities.clamp01((transition - colored) / (1f - colored));
+            if (alpha > 0f) {
+                paint.setColor(Theme.multAlpha(getThemedColor(Theme.key_windowBackgroundGray), alpha));
+                canvas.drawRect(0, 0, width, height, paint);
+            }
+        }
+    }
+
+    private int getThemedProfileStatusColor(int color) {
+        if (themedBackgroundProgress <= 0f) {
+            return color;
+        }
+        final String asset = Theme.getWegramDialogsHeaderAsset();
+        if (asset == null) {
+            return color;
+        }
+        // Strengthen the small status text over artwork in the themes that need it.
+        final float strength = switch (asset) {
+            case "wegram_root_bg_amber_sky.jpg" -> .25f;
+            case "wegram_root_bg_book_pavilion.jpg" -> .75f;
+            case "wegram_root_bg_pistachio_cherry.jpg" -> .60f;
+            case "wegram_root_bg_misty_celadon.jpg" -> .35f;
+            default -> 0f;
+        };
+        return strength > 0f
+                ? ColorUtils.blendARGB(color, getThemedColor(Theme.key_profile_title), strength * themedBackgroundProgress)
+                : color;
     }
 
     /* The rows and the media over the profile's colours: light text, icons, dividers */
@@ -1276,6 +1317,16 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
         @Override
         public int getColor(int key) {
             return getContentColor(key);
+        }
+
+        @Override
+        public Theme.ThemeInfo getEffectiveTheme() {
+            return Theme.getEffectiveTheme(resourcesProvider);
+        }
+
+        @Override
+        public boolean hasThemeKey(int key) {
+            return Theme.hasThemeKey(key, resourcesProvider);
         }
 
         @Override
@@ -1795,13 +1846,14 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
             }
             backdropColorProgress = colorProgress;
             backdropProgress = progressToGradient;
+            final float pageArtwork = capturing ? capturedArtworkProgress : themedBackgroundProgress;
             if (y1 != 0) {
                 paint.setColor(currentColor);
                 if (progressToGradient < 1) {
                     // the header's colour (faded in by the transition already) only where the profile's colours aren't
                     final float transition = playProfileAnimation == 0 ? 1f : avatarAnimationProgress;
                     final float colored = transition > 0 ? progressToGradient / transition : 0f;
-                    final float under = Utilities.clamp01((1f - colored) / (1f - progressToGradient));
+                    final float under = Utilities.clamp01((1f - colored) / (1f - progressToGradient)) * (1f - pageArtwork);
                     if (under < 1f) {
                         paint.setAlpha(Math.round(paint.getAlpha() * under));
                     }
@@ -1857,7 +1909,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                 if (mediaTop > y1) {
                     final float colored = getBackdropProgress();
                     if (colored < 1f) {
-                        gapPaint.setColor(getThemedColor(Theme.key_windowBackgroundGray));
+                        gapPaint.setColor(Theme.multAlpha(getThemedColor(Theme.key_windowBackgroundGray), 1f - pageArtwork));
                         canvas.drawRect(0, y1, getMeasuredWidth(), Math.min(v, mediaTop), gapPaint);
                     }
                     if (colored > 0f) {
@@ -1876,10 +1928,17 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
         /** Drawn into the glass capture: without the pattern of the gift, it barely shows through the blur. */
         private boolean capturing;
 
-        private void drawForCapture(Canvas canvas) {
+        private float capturedArtworkProgress;
+
+        private void drawForCapture(Canvas canvas, float artworkProgress) {
             capturing = true;
-            draw(canvas);
-            capturing = false;
+            capturedArtworkProgress = artworkProgress;
+            try {
+                draw(canvas);
+            } finally {
+                capturedArtworkProgress = 0f;
+                capturing = false;
+            }
         }
     }
 
@@ -3266,12 +3325,17 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                     final TLRPC.Chat channel = getMessagesController().getChat(chatId);
                     final long owner = org.telegram.messenger.WegramLocal.owner(currentAccount);
                     if (owner == 0 || !ChatObject.isChannelAndNotMegaGroup(channel) || channel.monoforum) return;
+                    final long noteSession = getUserConfig().getLocalDataSession(owner);
                     WegramUi.input(ProfileActivity.this, R.string.WgNote, R.string.WgNoteInfo, org.telegram.messenger.WegramLocal.note(currentAccount, channel), true, value -> {
-                        if (owner != org.telegram.messenger.WegramLocal.owner(currentAccount)) return true;
-                        android.content.SharedPreferences.Editor editor = org.telegram.messenger.WegramLocal.settings("notes", owner).edit();
-                        String key = Long.toString(channel.id);
-                        if (value.isEmpty()) editor.remove(key); else editor.putString(key, value);
-                        editor.apply();
+                        android.content.SharedPreferences prefs = org.telegram.messenger.WegramLocal.settings("notes", owner);
+                        synchronized (prefs) {
+                            if (noteSession == 0 || currentAccount != UserConfig.selectedAccount
+                                    || getUserConfig().getLocalDataSession(owner) != noteSession) return true;
+                            android.content.SharedPreferences.Editor editor = prefs.edit();
+                            String key = Long.toString(channel.id);
+                            if (value.isEmpty()) editor.remove(key); else editor.putString(key, value);
+                            editor.apply();
+                        }
                         getNotificationCenter().postNotificationName(NotificationCenter.updateInterfaces, MessagesController.UPDATE_MASK_ALL);
                         getNotificationCenter().postNotificationName(NotificationCenter.dialogsNeedReload);
                         return true;
@@ -3464,6 +3528,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
             did = -chatId;
         }
 
+        themedBackgroundProgress = 0f;
         fragmentView = new NestedFrameLayout(context) {
 
             @Override
@@ -3498,28 +3563,40 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
             private Paint grayPaint = new Paint();
 
             /**
-             * The screen's background, drawn here only, once, under everything (the list, the media's pages and their
-             * placeholders have none of their own): the profile's colours (a low-res picture of their gradient) or the
-             * plain gray, the one going into the other as the colours come, all of it faded in and out by the
-             * open/close transition (the previous screen shows through).
+             * The screen's background under the list and its media pages. The profile's native colors take precedence
+             * over the theme artwork. The previous screen shows through during the original open/close transition.
              */
             private void drawScreenBackground(Canvas canvas) {
                 final float transition = playProfileAnimation == 0 ? 1f : avatarAnimationProgress;
+                updateThemedBackgroundProgress(transition);
                 if (transition <= 0f) {
                     return;
                 }
                 // backdropProgress is the transition's progress times the colours'
                 final float colored = backdrop.isReady() ? backdropProgress : 0f;
-                if (colored < 1f) {
-                    // the gray under the colours: its share of the screen is transition × (1 − colours)
-                    final float grayAlpha = Utilities.clamp01((transition - colored) / (1f - colored));
-                    if (grayAlpha > 0f) {
-                        grayPaint.setColor(Theme.multAlpha(getThemedColor(Theme.key_windowBackgroundGray), grayAlpha));
-                        canvas.drawRect(0, 0, getMeasuredWidth(), getMeasuredHeight(), grayPaint);
-                    }
-                }
+                drawBaseProfileBackground(canvas, grayPaint, getMeasuredWidth(), getMeasuredHeight(), transition, colored);
                 if (colored > 0f) {
                     backdrop.draw(canvas, colored);
+                }
+                WegramDialogsHeader.draw(canvas, this, 0, getHeight(), themedBackgroundProgress);
+            }
+
+            private void updateThemedBackgroundProgress(float transition) {
+                float progress = 0f;
+                if (hasThemedBackground() && Theme.getWegramDialogsHeaderAsset() != null
+                        && topView != null && !topView.hasColorById && !pinchToZoomHelper.isInOverlayMode()) {
+                    final float profileMode = Math.max(backdropColorProgress, currentExpandAnimatorValue);
+                    final float headerMode = Math.max(mediaHeaderAnimationProgress, actionBar.getActionModeFactor());
+                    progress = Math.min(Math.min(transition, searchTransitionProgress), 1f - Math.max(profileMode, headerMode));
+                }
+                if (themedBackgroundProgress != progress) {
+                    themedBackgroundProgress = progress;
+                    if (topView != null) {
+                        topView.invalidate();
+                    }
+                    if (onlineTextView != null) {
+                        onlineTextView.setTextColor(onlineTextColor);
+                    }
                 }
             }
 
@@ -3790,6 +3867,9 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
             @Override
             protected void onSizeChanged(int w, int h, int oldw, int oldh) {
                 super.onSizeChanged(w, h, oldw, oldh);
+                if (w != oldw && hasThemedBackground()) {
+                    WegramDialogsHeader.prepare(this, w);
+                }
                 Blur3Utils.checkBitmapSourceMatrixScale(scrimBlur3SourceBitmap, fragmentView);
                 scrimBlur3Factory.invalidateAllLinkedViews();
             }
@@ -5140,6 +5220,8 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                     if (pressCount >= 2 || BuildVars.DEBUG_PRIVATE_VERSION) {
                         AlertDialog.Builder builder = new AlertDialog.Builder(getParentActivity(), resourcesProvider);
                         builder.setTitle(getString(R.string.DebugMenu));
+                        final org.telegram.messenger.LocalAccountSession webSettingsLogin =
+                                org.telegram.messenger.LocalAccountSession.capture(currentAccount);
                         CharSequence[] items;
                         items = new CharSequence[]{
                                 getString(R.string.DebugMenuImportContacts),
@@ -5270,20 +5352,16 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                                 suggestions.add("VALIDATE_PHONE_NUMBER");
                                 suggestions.add("VALIDATE_PASSWORD");
                                 getNotificationCenter().postNotificationName(NotificationCenter.newSuggestionsAvailable);
-                            } else if (which == 14) { // WebView Cache
-                                ApplicationLoader.applicationContext.deleteDatabase("webview.db");
-                                ApplicationLoader.applicationContext.deleteDatabase("webviewCache.db");
-                                WebStorage.getInstance().deleteAllData();
-                                try {
-                                    WebView webView = new WebView(ApplicationLoader.applicationContext);
-                                    webView.clearHistory();
-                                    webView.destroy();
-                                } catch (Exception e) {
+                            } else if (which == 14 || which == 15) {
+                                if (!org.telegram.ui.web.AccountWebViewProfile.clear(
+                                        webSettingsLogin,
+                                        which == 15 ? org.telegram.ui.web.AccountWebViewProfile.Clear.COOKIES
+                                                : org.telegram.ui.web.AccountWebViewProfile.canClearNetworkCache()
+                                                        ? org.telegram.ui.web.AccountWebViewProfile.Clear.SITE_DATA
+                                                        : org.telegram.ui.web.AccountWebViewProfile.Clear.STORAGE)
+                                        && getParentActivity() != null) {
+                                    Toast.makeText(getParentActivity(), getString(R.string.WgWebFailed), Toast.LENGTH_SHORT).show();
                                 }
-                            } else if (which == 15) {
-                                CookieManager cookieManager = CookieManager.getInstance();
-                                cookieManager.removeAllCookies(null);
-                                cookieManager.flush();
                             } else if (which == 16) { // WebView debug
                                 SharedConfig.toggleDebugWebView();
                                 Toast.makeText(getParentActivity(), getString(SharedConfig.debugWebView ? R.string.DebugMenuWebViewDebugEnabled : R.string.DebugMenuWebViewDebugDisabled), Toast.LENGTH_SHORT).show();
@@ -6061,6 +6139,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                 if (light > 0f) {
                     color = ColorUtils.blendARGB(color, isOnline[0] ? 0xFFFFFFFF : 0xCCFFFFFF, light);
                 }
+                color = getThemedProfileStatusColor(color);
                 color = ColorUtils.blendARGB(color, getContentColor(Theme.key_windowBackgroundWhiteGrayText), headerBlurFactor);
                 super.setTextColor(color);
                 if (showStatusButton != null) {
@@ -6401,15 +6480,30 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
         iBlur3Capture = (c, p) -> {
             final ViewGroup root = (ViewGroup) fragmentView;
             final float colored = getBackdropProgress();
+            final float artwork = getThemedCaptureProgress();
+            final int saveArtworkClip = artwork > 0f ? c.save() : 0;
+            if (saveArtworkClip != 0) {
+                c.clipRect(p);
+                final float transition = playProfileAnimation == 0 ? 1f : avatarAnimationProgress;
+                drawBaseProfileBackground(c, captureFillPaint, root.getWidth(), root.getHeight(), transition, colored);
+            }
             if (colored > 0f) {
                 // the profile's colours on the whole screen, as it draws them behind the list
                 backdrop.draw(c, colored);
+            }
+            final float capturedArtwork;
+            if (saveArtworkClip != 0) {
+                // Match the visible root's scale and origin in the existing glass sample.
+                capturedArtwork = WegramDialogsHeader.drawForCapture(c, root, 0, root.getHeight(), artwork) ? artwork : 0f;
+                c.restoreToCount(saveArtworkClip);
+            } else {
+                capturedArtwork = 0f;
             }
             // over the media only they are under the glass: the rows above them would show through the pages' overscan
             final float mediaProgress = sharedMediaLayout != null && sharedMediaLayout.getParent() == listView ? mediaHeaderAnimationProgress : 0f;
             if (mediaProgress < 1f) {
                 if (isUnderGlass(topView, p, root)) {
-                    Blur3Utils.captureRelativeParent((canvas, position) -> topView.drawForCapture(canvas), c, p, topView, root);
+                    Blur3Utils.captureRelativeParent((canvas, position) -> topView.drawForCapture(canvas, capturedArtwork), c, p, topView, root);
                 }
                 // the rows' cards are the sections of the list, the renderer of its children does not draw them
                 Blur3Utils.captureRelativeParent(listView::captureSectionsBackgrounds, c, p, listView, root);
@@ -8706,6 +8800,22 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
         simpleActionBar.setButtonsGlassColorProvider(headerButtonsGlassColors);
         updateHeaderButtonsColors();
         glass.setCapture(iBlur3Capture);
+        glassEngine.setCaptureSignatureWriter(out -> {
+            final float artwork = getThemedCaptureProgress();
+            if (artwork > 0f) {
+                final Bitmap bitmap = WegramDialogsHeader.bitmap();
+                out.add(artwork);
+                out.add(WegramDialogsHeader.getBackgroundColor());
+                out.add(bitmap == null ? 0 : bitmap.getGenerationId());
+                out.add(WegramDialogsHeader.getReadyAlpha(null));
+                out.add(playProfileAnimation == 0 ? 1f : avatarAnimationProgress);
+                out.add(getBackdropProgress());
+                out.add(getThemedColor(Theme.key_windowBackgroundGray));
+                out.add(fragmentView.getWidth());
+                out.add(fragmentView.getHeight());
+                out.add(LocaleController.isRTL);
+            }
+        });
         // under the tabs of the media, so it is in their layout, up over the header when the media reach it
         headerFadeView = new View(getContext());
         headerFadeView.setAlpha(0);
@@ -10462,6 +10572,9 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
     @Override
     public void onResume() {
         super.onResume();
+        if (hasThemedBackground()) {
+            WegramDialogsHeader.onResume(fragmentView);
+        }
         if (actionsView != null) actionsView.invalidate();
         refreshWegramUserIdRow();
         if (sharedMediaLayout != null) {
@@ -17910,6 +18023,13 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
             themeDelegateThemeColors();
             updateThemeColorsExtra();
             applyProfileHeaderColors();
+            if (fragmentView != null && hasThemedBackground()) {
+                WegramDialogsHeader.prepare(fragmentView, fragmentView.getWidth());
+                fragmentView.invalidate();
+            }
+            if (topView != null) {
+                topView.invalidate();
+            }
             if (listView != null) {
                 listView.invalidate();
             }

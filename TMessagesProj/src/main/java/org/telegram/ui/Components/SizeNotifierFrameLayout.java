@@ -238,7 +238,16 @@ public class SizeNotifierFrameLayout extends FrameLayout implements Theme.Colora
                     }
                 } else if (drawable instanceof BitmapDrawable) {
                     BitmapDrawable bitmapDrawable = (BitmapDrawable) drawable;
-                    if (bitmapDrawable.getTileModeX() == Shader.TileMode.REPEAT) {
+                    if (bitmapDrawable instanceof WegramEdgeWallpaperDrawable) {
+                        int actionBarHeight = (isActionBarVisible() ? ActionBar.getCurrentActionBarHeight() : 0)
+                                + (isStatusBarVisible() && occupyStatusBar ? AndroidUtilities.statusBarHeight : 0);
+                        canvas.save();
+                        canvas.clipRect(0, actionBarHeight, getMeasuredWidth(), getMeasuredHeight() - bottomClip);
+                        ((WegramEdgeWallpaperDrawable) bitmapDrawable).drawFitted(canvas, getMeasuredWidth(),
+                                getEdgeWallpaperHeight(), backgroundTranslationY);
+                        checkSnowflake(canvas);
+                        canvas.restore();
+                    } else if (bitmapDrawable.getTileModeX() == Shader.TileMode.REPEAT) {
                         canvas.save();
                         float scale = 2.0f / AndroidUtilities.density;
                         canvas.scale(scale, scale);
@@ -624,7 +633,8 @@ public class SizeNotifierFrameLayout extends FrameLayout implements Theme.Colora
     }
 
     public int getBackgroundTranslationY() {
-        if (backgroundDrawable instanceof MotionBackgroundDrawable) {
+        if (backgroundDrawable instanceof MotionBackgroundDrawable
+                || backgroundDrawable instanceof WegramEdgeWallpaperDrawable) {
             return backgroundTranslationY;
         } else if (backgroundDrawable instanceof ChatBackgroundDrawable) {
             return backgroundTranslationY;
@@ -633,11 +643,18 @@ public class SizeNotifierFrameLayout extends FrameLayout implements Theme.Colora
     }
 
     public int getBackgroundSizeY() {
+        if (backgroundDrawable instanceof WegramEdgeWallpaperDrawable) {
+            return getEdgeWallpaperHeight();
+        }
         int offset = 0;
         if (backgroundDrawable instanceof ChatBackgroundDrawable) {
             offset = backgroundTranslationY;
         }
         return getMeasuredHeight() - offset;
+    }
+
+    private int getEdgeWallpaperHeight() {
+        return useRootView() ? getRootView().getMeasuredHeight() : getHeight();
     }
 
     public int getHeightWithKeyboard() {

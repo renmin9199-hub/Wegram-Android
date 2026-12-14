@@ -30,6 +30,7 @@ import org.telegram.messenger.FileLog;
 import org.telegram.messenger.ImageLocation;
 import org.telegram.messenger.LocaleController;
 import org.telegram.messenger.NotificationCenter;
+import org.telegram.messenger.NotificationAccountIdentity;
 import org.telegram.messenger.R;
 import org.telegram.messenger.voip.VoIPService;
 import org.telegram.tgnet.TLRPC;
@@ -98,7 +99,7 @@ public class GroupCallPipAlertView extends LinearLayout implements VoIPService.S
         groupInfoContainer.setOnClickListener(view -> {
             if (VoIPService.getSharedInstance() != null) {
                 Intent intent = new Intent(getContext(), LaunchActivity.class).setAction("voip_chat");
-                intent.putExtra("currentAccount", VoIPService.getSharedInstance().getAccount());
+                NotificationAccountIdentity.attach(intent, VoIPService.getSharedInstance().getAccount());
                 getContext().startActivity(intent);
             }
         });

@@ -1,5 +1,28 @@
 # Changelog
 
+<!-- wegram-release:74389 -->
+## 13.4.6 (74389)
+
+### English
+
+- Choose from six signature themes, the Chinese Red app icon and four new welcome screens. New installs start in English. Upgrades keep your language.
+- Open WE Settings below Add Account. Search the offline Feature Guide or manage news keywords in fewer steps.
+- Move contact folders, channel notes, forwarding groups, quick replies and keywords between devices from WE Settings → Cross-device sync. Snapshots in Saved Messages have no extra encryption. Anyone signed in to your account can read or forward them.
+- Improve unread counts and Pending Replies after switching devices. Keep browser data, drafts and translation results separate when switching accounts.
+- Protect completed downloads during cache cleanup and remove temporary files when a snapshot restore is cancelled.
+- Fix update checks and add periodic background checks on supported devices.
+- This website build opens shared locations in an external maps app after confirmation. In-app map picking is temporarily unavailable.
+
+### 中文
+
+- 新增六款臻选主题、「中国红」桌面图标和四页启动引导。首次安装默认英文，覆盖升级保留原语言。
+- WE 设置移至「添加账号」下方。新增可搜索的离线功能指南，简化新闻关键词关注设置入口。
+- 在「WE 设置 → 跨设备同步」中，可手动迁移联系人分组、频道备注、转发目标组、快捷回复和关键词。收藏夹快照不额外加密，任何已登录此账号的人都能读取或转发。
+- 改善跨设备已读计数和「待回复」状态更新，修复切换账号时网页数据、草稿和翻译结果的隔离问题。
+- 修复清理缓存时误删已完成下载的问题，取消恢复快照后清理本次临时文件。
+- 修复检查更新异常，支持在后台定期检查新版。
+- 本次官网版可在确认后通过手机地图应用查看收到的位置，暂不支持在应用内选点。
+
 <!-- wegram-release:74309 -->
 ## 13.4.6 (74309)
 

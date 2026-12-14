@@ -25,12 +25,25 @@ public class HashtagSearchController {
         }
     }
 
+    static void retire(int account) {
+        synchronized (lockObjects[account]) {
+            HashtagSearchController old = Instance[account];
+            Instance[account] = null;
+            if (old != null) {
+                old.clearSearchResults();
+                old.history.clear();
+            }
+            ApplicationLoader.applicationContext.getSharedPreferences("hashtag_search_history" + account,
+                    Activity.MODE_PRIVATE).edit().clear().apply();
+        }
+    }
+
     public static HashtagSearchController getInstance(int num) {
         HashtagSearchController localInstance = Instance[num];
-        if (localInstance == null) {
+        if (localInstance == null || !localInstance.currentSession()) {
             synchronized (lockObjects[num]) {
                 localInstance = Instance[num];
-                if (localInstance == null) {
+                if (localInstance == null || !localInstance.currentSession()) {
                     Instance[num] = localInstance = new HashtagSearchController(num);
                 }
             }
@@ -44,22 +57,30 @@ public class HashtagSearchController {
     private final SearchResult channelPostsSearch;
     private final SearchResult localPostsSearch;
     private final SharedPreferences historyPreferences;
+    private final long owner, session;
+
+    private boolean currentSession() {
+        return session != 0 && UserConfig.getInstance(currentAccount).getLocalDataSession(owner) == session;
+    }
 
     public final ArrayList<String> history = new ArrayList<>();
     public final static int HISTORY_LIMIT = 100;
 
     private HashtagSearchController(int currentAccount) {
         this.currentAccount = currentAccount;
+        UserConfig config = UserConfig.getInstance(currentAccount);
+        owner = config.getClientUserId();
+        session = config.getLocalDataSession(owner);
         myMessagesSearch = new SearchResult(currentAccount);
         channelPostsSearch = new SearchResult(currentAccount);
         localPostsSearch = new SearchResult(currentAccount);
 
         historyPreferences = ApplicationLoader.applicationContext.getSharedPreferences("hashtag_search_history" + currentAccount, Activity.MODE_PRIVATE);
-        loadHistoryFromPref();
+        if (currentSession() && historyPreferences.getLong("owner", 0) == owner) loadHistoryFromPref();
     }
 
     private void loadHistoryFromPref() {
-        int count = historyPreferences.getInt("count", 0);
+        int count = Math.max(0, Math.min(HISTORY_LIMIT, historyPreferences.getInt("count", 0)));
         history.clear();
         history.ensureCapacity(count);
         for (int i = 0; i < count; ++i) {
@@ -72,8 +93,8 @@ public class HashtagSearchController {
     }
 
     private void saveHistoryToPref() {
-        SharedPreferences.Editor editor = historyPreferences.edit();
-        editor.clear();
+        if (!currentSession()) return;
+        SharedPreferences.Editor editor = historyPreferences.edit().clear().putLong("owner", owner);
         editor.putInt("count", history.size());
         for (int i = 0; i < history.size(); ++i) {
             editor.putString("e_" + i, history.get(i));
@@ -94,8 +115,8 @@ public class HashtagSearchController {
         }
         history.add(0, hashtag);
 
-        if (history.size() >= HISTORY_LIMIT) {
-            history.subList(HISTORY_LIMIT - 1, history.size()).clear();
+        if (history.size() > HISTORY_LIMIT) {
+            history.subList(HISTORY_LIMIT, history.size()).clear();
         }
         saveHistoryToPref();
     }
@@ -299,6 +320,7 @@ public class HashtagSearchController {
     public void clearSearchResults() {
         myMessagesSearch.clear();
         channelPostsSearch.clear();
+        localPostsSearch.clear();
     }
 
     public void clearSearchResults(int searchType) {

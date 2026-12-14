@@ -1,5 +1,7 @@
 package org.telegram.ui.bots;
 
+import org.telegram.messenger.LocalAccountSession;
+
 import static org.telegram.messenger.AndroidUtilities.dp;
 import static org.telegram.messenger.LocaleController.formatString;
 import static org.telegram.messenger.LocaleController.getString;
@@ -65,7 +67,6 @@ import java.security.cert.CertificateException;
 import java.util.ArrayList;
 import java.util.Date;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
@@ -87,46 +88,54 @@ public class BotStorage {
         try {
             File file = ApplicationLoader.applicationContext.getFilesDir();
             if (file != null) {
-                File storageFile = new File(file, "apps_storage/");
-                storageFile.mkdirs();
-                if ((file.exists() || file.mkdirs()) && file.canWrite()) {
+                File storageFile = new File(file.getCanonicalFile(), "apps_storage");
+                if ((storageFile.isDirectory() || storageFile.mkdirs()) && storageFile.canWrite()
+                        && storageFile.equals(storageFile.getCanonicalFile())) {
                     return storageFile;
                 }
             }
         } catch (Exception e) {}
-        return new File("");
+        throw new IllegalStateException("STORAGE_UNAVAILABLE");
     }
 
     public final Context context;
     public final int account;
     public final long bot_id;
     public final long user_id;
+    private final LocalAccountSession login;
     public final boolean secured;
-    public String storage_id;
+    private String storage_id;
 
     public BotStorage(Context context, int currentAccount, long user_id, long bot_id, boolean secured) {
         this.context = context;
         this.account = currentAccount;
         this.bot_id = bot_id;
         this.user_id = user_id;
+        login = LocalAccountSession.capture(currentAccount);
         this.secured = secured;
     }
 
     private File getFile(String storage_id) {
+        if (user_id != login.owner() || !login.isCurrent()) throw new IllegalStateException("STORAGE_UNAVAILABLE");
         final File file = new File(getDir(), (secured ? storage_id : user_id) + "_" + bot_id + (secured ? "_s" : ""));
-        final File oldFile = new File(getDir(), bot_id + (secured ? "_s" : ""));
-        if (!file.exists() && oldFile.exists()) {
-            oldFile.renameTo(file);
-        } else if (secured) {
+        // A legacy bot-only file cannot be attributed to a login. Never import or remove it.
+        if (secured && storage_id.equals(this.storage_id)) {
             final File oldFile2 = new File(getDir(), user_id + "_" + bot_id + "_s");
             if (!file.exists() && oldFile2.exists()) {
-                oldFile2.renameTo(file);
+                if (!oldFile2.renameTo(file)) throw new IllegalStateException("STORAGE_UNAVAILABLE");
             }
         }
         return file;
     }
 
     public File getFile() {
+        synchronized (BotStorage.class) {
+            return resolveFile();
+        }
+    }
+
+    private File resolveFile() {
+        if (user_id != login.owner() || !login.isCurrent()) throw new IllegalStateException("STORAGE_UNAVAILABLE");
         if (secured && TextUtils.isEmpty(storage_id)) {
             final HashMap<String, StorageConfig> config = readConfig();
             for (final Map.Entry<String, StorageConfig> e : config.entrySet()) {
@@ -136,20 +145,21 @@ public class BotStorage {
                 }
             }
             if (TextUtils.isEmpty(storage_id)) {
-                storage_id = java.util.UUID.randomUUID().toString();
+                String id = java.util.UUID.randomUUID().toString();
                 final StorageConfig newConfig = new StorageConfig();
-                newConfig.storage_id = storage_id;
+                newConfig.storage_id = id;
                 newConfig.user_id = user_id;
                 newConfig.user_name = DialogObject.getName(UserConfig.getInstance(account).getCurrentUser());
                 newConfig.created_at = newConfig.edited_at = System.currentTimeMillis();
-                config.put(storage_id, newConfig);
+                config.put(id, newConfig);
                 saveConfig(config);
+                storage_id = id;
             }
         }
         return getFile(storage_id);
     }
 
-    private File getConfigFile() {
+    private static File getConfigFile() {
         return new File(getDir(), "secure_config.json");
     }
 
@@ -176,55 +186,59 @@ public class BotStorage {
     }
 
     private byte[] getBytes(File file) throws IOException {
-        final FileInputStream fis = new FileInputStream(file);
-        int length = (int) file.length();
-        byte[] iv = null;
-        if (secured) {
-            int iv_size = fis.read(); length--;
-            iv = new byte[iv_size]; length -= iv_size;
-            fis.read(iv);
-        }
-        final byte[] buffer;
-        try {
-            buffer = new byte[length];
-        } catch (OutOfMemoryError e) {
-            FileLog.e(e);
-            throw new RuntimeException("QUOTA_EXCEEDED");
-        }
-        fis.read(buffer);
-        fis.close();
-        if (secured) {
-            try {
-                Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
-                GCMParameterSpec spec = new GCMParameterSpec(128, iv);
-                cipher.init(Cipher.DECRYPT_MODE, getSecretKey(), spec);
-                return cipher.doFinal(buffer);
-            } catch (Exception e) {
-                FileLog.e(e);
-                setBytes(file, "{}".getBytes());
-                throw new RuntimeException("UNKNOWN_ERROR");
+        try (java.io.DataInputStream fis = new java.io.DataInputStream(new FileInputStream(file))) {
+            int length = (int) file.length();
+            byte[] iv = null;
+            if (secured) {
+                int iv_size = fis.read(); length--;
+                if (iv_size < 0 || iv_size > length) throw new IOException("Damaged storage");
+                iv = new byte[iv_size]; length -= iv_size;
+                fis.readFully(iv);
             }
+            final byte[] buffer;
+            try {
+                buffer = new byte[length];
+            } catch (OutOfMemoryError e) {
+                FileLog.e(e);
+                throw new RuntimeException("QUOTA_EXCEEDED");
+            }
+            fis.readFully(buffer);
+            if (secured) {
+                try {
+                    Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
+                    GCMParameterSpec spec = new GCMParameterSpec(128, iv);
+                    cipher.init(Cipher.DECRYPT_MODE, getSecretKey(), spec);
+                    return cipher.doFinal(buffer);
+                } catch (Exception e) {
+                    FileLog.e(e);
+                    throw new RuntimeException("UNKNOWN_ERROR");
+                }
+            }
+            return buffer;
         }
-        return buffer;
     }
 
     private void setBytes(File file, byte[] bytes) throws IOException {
-        final FileOutputStream fos = new FileOutputStream(file);
+        // Encrypt before opening the file: a key failure must not truncate the existing storage.
+        byte[] iv = null;
         if (secured) {
             try {
                 Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
                 cipher.init(Cipher.ENCRYPT_MODE, getSecretKey());
-                byte[] iv = cipher.getIV();
-                fos.write(iv.length);
-                fos.write(iv);
+                iv = cipher.getIV();
                 bytes = cipher.doFinal(bytes);
             } catch (Exception e) {
                 FileLog.e(e);
                 throw new RuntimeException("UNKNOWN_ERROR");
             }
         }
-        fos.write(bytes);
-        fos.close();
+        try (FileOutputStream fos = new FileOutputStream(file)) {
+            if (iv != null) {
+                fos.write(iv.length);
+                fos.write(iv);
+            }
+            fos.write(bytes);
+        }
     }
 
     private JSONObject getJSON() {
@@ -232,13 +246,15 @@ public class BotStorage {
     }
 
     private JSONObject getJSON(File file) {
-        if (!file.exists() || file.length() > 5 * 1024 * 1024)
-            return new JSONObject();
-        try {
-            return new JSONObject(new String(getBytes(file)));
-        } catch (Exception e) {
-            FileLog.e(e);
-            return new JSONObject();
+        synchronized (BotStorage.class) {
+            if (!file.exists()) return new JSONObject();
+            if (file.length() > 5 * 1024 * 1024 + 64) throw new IllegalStateException("QUOTA_EXCEEDED");
+            try {
+                return new JSONObject(new String(getBytes(file)));
+            } catch (Exception e) {
+                FileLog.e(e);
+                throw new IllegalStateException("STORAGE_UNAVAILABLE", e);
+            }
         }
     }
 
@@ -257,7 +273,9 @@ public class BotStorage {
             throw new RuntimeException("QUOTA_EXCEEDED");
         }
         try {
-            setBytes(getFile(), bytes);
+            synchronized (BotStorage.class) {
+                setBytes(getFile(), bytes);
+            }
         } catch (Exception e) {
             FileLog.e(e);
             throw new RuntimeException("UNKNOWN_ERROR");
@@ -267,29 +285,35 @@ public class BotStorage {
     public void setKey(String key, String value) {
         if (secured && !isSecuredSupported())
             throw new RuntimeException("UNSUPPORTED");
-        if (key.length() + value.length() > 5 * 1024 * 1024)
+        if (key.length() + (value == null ? 0 : value.length()) > 5 * 1024 * 1024)
             throw new RuntimeException("QUOTA_EXCEEDED");
-        final JSONObject object = getJSON();
-        try {
-            if (value == null) {
-                object.remove(key);
-            } else {
-                object.put(key, value);
+        // Read-modify-write as one step so two keys written at once never drop each other.
+        synchronized (BotStorage.class) {
+            final JSONObject object = getJSON();
+            try {
+                if (value == null) {
+                    object.remove(key);
+                } else {
+                    object.put(key, value);
+                }
+            } catch (Exception e) {
+                FileLog.e(e);
+                throw new RuntimeException("UNKNOWN_ERROR");
             }
-        } catch (Exception e) {
-            FileLog.e(e);
-            throw new RuntimeException("UNKNOWN_ERROR");
+            if (object.length() > 10 && secured)
+                throw new RuntimeException("QUOTA_EXCEEDED");
+            setJSON(object);
         }
-        if (object.length() > 10 && secured)
-            throw new RuntimeException("QUOTA_EXCEEDED");
-        setJSON(object);
         if (secured) {
             try {
-                final HashMap<String, StorageConfig> config = readConfig();
-                final StorageConfig storageConfig = config.get(storage_id);
-                if (storageConfig != null) {
-                    storageConfig.edited_at = System.currentTimeMillis();
-                    saveConfig(config);
+                synchronized (BotStorage.class) {
+                    if (!login.isCurrent()) return;
+                    final HashMap<String, StorageConfig> config = readConfig();
+                    final StorageConfig storageConfig = config.get(storage_id);
+                    if (storageConfig != null && storageConfig.user_id == user_id) {
+                        storageConfig.edited_at = System.currentTimeMillis();
+                        saveConfig(config);
+                    }
                 }
             } catch (Exception e) {}
         }
@@ -299,14 +323,13 @@ public class BotStorage {
         if (secured && !isSecuredSupported())
             throw new RuntimeException("UNSUPPORTED");
         final JSONObject thisJSON = getJSON();
-        final String value = thisJSON.optString(key);
+        final String value = thisJSON.optString(key, null);
         boolean can_restore = false;
         if (secured && value == null && !thisJSON.keys().hasNext()) {
-            final HashSet<Long> activeUsers = new HashSet<>(UserConfig.getLoggedInAccountIds());
             final HashMap<String, StorageConfig> config = readConfig();
             final Set<StorageConfig> lostConfigs =
                 config.values().stream()
-                    .filter(c -> !activeUsers.contains(c.user_id))
+                    .filter(this::canRestore)
                     .collect(Collectors.toSet());
             for (StorageConfig c : lostConfigs) {
                 try {
@@ -326,6 +349,11 @@ public class BotStorage {
         return new Pair<>(value, can_restore);
     }
 
+    private boolean canRestore(StorageConfig candidate) {
+        return secured && login.isCurrent() && login.owner() == user_id && candidate != null
+                && candidate.user_id == user_id && !TextUtils.equals(storage_id, candidate.storage_id);
+    }
+
     public List<StorageConfig> getStoragesWithKey(String key) {
         if (secured && !isSecuredSupported())
             throw new RuntimeException("UNSUPPORTED");
@@ -336,11 +364,10 @@ public class BotStorage {
 
         final ArrayList<StorageConfig> result = new ArrayList<>();
 
-        final HashSet<Long> activeUsers = new HashSet<>(UserConfig.getLoggedInAccountIds());
         final HashMap<String, StorageConfig> config = readConfig();
         final Set<StorageConfig> lostConfigs =
             config.values().stream()
-                .filter(c -> !activeUsers.contains(c.user_id))
+                .filter(this::canRestore)
                 .collect(Collectors.toSet());
         for (StorageConfig c : lostConfigs) {
             try {
@@ -367,43 +394,88 @@ public class BotStorage {
             throw new RuntimeException("STORAGE_NOT_EMPTY");
         }
 
-        final HashSet<Long> activeUsers = new HashSet<>(UserConfig.getLoggedInAccountIds());
-
         final HashMap<String, StorageConfig> config = readConfig();
         final StorageConfig storageConfig = config.get(id);
-        if (storageConfig == null/* || activeUsers.contains(storageConfig.user_id)*/) {
+        if (!canRestore(storageConfig)) {
             throw new RuntimeException("STORAGE_NOT_FOUND");
         }
-        storageConfig.user_id = user_id;
-        storageConfig.user_name = DialogObject.getName(UserConfig.getInstance(account).getCurrentUser());
-        storageConfig.edited_at = System.currentTimeMillis();
-        saveConfig(config);
-        storage_id = storageConfig.storage_id;
+        // Copy only this bot's data. The shared config also indexes unrelated bots.
+        File source = getFile(id);
+        if (!source.isFile()) throw new RuntimeException("STORAGE_NOT_FOUND");
+        setJSON(getJSON(source));
     }
 
     public void clear() {
         setJSON(new JSONObject());
     }
 
-    private byte[] getRawBytes(File file) throws IOException {
-        final FileInputStream fis = new FileInputStream(file);
-        int length = (int) file.length();
-        final byte[] buffer;
-        try {
-            buffer = new byte[length];
-        } catch (OutOfMemoryError e) {
-            FileLog.e(e);
-            throw new RuntimeException("QUOTA_EXCEEDED");
-        }
-        fis.read(buffer);
-        fis.close();
-        return buffer;
+    private static boolean belongsToOwner(String name, long owner, Set<String> secureIds) {
+        if (owner <= 0) return false;
+        String prefix = owner + "_";
+        if (name.startsWith(prefix)) return name.substring(prefix.length()).matches("[1-9][0-9]{0,18}(_s)?");
+        int split = name.indexOf('_');
+        return split == 36 && secureIds.contains(name.substring(0, split))
+                && name.substring(split + 1).matches("[1-9][0-9]{0,18}_s");
     }
 
-    private void saveRawBytes(File file, byte[] bytes) throws IOException {
-        final FileOutputStream fos = new FileOutputStream(file);
-        fos.write(bytes);
-        fos.close();
+    /** Called only for a confirmed account deletion. Keep files with no provable owner. */
+    static synchronized boolean clearDeletedOwner(long owner) {
+        if (owner <= 0 || ApplicationLoader.applicationContext == null) return false;
+        try {
+            File root = ApplicationLoader.applicationContext.getFilesDir();
+            if (root == null) return false;
+            File dir = new File(root.getCanonicalFile(), "apps_storage");
+            if (!dir.exists()) return true;
+            if (!dir.equals(dir.getCanonicalFile()) || !dir.isDirectory()) return false;
+            File configFile = new File(dir, "secure_config.json");
+            if (!configFile.equals(configFile.getCanonicalFile())) return false;
+            JSONObject index = readIndex();
+            Set<String> ids = new java.util.HashSet<>();
+            for (Iterator<String> it = index.keys(); it.hasNext();) {
+                String id = it.next();
+                JSONObject row = index.optJSONObject(id);
+                if (row != null && row.optLong("user_id") == owner
+                        && id.matches("[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}")) ids.add(id);
+            }
+            File[] files = dir.listFiles();
+            if (files == null) return false;
+            for (File file : files) {
+                if (!belongsToOwner(file.getName(), owner, ids)) continue;
+                if (!file.equals(file.getCanonicalFile()) || !file.isFile()) return false;
+                if (!file.delete() && file.exists()) return false;
+            }
+            if (!ids.isEmpty()) {
+                for (String id : ids) index.remove(id);
+                writeIndex(index);
+            }
+            return true;
+        } catch (Exception unavailable) {
+            return false;
+        }
+    }
+
+    private static JSONObject readIndex() throws Exception {
+        android.util.AtomicFile file = new android.util.AtomicFile(getConfigFile());
+        try {
+            return new JSONObject(new String(file.readFully(), java.nio.charset.StandardCharsets.UTF_8));
+        } catch (java.io.FileNotFoundException missing) {
+            if (getConfigFile().exists() || new File(getConfigFile().getPath() + ".bak").exists()) throw missing;
+            return new JSONObject();
+        }
+    }
+
+    private static void writeIndex(JSONObject index) throws IOException {
+        android.util.AtomicFile file = new android.util.AtomicFile(getConfigFile());
+        byte[] expected = index.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        FileOutputStream out = file.startWrite();
+        try {
+            out.write(expected);
+            file.finishWrite(out);
+        } catch (IOException failure) {
+            file.failWrite(out);
+            throw failure;
+        }
+        if (!java.util.Arrays.equals(expected, file.readFully())) throw new IOException("Storage index write failed");
     }
 
     public static class StorageConfig {
@@ -414,10 +486,10 @@ public class BotStorage {
         long edited_at;
     }
 
-    private HashMap<String, StorageConfig> readConfig() {
+    private static synchronized HashMap<String, StorageConfig> readConfig() {
         final HashMap<String, StorageConfig> config = new HashMap<>();
         try {
-            final JSONObject object = new JSONObject(new String(getRawBytes(getConfigFile())));
+            final JSONObject object = readIndex();
             Iterator<String> it = object.keys();
             while (it.hasNext()) {
                 final String id = it.next();
@@ -432,11 +504,12 @@ public class BotStorage {
             }
         } catch (Exception e) {
             FileLog.e(e);
+            throw new IllegalStateException("STORAGE_UNAVAILABLE", e);
         }
         return config;
     }
 
-    private void saveConfig(HashMap<String, StorageConfig> map) {
+    private static synchronized void saveConfig(HashMap<String, StorageConfig> map) {
         try {
             final JSONObject object = new JSONObject();
             for (Map.Entry<String, StorageConfig> e : map.entrySet()) {
@@ -447,9 +520,10 @@ public class BotStorage {
                 json.put("edited_at", e.getValue().edited_at);
                 object.put(e.getKey(), json);
             }
-            saveRawBytes(getConfigFile(), object.toString().getBytes());
+            writeIndex(object);
         } catch (Exception e) {
             FileLog.e(e);
+            throw new IllegalStateException("STORAGE_UNAVAILABLE", e);
         }
     }
 

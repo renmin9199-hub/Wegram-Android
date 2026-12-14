@@ -534,12 +534,9 @@ public class PrivacySettingsActivity extends BaseFragment implements Notificatio
             } else if (position == passcodeRow) {
                 presentFragment(PasscodeActivity.determineOpenFragment());
             } else if (position == secretWebpageRow) {
-                if (getMessagesController().secretWebpagePreview == 1) {
-                    getMessagesController().secretWebpagePreview = 0;
-                } else {
-                    getMessagesController().secretWebpagePreview = 1;
-                }
-                MessagesController.getGlobalMainSettings().edit().putInt("secretWebpage2", getMessagesController().secretWebpagePreview).commit();
+                long previewOwner = getUserConfig().getClientUserId();
+                getUserConfig().setSecretWebpagePreview(previewOwner, getUserConfig().getLocalDataSession(previewOwner),
+                        getMessagesController().secretWebpagePreview == 1 ? 0 : 1);
                 if (view instanceof TextCheckCell) {
                     ((TextCheckCell) view).setChecked(getMessagesController().secretWebpagePreview == 1);
                 }

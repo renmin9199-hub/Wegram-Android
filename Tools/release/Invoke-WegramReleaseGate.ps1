@@ -8,6 +8,7 @@ param(
     [string] $Git = 'git',
     [string] $BuildTools,
     [string] $Java,
+    [string] $AbiRuntime,
     [string] $PublicConfig = (Join-Path $PSScriptRoot 'public-config.json'),
     [string] $ResultPath
 )
@@ -39,6 +40,10 @@ if ($mode -eq 'public') {
     }
     $arguments += @('--repo', $SourceRoot, '--apk', (Join-Path $bundlePath $name),
         '--evidence', (Join-Path $bundlePath 'build-evidence.json'))
+    if (!$AbiRuntime -and (Test-Path -LiteralPath (Join-Path $bundlePath 'abi-runtime.json'))) {
+        $AbiRuntime = Join-Path $bundlePath 'abi-runtime.json'
+    }
+    if ($AbiRuntime -and $data.architectureRuntimeSha256) { $arguments += @('--abi-runtime', $AbiRuntime) }
 }
 
 & $Python @arguments

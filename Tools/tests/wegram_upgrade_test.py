@@ -57,10 +57,12 @@ public class WegramChecks {
   static int selectedAccount;
   static UserConfig[] slots=new UserConfig[10];
   String session="fixture";String getNotificationSessionId(){return session;}
-  long uid; void loadConfig(){} long getClientUserId(){return uid;}
+  long uid, autoDownloadConfigLoadTime, sessionGeneration=1;
+  long getLocalDataSession(long owner){return uid==owner && uid!=0?sessionGeneration:0;}
+  void saveConfig(boolean withFile){} void loadConfig(){} long getClientUserId(){return uid;}
   boolean isClientActivated(){return uid!=0;} static UserConfig getInstance(int i){return slots[i];}
  }
- static class Utilities {static class Queue{void postRunnable(Runnable r){r.run();}} static Queue stageQueue=new Queue();}
+ static class Utilities {static int parseInt(String x){return Integer.parseInt(x);} static long parseLong(String x){return Long.parseLong(x);} static class Queue{void postRunnable(Runnable r){r.run();}} static Queue stageQueue=new Queue();}
  static class MessagesController {
   static int syncs;static MessagesController getInstance(int id){return new MessagesController();} void getDifference(){syncs++;}
   boolean richEditorAvailable(){return true;}
@@ -73,6 +75,11 @@ public class WegramChecks {
  }
  static class TextUtils {static boolean isEmpty(String s){return s==null||s.isEmpty();}}
  static class TLRPC {
+  static class TL_autoDownloadSettings {
+    boolean disabled,video_preload_large,audio_preload_next,phonecalls_less_data;
+    int photo_size_max, video_upload_maxbitrate, small_queue_active_operations_max, large_queue_active_operations_max;
+    long video_size_max,file_size_max;
+  }
   static class Document {final long id;Document(long id){this.id=id;}}
   static class Message{long random_id=123,uid=-50;int send_state;Map<String,String> params=new HashMap<>();}
   static class TL_error {String text;int code;TL_error(int c,String t){code=c;text=t;}}
@@ -88,9 +95,27 @@ public class WegramChecks {
  @MATCH@
  static class ApplicationLoader{static int net;static int getAutodownloadNetworkType(){return net;}}
  static class StatsController{static final int TYPE_WIFI=1,TYPE_ROAMING=2;}
- static class Preset {boolean enabled;int[] mask={15,15,15,15}; public String toString(){return ""+enabled;}}
+ static class TL_account {
+  static class getAutoDownloadSettings {}
+  static class autoDownloadSettings {
+   TLRPC.TL_autoDownloadSettings low=new TLRPC.TL_autoDownloadSettings(),medium=new TLRPC.TL_autoDownloadSettings(),high=new TLRPC.TL_autoDownloadSettings();
+  }
+  static class saveAutoDownloadSettings {boolean low,high;TLRPC.TL_autoDownloadSettings settings;}
+ }
  static class Downloads {
-  int currentAccount,lastCheckMask; Preset wifiPreset=new Preset(),mobilePreset=new Preset(),roamingPreset=new Preset();
+  interface Callback {void run(Object response,Object error);}
+  Callback callback; Object sent;
+  void sendRequest(Object request,Callback next){callback=next;sent=request;}
+  void checkAutodownloadSettings(){}
+  Downloads getConnectionsManager(){return this;}
+  UserConfig getUserConfig(){return UserConfig.slots[currentAccount];}
+  @DOWNLOAD_CONSTANTS@
+  int currentAccount,lastCheckMask,currentMobilePreset,currentWifiPreset,currentRoamingPreset;
+  boolean loadingAutoDownloadConfig;
+  long presetOwner,presetRevision;
+  ArrayList<Object> downloadingFiles=new ArrayList<>(),recentDownloadingFiles=new ArrayList<>(),unviewedDownloads=new ArrayList<>();
+  Preset wifiPreset,mobilePreset,roamingPreset,lowPreset,mediumPreset,highPreset;
+  Downloads(){restorePresets(null);}
   static Downloads[] all=new Downloads[10]; static Downloads getInstance(int i){return all[i];}
   Preset getCurrentWiFiPreset(){return wifiPreset;} Preset getCurrentMobilePreset(){return mobilePreset;} Preset getCurrentRoamingPreset(){return roamingPreset;}
   @DOWNLOAD@
@@ -267,9 +292,34 @@ public class WegramChecks {
   check(d.networkSwitches()==5);check(WegramLocal.settings("download",0).getInt("user_111",-1)==5);
   UserConfig.slots[0].uid=0;d.prepareLogin(333);check(d.networkSwitches()==0);
   for(int net=0;net<=2;net++){ApplicationLoader.net=net;check(d.getCurrentDownloadMask()==0);}
-  check(MessagesController.getMainSettings(0).getString("wifiPreset","?").equals("false"));UserConfig.slots[0].uid=333;
-  d.wifiPreset.enabled=true;d.rememberNetworkSwitches();Downloads.migrateAccount(0);check(d.networkSwitches()==2);
-  UserConfig.slots[0].uid=0;d.prepareLogin(444);check(d.networkSwitches()==0);d.prepareLogin(333);check(d.networkSwitches()==2);d.prepareLogin(111);check(d.networkSwitches()==5);
+  check(WegramLocal.settings("download_presets",333).getString("wifiPreset","?").equals(d.wifiPreset.toString()));
+  check(!MessagesController.getMainSettings(0).contains("wifiPreset"));UserConfig.slots[0].uid=333;
+  d.wifiPreset.enabled=true; d.currentMobilePreset=1; d.wifiPreset.sizes[2]=3500000000L;
+  d.wifiPreset.mask[2]=1; d.rememberNetworkSwitches();Downloads.migrateAccount(0);check(d.networkSwitches()==2);
+  UserConfig.slots[0].uid=0;d.prepareLogin(444);check(d.networkSwitches()==0);
+  check(d.currentMobilePreset==3 && d.wifiPreset.sizes[2]!=3500000000L && d.wifiPreset.mask[2]!=1);
+  Downloads moved=Downloads.getInstance(5); moved.prepareLogin(333);check(moved.networkSwitches()==2);
+  check(moved.currentMobilePreset==1 && moved.wifiPreset.sizes[2]==3500000000L && moved.wifiPreset.mask[2]==1);
+  d.prepareLogin(333);check(d.networkSwitches()==2);d.prepareLogin(111);check(d.networkSwitches()==5);
+  UserConfig.slots[0].uid=111;
+  TL_account.autoDownloadSettings remote=new TL_account.autoDownloadSettings();
+  remote.high.file_size_max=3_550_000_000L;remote.high.small_queue_active_operations_max=42;
+  remote.medium.file_size_max=1_999_999L;remote.low.file_size_max=750_000L;
+  d.loadAutoDownloadConfig(true); Downloads.Callback stale=d.callback;
+  UserConfig.slots[0].uid=444;d.prepareLogin(444);
+  stale.run(remote,null); AndroidUtilities.pending.run(); AndroidUtilities.pending=null;check(d.wifiPreset.sizes[2]!=3_550_000_000L);
+  UserConfig.slots[0].uid=111;d.prepareLogin(111);
+  d.loadAutoDownloadConfig(true);d.callback.run(remote,null); AndroidUtilities.pending.run(); AndroidUtilities.pending=null;
+  check(d.wifiPreset.sizes[2]==3_550_000_000L && d.mobilePreset.sizes[2]==1_999_999L && d.roamingPreset.sizes[2]==750_000L);
+  check(d.networkSwitches()==5);
+  d.loadAutoDownloadConfig(true); d.wifiPreset.mask[2]=8; d.wifiPreset.sizes[2]=4_000_000_000L; d.rememberNetworkSwitches();
+  d.callback.run(remote,null); AndroidUtilities.pending.run(); AndroidUtilities.pending=null; check(d.wifiPreset.sizes[2]==4_000_000_000L);
+  for(int type=0;type<=2;type++){
+   d.savePresetToServer(type); var payload=(TL_account.saveAutoDownloadSettings)d.sent;
+   check(payload.low==(type==2) && payload.high==(type==1));
+   check(payload.settings.disabled==(type==1));
+   if(type==1)check(payload.settings.file_size_max==4_000_000_000L && payload.settings.small_queue_active_operations_max==42);
+  }
   ArrayList<CharSequence> labels=new ArrayList<>(Arrays.asList("unknown","forward","pin"));
   ArrayList<Integer> ids=new ArrayList<>(Arrays.asList(8099,10,11));ArrayList<Integer> icons=new ArrayList<>(Arrays.asList(51,52,53));
   arrange(labels,ids,icons,new ArrayList<>(Arrays.asList(12,11,10)));
@@ -332,7 +382,9 @@ insert("LOCAL","messenger/WegramLocal",["public static long owner","public stati
 insert("NATIVE","messenger/ChatObject",["private static boolean isForbidden","public static boolean isNotInChat","public static boolean isCommunity(TLRPC.Chat","public static boolean isChannel(TLRPC.Chat","public static boolean isMegagroup(TLRPC.Chat","public static boolean isChannelAndNotMegaGroup(TLRPC.Chat","public static boolean hasAdminRights(TLRPC.Chat"])
 insert("SENDRIGHTS","ui/DialogsActivity",["public static boolean canForwardGroupContent"])
 insert("MATCH","ui/ManagedChatsActivity",["static boolean matches"])
-insert("DOWNLOAD","messenger/DownloadController",["private int networkSwitches","static void migrateAccount","public void prepareLogin","public void rememberNetworkSwitches","public int getCurrentDownloadMask"])
+constants = re.findall(r"(?:public|private) static final (?:int|String) (?:DEFAULT_|PRESET_|AUTODOWNLOAD_)\w+ = [^;]+;", source("messenger/DownloadController"))
+harness = harness.replace("@DOWNLOAD_CONSTANTS@", "\n".join(constants))
+insert("DOWNLOAD","messenger/DownloadController",["public static class Preset", "private static void refreshProfile", "public void loadAutoDownloadConfig", "public void savePresetToServer", "private void restorePresets", "private void writePresets","private int networkSwitches","static void migrateAccount","public void prepareLogin","public void rememberNetworkSwitches","public int getCurrentDownloadMask"])
 harness=harness.replace("DownloadController controller =", "Downloads controller =")
 insert("TOPIC","messenger/MessagesStorage",["public static class TopicKey"])
 insert("SELECTION","ui/DialogsActivity",["ArrayList<MessagesStorage.TopicKey> groupSelection","void addGroupTarget","void removeGroupTarget"])

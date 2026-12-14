@@ -7,24 +7,22 @@ import os
 from pathlib import Path
 import re
 import shutil
-import struct
 import subprocess
 import sys
 import tempfile
 from xml.etree import ElementTree as ET
-from zipfile import BadZipFile, ZIP_STORED, ZipFile
+from zipfile import BadZipFile, ZipFile
 
 if __name__ == '__main__':
     sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from apk_release import MARKERS, PRIVATE_ENTRY, inspect_apk, native_library
-from release_common import PACKAGE, SIGNER, SHA256, now, require, run, sha256, write_json
+from apk_release import ABIS, MARKERS, PRIVATE_ENTRY, inspect_apk, native_inventory, validate_native_inventory
+from architecture_release import runtime_acceptance
+from release_common import PACKAGE, SIGNER, SHA256, now, read_json, require, run, sha256, write_json
 
 ANDROID = '{http://schemas.android.com/apk/res/android}'
 DOMAINS = {'root', 'file', 'database', 'sharedpref', 'external', 'device_root', 'device_file',
            'device_database', 'device_sharedpref'}
-ABIS = {'arm64-v8a': 183, 'armeabi-v7a': 40, 'x86_64': 62, 'x86': 3}
-ELF64_ABIS = {'arm64-v8a', 'x86_64'}
 DEX = re.compile(r'classes(?:\d+)?\.dex\Z')
 RELEASE_BLOCK_MARKERS = (*MARKERS, b'login token to check ', b'saveLogInToken ',
                          b'app.wegram.android.DEVELOPER_TOOLS', b'wegram_test_updates',
@@ -257,26 +255,14 @@ def zip_members(artifact):
 
 def binary_inventory(artifact, names, *, bundle, require_stored=True):
     module_prefix = r'([^/]+)/' if bundle else r'()'
-    elf_path = re.compile(module_prefix + r'lib/([^/]+)/([^/]+\.so)\Z')
     dex_path = re.compile(module_prefix + (r'dex/' if bundle else '') + DEX.pattern)
-    native = {abi: {} for abi in ABIS}
+    native = {
+        abi: {filename: facts['sha256'] for filename, facts in libraries.items()}
+        for abi, libraries in native_inventory(artifact, names, bundle=bundle, require_stored=require_stored).items()
+    }
     dexes = {}
     for name in names:
-        if name.endswith('.so'):
-            match = elf_path.fullmatch(name)
-            require(match and match[2] in ABIS, f'Native library outside an expected architecture: {name}')
-            module, abi, filename = match.groups()
-            data = artifact.read(name)
-            if abi in ELF64_ABIS:
-                native_library(data, name, machine=ABIS[abi])
-            else:
-                require(len(data) >= 52 and data[:6] == b'\x7fELF\x01\x01' and
-                        struct.unpack_from('<HH', data, 16) == (3, ABIS[abi]), f'Wrong 32-bit native artifact: {name}')
-            if not bundle and require_stored:
-                require(artifact.getinfo(name).compress_type == ZIP_STORED, f'Native APK entry is compressed: {name}')
-            key = f'{module}/{filename}' if module else filename
-            native[abi][key] = hashlib.sha256(data).hexdigest()
-        elif dex := dex_path.fullmatch(name):
+        if dex := dex_path.fullmatch(name):
             data = artifact.read(name)
             require(not any(marker in data for marker in RELEASE_BLOCK_MARKERS),
                     f'Sensitive login log, excluded Google Voice component, or diagnostic code in {name}')
@@ -387,6 +373,12 @@ def inspect_set(args, config, abi, expected_native, expected_dexes, before_provi
 def verify(args, checks):
     require(args.expected_package in {PACKAGE, PLAY_PACKAGE}, 'Unexpected Wegram distribution package')
     play_release = args.expected_package == PLAY_PACKAGE
+    expected_abis = tuple(abi.strip() for abi in getattr(args, 'expected_abis', ','.join(ABIS)).split(','))
+    require(len(expected_abis) == len(set(expected_abis)) and all(abi in ABIS for abi in expected_abis),
+            'Specify a nonempty set of recognized, unique Android ABIs')
+    require(play_release or set(expected_abis) == set(ABIS), 'Only a Play release can use a subset of the four ABIs')
+    for abi32, abi64 in (('armeabi-v7a', 'arm64-v8a'), ('x86', 'x86_64')):
+        require(abi32 not in expected_abis or abi64 in expected_abis, f'{abi32} requires its 64-bit companion {abi64}')
     if play_release:
         require(args.expected_bundle_signer and args.expected_apk_signer,
                 'Specify both the Google Play upload signer and the signer used for the local APK sets')
@@ -431,11 +423,10 @@ def verify(args, checks):
         modules = {name.split('/')[0] for name in names if name.endswith('/manifest/AndroidManifest.xml')}
         native, dexes = binary_inventory(archive, names, bundle=True)
         require(modules == {'base'}, 'Unexpected feature modules require explicit release audit coverage')
-        require(all(native.values()), 'AAB is missing one or more of the four required ABIs')
+        validate_native_inventory(native, expected_abis)
         require(dexes and all(key.startswith('base/') for key in dexes), 'AAB is missing expected base DEX')
-        libraries = [set(name.rsplit('/', 1)[-1] for name in items) for items in native.values()]
-        require(all(items == libraries[0] for items in libraries), 'Native library filenames differ between ABIs')
     checks['aabNativeLibraries'] = native
+    checks['expectedAbis'] = list(expected_abis)
     signed_members = tool_text(args.java, Path(__file__).with_name('VerifyAabSignature.java'), args.aab, args.expected_bundle_signer)
     require(signed_members.strip().isdigit() and int(signed_members) > 0, 'Did not verify signed AAB entries')
     checks['aabSignature'] = {'signedMembers': int(signed_members), 'certificateSha256': args.expected_bundle_signer}
@@ -458,6 +449,8 @@ def verify(args, checks):
     sdk = base.find('uses-sdk')
     require(sdk is not None, 'AAB is missing its platform SDK declaration')
     sdk_info = {'minSdk': int(sdk.get(ANDROID + 'minSdkVersion')), 'targetSdk': int(sdk.get(ANDROID + 'targetSdkVersion'))}
+    device_sdk = getattr(args, 'device_sdk', None)
+    require(device_sdk is None or device_sdk >= sdk_info['minSdk'], 'Device SDK is below the AAB minimum SDK')
     checks['aabManifest'] = {'backup': 'PASS', 'developerIsolation': 'PASS', 'packageName': args.expected_package,
                              'versionCode': args.expected_version_code, 'versionName': args.expected_version_name,
                              'appProviderAuthorities': bundle_providers, 'backupRules': rules, **sdk_info}
@@ -468,13 +461,28 @@ def verify(args, checks):
         checks['officialApk'] = inspect_official_apk(args, aapt, zipalign, bundle_providers)
 
     with ThreadPoolExecutor(max_workers=2) as pool:
-        futures = [pool.submit(inspect_set, args, (aapt, zipalign), abi, native[abi], dexes, bundle_providers) for abi in ABIS]
+        futures = [pool.submit(inspect_set, args, (aapt, zipalign), abi, native[abi], dexes, bundle_providers)
+                   for abi in expected_abis]
         apk_sets = dict(future.result() for future in futures)
     for evidence in apk_sets.values():
-        require(all(evidence[sdk] == value for sdk, value in sdk_info.items()), 'APK and AAB SDK range differs')
+        # Bundletool may raise the generated base split's minimum SDK for a modern device profile.
+        require(evidence['targetSdk'] == sdk_info['targetSdk'] and
+                sdk_info['minSdk'] <= evidence['minSdk'] <= (device_sdk or sdk_info['minSdk']),
+                'APK and AAB SDK range differs')
     checks['targetApkSets'] = apk_sets
+    if device_sdk is not None:
+        checks['deviceSdkProfile'] = device_sdk
     require(sha256(args.aab) == aab_before, 'AAB changed during verification')
     checks['aab'] = {'file': args.aab.name, 'sha256': aab_before, 'size': args.aab.stat().st_size}
+    runtime_path = getattr(args, 'abi_runtime', None)
+    accepted = set()
+    if runtime_path is not None:
+        artifacts = [{'abi': abi, 'abis': [abi], 'apkSha256': evidence['archiveSha256']}
+                     for abi, evidence in apk_sets.items()]
+        accepted = runtime_acceptance(artifacts, read_json(runtime_path))
+    checks['runtimeAcceptance'] = {'scope': 'Local bundletool APK sets',
+                                   'acceptedAbis': [abi for abi in expected_abis if abi in accepted],
+                                   'pendingAbis': [abi for abi in expected_abis if abi not in accepted]}
 
 
 def main():
@@ -485,6 +493,10 @@ def main():
     parser.add_argument('--java', default='java')
     parser.add_argument('--jdk-bin', type=Path, help=argparse.SUPPRESS)
     parser.add_argument('--expected-package', default=PACKAGE)
+    parser.add_argument('--expected-abis', default=','.join(ABIS),
+                        help='Comma-separated ABI list for a Play release (default: all four ABIs)')
+    parser.add_argument('--device-sdk', type=int, help='SDK of the bundletool device profiles used for the APK sets')
+    parser.add_argument('--abi-runtime', type=Path, help='Runtime evidence tied to the signed local APK sets')
     parser.add_argument('--expected-version-code', type=int, required=True)
     parser.add_argument('--expected-version-name', required=True)
     parser.add_argument('--expected-bundle-signer', help='SHA-256 of the AAB signer (required for Google Play)')
@@ -502,13 +514,17 @@ def main():
     try:
         verify(args, results['checks'])
         results['staticStatus'] = 'PASS'
+        runtime = results['checks']['runtimeAcceptance']
+        if args.abi_runtime is not None:
+            results['runtime16KiB'] = ('INCOMPLETE' if {'arm64-v8a', 'x86_64'}.intersection(runtime['pendingAbis']) else 'PASS')
+            results['deviceUpgrade'] = 'INCOMPLETE' if runtime['pendingAbis'] else 'PASS'
     except (ET.ParseError, OSError, ValueError, TypeError, KeyError, BadZipFile, subprocess.SubprocessError) as error:
         results['error'] = str(error)
     write_json(args.json_out, results)
     if results['staticStatus'] != 'PASS':
         print(f"FAIL: {results['error']}", file=sys.stderr)
         return 1
-    print('PASS: signed AAB and four APK sets passed static checks. A runtime audit is still required.')
+    print('PASS: signed AAB and requested APK sets passed static checks. See the report for local runtime acceptance.')
     return 0
 
 

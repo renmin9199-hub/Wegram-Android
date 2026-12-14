@@ -210,6 +210,23 @@ public final class FeedReports {
     private static final DispatchQueue queue = new DispatchQueue("feedEvents");
     // Per user and backend, not per account slot: a user's queued events never go out under the next one in the slot.
     private static final HashMap<String, FeedTelemetry.Outbox> outboxes = new HashMap<>();
+    // Serialize permanent account removal against delayed retry writes. This set is process-local
+    // because only callbacks from this process can still reference the removed outbox.
+    private static final HashSet<String> deletedOwners = new HashSet<>();
+
+    static boolean clearDeletedOwner(long userId) {
+        // owner(account) appends "t" for the test backend: both outboxes belong to this user.
+        String key = Long.toString(userId), testKey = key + "t";
+        synchronized (deletedOwners) {
+            deletedOwners.add(key);
+            deletedOwners.add(testKey);
+            queue.postRunnable(() -> {
+                outboxes.remove(key);
+                outboxes.remove(testKey);
+            });
+            return Env.prefs().edit().remove("outbox" + key).remove("outbox" + testKey).commit();
+        }
+    }
 
     /** An action on a post: logged now, then batched, persisted and retried by the user's outbox (messages.reportFeedEvents). */
     public static void event(int account, FeedTelemetry.Event event) {
@@ -293,6 +310,7 @@ public final class FeedReports {
     /** MessagesController.performLogout (UI thread): our requests still queued go nowhere. The user's outbox stays on
      *  disk, sent at that user's next login (up to the hour). */
     public static void loggedOut(int account) {
+        listViewsSent.remove(account);
         cancelSent(account, 0);
     }
 
@@ -352,7 +370,11 @@ public final class FeedReports {
             return now(account);
         }
         @Override public String load() { return prefs().getString("outbox" + owner, ""); }
-        @Override public void save(String data) { prefs().edit().putString("outbox" + owner, data).apply(); }
+        @Override public void save(String data) {
+            synchronized (deletedOwners) {
+                if (!deletedOwners.contains(owner)) prefs().edit().putString("outbox" + owner, data).apply();
+            }
+        }
         @Override public void log(String text) {}
 
         @Override public Runnable send(List<FeedTelemetry.Event> batch, FeedTelemetry.Outbox.Done done) {

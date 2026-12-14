@@ -1049,10 +1049,6 @@ public class SharedConfig {
     public static void checkLogsToDelete() {
         if (BuildConfig.WEGRAM_PUBLIC_BETA) {
             removeLegacyDiagnosticLogsOnce();
-            return;
-        }
-        if (!BuildVars.LOGS_ENABLED) {
-            return;
         }
         int time = (int) (System.currentTimeMillis() / 1000);
         if (Math.abs(time - lastLogsCheckTime) < 60 * 60) {
@@ -1060,13 +1056,8 @@ public class SharedConfig {
         }
         lastLogsCheckTime = time;
         Utilities.cacheClearQueue.postRunnable(() -> {
-            long currentTime = time - 60 * 60 * 24 * 10;
             try {
-                File dir = AndroidUtilities.getLogsDir();
-                if (dir == null) {
-                    return;
-                }
-                Utilities.clearDir(dir.getAbsolutePath(), 0, currentTime, false);
+                FileLog.pruneLogs();
             } catch (Throwable e) {
                 FileLog.e(e);
             }
@@ -1078,7 +1069,7 @@ public class SharedConfig {
     }
 
     private static void removeLegacyDiagnosticLogsOnce() {
-        final String key = "wegram_legacy_diagnostic_logs_removed_v1";
+        final String key = "wegram_legacy_diagnostic_logs_removed_v2";
         final SharedPreferences preferences = MessagesController.getGlobalMainSettings();
         if (preferences.getBoolean(key, false)) return;
         Utilities.cacheClearQueue.postRunnable(() -> {
@@ -1089,7 +1080,7 @@ public class SharedConfig {
                 final String timestamp = "[0-9]{2}_[0-9]{2}_[0-9]{4}_[0-9]{2}_[0-9]{2}_[0-9]{2}";
                 final Pattern diagnostics = Pattern.compile("logs\\.zip|" + timestamp
                         + "(?:(?:_(?:mtproto|net))?\\.txt|(?:\\.[0-9]{3})?_(?:tonlib\\.txt|heap\\.hprof)"
-                        + "|_voip[A-Za-z0-9_-]+\\.txt(?:\\.gzip)?)");
+                        + "|_(?:voip[A-Za-z0-9_-]+|live_-?[0-9]+)\\.txt(?:\\.gzip)?)");
                 final Pattern calls = Pattern.compile("[A-Za-z0-9_-]+\\.log(?:\\.gzip)?");
                 final File cache = context.getCacheDir();
                 boolean completed = removeLegacyDiagnosticFiles(cache, "logs", diagnostics);

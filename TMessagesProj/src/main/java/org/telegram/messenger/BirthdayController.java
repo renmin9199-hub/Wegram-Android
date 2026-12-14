@@ -26,12 +26,21 @@ public class BirthdayController {
         }
     }
 
+    private final LocalAccountSession login;
+
+    public static void retire(int account) {
+        synchronized (lockObjects[account]) {
+            Instance[account] = null;
+        }
+    }
+
     public static BirthdayController getInstance(int num) {
+        LocalAccountSession current = LocalAccountSession.capture(num);
         BirthdayController localInstance = Instance[num];
-        if (localInstance == null) {
+        if (localInstance == null || !localInstance.login.equals(current)) {
             synchronized (lockObjects[num]) {
                 localInstance = Instance[num];
-                if (localInstance == null) {
+                if (localInstance == null || !localInstance.login.equals(current)) {
                     Instance[num] = localInstance = new BirthdayController(num);
                 }
             }
@@ -40,15 +49,18 @@ public class BirthdayController {
     }
 
     private final int currentAccount;
+    private final SharedPreferences birthdaySettings;
 
     private long lastCheckDate;
     private BirthdayState state;
     private final Set<String> hiddenDays;
 
     private BirthdayController(int currentAccount) {
+        login = LocalAccountSession.capture(currentAccount);
         this.currentAccount = currentAccount;
 
-        SharedPreferences prefs = MessagesController.getInstance(currentAccount).getMainSettings();
+        birthdaySettings = NativeAccountCache.get(currentAccount).preferences("birthdays");
+        SharedPreferences prefs = birthdaySettings;
         lastCheckDate = prefs.getLong("bday_check", 0);
         String contactsString = prefs.getString("bday_contacts", null);
         if (contactsString != null) {
@@ -61,8 +73,10 @@ public class BirthdayController {
                         uids.add(birthdays.contacts.get(i).contact_id);
                     }
                     MessagesStorage.getInstance(currentAccount).getStorageQueue().postRunnable(() -> {
+                        if (!login.isCurrent()) return;
                         final ArrayList<TLRPC.User> users = MessagesStorage.getInstance(currentAccount).getUsers(uids);
                         AndroidUtilities.runOnUIThread(() -> {
+                            if (!login.isCurrent()) return;
                             TL_account.contactBirthdays contacts = new TL_account.contactBirthdays();
                             contacts.contacts = birthdays.contacts;
                             contacts.users = users;
@@ -74,7 +88,7 @@ public class BirthdayController {
                 FileLog.e(e);
             }
         }
-        hiddenDays = prefs.getStringSet("bday_hidden", new HashSet<>());
+        hiddenDays = new HashSet<>(prefs.getStringSet("bday_hidden", new HashSet<>()));
     }
 
     private boolean loading;
@@ -104,8 +118,11 @@ public class BirthdayController {
             return;
         }
 
+        if (!login.isCurrent()) return;
         loading = true;
         ConnectionsManager.getInstance(currentAccount).sendRequest(new TL_account.getBirthdays(), (res, err) -> AndroidUtilities.runOnUIThread(() -> {
+            if (!login.isCurrent()) return;
+            loading = false;
             if (res instanceof TL_account.contactBirthdays) {
                 lastCheckDate = System.currentTimeMillis();
                 TL_account.contactBirthdays response = (TL_account.contactBirthdays) res;
@@ -114,7 +131,7 @@ public class BirthdayController {
                 MessagesController.getInstance(currentAccount).putUsers(response.users, false);
                 MessagesStorage.getInstance(currentAccount).putUsersAndChats(response.users, null, true, true);
 
-                SharedPreferences.Editor edit = MessagesController.getInstance(currentAccount).getMainSettings().edit();
+                SharedPreferences.Editor edit = birthdaySettings.edit();
                 edit.putLong("bday_check", lastCheckDate);
                 TL_birthdays birthdays = new TL_birthdays();
                 birthdays.contacts = response.contacts;
@@ -125,7 +142,6 @@ public class BirthdayController {
 
                 NotificationCenter.getInstance(currentAccount).postNotificationName(NotificationCenter.premiumPromoUpdated);
 
-                loading = false;
             }
         }));
     }
@@ -141,7 +157,7 @@ public class BirthdayController {
     }
 
     public BirthdayState getState() {
-        if (state == null)
+        if (!login.isCurrent() || state == null)
             return null;
         if (hiddenDays.contains(state.todayKey))
             return null;
@@ -149,13 +165,14 @@ public class BirthdayController {
     }
 
     public void hide() {
+        if (!login.isCurrent()) return;
         if (state == null) return;
         if (hiddenDays.contains(state.todayKey))
             return;
         hiddenDays.add(state.todayKey);
 
-        SharedPreferences.Editor edit = MessagesController.getInstance(currentAccount).getMainSettings().edit();
-        edit.putStringSet("bday_hidden", hiddenDays);
+        SharedPreferences.Editor edit = birthdaySettings.edit();
+        edit.putStringSet("bday_hidden", new HashSet<>(hiddenDays));
         edit.apply();
 
         NotificationCenter.getInstance(currentAccount).postNotificationName(NotificationCenter.premiumPromoUpdated);

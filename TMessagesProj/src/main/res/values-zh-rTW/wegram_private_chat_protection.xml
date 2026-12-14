@@ -37,12 +37,6 @@
     <string name="WgProtectionFailed">失敗</string>
     <string name="WgProtectionSuccess">成功</string>
     <string name="WgProtectionPartial">部分完成</string>
-    <string name="WgProtectionRuleHint">每行一項。一般文字依包含關係比對。使用正規表示式時，請用斜線包住，例如 /表示式/。</string>
-    <string name="WgProtectionRuleAdd">新增規則</string>
-    <string name="WgProtectionRuleAppend">批次附加</string>
-    <string name="WgProtectionRuleReplace">批次取代</string>
-    <string name="WgProtectionRuleClear">清除規則</string>
-    <string name="WgProtectionRuleClearConfirm">要清除此清單中的全部規則嗎？</string>
     <string name="WgProtectionRuleCount">%1$d 條規則</string>
     <string name="WgProtectionRuleInvalid">請檢查第 %1$d 行的正規表示式。</string>
     <string name="WgProtectionRuleLimit">規則數量超出限制，或有規則過長。</string>

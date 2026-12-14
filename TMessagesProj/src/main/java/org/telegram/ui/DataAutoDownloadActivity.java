@@ -14,7 +14,6 @@ import android.animation.Animator;
 import android.animation.AnimatorListenerAdapter;
 import android.animation.AnimatorSet;
 import android.content.Context;
-import android.content.SharedPreferences;
 import android.os.Build;
 import android.util.TypedValue;
 import android.view.Gravity;
@@ -33,7 +32,6 @@ import androidx.recyclerview.widget.RecyclerView;
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.DownloadController;
 import org.telegram.messenger.LocaleController;
-import org.telegram.messenger.MessagesController;
 import org.telegram.messenger.R;
 import org.telegram.ui.ActionBar.ActionBar;
 import org.telegram.ui.ActionBar.BaseFragment;
@@ -99,12 +97,28 @@ public class DataAutoDownloadActivity extends BaseFragment {
 
     private boolean wereAnyChanges;
 
-    private String key;
-    private String key2;
+    private final long downloadOwner;
+    private final long downloadSession;
+
+    private boolean currentDownloadSession() {
+        return downloadSession != 0 && getUserConfig().getLocalDataSession(downloadOwner) == downloadSession;
+    }
+
+    private void persistSelection(int number) {
+        if (!currentDownloadSession()) return;
+        currentPresetNum = number;
+        DownloadController downloads = DownloadController.getInstance(currentAccount);
+        if (currentType == 0) downloads.currentMobilePreset = number;
+        else if (currentType == 1) downloads.currentWifiPreset = number;
+        else downloads.currentRoamingPreset = number;
+        downloads.rememberNetworkSwitches();
+    }
 
     public DataAutoDownloadActivity(int type) {
         super();
         currentType = type;
+        downloadOwner = getUserConfig().getClientUserId();
+        downloadSession = getUserConfig().getLocalDataSession(downloadOwner);
 
         lowPreset = DownloadController.getInstance(currentAccount).lowPreset;
         mediumPreset = DownloadController.getInstance(currentAccount).mediumPreset;
@@ -114,20 +128,14 @@ public class DataAutoDownloadActivity extends BaseFragment {
             currentPresetNum = DownloadController.getInstance(currentAccount).currentMobilePreset;
             typePreset = DownloadController.getInstance(currentAccount).mobilePreset;
             defaultPreset = mediumPreset;
-            key = "mobilePreset";
-            key2 = "currentMobilePreset";
         } else if (currentType == 1) {
             currentPresetNum = DownloadController.getInstance(currentAccount).currentWifiPreset;
             typePreset = DownloadController.getInstance(currentAccount).wifiPreset;
             defaultPreset = highPreset;
-            key = "wifiPreset";
-            key2 = "currentWifiPreset";
         } else {
             currentPresetNum = DownloadController.getInstance(currentAccount).currentRoamingPreset;
             typePreset = DownloadController.getInstance(currentAccount).roamingPreset;
             defaultPreset = lowPreset;
-            key = "roamingPreset";
-            key2 = "currentRoamingPreset";
         }
     }
 
@@ -181,6 +189,7 @@ public class DataAutoDownloadActivity extends BaseFragment {
         frameLayout.addView(listView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT, Gravity.TOP | Gravity.LEFT));
         listView.setAdapter(listAdapter);
         listView.setOnItemClickListener((view, position, x, y) -> {
+            if (!currentDownloadSession()) return;
             if (position == autoDownloadRow) {
                 if (currentPresetNum != 3) {
                     if (currentPresetNum == 0) {
@@ -209,20 +218,7 @@ public class DataAutoDownloadActivity extends BaseFragment {
                     listAdapter.notifyItemRangeRemoved(autoDownloadSectionRow + 1, 9);
                 }
                 listAdapter.notifyItemChanged(autoDownloadSectionRow);
-                SharedPreferences.Editor editor = MessagesController.getMainSettings(currentAccount).edit();
-                editor.putString(key, typePreset.toString());
-                editor.putInt(key2, currentPresetNum = 3);
-                if (currentType == 0) {
-                    DownloadController.getInstance(currentAccount).currentMobilePreset = currentPresetNum;
-                } else if (currentType == 1) {
-                    DownloadController.getInstance(currentAccount).currentWifiPreset = currentPresetNum;
-                } else {
-                    DownloadController.getInstance(currentAccount).currentRoamingPreset = currentPresetNum;
-                }
-                if (editor.commit()) {
-                    DownloadController.getInstance(currentAccount).rememberNetworkSwitches();
-                }
-
+                persistSelection(3);
                 cell.setChecked(!checked);
                 DownloadController.getInstance(currentAccount).checkAutodownloadSettings();
                 wereAnyChanges = true;
@@ -243,20 +239,12 @@ public class DataAutoDownloadActivity extends BaseFragment {
                 int index = DownloadController.typeToIndex(type);
 
                 DownloadController.Preset currentPreset;
-                String key;
-                String key2;
                 if (currentType == 0) {
                     currentPreset = DownloadController.getInstance(currentAccount).getCurrentMobilePreset();
-                    key = "mobilePreset";
-                    key2 = "currentMobilePreset";
                 } else if (currentType == 1) {
                     currentPreset = DownloadController.getInstance(currentAccount).getCurrentWiFiPreset();
-                    key = "wifiPreset";
-                    key2 = "currentWifiPreset";
                 } else {
                     currentPreset = DownloadController.getInstance(currentAccount).getCurrentRoamingPreset();
-                    key = "roamingPreset";
-                    key2 = "currentRoamingPreset";
                 }
 
                 NotificationsCheckCell cell = (NotificationsCheckCell) view;
@@ -292,18 +280,7 @@ public class DataAutoDownloadActivity extends BaseFragment {
                         }
                     }
 
-                    SharedPreferences.Editor editor = MessagesController.getMainSettings(currentAccount).edit();
-                    editor.putString(key, typePreset.toString());
-                    editor.putInt(key2, currentPresetNum = 3);
-                    if (currentType == 0) {
-                        DownloadController.getInstance(currentAccount).currentMobilePreset = currentPresetNum;
-                    } else if (currentType == 1) {
-                        DownloadController.getInstance(currentAccount).currentWifiPreset = currentPresetNum;
-                    } else {
-                        DownloadController.getInstance(currentAccount).currentRoamingPreset = currentPresetNum;
-                    }
-                    editor.commit();
-
+                    persistSelection(3);
                     cell.setChecked(!checked);
                     RecyclerView.ViewHolder holder = listView.findContainingViewHolder(view);
                     if (holder != null) {
@@ -490,6 +467,7 @@ public class DataAutoDownloadActivity extends BaseFragment {
                     textView.setPadding(dp(10), 0, dp(10), 0);
                     buttonsLayout.addView(textView, LayoutHelper.createFrame(LayoutHelper.WRAP_CONTENT, 36, Gravity.TOP | Gravity.RIGHT));
                     textView.setOnClickListener(v1 -> {
+                        if (!currentDownloadSession()) return;
                         if (currentPresetNum != 3) {
                             if (currentPresetNum == 0) {
                                 typePreset.set(lowPreset);
@@ -518,17 +496,7 @@ public class DataAutoDownloadActivity extends BaseFragment {
                                 typePreset.preloadMusic = checkCell[0].isChecked();
                             }
                         }
-                        SharedPreferences.Editor editor = MessagesController.getMainSettings(currentAccount).edit();
-                        editor.putString(key, typePreset.toString());
-                        editor.putInt(key2, currentPresetNum = 3);
-                        if (currentType == 0) {
-                            DownloadController.getInstance(currentAccount).currentMobilePreset = currentPresetNum;
-                        } else if (currentType == 1) {
-                            DownloadController.getInstance(currentAccount).currentWifiPreset = currentPresetNum;
-                        } else {
-                            DownloadController.getInstance(currentAccount).currentRoamingPreset = currentPresetNum;
-                        }
-                        editor.commit();
+                        persistSelection(3);
                         builder.getDismissRunnable().run();
 
                         RecyclerView.ViewHolder holder = listView.findContainingViewHolder(view);
@@ -559,7 +527,7 @@ public class DataAutoDownloadActivity extends BaseFragment {
     @Override
     public void onPause() {
         super.onPause();
-        if (wereAnyChanges) {
+        if (wereAnyChanges && currentDownloadSession()) {
             DownloadController.getInstance(currentAccount).savePresetToServer(currentType);
             wereAnyChanges = false;
         }
@@ -844,6 +812,7 @@ public class DataAutoDownloadActivity extends BaseFragment {
                     SlideChooseView slideChooseView = new SlideChooseView(mContext);
                     view = slideChooseView;
                     slideChooseView.setCallback(index -> {
+                        if (!currentDownloadSession()) return;
                         DownloadController.Preset preset = presets.get(index);
                         if (preset == lowPreset) {
                             currentPresetNum = 0;
@@ -854,16 +823,7 @@ public class DataAutoDownloadActivity extends BaseFragment {
                         } else {
                             currentPresetNum = 3;
                         }
-                        if (currentType == 0) {
-                            DownloadController.getInstance(currentAccount).currentMobilePreset = currentPresetNum;
-                        } else if (currentType == 1) {
-                            DownloadController.getInstance(currentAccount).currentWifiPreset = currentPresetNum;
-                        } else {
-                            DownloadController.getInstance(currentAccount).currentRoamingPreset = currentPresetNum;
-                        }
-                        SharedPreferences.Editor editor = MessagesController.getMainSettings(currentAccount).edit();
-                        editor.putInt(key2, currentPresetNum);
-                        editor.commit();
+                        persistSelection(currentPresetNum);
                         DownloadController.getInstance(currentAccount).checkAutodownloadSettings();
                         for (int a = 0; a < 4; a++) {
                             RecyclerView.ViewHolder holder = listView.findViewHolderForAdapterPosition(photosRow + a);

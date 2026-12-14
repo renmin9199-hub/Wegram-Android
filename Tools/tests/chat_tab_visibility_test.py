@@ -1,4 +1,4 @@
-"""Check that folder controls remain reachable and native filters only replace exact local categories."""
+"""Check folder visibility, native filter coverage, and live selector colors."""
 
 import argparse
 from pathlib import Path
@@ -46,6 +46,93 @@ public class ChatTabsTest {
 
     // PRODUCTION METHODS
 
+    static final class Theme {
+        static final int key_actionBarTabLine = 1, key_wegram_folderSelectedBackground = 2;
+        static final int profileLine = 3;
+        static final int key_wegram_dialogListBackground = 4, key_wegram_settingsSecondaryText = 5;
+        static final int key_windowBackgroundWhite = 6;
+        static final int NATIVE_COLOR = 0xff13171e, CELADON_FILL = 0xffb6dfd0;
+        static final int PREVIEW_FILL = 0xfffcebd9;
+        static boolean celadon;
+
+        interface ResourcesProvider {
+            int getColor(int key);
+            // PRODUCTION PROVIDER KEY PRESENCE
+        }
+
+        static boolean hasThemeKey(int key) {
+            return celadon && key == key_wegram_folderSelectedBackground;
+        }
+
+        // PRODUCTION THEME KEY PRESENCE
+
+        static final class Fallbacks {
+            int get(int key, int otherwise) {
+                return key == key_wegram_dialogListBackground ? key_windowBackgroundWhite : otherwise;
+            }
+        }
+        static final Fallbacks fallbackKeys = new Fallbacks();
+        // PRODUCTION OPTIONAL KEY FALLBACK
+
+        static int getColor(int key, ResourcesProvider provider) {
+            if (provider != null) return provider.getColor(resolveWegramFallbackKey(key, provider));
+            return switch (key) {
+                case key_actionBarTabLine -> NATIVE_COLOR;
+                case key_wegram_folderSelectedBackground -> CELADON_FILL;
+                case profileLine -> 0xff60777d;
+                default -> throw new IllegalArgumentException("Unexpected color key " + key);
+            };
+        }
+
+        static int multAlpha(int color, float alpha) {
+            return (Math.round((color >>> 24) * alpha) << 24) | (color & 0x00ffffff);
+        }
+    }
+
+    static final class ColorUtils {
+        static int blendARGB(int from, int to, float fraction) {
+            int result = 0;
+            for (int shift = 0; shift < 32; shift += 8) {
+                result |= ((int) (((from >>> shift) & 255) * (1 - fraction)
+                        + ((to >>> shift) & 255) * fraction)) << shift;
+            }
+            return result;
+        }
+    }
+
+    static final class FolderTabs {
+        static final int NATIVE_SELECTOR_ALPHA = 38;
+        int tabLineColorKey = Theme.key_actionBarTabLine, aTabLineColorKey = -1;
+        float animationValue;
+        boolean drawSelectorUnderTitles;
+        int redraws;
+        Theme.ResourcesProvider resourcesProvider;
+        Colorable blurredBackgroundDrawable;
+        Colorable unreadOnlyBanner;
+        final Selector selectorDrawable = new Selector();
+        final TabList listView = new TabList();
+
+        interface Colorable {
+            void updateColors();
+        }
+
+        static final class Selector {
+            int color;
+            void setColor(int color) { this.color = color; }
+        }
+
+        static final class TabList {
+            int childRedraws;
+            void invalidateViews() { childRedraws++; }
+            void invalidate() {}
+        }
+
+        void updateLocalActionSelector() {}
+        void invalidate() { redraws++; }
+
+        // PRODUCTION TAB COLORS
+    }
+
     static void check(boolean ok) {
         if (!ok) throw new AssertionError("Folder coverage test " + (checks + 1));
         checks++;
@@ -90,7 +177,49 @@ public class ChatTabsTest {
         check(chatFolderIndex(filters, 0) == 1);
         check(chatFolderIndex(filters, 30) == 0);
         check(chatFolderIndex(filters, 31) == -1);
-        System.out.println("PASS " + checks + " production folder category, coverage, and lookup assertions.");
+        FolderTabs tabs = new FolderTabs();
+        tabs.updateColors();
+        check(tabs.selectorDrawable.color == 0x2613171e && !tabs.drawSelectorUnderTitles);
+        Theme.celadon = true;
+        tabs.updateColors();
+        check(tabs.selectorDrawable.color == Theme.CELADON_FILL && tabs.drawSelectorUnderTitles);
+        tabs.aTabLineColorKey = Theme.profileLine;
+        tabs.animationValue = .5f;
+        tabs.updateColors();
+        check(tabs.selectorDrawable.color == 0x928baba6);
+        tabs.resourcesProvider = key -> Theme.getColor(key, null);
+        tabs.aTabLineColorKey = -1;
+        tabs.updateColors();
+        check(tabs.selectorDrawable.color == 0x2613171e && !tabs.drawSelectorUnderTitles);
+        tabs.resourcesProvider = null;
+        Theme.celadon = false;
+        tabs.updateColors();
+        check(tabs.selectorDrawable.color == 0x2613171e && !tabs.drawSelectorUnderTitles);
+        tabs.resourcesProvider = new Theme.ResourcesProvider() {
+            @Override public int getColor(int key) {
+                return key == Theme.key_wegram_folderSelectedBackground ? Theme.PREVIEW_FILL : Theme.getColor(key, null);
+            }
+            @Override public boolean hasThemeKey(int key) {
+                return key == Theme.key_wegram_folderSelectedBackground;
+            }
+        };
+        tabs.updateColors();
+        check(tabs.selectorDrawable.color == Theme.PREVIEW_FILL && tabs.drawSelectorUnderTitles);
+        Theme.celadon = true;
+        tabs.updateColors();
+        check(tabs.selectorDrawable.color == Theme.PREVIEW_FILL && tabs.drawSelectorUnderTitles);
+        check(tabs.listView.childRedraws == 7 && tabs.redraws == 7);
+        Theme.ResourcesProvider officialPanel = key -> key == Theme.key_windowBackgroundWhite
+                ? Theme.NATIVE_COLOR : Theme.CELADON_FILL;
+        check(Theme.getColor(Theme.key_wegram_dialogListBackground, officialPanel) == Theme.NATIVE_COLOR);
+        Theme.ResourcesProvider explicitPalette = new Theme.ResourcesProvider() {
+            @Override public int getColor(int key) {
+                return key == Theme.key_wegram_dialogListBackground ? Theme.PREVIEW_FILL : Theme.NATIVE_COLOR;
+            }
+            @Override public boolean hasThemeKey(int key) { return key == Theme.key_wegram_dialogListBackground; }
+        };
+        check(Theme.getColor(Theme.key_wegram_dialogListBackground, explicitPalette) == Theme.PREVIEW_FILL);
+        System.out.println("PASS " + checks + " production folder visibility, coverage, and live theme assertions.");
     }
 }
 """
@@ -113,6 +242,9 @@ def main():
     args = parser.parse_args()
     ui = args.source / "TMessagesProj/src/main/java/org/telegram/ui"
     dialogs = (ui / "DialogsActivity.java").read_text(encoding="utf-8")
+    contacts = (ui / "ContactsActivity.java").read_text(encoding="utf-8")
+    folder_tabs = (ui / "Components/FilterTabsView.java").read_text(encoding="utf-8")
+    theme = (ui / "ActionBar/Theme.java").read_text(encoding="utf-8")
     settings = (ui / "WegramSettingsActivity.java").read_text(encoding="utf-8")
     defaults = (ui / "WegramDefaultFolders.java").read_text(encoding="utf-8")
     for retired in ("HIDE_ALL_TAB", "HIDE_ALL_CHAT_TAB", "HIDE_CUSTOM_CHAT_TABS", "HIDE_FOLDER_TABS",
@@ -124,12 +256,22 @@ def main():
     assert "addLocalDefaultFolderTabs(localFolders)" in refresh
     assert ".addIf(allChatsTab, R.drawable.msg_delete, WegramUi.text(context, R.string.WgClearDeletedAccounts)" in dialogs
     assert "WegramDefaultFolders.containsGroups" in dialogs
+    assert "contactFolderTabs.updateColors();" in method(contacts, "private void applyThemeColorsHook()")
     checks = [method(dialogs, "private static int chatFolderIndex(")]
     checks.extend(method(defaults, marker) for marker in (
         "static boolean matchesNativeCategory(", "static boolean containsGroups(", "static boolean isVisible("))
+    color_checks = (method(folder_tabs, marker) for marker in (
+        "private int selectorColor(", "private void setSelectorTint(",
+        "public void updateColors(", "private void refreshTabColors("))
     with tempfile.TemporaryDirectory() as path:
         source = Path(path) / "ChatTabsTest.java"
-        source.write_text(HARNESS.replace("// PRODUCTION METHODS", "\n".join(checks)), encoding="utf-8")
+        harness = HARNESS.replace("// PRODUCTION METHODS", "\n".join(checks))
+        harness = harness.replace("// PRODUCTION PROVIDER KEY PRESENCE", method(theme, "default boolean hasThemeKey("))
+        harness = harness.replace("// PRODUCTION THEME KEY PRESENCE",
+                                  method(theme, "public static boolean hasThemeKey(int key,").replace("@Nullable ", ""))
+        harness = harness.replace("// PRODUCTION OPTIONAL KEY FALLBACK",
+                                  method(theme, "private static int resolveWegramFallbackKey("))
+        source.write_text(harness.replace("// PRODUCTION TAB COLORS", "\n".join(color_checks)), encoding="utf-8")
         subprocess.run([str(args.jdk / "bin/javac"), "-encoding", "UTF-8", "-d", path, str(source)], check=True)
         subprocess.run([str(args.jdk / "bin/java"), "-cp", path, "ChatTabsTest"], check=True)
 

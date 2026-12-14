@@ -21,6 +21,7 @@ import android.content.SharedPreferences;
 import android.content.pm.ConfigurationInfo;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
+import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.ColorFilter;
 import android.graphics.LinearGradient;
@@ -28,6 +29,7 @@ import android.graphics.Matrix;
 import android.graphics.Paint;
 import android.graphics.PixelFormat;
 import android.graphics.PorterDuff;
+import android.graphics.RectF;
 import android.graphics.Shader;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
@@ -116,6 +118,7 @@ import org.telegram.ui.Components.IconBackgroundColors;
 import org.telegram.ui.Components.ImageUpdater;
 import org.telegram.ui.Components.ItemOptions;
 import org.telegram.ui.Components.LayoutHelper;
+import org.telegram.ui.Components.WegramUnreadBadgeColors;
 import org.telegram.ui.Components.LinkSpanDrawable;
 import org.telegram.ui.Components.Paint.PersistColorPalette;
 import org.telegram.ui.Gifts.GiftRecipientSheet;
@@ -129,6 +132,8 @@ import org.telegram.ui.Components.TextHelper;
 import org.telegram.ui.Components.UItem;
 import org.telegram.ui.Components.UniversalAdapter;
 import org.telegram.ui.Components.UniversalRecyclerView;
+import org.telegram.ui.Components.blur3.capture.IBlur3Capture;
+import org.telegram.ui.Components.blur3.capture.IBlur3Hash;
 import org.telegram.utils.glass.source.GlassSourceRenderNode;
 import org.telegram.ui.Components.voip.VoIPHelper;
 import org.telegram.ui.Stars.StarsController;
@@ -163,6 +168,36 @@ public class SettingsActivity extends BaseFragment implements NotificationCenter
     private SizeNotifierFrameLayout contentView;
     private UniversalRecyclerView listView;
     private AccountsHeader accountsHeader;
+
+    private final Theme.ResourcesProvider cardColors = new Theme.ResourcesProvider() {
+        @Override
+        public int getColor(int key) {
+            int cardKey = -1;
+            if (key == Theme.key_windowBackgroundWhite) {
+                cardKey = Theme.key_wegram_settingsCardBackground;
+            } else if (key == Theme.key_windowBackgroundWhiteBlackText) {
+                cardKey = Theme.key_wegram_settingsPrimaryText;
+            } else if (key == Theme.key_windowBackgroundWhiteGrayText) {
+                cardKey = Theme.key_wegram_settingsSecondaryText;
+            }
+            return getThemedColor(!inPreviewMode && cardKey >= 0 && Theme.hasThemeKey(cardKey, getResourceProvider()) ? cardKey : key);
+        }
+
+        @Override
+        public Theme.ThemeInfo getEffectiveTheme() {
+            return Theme.getEffectiveTheme(getResourceProvider());
+        }
+
+        @Override
+        public boolean hasThemeKey(int key) {
+            return Theme.hasThemeKey(key, getResourceProvider());
+        }
+
+        @Override
+        public Theme.ResourcesProvider getWindowsProvider() {
+            return Theme.getWindowsProvider(getResourceProvider());
+        }
+    };
 
     private ActionBarMenuItem searchItem, otherItem;
     private String query;
@@ -242,6 +277,98 @@ public class SettingsActivity extends BaseFragment implements NotificationCenter
         return true;
     }
 
+    private boolean hasThemedBackground() {
+        return isThemedPage() && Theme.getWegramDialogsHeaderAsset() != null;
+    }
+
+    private boolean isThemedPage() {
+        return !inPreviewMode && WegramDialogsHeader.usesAppTheme(getResourceProvider());
+    }
+
+    private float themedBackgroundAlpha() {
+        if (simpleActionBar == null) {
+            return 0f;
+        }
+        final float search = Math.max(simpleActionBar.getSearchFactor(), animatorSearchPageVisible.getFloatValue());
+        return MathUtils.clamp(1f - search, 0f, 1f);
+    }
+
+    private final class SettingsBackgroundDecoration extends RecyclerView.ItemDecoration implements IBlur3Capture {
+        private final RecyclerView list;
+        private final Paint solidPaint = new Paint();
+
+        SettingsBackgroundDecoration(RecyclerView list) {
+            this.list = list;
+        }
+
+        @Override
+        public void onDraw(@NonNull Canvas canvas, @NonNull RecyclerView parent, @NonNull RecyclerView.State state) {
+            drawBackground(canvas);
+        }
+
+        @Override
+        public void capture(Canvas canvas, RectF position) {
+            final int save = canvas.save();
+            canvas.clipRect(position);
+            drawBackground(canvas);
+            canvas.restoreToCount(save);
+        }
+
+        @Override
+        public void captureCalculateHash(IBlur3Hash builder, RectF position) {
+            if (!hasThemedBackground()) {
+                return;
+            }
+            final float top = backgroundTop();
+            final int bottom = list.getHeight();
+            final int width = list.getWidth();
+            if (width <= 0 || bottom <= top || !position.intersects(0, top, width, bottom)) {
+                return;
+            }
+            builder.add(width);
+            builder.addF(top);
+            builder.add(bottom);
+            final float alpha = themedBackgroundAlpha();
+            builder.addF(alpha);
+            if (alpha < 1f) {
+                builder.add(getThemedColor(Theme.key_windowBackgroundGray));
+            }
+            if (alpha > 0f) {
+                builder.add(WegramDialogsHeader.getBackgroundColor());
+                final Bitmap artwork = WegramDialogsHeader.bitmap();
+                builder.add(artwork != null ? artwork.getGenerationId() : 0);
+                builder.addF(WegramDialogsHeader.getReadyAlpha(list));
+                builder.add(LocaleController.isRTL);
+            }
+        }
+
+        private float backgroundTop() {
+            // The list overscans the viewport for its existing glass capture.
+            return Math.max(0, -list.getTop());
+        }
+
+        private void drawBackground(Canvas canvas) {
+            if (!hasThemedBackground()) {
+                return;
+            }
+            final float top = backgroundTop();
+            final int bottom = list.getHeight();
+            final float alpha = themedBackgroundAlpha();
+            if (alpha < 1f) {
+                solidPaint.setColor(getThemedColor(Theme.key_windowBackgroundGray));
+                canvas.drawRect(0, top, list.getWidth(), bottom, solidPaint);
+            }
+            WegramDialogsHeader.draw(canvas, list, top, bottom, alpha);
+        }
+    }
+
+    private void drawThemedSettingsCard(Canvas canvas, RectF rect, float topRadius, float bottomRadius, float alpha) {
+        // The dedicated settings palette has a narrower contrast margin on the brightest parts of its artwork.
+        final float transparency = Theme.hasThemeKey(Theme.key_wegram_settingsCardBackground, getResourceProvider()) ? 0.02f : 0.035f;
+        final float opacity = 1f - transparency * themedBackgroundAlpha();
+        RecyclerListView.drawBackgroundRect(canvas, rect, topRadius, bottomRadius, alpha * opacity, cardColors);
+    }
+
     @Override
     public View createView(Context context) {
         setHasOwnBackground(true);
@@ -299,6 +426,12 @@ public class SettingsActivity extends BaseFragment implements NotificationCenter
                 animatorSearchPageVisible.setValue(false, true);
                 updateActionBarVisible();
                 listView.adapter.update(false);
+                if (listView != null) {
+                    listView.invalidate();
+                }
+                if (contentView != null) {
+                    contentView.invalidate();
+                }
             }
 
             @Override
@@ -307,6 +440,12 @@ public class SettingsActivity extends BaseFragment implements NotificationCenter
                 search.search(query = "");
                 updateActionBarVisible();
                 listView.adapter.update(false);
+                if (listView != null) {
+                    listView.invalidate();
+                }
+                if (contentView != null) {
+                    contentView.invalidate();
+                }
             }
 
             @Override
@@ -328,13 +467,34 @@ public class SettingsActivity extends BaseFragment implements NotificationCenter
         };
         search.loadFaqWebPage();
 
-        accountsHeader = new AccountsHeader(context, getResourceProvider(),
+        accountsHeader = new AccountsHeader(context, cardColors,
                 () -> presentSettingFragment(new SleepingAccountsActivity(currentAccount)));
-        listView = new UniversalRecyclerView(this, this::fillItems, this::onClick, this::onLongClick);
+        listView = new UniversalRecyclerView(context, currentAccount, getClassGuid(),
+                this::fillItems, this::onClick, this::onLongClick, cardColors) {
+            @Override
+            protected void onSizeChanged(int w, int h, int oldw, int oldh) {
+                super.onSizeChanged(w, h, oldw, oldh);
+                if (w != oldw && isThemedPage()) {
+                    WegramDialogsHeader.prepare(this, w);
+                }
+            }
+
+            @Override
+            protected boolean allowSelectChildAtPosition(View child) {
+                if (child instanceof ViewGroup && ((ViewGroup) child).getChildCount() == 1) {
+                    final View inner = ((ViewGroup) child).getChildAt(0);
+                    if (inner == accountsHeader || inner == topView) {
+                        return false;
+                    }
+                }
+                return super.allowSelectChildAtPosition(child);
+            }
+        };
         listView.setCaptureSectionsDecoratorAllowed(true);
         listView.adapter.setApplyBackground(false);
         listView.setSections();
         listView.setSectionsDrawBackground(true);
+        listView.addItemDecoration(new SettingsBackgroundDecoration(listView), 0);
         BaseFragmentSimpleGlass.setListViewParams(listView, 0, 0, dp(12), additionNavigationBarHeight);
         listView.setClipToPadding(false);
         listView.addOnScrollListener(new RecyclerView.OnScrollListener() {
@@ -558,9 +718,25 @@ public class SettingsActivity extends BaseFragment implements NotificationCenter
 
     private int lastNavigationBarColor;
 
+    @Override
+    public void onThemeColorsChanged() {
+        try {
+            super.onThemeColorsChanged();
+            updateColors();
+        } catch (Exception e) {
+            FileLog.e(e);
+        }
+    }
+
     public void updateColors() {
+        if (titleView == null || subtitleView == null || searchItem == null || navigationBar == null || listView == null || contentView == null) {
+            return;
+        }
         titleView.setTextColor(getThemedColor(Theme.key_windowBackgroundWhiteBlackText));
-        subtitleView.setTextColor(getThemedColor(Theme.key_windowBackgroundWhiteGrayText));
+        final boolean themedBackground = hasThemedBackground();
+        subtitleView.setTextColor(themedBackground && DialogsActivity.ThemedPageReadability.hasPistachioCherryArtwork()
+                ? DialogsActivity.ThemedPageReadability.PISTACHIO_CHERRY_SECONDARY_TEXT
+                : getThemedColor(Theme.key_windowBackgroundWhiteGrayText));
         searchItem.updateColor();
 
         final int navigationBarColor = getThemedColor(Theme.key_windowBackgroundWhite);
@@ -569,20 +745,19 @@ public class SettingsActivity extends BaseFragment implements NotificationCenter
             navigationBar.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, new int[] { Theme.multAlpha(navigationBarColor, 0.0f), navigationBarColor }));
         }
 
+        if (listView.getSectionsDrawBackground() == themedBackground) {
+            listView.setSectionsDrawBackground(!themedBackground);
+            listView.setSectionsBackgroundDrawer(themedBackground ? this::drawThemedSettingsCard : null);
+        }
+        if (isThemedPage()) {
+            WegramDialogsHeader.prepare(listView, listView.getWidth());
+        }
         listView.invalidate();
+        contentView.invalidate();
     }
 
     private boolean actionBarVisible;
     private ValueAnimator actionBarVisibleAnimator;
-    private float top() {
-        if (listView.getChildCount() > 0) {
-            final View firstChild = listView.getChildAt(0);
-            if (listView.getChildAdapterPosition(firstChild) > 0)
-                return 0;
-            return Math.max(0, firstChild.getY() + firstChild.getHeight());
-        }
-        return 0;
-    }
     private void updateActionBarVisible() {
         updateActionBarVisible(false, true);
     }
@@ -623,6 +798,9 @@ public class SettingsActivity extends BaseFragment implements NotificationCenter
     @Override
     public void onResume() {
         super.onResume();
+        if (isThemedPage()) {
+            WegramDialogsHeader.onResume(listView);
+        }
         if (listView != null) {
             listView.adapter.update(false);
         }
@@ -788,6 +966,10 @@ public class SettingsActivity extends BaseFragment implements NotificationCenter
             items.add(UItem.asShadow(null));
         }
 
+        items.add(SettingCell.Factory.of(WE_SETTINGS_ROW, 0, 0,
+                R.drawable.wegram_launcher, WegramUi.text(getContext(), R.string.WgEnhanced)));
+        items.add(UItem.asShadow(null));
+
         final boolean walletAbove = getConnectionsManager().getCurrentTime() - 1791538462 < 4 * 7 * 24 * 60 * 60;
         if (walletAbove && getMessagesController().config.isWalletAvailable()) {
             final GramWallet wallet = GramWallet.getInstance(currentAccount);
@@ -808,9 +990,6 @@ public class SettingsActivity extends BaseFragment implements NotificationCenter
         items.add(SettingCell.Factory.of(9, IconBackgroundColors.ORANGE_DEEP.top, IconBackgroundColors.ORANGE_DEEP.bottom, R.drawable.settings_power, settingsHomeTitle(chineseTitleContext, R.string.SettingsPowerSaving), getString(R.string.SettingsPowerSavingInfo)));
         items.add(SettingCell.Factory.of(10, IconBackgroundColors.PURPLE.top, IconBackgroundColors.PURPLE.bottom, R.drawable.settings_language, settingsHomeTitle(chineseTitleContext, R.string.SettingsLanguage), LocaleController.getCurrentLanguageName()));
 
-        items.add(UItem.asShadow(null));
-        items.add(SettingCell.Factory.of(WE_SETTINGS_ROW, 0, 0,
-                R.drawable.wegram_launcher, WegramUi.text(getContext(), R.string.WgEnhanced)));
         items.add(UItem.asShadow(null));
         if (!walletAbove && getMessagesController().config.isWalletAvailable()) {
             final GramWallet wallet = GramWallet.getInstance(currentAccount);
@@ -1114,12 +1293,17 @@ public class SettingsActivity extends BaseFragment implements NotificationCenter
             ThemeBind.selectorBackground(manageButton, Theme.createSelectorDrawable(
                     Theme.getColor(Theme.key_listSelector, resourcesProvider), Theme.RIPPLE_MASK_ALL),
                     null, ThemeBind.of(Theme.key_listSelector), resourcesProvider);
-            manageButton.setPadding(dp(8), 0, dp(8), 0);
+            manageButton.setPadding(dp(14), 0, dp(16), 0);
             manageButton.setOnClickListener(v -> openAccounts.run());
             FrameLayout.LayoutParams buttonParams = LayoutHelper.createFrame(
                     LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, Gravity.END | Gravity.CENTER_VERTICAL);
-            buttonParams.setMarginEnd(dp(12));
+            buttonParams.setMarginEnd(dp(6));
             action.addView(manageButton, buttonParams);
+        }
+
+        @Override
+        protected void dispatchSetPressed(boolean pressed) {
+            // Keep RecyclerListView item pressed-state resets from clearing manageButton before ACTION_UP.
         }
 
         void updateText() {
@@ -1184,8 +1368,8 @@ public class SettingsActivity extends BaseFragment implements NotificationCenter
             counterView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 11);
             counterView.setTypeface(AndroidUtilities.bold());
             counterView.setGravity(Gravity.CENTER);
-            ThemeBind.textColor(counterView, Theme.key_featuredStickers_buttonText, resourcesProvider);
-            ThemeBind.fillBackground(counterView, Theme.createRoundRectDrawable(dp(10), Theme.getColor(Theme.key_featuredStickers_addButton, resourcesProvider)), ThemeBind.of(Theme.key_featuredStickers_addButton), resourcesProvider);
+            counterView.setBackground(Theme.createRoundRectDrawable(dp(10), 0));
+            updateUnreadBadgeColors();
 
             if (LocaleController.isRTL) {
                 textView.setGravity(Gravity.CENTER_VERTICAL | Gravity.RIGHT);
@@ -1205,10 +1389,17 @@ public class SettingsActivity extends BaseFragment implements NotificationCenter
         @Override
         public void updateColors() {
             textView.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlackText, resourcesProvider));
-            Theme.setDrawableColor(counterView.getBackground(), Theme.getColor(Theme.key_featuredStickers_addButton, resourcesProvider));
-            counterView.invalidate();
+            updateUnreadBadgeColors();
             emojiStatusDrawable.setColor(Theme.getColor(Theme.key_profile_verifiedBackground, resourcesProvider));
             updateBotDrawableColor();
+        }
+
+        private void updateUnreadBadgeColors() {
+            final boolean usePreset = WegramUnreadBadgeColors.usesPreset(resourcesProvider);
+            final int background = usePreset ? WegramUnreadBadgeColors.backgroundKey(false) : Theme.key_featuredStickers_addButton;
+            final int text = usePreset ? WegramUnreadBadgeColors.textKey(false) : Theme.key_featuredStickers_buttonText;
+            Theme.setDrawableColor(counterView.getBackground(), Theme.getColor(background, resourcesProvider));
+            counterView.setTextColor(Theme.getColor(text, resourcesProvider));
         }
 
         private void updateBotDrawableColor() {
@@ -1227,6 +1418,10 @@ public class SettingsActivity extends BaseFragment implements NotificationCenter
         @Override
         public void addColorKeys(HashSet<Integer> colors) {
             colors.add(Theme.key_profile_verifiedBackground);
+            colors.add(Theme.key_chats_unreadCounter);
+            colors.add(Theme.key_chats_unreadCounterText);
+            colors.add(Theme.key_featuredStickers_addButton);
+            colors.add(Theme.key_featuredStickers_buttonText);
         }
 
         public void set(int account) {
@@ -1796,6 +1991,12 @@ public class SettingsActivity extends BaseFragment implements NotificationCenter
     public void onFactorChanged(int id, float factor, float fraction, FactorAnimator callee) {
         if (id == ANIMATOR_ID_SEARCH_PAGE_VISIBLE) {
             checkUi_menuItems();
+            if (listView != null) {
+                listView.invalidate();
+            }
+            if (contentView != null) {
+                contentView.invalidate();
+            }
         }
     }
 

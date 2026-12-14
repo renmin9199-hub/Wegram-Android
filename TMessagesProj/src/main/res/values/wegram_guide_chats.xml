@@ -1,0 +1,154 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="WgGuideManagedChatsPurpose">Find the groups and channels you created or help administer.</string>
+    <string name="WgGuideManagedChatsEntry">Settings → WE Settings → Chat list → Show “Managed by me”.</string>
+    <string name="WgGuideManagedChatsUsage">Open the “Managed by me” tab in Chats, then filter by chat type and by creator or administrator. Long-press the tab to move or hide it.</string>
+    <string name="WgGuideManagedChatsRules">The tab and the results are scoped to the current account.</string>
+    <string name="WgGuideManagedChatsAliases">managed folder owner creator admin group channel</string>
+
+    <string name="WgGuideUnrepliedPurpose">Find private conversations whose latest incoming message has been read and still needs a manual response.</string>
+    <string name="WgGuideUnrepliedEntry">Settings → WE Settings → Chat list → Show “Unreplied”.</string>
+    <string name="WgGuideUnrepliedUsage">Open Unreplied to respond. To dismiss an item, long-press the chat and choose No Reply Needed from More. To dismiss all current items, long-press the Unreplied tab and confirm Mark All as No Reply Needed.</string>
+    <string name="WgGuideUnrepliedRules">New unread messages hide the conversation until you read them. Manual replies remove it; automatic replies do not. The list is for ordinary private chats on the current account, excluding bots, Saved Messages and deleted accounts.</string>
+    <string name="WgGuideUnrepliedAliases">pending replies no reply needed automatic business reply</string>
+
+    <string name="WgGuideUnreadFirstPurpose">Bring unread chats with notifications and incoming mentions to the front of the eligible chat lists.</string>
+    <string name="WgGuideUnreadFirstEntry">Settings → WE Settings → Chat list → Prioritize unread notification messages.</string>
+    <string name="WgGuideUnreadFirstUsage">Enable the switch and return to Chats. Mentions take priority over ordinary unmuted unread items.</string>
+    <string name="WgGuideUnreadFirstRules">Ordinary unread messages in muted chats keep their usual order. The preference applies across accounts on this device.</string>
+    <string name="WgGuideUnreadFirstAliases">unread first unread notifications mentions priority sort</string>
+
+    <string name="WgGuideFreezeGroupPositionPurpose">Keep muted groups in place in a folder when new messages arrive.</string>
+    <string name="WgGuideFreezeGroupPositionEntry">Chats → long-press Groups or a folder containing groups → Group Settings → Freeze Position.</string>
+    <string name="WgGuideFreezeGroupPositionUsage">Enable Freeze Position in each folder where you want it.</string>
+    <string name="WgGuideFreezeGroupPositionRules">Only muted groups in that folder are kept in place. Messages and unread counts continue to update, and other chats retain their sorting. This applies even with Unread First on.</string>
+    <string name="WgGuideFreezeGroupPositionAliases">freeze pinned position muted groups folder reorder</string>
+
+    <string name="WgGuideLocalDialogCategoriesTitle">Local Groups and Channels</string>
+    <string name="WgGuideLocalDialogCategoriesPurpose">Browse groups and broadcast channels in their own local folders.</string>
+    <string name="WgGuideLocalDialogCategoriesEntry">Chats → Groups or Channels tab. Long-press a tab for folder actions.</string>
+    <string name="WgGuideLocalDialogCategoriesUsage">Rename or reorder a local folder, mark its conversations as read, or remove its tab. Use the Groups folder menu to open Group Settings.</string>
+    <string name="WgGuideLocalDialogCategoriesRules">These folders are local to the account on this device. If an equivalent Telegram folder exists, Wegram uses that entry instead of duplicating it. Removing a local folder leaves its conversations in Chats.</string>
+    <string name="WgGuideLocalDialogCategoriesAliases">groups channels local tabs edit reorder mark all read</string>
+
+    <string name="WgGuideDisableNextChannelPurpose">Prevent an upward swipe at the end of a channel from opening the next unread channel.</string>
+    <string name="WgGuideDisableNextChannelEntry">Settings → WE Settings → Chat list → Disable swiping to the next unread channel.</string>
+    <string name="WgGuideDisableNextChannelUsage">Turn it on to stay in the current channel when you reach the bottom and swipe up.</string>
+    <string name="WgGuideDisableNextChannelRules">Applies to all accounts on this device. Topic navigation is handled separately.</string>
+    <string name="WgGuideDisableNextChannelAliases">swipe next unread channel gesture</string>
+
+    <string name="WgGuideClearDeletedAccountsPurpose">Remove private conversations with confirmed deleted accounts, including archived chats.</string>
+    <string name="WgGuideClearDeletedAccountsEntry">Chats → long-press All Chats → Clear Deleted Accounts. The same action can also appear in the chat compose box’s long-press editing menu.</string>
+    <string name="WgGuideClearDeletedAccountsUsage">Wait for the scan, review the number of matched conversations, then confirm if you want to delete them.</string>
+    <string name="WgGuideClearDeletedAccountsRules">Affects the active account and syncs to its other devices. Deletion cannot be undone. Chats whose status cannot be verified are skipped.</string>
+    <string name="WgGuideClearDeletedAccountsAliases">deleted users cleanup archived composer long press</string>
+
+    <string name="WgGuideMessageActionsPurpose">Choose which message actions appear first and which are grouped in More.</string>
+    <string name="WgGuideMessageActionsEntry">Settings → WE Settings → Message actions → Customize message action menu.</string>
+    <string name="WgGuideMessageActionsUsage">Choose Native layout, Channel operations, or Custom favorites. In the custom layout, tap actions to move them between Favorites and More, and drag to reorder. Long-press a message to use the result.</string>
+    <string name="WgGuideMessageActionsRules">The menu shows only actions available for that message and your permissions. Hidden-source forwarding and other context-specific actions may only appear on eligible messages.</string>
+    <string name="WgGuideMessageActionsAliases">message long press custom favorites more channels operations</string>
+
+    <string name="WgGuideInputEditingPurpose">Put frequently used actions at the front of the text editing menu.</string>
+    <string name="WgGuideInputEditingEntry">Settings → WE Settings → Message actions → Customize input editing menu.</string>
+    <string name="WgGuideInputEditingUsage">Check actions you want first and drag to reorder. In a chat, long-press the composer or a selection. Look in More for the remaining actions.</string>
+    <string name="WgGuideInputEditingRules">The setting applies to all accounts on this device. Clipboard or selection actions require compatible content.</string>
+    <string name="WgGuideInputEditingAliases">input edit compose clipboard text selection menu reorder</string>
+
+    <string name="WgGuideComposerUndoPurpose">Restore the previous draft after a supported edit, such as deleting text or inserting a quick reply.</string>
+    <string name="WgGuideComposerUndoEntry">In a chat, long-press the message composer and choose Undo or open More to find it.</string>
+    <string name="WgGuideComposerUndoUsage">Use Undo once for each available edit. If deleting the draft left the field empty, long-press the empty field to restore the last edit.</string>
+    <string name="WgGuideComposerUndoRules">Works with the current draft and requires a supported undo entry. It does not recall messages that have already been sent.</string>
+    <string name="WgGuideComposerUndoAliases">undo rollback draft composer empty field</string>
+
+    <string name="WgGuidePlainTextEditingPurpose">Paste text without styling or remove formatting from a selection.</string>
+    <string name="WgGuidePlainTextEditingEntry">In a chat, long-press the composer or selected text. Look in the edit menu or More.</string>
+    <string name="WgGuidePlainTextEditingUsage">Choose Paste as plain text for clipboard text. To remove formatting already in the draft, select the text and choose Clear formatting.</string>
+    <string name="WgGuidePlainTextEditingRules">Plain paste needs text on the clipboard. Clear formatting requires a selection with formatting.</string>
+    <string name="WgGuidePlainTextEditingAliases">paste as plain text clear formatting unstyled clipboard cut</string>
+
+    <string name="WgGuideKeywordQuickRepliesPurpose">Reuse saved text without typing a full reply each time.</string>
+    <string name="WgGuideKeywordQuickRepliesEntry">Settings → WE Settings → Message actions → Set up keyword quick replies.</string>
+    <string name="WgGuideKeywordQuickRepliesUsage">Save a reply with a command and optional keywords. In the composer, type // followed by the command, or type a matching keyword. Tap a suggestion to insert it, then review and send manually.</string>
+    <string name="WgGuideKeywordQuickRepliesRules">Replies are stored on this device per account. The library allows up to 1,000 replies and 2 MB of data.</string>
+    <string name="WgGuideKeywordQuickRepliesAliases">quick reply shortcode command template keyword //</string>
+
+    <string name="WgGuideForwardTargetGroupsPurpose">Save reusable destinations for forwarding or sharing to several chats or topics.</string>
+    <string name="WgGuideForwardTargetGroupsEntry">Settings → WE Settings → Message actions → Set up forwarding target groups. My target groups is also available in supported forward and share pickers.</string>
+    <string name="WgGuideForwardTargetGroupsUsage">Create a group, name it, and choose chats or forum topics. Open My target groups in the picker to apply it, review the selected destinations, then send.</string>
+    <string name="WgGuideForwardTargetGroupsRules">Up to 100 groups and 250 destinations per group, stored per account on this device. A destination needs current sending permissions. For each forum, choose either the whole chat or individual topics. Messages are sent only after you confirm in the forward or share picker.</string>
+    <string name="WgGuideForwardTargetGroupsAliases">batch forwarding forward group share panel targets topics</string>
+
+    <string name="WgGuideForwardWithoutSourcePurpose">Forward an eligible message without the original sender attribution.</string>
+    <string name="WgGuideForwardWithoutSourceEntry">Long-press a message → Forward without source, or use Hide source in a supported forward picker.</string>
+    <string name="WgGuideForwardWithoutSourceUsage">Choose the destinations and check the preview before sending. The hide-source choice applies to the destinations selected for that forward.</string>
+    <string name="WgGuideForwardWithoutSourceRules">The action is limited by message type, destination and Telegram forwarding permissions.</string>
+    <string name="WgGuideForwardWithoutSourceAliases">hide source sender forwards source-less</string>
+
+    <string name="WgGuideForwardReceiptPurpose">Check the latest multi-destination forward and find items that need attention.</string>
+    <string name="WgGuideForwardReceiptEntry">Supported forward picker → My target groups → Latest forwarding results, when a receipt is available.</string>
+    <string name="WgGuideForwardReceiptUsage">Open the receipt to review destinations. Use Sync to check pending results and Retry message only on an eligible failed item.</string>
+    <string name="WgGuideForwardReceiptRules">An awaiting-confirmation result is not confirmation of failure. Check before sending another copy.</string>
+    <string name="WgGuideForwardReceiptAliases">forward results pending failed sync retry receipt</string>
+
+    <string name="WgGuideLinkPreviewsPurpose">Choose whether Wegram automatically prepares previews for links you type or share.</string>
+    <string name="WgGuideLinkPreviewsEntry">Settings → WE Settings → Message actions → Show link previews.</string>
+    <string name="WgGuideLinkPreviewsUsage">Turn automatic previews on or off. When a composer offers an explicit preview choice, you can still make a choice for that message.</string>
+    <string name="WgGuideLinkPreviewsRules">The default applies to accounts on this device. Existing messages retain their previews.</string>
+    <string name="WgGuideLinkPreviewsAliases">URL website preview link card composer sharing</string>
+
+    <string name="WgGuideContactFoldersPurpose">Group contacts and eligible private chats into local categories.</string>
+    <string name="WgGuideContactFoldersEntry">Contacts → tap the plus button on the folder bar or long-press a folder tab.</string>
+    <string name="WgGuideContactFoldersUsage">Create a folder and add members. Long-press a single contact in the list and tap Assign to folders to change its membership. In the manager, tap or long-press a folder to rename, reorder, edit members or delete it.</string>
+    <string name="WgGuideContactFoldersRules">Local to the current account. A contact can belong to more than one folder. Each account can have up to 250 folders, with up to 10,000 members in one folder and 50,000 total memberships.</string>
+    <string name="WgGuideContactFoldersAliases">contact groups category folders members assign local tags</string>
+
+    <string name="WgGuideContactFolderBackupPurpose">Move or recover your local contact folders using a backup file.</string>
+    <string name="WgGuideContactFolderBackupEntry">Contacts → plus button on the folder bar → Contact folders → Backup and restore.</string>
+    <string name="WgGuideContactFolderBackupUsage">Export the folders and keep the file somewhere private. To restore, choose the backup file in the same section.</string>
+    <string name="WgGuideContactFolderBackupRules">The backup contains folder names and numeric user IDs. Restoring merges folders into the same account, subject to the folder and membership limits.</string>
+    <string name="WgGuideContactFolderBackupAliases">contact folders backup import export restore JSON migration</string>
+
+    <string name="WgGuideContactHistorySearchTitle">Search contact chat history</string>
+    <string name="WgGuideContactHistorySearchPurpose">Search names, usernames and matching messages from the Contacts tab.</string>
+    <string name="WgGuideContactHistorySearchEntry">Contacts → tap Search and type a name, username, or a word from a private conversation.</string>
+    <string name="WgGuideContactHistorySearchUsage">Tap a contact result to open the conversation, or tap a message result to jump to that message. Select a folder first to narrow the search.</string>
+    <string name="WgGuideContactHistorySearchRules">Available on the main Contacts page. History results use Telegram search for contacts, or eligible members of the selected local folder.</string>
+    <string name="WgGuideContactHistorySearchAliases">contacts history messages find private chats global search</string>
+
+    <string name="WgGuideChannelNotePurpose">Give a channel a local note to recognize it more easily in your conversations.</string>
+    <string name="WgGuideChannelNoteEntry">Open a broadcast channel’s profile → top-right menu → Set local note.</string>
+    <string name="WgGuideChannelNoteUsage">Type a note and confirm. The note also helps you search for eligible channels in the share picker. To remove it, open the same action and save an empty note.</string>
+    <string name="WgGuideChannelNoteRules">Stored on this device for the current account. The channel’s public name stays the same.</string>
+    <string name="WgGuideChannelNoteAliases">channel alias local note label rename</string>
+
+    <string name="WgGuideProfileUserIdPurpose">Show the numeric Telegram user ID on supported user profiles and copy it when needed.</string>
+    <string name="WgGuideProfileUserIdEntry">Settings → WE Settings → Display and reminders → Show numeric user ID.</string>
+    <string name="WgGuideProfileUserIdUsage">Enable the switch, open a user profile and tap User ID to copy it.</string>
+    <string name="WgGuideProfileUserIdRules">Supported user profiles show the ID. Deleted users and channels do not show this row.</string>
+    <string name="WgGuideProfileUserIdAliases">UID user ID numeric profile clipboard copy</string>
+
+    <string name="WgGuideNewsFollowingPurpose">Collect new channel posts that match the words you follow.</string>
+    <string name="WgGuideNewsFollowingEntry">Open News → Following, or open Following from the Chats menu if your account has no News tab. Tap the settings icon in Following.</string>
+    <string name="WgGuideNewsFollowingUsage">Add or edit keywords on the News Following settings page. Use the word filter in the feed to narrow the post list.</string>
+    <string name="WgGuideNewsFollowingRules">Keywords and matches are per account on this device. Up to 100 keywords with 256 characters each. Without native News, only received posts from joined broadcast channels are matched. Telegram News requires Premium and server eligibility. Wegram matches eligible posts the client receives, without searching the entire Telegram history.</string>
+    <string name="WgGuideNewsFollowingAliases">news keyword following feeds filter post premium subscribed channel</string>
+
+    <string name="WgGuideNewsFollowingNotificationsPurpose">Get a notification for a new post that matches a keyword you follow.</string>
+    <string name="WgGuideNewsFollowingNotificationsEntry">Following → settings icon → Notify About Matching Posts.</string>
+    <string name="WgGuideNewsFollowingNotificationsUsage">Set your keywords first, then enable the notification switch. Tap a matching alert to open the post when it is still available.</string>
+    <string name="WgGuideNewsFollowingNotificationsRules">Only new posts received and matched after you enable the setting are eligible. Alerts follow account and system notification availability, and sleeping accounts may sync later.</string>
+    <string name="WgGuideNewsFollowingNotificationsAliases">keyword alerts matching posts news push notification</string>
+
+    <string name="WgGuideCloneStickersPurpose">Pass a public sticker pack link to the independent clone bot.</string>
+    <string name="WgGuideCloneStickersEntry">In a chat with a public sticker pack, open its preview → top-right menu → Clone Sticker Pack.</string>
+    <string name="WgGuideCloneStickersUsage">Tap Clone Sticker Pack to open the bot with the pack link loaded. Follow the bot’s own instructions.</string>
+    <string name="WgGuideCloneStickersRules">The option needs a public pack link and a chat in the current account. The bot provides the cloning service and sets its own availability and terms.</string>
+    <string name="WgGuideCloneStickersAliases">sticker pack copy clone bot public link</string>
+
+    <string name="WgGuideCloneEmojiPurpose">Pass a public custom emoji pack link to the independent clone bot.</string>
+    <string name="WgGuideCloneEmojiEntry">In a chat, open the custom emoji pack’s preview → top-right menu → Clone Emoji Pack.</string>
+    <string name="WgGuideCloneEmojiUsage">Tap Clone Emoji Pack to open the bot with the pack link loaded. Follow the bot’s own instructions.</string>
+    <string name="WgGuideCloneEmojiRules">The option needs a public pack link and a chat in the current account. The bot provides the cloning service and sets its own availability and terms.</string>
+    <string name="WgGuideCloneEmojiAliases">custom emoji pack copy clone animated emoji bot</string>
+</resources>

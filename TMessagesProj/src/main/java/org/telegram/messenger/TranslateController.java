@@ -113,7 +113,7 @@ public class TranslateController extends BaseController {
             return false;
         }
         if (chatTranslateEnabled == null) {
-            chatTranslateEnabled = messagesController.getMainSettings().getBoolean("translate_chat_button", true);
+            chatTranslateEnabled = NativeAccountCache.ownerSettings(currentAccount).getBoolean("translate_chat_button", true);
         }
         return chatTranslateEnabled;
     }
@@ -123,17 +123,17 @@ public class TranslateController extends BaseController {
             return false;
         }
         if (contextTranslateEnabled == null) {
-            contextTranslateEnabled = messagesController.getMainSettings().getBoolean("translate_button", MessagesController.getGlobalMainSettings().getBoolean("translate_button", false));
+            contextTranslateEnabled = NativeAccountCache.ownerSettings(currentAccount).getBoolean("translate_button", false);
         }
         return contextTranslateEnabled;
     }
 
     public void setContextTranslateEnabled(boolean enable) {
-        messagesController.getMainSettings().edit().putBoolean("translate_button", contextTranslateEnabled = enable).apply();
+        NativeAccountCache.ownerSettings(currentAccount).edit().putBoolean("translate_button", contextTranslateEnabled = enable).apply();
     }
 
     public void setChatTranslateEnabled(boolean enable) {
-        messagesController.getMainSettings().edit().putBoolean("translate_chat_button", chatTranslateEnabled = enable).apply();
+        NativeAccountCache.ownerSettings(currentAccount).edit().putBoolean("translate_chat_button", chatTranslateEnabled = enable).apply();
     }
 
     public static boolean isSummarizable(MessageObject messageObject) {
@@ -326,7 +326,7 @@ public class TranslateController extends BaseController {
         m.translatedToLanguage = t.to;
         m.translatedPoll = null;
         if (m.originalLanguage == null) m.originalLanguage = t.from;
-        getMessagesStorage().updateMessageCustomParams(MessageObject.getDialogId(m), m);
+        getMessagesStorage().updateMessageCustomParams(MessageObject.getDialogId(m), m, LocalAccountSession.capture(currentAccount));
         return true;
     }
 
@@ -336,13 +336,6 @@ public class TranslateController extends BaseController {
             NewsTranslation t = newsTranslations.get(MessageObject.getDialogId(m) + "_" + m.id);
             return t == null ? null : t.text;
         }
-    }
-
-    private int hash(MessageObject messageObject) {
-        if (messageObject == null) {
-            return 0;
-        }
-        return Objects.hash(messageObject.getDialogId(), messageObject.getId());
     }
 
     public static String currentLanguage() {
@@ -670,6 +663,8 @@ public class TranslateController extends BaseController {
         }
 
         final long dialogId = messageObject.getDialogId();
+        final LocalAccountSession login = LocalAccountSession.capture(currentAccount);
+        if (messageObject.currentAccount != currentAccount || !login.isCurrent()) return;
 
         if (onScreen && messageObject.messageOwner.summarizedOpen && messageObject.messageOwner.summaryText == null && !isTranslatingDialog(messageObject.getDialogId())) {
             final MessageObject finalMessageObject = messageObject;
@@ -679,7 +674,7 @@ public class TranslateController extends BaseController {
                     finalMessageObject.messageOwner.summarizedOpen = false;
                 }
 
-                getMessagesStorage().updateMessageCustomParams(dialogId, finalMessageObject.messageOwner);
+                getMessagesStorage().updateMessageCustomParams(dialogId, finalMessageObject.messageOwner, login);
                 NotificationCenter.getInstance(currentAccount).postNotificationName(NotificationCenter.messageTranslated, finalMessageObject, true);
             });
         }
@@ -738,7 +733,7 @@ public class TranslateController extends BaseController {
                             keepReplyMessage(finalMessageObject);
                         }
 
-                        getMessagesStorage().updateMessageCustomParams(dialogId, finalMessageObject.messageOwner);
+                        getMessagesStorage().updateMessageCustomParams(dialogId, finalMessageObject.messageOwner, login);
                         NotificationCenter.getInstance(currentAccount).postNotificationName(NotificationCenter.messageTranslated, finalMessageObject);
 
                         ArrayList<MessageObject> dialogMessages = messagesController.dialogMessage.get(dialogId);
@@ -766,7 +761,7 @@ public class TranslateController extends BaseController {
                             finalMessageObject.messageOwner.summarizedOpen = false;
                         }
 
-                        getMessagesStorage().updateMessageCustomParams(dialogId, finalMessageObject.messageOwner);
+                        getMessagesStorage().updateMessageCustomParams(dialogId, finalMessageObject.messageOwner, login);
                         NotificationCenter.getInstance(currentAccount).postNotificationName(NotificationCenter.messageTranslated, finalMessageObject, true);
                     });
                 }
@@ -790,7 +785,7 @@ public class TranslateController extends BaseController {
                             keepReplyMessage(finalMessageObject);
                         }
 
-                        getMessagesStorage().updateMessageCustomParams(dialogId, finalMessageObject.messageOwner);
+                        getMessagesStorage().updateMessageCustomParams(dialogId, finalMessageObject.messageOwner, login);
                         NotificationCenter.getInstance(currentAccount).postNotificationName(NotificationCenter.messageTranslated, finalMessageObject);
 
                         ArrayList<MessageObject> dialogMessages = messagesController.dialogMessage.get(dialogId);
@@ -832,7 +827,7 @@ public class TranslateController extends BaseController {
                             keepReplyMessage(finalMessageObject);
                         }
 
-                        getMessagesStorage().updateMessageCustomParams(dialogId, finalMessageObject.messageOwner);
+                        getMessagesStorage().updateMessageCustomParams(dialogId, finalMessageObject.messageOwner, login);
                         NotificationCenter.getInstance(currentAccount).postNotificationName(NotificationCenter.messageTranslated, finalMessageObject);
 
                         ArrayList<MessageObject> dialogMessages = messagesController.dialogMessage.get(dialogId);
@@ -877,8 +872,10 @@ public class TranslateController extends BaseController {
         messageObject.messageOwner.summaryText = null;
         messageObject.messageOwner.translatedSummaryText = null;
         messageObject.messageOwner.translatedSummaryLanguage = null;
-        getMessagesStorage().updateMessageCustomParams(dialogId, messageObject.messageOwner);
+        final LocalAccountSession login = LocalAccountSession.capture(currentAccount);
+        getMessagesStorage().updateMessageCustomParams(dialogId, messageObject.messageOwner, login);
         AndroidUtilities.runOnUIThread(() -> {
+            if (!login.isCurrent()) return;
             NotificationCenter.getInstance(currentAccount).postNotificationName(NotificationCenter.messageTranslated, messageObject, false, isTranslatingDialog(dialogId));
         });
     }
@@ -893,7 +890,9 @@ public class TranslateController extends BaseController {
         if (!translatingDialogs.get(dialogId, isChatAutoTranslated(dialogId))) {
             return;
         }
+        final LocalAccountSession login = LocalAccountSession.capture(currentAccount);
         getMessagesStorage().getStorageQueue().postRunnable(() -> {
+            if (!login.isCurrent()) return;
             final ArrayList<MessageObject> dialogMessages = messagesController.dialogMessage.get(dialogId);
             if (dialogMessages == null) {
                 return;
@@ -908,6 +907,7 @@ public class TranslateController extends BaseController {
                 customProps.add(getMessagesStorage().getMessageWithCustomParamsOnlyInternal(dialogMessage.getId(), dialogMessage.getDialogId()));
             }
             AndroidUtilities.runOnUIThread(() -> {
+                if (!login.isCurrent()) return;
                 boolean updated = false;
                 for (int i = 0; i < Math.min(customProps.size(), dialogMessages.size()); ++i) {
                     MessageObject dialogMessage = dialogMessages.get(i);
@@ -931,7 +931,14 @@ public class TranslateController extends BaseController {
 
 
     public void cleanup() {
-        cancelAllTranslations();
+        contextTranslateEnabled = chatTranslateEnabled = null;
+        synchronized (this) {
+            cancelAllTranslations();
+            pendingTranslations.clear();
+            pendingTranscriptionsTranslations.clear();
+            pendingPollTranslations.clear();
+            pendingRichTranslations.clear();
+        }
         resetTranslatingDialogsCache();
 
         translatingDialogs.clear();
@@ -943,6 +950,15 @@ public class TranslateController extends BaseController {
         hideTranslateDialogs.clear();
         loadingTranslations.clear();
         loadingTranscriptionTranslations.clear();
+        detectingStories.clear();
+        translatingStories.clear();
+        detectingPhotos.clear();
+        translatingPhotos.clear();
+        pendingLanguageChecks.clear();
+        loadingSummarizations.clear();
+        synchronized (newsTranslations) {
+            newsTranslations.clear();
+        }
     }
 
     public void reset() {
@@ -963,47 +979,58 @@ public class TranslateController extends BaseController {
         return null;
     }
 
-    private ArrayList<Integer> pendingLanguageChecks = new ArrayList<>();
+    // A slot can be reused. Keep the login and the source revision in every asynchronous key.
+    record CaptionKey(LocalAccountSession login, long dialogId, int id, int editDate, String text, String target) {
+        static CaptionKey message(int account, MessageObject item, String target) {
+            return new CaptionKey(LocalAccountSession.capture(account), item.getDialogId(), item.getId(),
+                    item.messageOwner.edit_date, item.messageOwner.message, target);
+        }
+
+        static CaptionKey story(int account, TL_stories.StoryItem item, String target) {
+            return new CaptionKey(LocalAccountSession.capture(account), item.dialogId, item.id, 0, item.caption, target);
+        }
+
+        boolean matches(TLRPC.Message item) {
+            return item != null && item.id == id && item.edit_date == editDate && TextUtils.equals(item.message, text);
+        }
+
+        boolean current(MessageObject item) {
+            return login.isCurrent() && item.currentAccount == login.account() && item.getDialogId() == dialogId
+                    && matches(item.messageOwner);
+        }
+
+        boolean current(TL_stories.StoryItem item) {
+            return login.isCurrent() && item.id == id && item.dialogId == dialogId && TextUtils.equals(item.caption, text);
+        }
+    }
+
+    private final HashSet<CaptionKey> pendingLanguageChecks = new HashSet<>();
+
     private void checkLanguage(MessageObject messageObject) {
-        if (!LanguageDetector.hasSupport()) {
-            return;
-        }
+        if (!LanguageDetector.hasSupport()) return;
         final String detectText = getDetectLanguageText(messageObject);
-        if (!isTranslatable(messageObject) || messageObject.messageOwner == null || TextUtils.isEmpty(detectText)) {
-            return;
-        }
+        if (!isTranslatable(messageObject) || messageObject.messageOwner == null || TextUtils.isEmpty(detectText)) return;
+        final CaptionKey key = CaptionKey.message(currentAccount, messageObject, null);
+        if (!key.current(messageObject)) return;
         if (messageObject.messageOwner.originalLanguage != null) {
             checkDialogTranslatable(messageObject);
             return;
         }
-
-        final long dialogId = messageObject.getDialogId();
-        final int hash = hash(messageObject);
-        if (isDialogTranslatable(dialogId)) {
-            return;
-        }
-        if (pendingLanguageChecks.contains(hash)) {
-            return;
-        }
-
-        pendingLanguageChecks.add(hash);
-
+        if (isDialogTranslatable(key.dialogId) || !pendingLanguageChecks.add(key)) return;
         Utilities.stageQueue.postRunnable(() -> {
-            LanguageDetector.detectLanguage(detectText, lng -> AndroidUtilities.runOnUIThread(() -> {
-                String detectedLanguage = lng;
-                if (detectedLanguage == null) {
-                    detectedLanguage = UNKNOWN_LANGUAGE;
-                }
-                messageObject.messageOwner.originalLanguage = detectedLanguage;
-                getMessagesStorage().updateMessageCustomParams(dialogId, messageObject.messageOwner);
-                pendingLanguageChecks.remove((Integer) hash);
-                checkDialogTranslatable(messageObject);
-            }), err -> AndroidUtilities.runOnUIThread(() -> {
-                messageObject.messageOwner.originalLanguage = UNKNOWN_LANGUAGE;
-                getMessagesStorage().updateMessageCustomParams(dialogId, messageObject.messageOwner);
-                pendingLanguageChecks.remove((Integer) hash);
-            }));
+            if (!key.login.isCurrent()) return;
+            LanguageDetector.detectLanguage(detectText,
+                    lng -> AndroidUtilities.runOnUIThread(() -> finishLanguageCheck(key, messageObject, lng, true)),
+                    err -> AndroidUtilities.runOnUIThread(() -> finishLanguageCheck(key, messageObject, null, false)));
         });
+    }
+
+    private void finishLanguageCheck(CaptionKey key, MessageObject item, String result, boolean success) {
+        if (!pendingLanguageChecks.remove(key) || !key.current(item)) return;
+        final String language = result != null ? result : UNKNOWN_LANGUAGE;
+        item.messageOwner.originalLanguage = language;
+        getMessagesStorage().updateMessageLanguage(key, stored -> stored.originalLanguage = language);
+        if (success) checkDialogTranslatable(item);
     }
 
     private void checkDialogTranslatable(MessageObject messageObject) {
@@ -1053,7 +1080,9 @@ public class TranslateController extends BaseController {
         ) {
             translatableDialogs.add(dialogId);
             translatableDialogMessages.remove((Long) dialogId);
+            final LocalAccountSession login = LocalAccountSession.capture(currentAccount);
             AndroidUtilities.runOnUIThread(() -> {
+                if (!login.isCurrent()) return;
                 NotificationCenter.getInstance(currentAccount).postNotificationName(NotificationCenter.dialogIsTranslatable, dialogId);
             }, 450);
         }
@@ -1072,6 +1101,8 @@ public class TranslateController extends BaseController {
         Utilities.Callback<TLRPC.TL_textWithEntities> callback
     ) {
         if (BuildConfig.WEGRAM_PLAY_RELEASE) return;
+        final LocalAccountSession login = LocalAccountSession.capture(currentAccount);
+        if (!login.isCurrent()) return;
         final int id = Objects.hash(message.getDialogId(), message.getId(), language != null ? 1 : 0);
         if (loadingSummarizations.contains(id)) return;
 
@@ -1085,6 +1116,7 @@ public class TranslateController extends BaseController {
             req.to_lang = normalizeLanguage(language);
         }
         ConnectionsManager.getInstance(currentAccount).sendRequestTyped(req, AndroidUtilities::runOnUIThread, (res, err) -> {
+            if (!login.isCurrent()) return;
             if (res != null) {
                 loadingSummarizations.remove(id);
                 callback.run(res);
@@ -1143,6 +1175,8 @@ public class TranslateController extends BaseController {
             source.entities = message.messageOwner.entities;
         }
 
+        final LocalAccountSession login = LocalAccountSession.capture(currentAccount);
+        if (!login.isCurrent()) return;
         PendingTranslation pendingTranslation;
         synchronized (this) {
             ArrayList<PendingTranslation> dialogPendingTranslations = pendingTranslations.get(dialogId);
@@ -1190,6 +1224,7 @@ public class TranslateController extends BaseController {
             pendingTranslation.symbolsCount += messageSymbolsCount;
             final PendingTranslation pendingTranslation1 = pendingTranslation;
             pendingTranslation.runnable = () -> {
+                if (!login.isCurrent()) return;
                 synchronized (TranslateController.this) {
                     ArrayList<PendingTranslation> dialogPendingTranslations1 = pendingTranslations.get(dialogId);
                     if (dialogPendingTranslations1 != null) {
@@ -1208,6 +1243,7 @@ public class TranslateController extends BaseController {
                         final Utilities.Callback4<Boolean, Integer, TLRPC.TL_textWithEntities, String> _callback = pendingTranslation1.callbacks.get(i);
                         final String _text = pendingTranslation1.messageTexts.get(i).text;
                         TranslateAlert2.alternativeTranslate(_text, null, toLanguage, (result, rateLimit) -> {
+                            if (!login.isCurrent()) return;
                             if (result != null) {
                                 final TLRPC.TL_textWithEntities resultWithEntities = new TLRPC.TL_textWithEntities();
                                 resultWithEntities.text = result;
@@ -1251,6 +1287,7 @@ public class TranslateController extends BaseController {
                 req.to_lang = normalizeLanguage(pendingTranslation1.language);
 
                 final int reqId = getConnectionsManager().sendRequest(req, (res, err) -> AndroidUtilities.runOnUIThread(() -> {
+                    if (!login.isCurrent()) return;
                     final ArrayList<Integer> ids;
                     final ArrayList<Utilities.Callback4<Boolean, Integer, TLRPC.TL_textWithEntities, String>> callbacks;
                     final ArrayList<TLRPC.TL_textWithEntities> texts;
@@ -1273,6 +1310,7 @@ public class TranslateController extends BaseController {
                             final Utilities.Callback4<Boolean, Integer, TLRPC.TL_textWithEntities, String> _callback = callbacks.get(i);
                             final String _text = texts.get(i).text;
                             TranslateAlert2.alternativeTranslate(_text, null, toLanguage, (result, rateLimit) -> {
+                                if (!login.isCurrent()) return;
                                 if (result != null) {
                                     final TLRPC.TL_textWithEntities resultWithEntities = new TLRPC.TL_textWithEntities();
                                     resultWithEntities.text = result;
@@ -1432,6 +1470,8 @@ public class TranslateController extends BaseController {
 
         long dialogId = message.getDialogId();
 
+        final LocalAccountSession login = LocalAccountSession.capture(currentAccount);
+        if (!login.isCurrent()) return;
         PendingPollTranslation pendingTranslation;
         synchronized (this) {
             ArrayList<PendingPollTranslation> dialogPendingTranslations = pendingPollTranslations.get(dialogId);
@@ -1477,6 +1517,7 @@ public class TranslateController extends BaseController {
             pendingTranslation.symbolsCount += messageSymbolsCount;
             final PendingPollTranslation pendingTranslation1 = pendingTranslation;
             pendingTranslation.runnable = () -> {
+                if (!login.isCurrent()) return;
                 synchronized (TranslateController.this) {
                     ArrayList<PendingTranslation> dialogPendingTranslations1 = pendingTranslations.get(dialogId);
                     if (dialogPendingTranslations1 != null) {
@@ -1507,6 +1548,7 @@ public class TranslateController extends BaseController {
                 req.to_lang = normalizeLanguage(pendingTranslation1.language);
 
                 final int reqId = getConnectionsManager().sendRequest(req, (res, err) -> AndroidUtilities.runOnUIThread(() -> {
+                    if (!login.isCurrent()) return;
                     final ArrayList<Integer> ids;
                     final ArrayList<Utilities.Callback3<Integer, PollText, String>> callbacks;
                     final ArrayList<Pair<PollText, PollText>> texts;
@@ -1606,6 +1648,8 @@ public class TranslateController extends BaseController {
 
         final long dialogId = message.getDialogId();
 
+        final LocalAccountSession login = LocalAccountSession.capture(currentAccount);
+        if (!login.isCurrent()) return;
         PendingRichTranslation pendingTranslation;
         synchronized (this) {
             ArrayList<PendingRichTranslation> dialogPendingTranslations = pendingRichTranslations.get(dialogId);
@@ -1639,6 +1683,7 @@ public class TranslateController extends BaseController {
             pendingTranslation.language = language;
             final PendingRichTranslation pendingTranslation1 = pendingTranslation;
             pendingTranslation.runnable = () -> {
+                if (!login.isCurrent()) return;
                 synchronized (TranslateController.this) {
                     ArrayList<PendingRichTranslation> dialogPendingTranslations1 = pendingRichTranslations.get(dialogId);
                     if (dialogPendingTranslations1 != null) {
@@ -1656,6 +1701,7 @@ public class TranslateController extends BaseController {
                 req.to_lang = normalizeLanguage(pendingTranslation1.language);
 
                 final int reqId = getConnectionsManager().sendRequest(req, (res, err) -> AndroidUtilities.runOnUIThread(() -> {
+                    if (!login.isCurrent()) return;
                     final ArrayList<Integer> ids;
                     final ArrayList<Utilities.Callback3<Integer, TL_iv.RichMessage, String>> callbacks;
                     synchronized (TranslateController.this) {
@@ -1883,7 +1929,7 @@ public class TranslateController extends BaseController {
     }
 
     private void loadTranslatingDialogsCached() {
-        String translatingDialogsCache = messagesController.getMainSettings().getString("translating_dialog_languages2", null);
+        String translatingDialogsCache = NativeAccountCache.get(currentAccount).preferences("translation").getString("translating_dialog_languages2", null);
         if (translatingDialogsCache == null) {
             return;
         }
@@ -1919,7 +1965,7 @@ public class TranslateController extends BaseController {
             }
         }
 
-        Set<String> hidden = messagesController.getMainSettings().getStringSet("hidden_translation_at", null);
+        Set<String> hidden = NativeAccountCache.get(currentAccount).preferences("translation").getStringSet("hidden_translation_at", null);
         if (hidden != null) {
             Iterator<String> i = hidden.iterator();
             while (i.hasNext()) {
@@ -1969,37 +2015,97 @@ public class TranslateController extends BaseController {
                 FileLog.e(e);
             }
         }
-        MessagesController.getMainSettings(currentAccount).edit().putString("translating_dialog_languages2", langset.toString()).putStringSet("hidden_translation_at", hidden).apply();
+        NativeAccountCache.get(currentAccount).preferences("translation").edit().putString("translating_dialog_languages2", langset.toString()).putStringSet("hidden_translation_at", hidden).apply();
     }
 
     private void resetTranslatingDialogsCache() {
-        MessagesController.getMainSettings(currentAccount).edit().remove("translating_dialog_languages2").remove("hidden_translation_at").apply();
+        // After logout the slot's cache is already retired; opening it here would only create an
+        // untracked file for the signed-out slot.
+        NativeAccountCache cache = NativeAccountCache.get(currentAccount);
+        if (!cache.current()) return;
+        cache.preferences("translation").edit().remove("translating_dialog_languages2").remove("hidden_translation_at").apply();
     }
 
-    private final HashSet<StoryKey> detectingStories = new HashSet<>();
-    private final HashSet<StoryKey> translatingStories = new HashSet<>();
+    // Coalesce simultaneous requests for the same caption, including copies held by different views.
+    private static final class CaptionRequests<T> {
+        private final HashMap<CaptionKey, ArrayList<Utilities.Callback<T>>> pending = new HashMap<>();
 
-    // ensure dialogId in storyItem is valid
-    public void detectStoryLanguage(TL_stories.StoryItem storyItem) {
-        if (storyItem == null || storyItem.detectedLng != null || storyItem.caption == null || storyItem.caption.length() == 0 || !LanguageDetector.hasSupport()) {
-            return;
+        private final Utilities.Callback2<CaptionKey, T> save;
+
+        CaptionRequests(Utilities.Callback2<CaptionKey, T> save) {
+            this.save = save;
         }
 
-        final StoryKey key = new StoryKey(storyItem);
-        if (detectingStories.contains(key)) {
-            return;
+        boolean start(CaptionKey key, Utilities.Callback<T> callback) {
+            ArrayList<Utilities.Callback<T>> callbacks = pending.computeIfAbsent(key, ignored -> new ArrayList<>());
+            callbacks.add(callback);
+            return callbacks.size() == 1;
         }
-        detectingStories.add(key);
 
-        LanguageDetector.detectLanguage(storyItem.caption, lng -> AndroidUtilities.runOnUIThread(() -> {
-            storyItem.detectedLng = lng;
-            getMessagesController().getStoriesController().getStoriesStorage().putStoryInternal(storyItem.dialogId, storyItem);
-            detectingStories.remove(key);
-        }), err -> AndroidUtilities.runOnUIThread(() -> {
-            storyItem.detectedLng = UNKNOWN_LANGUAGE;
-            getMessagesController().getStoriesController().getStoriesStorage().putStoryInternal(storyItem.dialogId, storyItem);
-            detectingStories.remove(key);
+        void finish(CaptionKey key, T value) {
+            ArrayList<Utilities.Callback<T>> callbacks = pending.remove(key);
+            if (callbacks == null || !key.login.isCurrent()) return;
+            if (key.target == null || TextUtils.equals(key.target, TranslateAlert2.getToLanguage())) save.run(key, value);
+            for (Utilities.Callback<T> callback : callbacks) callback.run(value);
+        }
+
+        void clear() {
+            pending.clear();
+        }
+    }
+
+    private final CaptionRequests<String> detectingStories = new CaptionRequests<>((key, language) ->
+            getMessagesController().getStoriesController().getStoriesStorage().updateStoryTranslation(
+                    key.login, key.dialogId, key.id, key.text, stored -> stored.detectedLng = language));
+
+    private final CaptionRequests<TLRPC.TL_textWithEntities> translatingStories = new CaptionRequests<>((key, translated) ->
+            getMessagesController().getStoriesController().getStoriesStorage().updateStoryTranslation(
+                    key.login, key.dialogId, key.id, key.text, stored -> {
+                        stored.translatedLng = key.target;
+                        stored.translatedText = translated;
+                    }));
+
+    private final CaptionRequests<String> detectingPhotos = new CaptionRequests<>((key, language) ->
+            getMessagesStorage().updateMessageLanguage(key, stored -> stored.originalLanguage = language));
+
+    private final CaptionRequests<TLRPC.TL_textWithEntities> translatingPhotos = new CaptionRequests<>((key, translated) ->
+            getMessagesStorage().updateMessageLanguage(key, stored -> {
+                stored.translatedToLanguage = key.target;
+                stored.translatedText = translated;
+            }));
+
+    private void detectCaption(CaptionKey key, CaptionRequests<String> requests) {
+        LanguageDetector.detectLanguage(key.text,
+                lng -> AndroidUtilities.runOnUIThread(() -> requests.finish(key, lng == null ? UNKNOWN_LANGUAGE : lng)),
+                err -> AndroidUtilities.runOnUIThread(() -> requests.finish(key, UNKNOWN_LANGUAGE)));
+    }
+
+    private void translateCaption(CaptionKey key, ArrayList<TLRPC.MessageEntity> entities,
+                                  CaptionRequests<TLRPC.TL_textWithEntities> requests) {
+        final TLRPC.TL_messages_translateText req = new TLRPC.TL_messages_translateText();
+        req.flags |= 2;
+        final TLRPC.TL_textWithEntities text = new TLRPC.TL_textWithEntities();
+        text.text = key.text;
+        text.entities = entities == null ? new ArrayList<>() : new ArrayList<>(entities);
+        req.text.add(text);
+        req.to_lang = normalizeLanguage(key.target);
+        getConnectionsManager().sendRequest(req, (res, err) -> AndroidUtilities.runOnUIThread(() -> {
+            TLRPC.TL_textWithEntities translated = null;
+            if (key.login.isCurrent() && res instanceof TLRPC.TL_messages_translateResult result && !result.result.isEmpty()) {
+                translated = TranslateAlert2.preprocess(text, result.result.get(0));
+            }
+            requests.finish(key, translated);
         }));
+    }
+
+    public void detectStoryLanguage(TL_stories.StoryItem storyItem) {
+        if (storyItem == null || storyItem.detectedLng != null || TextUtils.isEmpty(storyItem.caption) || !LanguageDetector.hasSupport()) return;
+        final CaptionKey key = CaptionKey.story(currentAccount, storyItem, null);
+        if (!key.current(storyItem)) return;
+        if (detectingStories.start(key, language -> {
+            if (!key.current(storyItem)) return;
+            storyItem.detectedLng = language;
+        })) detectCaption(key, detectingStories);
     }
 
     public boolean canTranslateStory(TL_stories.StoryItem storyItem) {
@@ -2010,127 +2116,41 @@ public class TranslateController extends BaseController {
     }
 
     public void translateStory(TL_stories.StoryItem storyItem, Runnable done) {
-        if (storyItem == null) {
+        if (storyItem == null || TextUtils.isEmpty(storyItem.caption)) return;
+        final CaptionKey key = CaptionKey.story(currentAccount, storyItem, TranslateAlert2.getToLanguage());
+        if (!key.current(storyItem)) return;
+        if (storyItem.translatedText != null && TextUtils.equals(storyItem.translatedLng, key.target)) {
+            if (done != null) done.run();
             return;
         }
-
-        final StoryKey key = new StoryKey(storyItem);
-
-        String toLang = TranslateAlert2.getToLanguage();
-
-        if (storyItem.translatedText != null && TextUtils.equals(storyItem.translatedLng, toLang)) {
-            if (done != null) {
-                done.run();
+        if (translatingStories.start(key, translated -> {
+            if (!key.login.isCurrent()) return;
+            if (key.current(storyItem) && TextUtils.equals(key.target, TranslateAlert2.getToLanguage())) {
+                storyItem.translatedLng = key.target;
+                storyItem.translatedText = translated;
             }
-            return;
-        }
-        if (translatingStories.contains(key)) {
-            if (done != null) {
-                done.run();
-            }
-            return;
-        }
-
-        translatingStories.add(key);
-
-        final TLRPC.TL_messages_translateText req = new TLRPC.TL_messages_translateText();
-        req.flags |= 2;
-        final TLRPC.TL_textWithEntities text = new TLRPC.TL_textWithEntities();
-        text.text = storyItem.caption;
-        text.entities = storyItem.entities;
-        req.text.add(text);
-        req.to_lang = normalizeLanguage(toLang);
-        getConnectionsManager().sendRequest(req, (res, err) -> {
-            if (res instanceof TLRPC.TL_messages_translateResult) {
-                ArrayList<TLRPC.TL_textWithEntities> result = ((TLRPC.TL_messages_translateResult) res).result;
-                if (result.size() <= 0) {
-                    AndroidUtilities.runOnUIThread(() -> {
-                        storyItem.translatedLng = toLang;
-                        storyItem.translatedText = null;
-                        getMessagesController().getStoriesController().getStoriesStorage().putStoryInternal(storyItem.dialogId, storyItem);
-                        translatingStories.remove(key);
-                        if (done != null) {
-                            done.run();
-                        }
-                    });
-                    return;
-                }
-                final TLRPC.TL_textWithEntities textWithEntities = result.get(0);
-                AndroidUtilities.runOnUIThread(() -> {
-                    storyItem.translatedLng = toLang;
-                    storyItem.translatedText = TranslateAlert2.preprocess(text, textWithEntities);
-                    getMessagesController().getStoriesController().getStoriesStorage().putStoryInternal(storyItem.dialogId, storyItem);
-                    translatingStories.remove(key);
-                    if (done != null) {
-                        done.run();
-                    }
-                });
-            } else {
-                AndroidUtilities.runOnUIThread(() -> {
-                    storyItem.translatedLng = toLang;
-                    storyItem.translatedText = null;
-                    getMessagesController().getStoriesController().getStoriesStorage().putStoryInternal(storyItem.dialogId, storyItem);
-                    translatingStories.remove(key);
-                    if (done != null) {
-                        done.run();
-                    }
-                });
-            }
-        });
+            if (done != null) done.run();
+        })) translateCaption(key, storyItem.entities, translatingStories);
     }
 
     public boolean isTranslatingStory(TL_stories.StoryItem storyItem) {
-        if (storyItem == null) {
-            return false;
-        }
-        return translatingStories.contains(new StoryKey(storyItem));
+        return storyItem != null && translatingStories.pending.containsKey(
+                CaptionKey.story(currentAccount, storyItem, TranslateAlert2.getToLanguage()));
     }
-
-    private static class StoryKey {
-        public long dialogId;
-        public int storyId;
-
-        public StoryKey(TL_stories.StoryItem storyItem) {
-            dialogId = storyItem.dialogId;
-            storyId = storyItem.id;
-        }
-    }
-
-    private final HashSet<MessageKey> detectingPhotos = new HashSet<>();
-    private final HashSet<MessageKey> translatingPhotos = new HashSet<>();
 
     public void detectPhotoLanguage(MessageObject messageObject, Utilities.Callback<String> done) {
-        if (messageObject == null || messageObject.messageOwner == null || !LanguageDetector.hasSupport() || TextUtils.isEmpty(messageObject.messageOwner.message)) {
-            return;
-        }
+        if (messageObject == null || messageObject.messageOwner == null || !LanguageDetector.hasSupport() || TextUtils.isEmpty(messageObject.messageOwner.message)) return;
+        final CaptionKey key = CaptionKey.message(currentAccount, messageObject, null);
+        if (!key.current(messageObject)) return;
         if (!TextUtils.isEmpty(messageObject.messageOwner.originalLanguage)) {
-            if (done != null) {
-                done.run(messageObject.messageOwner.originalLanguage);
-            }
+            if (done != null) done.run(messageObject.messageOwner.originalLanguage);
             return;
         }
-
-        MessageKey key = new MessageKey(messageObject);
-        if (detectingPhotos.contains(key)) {
-            return;
-        }
-        detectingPhotos.add(key);
-
-        LanguageDetector.detectLanguage(messageObject.messageOwner.message, lng -> AndroidUtilities.runOnUIThread(() -> {
-            messageObject.messageOwner.originalLanguage = lng;
-            getMessagesStorage().updateMessageCustomParams(key.dialogId, messageObject.messageOwner);
-            detectingPhotos.remove(key);
-            if (done != null) {
-                done.run(lng);
-            }
-        }), err -> AndroidUtilities.runOnUIThread(() -> {
-            messageObject.messageOwner.originalLanguage = UNKNOWN_LANGUAGE;
-            getMessagesStorage().updateMessageCustomParams(key.dialogId, messageObject.messageOwner);
-            detectingPhotos.remove(key);
-            if (done != null) {
-                done.run(UNKNOWN_LANGUAGE);
-            }
-        }));
+        if (detectingPhotos.start(key, language -> {
+            if (!key.current(messageObject)) return;
+            messageObject.messageOwner.originalLanguage = language;
+            if (done != null) done.run(language);
+        })) detectCaption(key, detectingPhotos);
     }
 
     public boolean canTranslatePhoto(MessageObject messageObject, String detectedLanguage) {
@@ -2144,77 +2164,24 @@ public class TranslateController extends BaseController {
     }
 
     public void translatePhoto(MessageObject messageObject, Runnable done) {
-        if (messageObject == null || messageObject.messageOwner == null) {
+        if (messageObject == null || messageObject.messageOwner == null) return;
+        final CaptionKey key = CaptionKey.message(currentAccount, messageObject, TranslateAlert2.getToLanguage());
+        if (!key.current(messageObject)) return;
+        if (messageObject.messageOwner.translatedText != null && TextUtils.equals(messageObject.messageOwner.translatedToLanguage, key.target)) {
+            if (done != null) done.run();
             return;
         }
-
-        final MessageKey key = new MessageKey(messageObject);
-
-        String toLang = TranslateAlert2.getToLanguage();
-
-        if (messageObject.messageOwner.translatedText != null && TextUtils.equals(messageObject.messageOwner.translatedToLanguage, toLang)) {
-            if (done != null) {
-                done.run();
-            }
-            return;
-        }
-        if (translatingPhotos.contains(key)) {
-            if (done != null) {
-                done.run();
-            }
-            return;
-        }
-
-        translatingPhotos.add(key);
-
-        final TLRPC.TL_messages_translateText req = new TLRPC.TL_messages_translateText();
-        req.flags |= 2;
-        final TLRPC.TL_textWithEntities text = new TLRPC.TL_textWithEntities();
-        text.text = messageObject.messageOwner.message;
-        text.entities = messageObject.messageOwner.entities;
-        if (text.entities == null) {
-            text.entities = new ArrayList<>();
-        }
-        req.text.add(text);
-        req.to_lang = normalizeLanguage(toLang);
         final long start = System.currentTimeMillis();
-        getConnectionsManager().sendRequest(req, (res, err) -> {
-            if (res instanceof TLRPC.TL_messages_translateResult) {
-                ArrayList<TLRPC.TL_textWithEntities> result = ((TLRPC.TL_messages_translateResult) res).result;
-                if (result.size() <= 0) {
-                    AndroidUtilities.runOnUIThread(() -> {
-                        messageObject.messageOwner.translatedToLanguage = toLang;
-                        messageObject.messageOwner.translatedText = null;
-                        getMessagesStorage().updateMessageCustomParams(key.dialogId, messageObject.messageOwner);
-                        translatingPhotos.remove(key);
-                        if (done != null) {
-                            AndroidUtilities.runOnUIThread(done, Math.max(0, 400L - (System.currentTimeMillis() - start)));
-                        }
-                    });
-                    return;
-                }
-                final TLRPC.TL_textWithEntities textWithEntities = result.get(0);
-                AndroidUtilities.runOnUIThread(() -> {
-                    messageObject.messageOwner.translatedToLanguage = toLang;
-                    messageObject.messageOwner.translatedText = TranslateAlert2.preprocess(text, textWithEntities);
-                    getMessagesStorage().updateMessageCustomParams(key.dialogId, messageObject.messageOwner);
-                    translatingPhotos.remove(key);
-                    if (done != null) {
-                        AndroidUtilities.runOnUIThread(done, Math.max(0, 400L - (System.currentTimeMillis() - start)));
-                    }
-                });
-            } else {
-                AndroidUtilities.runOnUIThread(() -> {
-                    messageObject.messageOwner.translatedToLanguage = toLang;
-                    messageObject.messageOwner.translatedText = null;
-                    getMessagesStorage().updateMessageCustomParams(key.dialogId, messageObject.messageOwner);
-                    translatingPhotos.remove(key);
-                    if (done != null) {
-                        AndroidUtilities.runOnUIThread(done, Math.max(0, 400L - (System.currentTimeMillis() - start)));
-                    }
-                });
+        if (translatingPhotos.start(key, translated -> {
+            if (!key.current(messageObject)) return;
+            if (TextUtils.equals(key.target, TranslateAlert2.getToLanguage())) {
+                messageObject.messageOwner.translatedToLanguage = key.target;
+                messageObject.messageOwner.translatedText = translated;
             }
-        });
+            if (done != null) AndroidUtilities.runOnUIThread(() -> {
+                if (key.current(messageObject)) done.run();
+            }, Math.max(0, 400L - (System.currentTimeMillis() - start)));
+        })) translateCaption(key, messageObject.messageOwner.entities, translatingPhotos);
     }
 
     public static String normalizeLanguage(String lng) {
@@ -2227,16 +2194,6 @@ public class TranslateController extends BaseController {
             return parts[0].toLowerCase() + "-" + parts[1].toUpperCase();
         }
         return lng;
-    }
-
-    private static class MessageKey {
-        public long dialogId;
-        public int id;
-
-        public MessageKey(MessageObject msg) {
-            dialogId = msg.getDialogId();
-            id = msg.getId();
-        }
     }
 
     public static class PollText extends TLObject {

@@ -46,6 +46,7 @@ import org.telegram.ui.Components.CounterView;
 import org.telegram.ui.Components.CubicBezierInterpolator;
 import org.telegram.ui.Components.LayoutHelper;
 import org.telegram.ui.Components.Premium.PremiumGradient;
+import org.telegram.ui.Components.WegramUnreadBadgeColors;
 
 public class HintDialogCell extends FrameLayout implements Theme.Colorable {
 
@@ -56,6 +57,7 @@ public class HintDialogCell extends FrameLayout implements Theme.Colorable {
     private Theme.ResourcesProvider resourcesProvider;
 
     private int lastUnreadCount;
+    private boolean unreadCounterMuted;
     private TLRPC.User currentUser;
 
     private long dialogId;
@@ -161,8 +163,11 @@ public class HintDialogCell extends FrameLayout implements Theme.Colorable {
         if (mask != 0 && (mask & MessagesController.UPDATE_MASK_READ_DIALOG_MESSAGE) == 0 && (mask & MessagesController.UPDATE_MASK_NEW_MESSAGE) == 0) {
             return;
         }
-        TLRPC.Dialog dialog = MessagesController.getInstance(currentAccount).dialogs_dict.get(dialogId);
+        final MessagesController controller = MessagesController.getInstance(currentAccount);
+        final TLRPC.Dialog dialog = controller.dialogs_dict.get(dialogId);
         if (dialog != null && dialog.unread_count != 0) {
+            unreadCounterMuted = controller.isDialogMuted(dialogId, 0);
+            updateBadgeColors();
             if (lastUnreadCount != dialog.unread_count) {
                 lastUnreadCount = dialog.unread_count;
                 counterView.setCount(lastUnreadCount, wasDraw);
@@ -171,6 +176,12 @@ public class HintDialogCell extends FrameLayout implements Theme.Colorable {
             lastUnreadCount = 0;
             counterView.setCount(0, wasDraw);
         }
+    }
+
+    private void updateBadgeColors() {
+        final boolean muted = WegramUnreadBadgeColors.usesPreset(resourcesProvider) && unreadCounterMuted;
+        counterView.setColors(WegramUnreadBadgeColors.textKey(muted), WegramUnreadBadgeColors.backgroundKey(muted));
+        counterView.invalidate();
     }
 
     public void update() {
@@ -322,7 +333,7 @@ public class HintDialogCell extends FrameLayout implements Theme.Colorable {
         try {
             // counter / avatar colors are read at draw: no update(0) (a counter text rebuild per theme frame)
             if (counterView != null) {
-                counterView.invalidate();
+                updateBadgeColors();
             }
             invalidate();
         } catch (Exception e) {

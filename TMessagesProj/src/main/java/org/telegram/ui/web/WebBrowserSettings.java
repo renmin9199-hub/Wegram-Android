@@ -18,9 +18,6 @@ import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
-import android.webkit.CookieManager;
-import android.webkit.WebStorage;
-import android.webkit.WebView;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
@@ -30,7 +27,7 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
 import org.telegram.messenger.AndroidUtilities;
-import org.telegram.messenger.ApplicationLoader;
+import org.telegram.messenger.LocalAccountSession;
 import org.telegram.messenger.BuildVars;
 import org.telegram.messenger.FileLog;
 import org.telegram.messenger.LocaleController;
@@ -61,7 +58,6 @@ import org.telegram.ui.Components.UniversalFragment;
 import org.telegram.ui.Components.UniversalRecyclerView;
 import org.telegram.utils.glass.BaseFragmentSimpleGlass;
 
-import java.io.File;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicReference;
@@ -70,15 +66,27 @@ public class WebBrowserSettings extends UniversalFragment implements Notificatio
 
     private Drawable addIcon;
 
+    private BrowserHistory browserHistory;
+
+    public WebBrowserSettings(BrowserHistory browserHistory, Utilities.Callback<BrowserHistory.Entry> whenHistoryClicked) {
+        this(whenHistoryClicked);
+        this.browserHistory = browserHistory;
+        setCurrentAccount(browserHistory.account());
+    }
+
     private Utilities.Callback<BrowserHistory.Entry> whenHistoryClicked;
     public WebBrowserSettings(Utilities.Callback<BrowserHistory.Entry> whenHistoryClicked) {
         this.whenHistoryClicked = whenHistoryClicked;
     }
 
-    private long cacheSize, cookiesSize, historySize;
+    private long historySize;
+    private LocalAccountSession login;
 
     @Override
     public boolean onFragmentCreate() {
+        if (browserHistory == null) browserHistory = BrowserHistory.forAccount(currentAccount);
+        login = LocalAccountSession.capture(currentAccount);
+        if (!login.isCurrent() || !browserHistory.isCurrent()) return false;
         loadSizes();
         getNotificationCenter().addWeakObserver(this, NotificationCenter.webBrowserSettingsUpdate);
         return super.onFragmentCreate();
@@ -111,7 +119,7 @@ public class WebBrowserSettings extends UniversalFragment implements Notificatio
     }
 
     private void loadSizes() {
-        ArrayList<BrowserHistory.Entry> history = BrowserHistory.getHistory(loadedHistory -> {
+        ArrayList<BrowserHistory.Entry> history = browserHistory.getHistory(loadedHistory -> {
             this.historySize = loadedHistory.size();
             if (listView != null && listView.adapter != null && listView.isAttachedToWindow()) {
                 listView.adapter.update(true);
@@ -123,43 +131,6 @@ public class WebBrowserSettings extends UniversalFragment implements Notificatio
                 listView.adapter.update(true);
             }
         }
-
-        Utilities.globalQueue.postRunnable(() -> {
-            long cacheSize = 0;
-            File cache1 = ApplicationLoader.applicationContext.getDatabasePath("webview.db");
-            if (cache1 != null && cache1.exists()) {
-                cacheSize += cache1.length();
-            }
-            File cache2 = ApplicationLoader.applicationContext.getDatabasePath("webviewCache.db");
-            if (cache2 != null && cache2.exists()) {
-                cacheSize += cache2.length();
-            }
-            File dir = new File(ApplicationLoader.applicationContext.getApplicationInfo().dataDir, "app_webview");
-            if (dir.exists()) {
-                cacheSize += getDirectorySize(dir, false);
-            }
-            File dir2 = new File(ApplicationLoader.applicationContext.getApplicationInfo().dataDir, "cache/WebView");
-            if (dir2.exists()) {
-                cacheSize += getDirectorySize(dir2, null);
-            }
-
-            long cookieSize = 0;
-            File dir3 = new File(ApplicationLoader.applicationContext.getApplicationInfo().dataDir, "app_webview");
-            if (dir3.exists()) {
-                cookieSize += getDirectorySize(dir3, true);
-            }
-
-            final long finalCacheSize = cacheSize;
-            final long finalCookiesSize = cookieSize;
-
-            AndroidUtilities.runOnUIThread(() -> {
-                this.cacheSize = finalCacheSize;
-                this.cookiesSize = finalCookiesSize;
-                if (listView != null && listView.adapter != null && listView.isAttachedToWindow()) {
-                    listView.adapter.update(true);
-                }
-            });
-        });
     }
 
     private int lastAddIconBgColor, lastAddIconColor;
@@ -318,11 +289,17 @@ public class WebBrowserSettings extends UniversalFragment implements Notificatio
                 items.add(UItem.asShadow(null));
             }
         } else {
-            clearCookiesRow = items.size();
-            items.add(UItem.asButton(BUTTON_CLEAR_COOKIES, R.drawable.menu_clear_cookies, LocaleController.getString(R.string.BrowserSettingsCookiesClear), cookiesSize > 0 ? AndroidUtilities.formatFileSize(cookiesSize) : ""));
-            clearCacheRow = items.size();
-            items.add(UItem.asButton(BUTTON_CLEAR_CACHE, R.drawable.menu_clear_cache, LocaleController.getString(R.string.BrowserSettingsCacheClear), cacheSize > 0 ? AndroidUtilities.formatFileSize(cacheSize) : ""));
-            items.add(UItem.asShadow(getString(R.string.BrowserSettingsCookiesInfo)));
+            if (AccountWebViewProfile.supported()) {
+                clearCookiesRow = items.size();
+                items.add(UItem.asButton(BUTTON_CLEAR_COOKIES, R.drawable.menu_clear_cookies, getString(R.string.BrowserSettingsCookiesClear), ""));
+                clearCacheRow = items.size();
+                items.add(UItem.asButton(BUTTON_CLEAR_CACHE, R.drawable.menu_clear_cache,
+                        getString(AccountWebViewProfile.canClearNetworkCache() ? R.string.WgWebClearAll : R.string.WgWebClearStorage), ""));
+                items.add(UItem.asShadow(getString(R.string.BrowserSettingsCookiesInfo)));
+            } else {
+                clearCookiesRow = clearCacheRow = -1;
+                items.add(UItem.asShadow(getString(R.string.WgWebSharedProfile)));
+            }
             if (historySize > 0) {
                 historyRow = items.size();
                 items.add(UItem.asButton(BUTTON_OPEN_HISTORY, R.drawable.menu_clear_recent, getString(R.string.BrowserSettingsHistoryShow)));
@@ -359,6 +336,7 @@ public class WebBrowserSettings extends UniversalFragment implements Notificatio
 
     @Override
     protected void onClick(UItem item, View view, int position, float x, float y) {
+        if (!login.isCurrent() || currentAccount != UserConfig.selectedAccount || !browserHistory.isCurrent()) return;
         if (item.id == 12) {
             SharedConfig.toggleBrowserAdaptableColors();
             ((TextCheckCell) view).setChecked(SharedConfig.adaptableColorInBrowser);
@@ -384,66 +362,29 @@ public class WebBrowserSettings extends UniversalFragment implements Notificatio
         } else if (item.id == BUTTON_CUSTOMTABS_OFF) {
             getMessagesController().toggleWebBrowserUseCustomTabs(false);
             listView.adapter.update(true);
-        } else if (item.id == BUTTON_CLEAR_CACHE) {
+        } else if (item.id == BUTTON_CLEAR_CACHE || item.id == BUTTON_CLEAR_COOKIES) {
+            if (!AccountWebViewProfile.supported()) return;
+            boolean cookies = item.id == BUTTON_CLEAR_COOKIES;
+            boolean allData = !cookies && AccountWebViewProfile.canClearNetworkCache();
+            AccountWebViewProfile.Clear kind = cookies ? AccountWebViewProfile.Clear.COOKIES
+                    : allData ? AccountWebViewProfile.Clear.SITE_DATA : AccountWebViewProfile.Clear.STORAGE;
             new AlertDialog.Builder(getContext(), getResourceProvider())
-                .setTitle(getString(R.string.BrowserSettingsCacheClear))
-                .setMessage(formatString(R.string.BrowserSettingsCacheClearText, cacheSize == 0 ? "" : " (" + AndroidUtilities.formatFileSize(cacheSize)+")"))
+                .setTitle(getString(cookies ? R.string.BrowserSettingsCookiesClear
+                        : allData ? R.string.WgWebClearAll : R.string.WgWebClearStorage))
+                .setMessage(getString(cookies ? R.string.WgWebClearCookiesInfo
+                        : allData ? R.string.WgWebClearAllInfo : R.string.WgWebClearStorageInfo))
                 .setPositiveButton(getString(R.string.Clear), (di, w) -> {
-                    ApplicationLoader.applicationContext.deleteDatabase("webview.db");
-                    ApplicationLoader.applicationContext.deleteDatabase("webviewCache.db");
-                    WebStorage.getInstance().deleteAllData();
-                    try {
-                        WebView webView = new WebView(getContext());
-                        webView.clearCache(true);
-                        webView.clearHistory();
-                        webView.destroy();
-                    } catch (Exception e) {}
-                    try {
-                        File dir = new File(ApplicationLoader.applicationContext.getApplicationInfo().dataDir, "app_webview");
-                        if (dir.exists()) {
-                            deleteDirectory(dir, false);
-                        }
-                    } catch (Exception e) {
-                        FileLog.e(e);
+                    if (isFinished || !login.isCurrent() || !browserHistory.isCurrent()) return;
+                    if (!AccountWebViewProfile.clear(login, kind) && getContext() != null) {
+                        android.widget.Toast.makeText(getContext(), getString(R.string.WgWebFailed), android.widget.Toast.LENGTH_SHORT).show();
                     }
-                    try {
-                        File dir = new File(ApplicationLoader.applicationContext.getApplicationInfo().dataDir, "cache/WebView");
-                        if (dir.exists()) {
-                            deleteDirectory(dir, null);
-                        }
-                    } catch (Exception e) {
-                        FileLog.e(e);
-                    }
-                    WebMetadataCache.getInstance().clear();
-                    loadSizes();
-                })
-                .setNegativeButton(getString(R.string.Cancel), null)
-                .makeRed(AlertDialog.BUTTON_POSITIVE)
-                .show();
-        } else if (item.id == BUTTON_CLEAR_COOKIES) {
-            new AlertDialog.Builder(getContext(), getResourceProvider())
-                .setTitle(getString(R.string.BrowserSettingsCookiesClear))
-                .setMessage(formatString(R.string.BrowserSettingsCookiesClearText, cookiesSize == 0 ? "" : " (" + AndroidUtilities.formatFileSize(cookiesSize)+")"))
-                .setPositiveButton(getString(R.string.Clear), (di, w) -> {
-                    CookieManager cookieManager = CookieManager.getInstance();
-                    cookieManager.removeAllCookies(null);
-                    cookieManager.flush();
-                    try {
-                        File dir = new File(ApplicationLoader.applicationContext.getApplicationInfo().dataDir, "app_webview");
-                        if (dir.exists()) {
-                            deleteDirectory(dir, true);
-                        }
-                    } catch (Exception e) {
-                        FileLog.e(e);
-                    }
-                    loadSizes();
                 })
                 .setNegativeButton(getString(R.string.Cancel), null)
                 .makeRed(AlertDialog.BUTTON_POSITIVE)
                 .show();
         } else if (item.id == BUTTON_CLEAR_HISTORY) {
             long firstDate = Long.MAX_VALUE;
-            ArrayList<BrowserHistory.Entry> entries = BrowserHistory.getHistory();
+            ArrayList<BrowserHistory.Entry> entries = browserHistory.getHistory();
             for (BrowserHistory.Entry e : entries) {
                 firstDate = Math.min(firstDate, e.time);
             }
@@ -451,7 +392,7 @@ public class WebBrowserSettings extends UniversalFragment implements Notificatio
                 .setTitle(getString(R.string.BrowserSettingsHistoryClear))
                 .setMessage(formatString(R.string.BrowserSettingsHistoryClearText, LocaleController.formatDateChat(firstDate / 1000L)))
                 .setPositiveButton(getString(R.string.Clear), (di, w) -> {
-                    BrowserHistory.clearHistory();
+                    browserHistory.clearHistory();
                     historySize = 0;
                     listView.adapter.update(true);
                 })
@@ -460,7 +401,7 @@ public class WebBrowserSettings extends UniversalFragment implements Notificatio
                 .show();
         } else if (item.id == BUTTON_OPEN_HISTORY) {
             final HistoryFragment[] fragment = new HistoryFragment[] { null };
-            fragment[0] = new HistoryFragment(null, e -> {
+            fragment[0] = new HistoryFragment(browserHistory, null, e -> {
                 fragment[0].finishFragment();
                 if (whenHistoryClicked != null) {
                     finishFragment();
@@ -700,56 +641,6 @@ public class WebBrowserSettings extends UniversalFragment implements Notificatio
                 return i;
             }
         }
-    }
-
-    private static long getDirectorySize(File dir, Boolean cookies) {
-        if (dir == null || !dir.exists()) {
-            return 0;
-        }
-        long size = 0;
-        if (dir.isDirectory()) {
-            File[] files = dir.listFiles();
-            if (files != null) {
-                for (File file : files) {
-                    size += getDirectorySize(file, cookies);
-                }
-            }
-        } else {
-            if (cookies != null && (cookies != dir.getName().startsWith("Cookies"))) {
-                return size;
-            }
-            size += dir.length();
-        }
-        return size;
-    }
-
-    private static boolean deleteDirectory(File dir, Boolean cookies) {
-        if (dir == null || !dir.exists()) {
-            return false;
-        }
-        if (dir.isDirectory()) {
-            boolean allDeleted = true;
-            File[] files = dir.listFiles();
-            if (files != null) {
-                for (File file : files) {
-                    if (cookies != null && (cookies != file.getName().startsWith("Cookies"))) {
-                        continue;
-                    }
-                    if (!deleteDirectory(file, cookies)) {
-                        allDeleted = false;
-                    }
-                }
-            }
-            if (allDeleted) {
-                dir.delete();
-            }
-        } else {
-            if (cookies != null && (cookies != dir.getName().startsWith("Cookies"))) {
-                return false;
-            }
-            dir.delete();
-        }
-        return true;
     }
 
     @Override

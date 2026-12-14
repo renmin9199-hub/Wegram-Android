@@ -192,6 +192,11 @@ public class DarkThemeResourceProvider implements Theme.ResourcesProvider {
     }
 
     @Override
+    public boolean hasThemeKey(int key) {
+        return sparseIntArray.indexOfKey(key) >= 0;
+    }
+
+    @Override
     public int getColor(int key) {
         int index = sparseIntArray.indexOfKey(key);
         if (index >= 0) {

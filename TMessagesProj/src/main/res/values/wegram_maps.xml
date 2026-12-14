@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="WgMapPickerUnavailable">The in-app location picker is unavailable in this version.</string>
+    <string name="WgMapOpenExternal">Open these coordinates in a maps app on your device?</string>
+    <string name="WgMapNoHandler">No maps app is available to open this location.</string>
+</resources>

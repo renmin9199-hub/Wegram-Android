@@ -37,12 +37,6 @@
     <string name="WgProtectionFailed">失败</string>
     <string name="WgProtectionSuccess">成功</string>
     <string name="WgProtectionPartial">部分完成</string>
-    <string name="WgProtectionRuleHint">每行一条。普通文本按包含匹配。使用正则表达式时，请用斜杠包裹，例如 /表达式/。</string>
-    <string name="WgProtectionRuleAdd">添加规则</string>
-    <string name="WgProtectionRuleAppend">批量追加</string>
-    <string name="WgProtectionRuleReplace">批量替换</string>
-    <string name="WgProtectionRuleClear">清空规则</string>
-    <string name="WgProtectionRuleClearConfirm">要清空此列表中的全部规则吗？</string>
     <string name="WgProtectionRuleCount">%1$d 条规则</string>
     <string name="WgProtectionRuleInvalid">请检查第 %1$d 行的正则表达式。</string>
     <string name="WgProtectionRuleLimit">规则数量超出限制，或有规则过长。</string>

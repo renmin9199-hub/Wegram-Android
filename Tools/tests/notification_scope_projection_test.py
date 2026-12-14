@@ -41,7 +41,9 @@ def make_harness(controller):
             extract_block(controller, 'private String getPopupSession()'),
             extract_block(controller, 'private boolean canShowNotificationPopup(String session)'),
             extract_block(controller, 'public static void refreshAccountNotificationScope()').replace(
-                'NotificationsController controller', 'NotificationScopeProjectionHarness controller'),
+                'NotificationsController ', 'NotificationScopeProjectionHarness '),
+            extract_block(controller, 'private static void setBadge(int count)'),
+            extract_block(controller, 'public void updateBadge()'),
         ])
         popup_checks = '''
         NotificationScopeProjectionHarness selected = getInstance(9);
@@ -61,6 +63,14 @@ def make_harness(controller):
         check(excluded.popupMessages.isEmpty(), "scope refresh left the old popup projection visible");
         check(excluded.pushMessages.equals(List.of(97)) && excluded.pushMessagesDict.contains(97), "popup refresh discarded pending system notifications");
         check(NotificationCenter.updates == popupUpdates + 1, "popup refresh missed one consolidated UI update");
+        check(accounts.size() == 2, "scope refresh created unrelated slots");
+        while (!queuedTasks.isEmpty()) queuedTasks.remove(0).run();
+        check(!excluded.newsVisible, "excluded account left news visible");
+        excluded.updateBadge();
+        selected.updateBadge();
+        selected.updateBadge();
+        while (!queuedTasks.isEmpty()) queuedTasks.remove(0).run();
+        check(NotificationBadge.writes.equals(List.of(1, 2, 1)), "launcher badge must be shared across controllers");
 
         AccountNotificationScope.allAccounts = true;
         check(excluded.canShowNotificationPopup(excludedSession), "all-accounts mode blocked a valid login");
@@ -89,8 +99,17 @@ public class NotificationScopeProjectionHarness {
     private final UserConfig config = new UserConfig();
     private final WearNotificationIds wearNotificationsIds = new WearNotificationIds();
     private final NotificationManager notificationManager = new NotificationManager();
-    private final List<Runnable> queuedTasks = new ArrayList<>();
-    private final DispatchQueue notificationsQueue = new DispatchQueue();
+    private static final List<Runnable> queuedTasks = new ArrayList<>();
+    private static final DispatchQueue notificationsQueue = new DispatchQueue();
+    private static int lastBadgeCount = -1;
+    private boolean newsVisible = true;
+    private void cancelWegramNewsFollowingNotifications() { newsVisible = false; }
+    private int getTotalAllUnreadCount() { return currentAccount == 9 ? 1 : 2; }
+    private static NotificationScopeProjectionHarness getInstanceIfCreated(int i) { return accounts.get(i); }
+    private static class NotificationBadge {
+        static List<Integer> writes = new ArrayList<>();
+        static void applyCount(int count) { writes.add(count); }
+    }
 
     NotificationScopeProjectionHarness(int account) { currentAccount = account; }
     private UserConfig getUserConfig() { return config; }
@@ -134,7 +153,7 @@ public class NotificationScopeProjectionHarness {
         static void d(String message) {}
         static void e(Exception error) { throw new AssertionError(error); }
     }
-    private class DispatchQueue {
+    private static class DispatchQueue {
         void postRunnable(Runnable runnable) { queuedTasks.add(runnable); }
     }
     ''' + '\n'.join(methods) + '''

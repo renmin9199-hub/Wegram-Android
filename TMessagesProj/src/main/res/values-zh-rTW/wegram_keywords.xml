@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="WgKeywordAdd">新增關鍵詞</string>
+    <string name="WgKeywordEdit">批次修改</string>
+    <string name="WgKeywordCurrent">目前關鍵詞（%1$d/%2$d）</string>
+    <string name="WgKeywordClear">清空關鍵詞</string>
+    <string name="WgKeywordSeparator">，</string>
+    <string name="WgKeywordEmpty">尚無關鍵詞。</string>
+    <string name="WgKeywordInstructions">多個關鍵詞使用逗號分隔，支援批次新增和修改。</string>
+    <string name="WgKeywordRegexInstructions">一般關鍵詞按包含配對，規則運算式使用 /運算式/ 格式。</string>
+    <string name="WgKeywordAdded">已新增 %1$d 個關鍵詞，目前共 %2$d 個。</string>
+    <string name="WgKeywordUpdated">關鍵詞已更新，目前共 %1$d 個。</string>
+    <string name="WgKeywordClearConfirm">確定要清空所有關鍵詞嗎？</string>
+    <string name="WgKeywordCleared">已清空所有關鍵詞。</string>
+    <string name="WgKeywordNoNew">沒有可新增的關鍵詞。</string>
+    <string name="WgKeywordUnchanged">關鍵詞未變更。</string>
+    <string name="WgKeywordLimit">最多支援 %1$d 個關鍵詞，請減少後再試一次。</string>
+    <string name="WgKeywordInvalidRegex">有無效的規則運算式，請修改後再試一次。</string>
+    <string name="WgKeywordInvalidLiteral">一般關鍵詞至少需要包含一個文字或數字。</string>
+    <string name="WgKeywordCheckEntry">請檢查第 %1$d 個關鍵詞。</string>
+    <string name="WgKeywordTooLong">關鍵詞內容過長，請縮短後再試一次。</string>
+    <string name="WgKeywordSaveFailed">儲存失敗，原有關鍵詞未變更，請再試一次。</string>
+    <string name="WgKeywordResultUnknown">暫時無法確認儲存結果，請稍後再試。</string>
+    <string name="WgKeywordLoadFailed">無法載入關鍵詞，請再試一次。</string>
+    <string name="WgKeywordStale">關鍵詞已在其他地方修改，請確認後再試一次。</string>
+</resources>

@@ -559,6 +559,8 @@ public class PushListenerController {
                                     update.peer.chat_id = chat_id;
                                 }
                                 update.max_id = max_id;
+                                // A push only knows the read position, not how many messages remain unread.
+                                update.still_unread_count = -1;
                                 updates.add(update);
                             }
                             MessagesController.getInstance(accountFinal).processUpdateArray(updates, null, null, false, 0);

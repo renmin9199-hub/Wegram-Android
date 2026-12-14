@@ -46,6 +46,10 @@ def verify_native_wiring():
     read_config = source_block(manager, "void ConnectionsManager::init(")
     assert read_config.index("loadConfig()") < read_config.index("pthread_create(")
     assert "initEngine()" not in read_config
+    assert read_config.index("!config->hasUnverifiedAccountBackend()") < read_config.index("getDatacenterWithId(")
+    for name in ("setRegId", "setSystemLangCode"):
+        update = source_block(manager, f"void ConnectionsManager::{name}(")
+        assert update.index("hasUnverifiedAccountBackend()") < update.index("updateDcSettings(")
     assert "allowed && config != nullptr && config->hasUnverifiedAccountBackend()" in source_block(
         manager, "void ConnectionsManager::setBackgroundConnectionAllowed("
     )
@@ -59,8 +63,9 @@ def verify_native_wiring():
     assert open_config.index("primary == opposite") < open_config.index("backup == expected") < open_config.index("rename(")
     assert "preserveOppositeAccountBackup = backup == opposite && verifiedAccountConfig;" in open_config
     write = source_block(config, "void Config::writeConfig(")
-    assert write.index("if (unverifiedAccountBackend") < write.index("link(backupPath.c_str(), isolatedBackup.c_str())")
-    assert write.index("link(backupPath.c_str(), isolatedBackup.c_str())") < write.index("remove(backupPath.c_str())")
+    assert write.index("if (unverifiedAccountBackend") < write.index("isolateOtherBackendBackup(backupPath)")
+    assert write.index("isolateOtherBackendBackup(backupPath)") < write.index("remove(backupPath.c_str())")
+    assert write.index("mkstemp(") < write.index("fsync(fd)") < write.index("rename(pendingPath.c_str(), configPath.c_str())")
 
 
 FIXTURE = """
@@ -152,13 +157,14 @@ def verify_native_config(clang, node):
     manager = (NATIVE / "ConnectionsManager.cpp").read_text(encoding="utf-8")
     actual = "\n".join(source_block(manager, signature) for signature in (
         "void ConnectionsManager::loadConfig(", "void ConnectionsManager::switchBackend(",
+        "Datacenter *ConnectionsManager::getDatacenterWithId(",
     ))
     with tempfile.TemporaryDirectory(prefix="wegram-native-backend-") as folder:
         directory = Path(folder)
         for file in ("Config.cpp", "Config.h"):
             shutil.copyfile(NATIVE / file, directory / file)
         # The fixture provides narrow host replacements before the real source includes these headers.
-        for file in ("sys/stat.h", "unistd.h", "errno.h", "cstring", "string", "NativeByteBuffer.h",
+        for file in ("sys/stat.h", "unistd.h", "errno.h", "cstdio", "cstdlib", "string", "NativeByteBuffer.h",
                      "ConnectionsManager.h", "BuffersStorage.h", "FileLog.h"):
             stub = directory / file
             stub.parent.mkdir(parents=True, exist_ok=True)

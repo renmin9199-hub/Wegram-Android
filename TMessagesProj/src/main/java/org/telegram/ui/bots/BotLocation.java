@@ -1,5 +1,8 @@
 package org.telegram.ui.bots;
 
+import org.telegram.messenger.LocalAccountSession;
+import org.telegram.messenger.WegramLocal;
+
 import static org.telegram.messenger.AndroidUtilities.calcBitmapColor;
 import static org.telegram.messenger.AndroidUtilities.dp;
 import static org.telegram.messenger.LocaleController.getString;
@@ -68,7 +71,12 @@ import java.util.WeakHashMap;
 
 public class BotLocation {
 
-    public static final String PREF = "botlocation_";
+    public static final String PREF = "bot_location";
+    private final LocalAccountSession login;
+
+    static void forgetRetired(int account) {
+        instances.values().removeIf(value -> value.currentAccount == account && !value.login.isCurrent());
+    }
 
     public final Context context;
     public final int currentAccount;
@@ -82,7 +90,7 @@ public class BotLocation {
     public static BotLocation get(Context context, int currentAccount, long botId) {
         final Pair<Integer, Long> key = new Pair<>(currentAccount, botId);
         BotLocation instance = instances.get(key);
-        if (instance == null) {
+        if (instance == null || !instance.login.isCurrent()) {
             instances.put(key, instance = new BotLocation(context, currentAccount, botId));
         }
         return instance;
@@ -91,19 +99,21 @@ public class BotLocation {
     private BotLocation(Context context, int currentAccount, long botId) {
         this.context = context;
         this.currentAccount = currentAccount;
+        this.login = LocalAccountSession.capture(currentAccount);
         this.botId = botId;
         load();
     }
 
     public boolean asked() {
-        return requested;
+        return login.isCurrent() && requested;
     }
 
     public boolean granted() {
-        return appHasPermission() && granted;
+        return login.isCurrent() && appHasPermission() && granted;
     }
 
     public void setGranted(boolean granted, Runnable whenDone) {
+        if (!login.isCurrent()) return;
         this.requested = true;
         if (granted && !appHasPermission()) {
             final Activity activity = getActivity();
@@ -185,7 +195,8 @@ public class BotLocation {
     }
 
     public void load() {
-        SharedPreferences prefs = context.getSharedPreferences(PREF + currentAccount, Activity.MODE_PRIVATE);
+        if (!login.isCurrent()) return;
+        SharedPreferences prefs = WegramLocal.settings(PREF, login.owner());
         requested = prefs.getBoolean(botId + "_requested", false);
         granted = prefs.getBoolean(botId + "_granted", false);
         if (granted && !appHasPermission()) {
@@ -199,7 +210,8 @@ public class BotLocation {
     }
 
     public void save() {
-        final SharedPreferences prefs = context.getSharedPreferences(PREF + currentAccount, Activity.MODE_PRIVATE);
+        if (!login.isCurrent()) return;
+        final SharedPreferences prefs = WegramLocal.settings(PREF, login.owner());
         final SharedPreferences.Editor edit = prefs.edit();
         edit.putBoolean(botId + "_granted", granted);
         edit.putBoolean(botId + "_requested", requested);
@@ -241,6 +253,7 @@ public class BotLocation {
     }
 
     public void request(Utilities.Callback2<Boolean, Boolean> whenDone) {
+        if (!login.isCurrent()) return;
         final Activity activity = getActivity();
         if (activity == null) return;
 
@@ -343,6 +356,7 @@ public class BotLocation {
 
     public JSONObject checkObject() {
         JSONObject obj = new JSONObject();
+        if (!login.isCurrent()) return obj;
         try {
             obj.put("available", deviceHasLocation());
             if (deviceHasLocation()) {
@@ -358,7 +372,7 @@ public class BotLocation {
     }
 
     public void requestObject(Utilities.Callback<JSONObject> whenDone) {
-        if (whenDone == null) return;
+        if (whenDone == null || !login.isCurrent()) return;
 
         final JSONObject obj = new JSONObject();
         final boolean available = granted && appHasPermission() && deviceHasLocation();
@@ -417,7 +431,7 @@ public class BotLocation {
                 @Override
                 public void onLocationChanged(@NonNull Location location) {
                     lm.removeUpdates(listener[0]);
-                    whenDone.run(locationObject(location));
+                    if (granted()) whenDone.run(locationObject(location));
                 }
             };
             lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1, 0, listener[0]);
@@ -563,9 +577,8 @@ public class BotLocation {
     public static void clear() {
         Context context = ApplicationLoader.applicationContext;
         if (context == null) return;
-        for (int i = 0; i < UserConfig.MAX_ACCOUNT_COUNT; ++i) {
-            final SharedPreferences prefs = context.getSharedPreferences(PREF + i, Activity.MODE_PRIVATE);
-            prefs.edit().clear().apply();
+        for (long owner : UserConfig.getLoggedInAccountIds()) {
+            if (owner > 0) WegramLocal.settings(PREF, owner).edit().clear().apply();
         }
         instances.clear();
     }

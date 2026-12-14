@@ -9,6 +9,8 @@ import org.telegram.messenger.AccountInstance;
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.ChatObject;
 import org.telegram.messenger.FileLog;
+import org.telegram.messenger.LocalAccountSession;
+import org.telegram.messenger.WegramLocal;
 import org.telegram.messenger.MessagesController;
 import org.telegram.messenger.NotificationCenter;
 import org.telegram.messenger.UserConfig;
@@ -42,12 +44,33 @@ public class NewsSettings {
     private static final String INTERESTS_KEY = "news_interests_cache";
     private static final NewsSettings[] instances = new NewsSettings[UserConfig.MAX_ACCOUNT_COUNT];
 
-    private static NewsSettings get(int account) {
-        if (instances[account] == null) {
-            instances[account] = new NewsSettings();
-            instances[account].read(account);
+    private final LocalAccountSession login;
+    private final SharedPreferences preferences;
+
+    private NewsSettings(LocalAccountSession login) {
+        this.login = login;
+        // Keep legacy slot-only cache files untouched. Only Telegram can repopulate the new cache.
+        preferences = WegramLocal.settings("native_news", login.owner());
+        if (login.isCurrent()) read();
+    }
+
+    private static synchronized NewsSettings get(int account) {
+        NewsSettings cached = instances[account];
+        if (cached == null || !cached.login.isCurrent()) {
+            cached = new NewsSettings(LocalAccountSession.capture(account));
+            instances[account] = cached;
         }
-        return instances[account];
+        return cached;
+    }
+
+    static SharedPreferences preferences(int account) {
+        return get(account).preferences;
+    }
+
+    public static synchronized void onLogout(int account) {
+        NewsSettings old = instances[account];
+        if (old != null && !old.login.isCurrent()) instances[account] = null;
+        NewsTranslator.onLogout(account);
     }
 
     // the defaults until a server answer is cached: translation is off
@@ -64,8 +87,8 @@ public class NewsSettings {
 
     // MARK: the cache
 
-    private void read(int account) {
-        String value = MessagesController.getMainSettings(account).getString(CACHE_KEY, null);
+    private void read() {
+        String value = preferences.getString(CACHE_KEY, null);
         if (value == null) return;
         try {
             SerializedData data = new SerializedData(Base64.decode(value, Base64.DEFAULT));
@@ -86,6 +109,7 @@ public class NewsSettings {
     }
 
     private void write(int account) {
+        if (!login.isCurrent()) return;
         SerializedData data = new SerializedData();
         data.writeBool(includeArchive);
         data.writeInt32(folders.size());
@@ -98,22 +122,32 @@ public class NewsSettings {
             data.writeInt32(skipped.size());
             for (String code : skipped) data.writeString(code);
         }
-        MessagesController.getMainSettings(account).edit().putString(CACHE_KEY, Base64.encodeToString(data.toByteArray(), Base64.NO_WRAP)).apply();
+        preferences.edit().putString(CACHE_KEY, Base64.encodeToString(data.toByteArray(), Base64.NO_WRAP)).apply();
         data.cleanup();
     }
 
     /** A server answer: it replaces the cache. Any thread. */
     public static void apply(int account, TL_feed.FeedSettings settings) {
-        if (settings == null) return;
+        apply(LocalAccountSession.capture(account), settings);
+    }
+
+    public static void apply(int account, long owner, long session, TL_feed.FeedSettings settings) {
+        apply(new LocalAccountSession(account, owner, session), settings);
+    }
+
+    private static void apply(LocalAccountSession login, TL_feed.FeedSettings settings) {
+        if (settings == null || !login.isCurrent()) return;
         if (Looper.myLooper() != Looper.getMainLooper()) {
-            AndroidUtilities.runOnUIThread(() -> apply(account, settings));
+            AndroidUtilities.runOnUIThread(() -> apply(login, settings));
             return;
         }
+        int account = login.account();
+        NewsSettings s = get(account);
+        if (!s.login.equals(login)) return;
         // a choice made on another device answers the cards' questions
         if (settings.exclude_archive) NewsHints.setArchiveAnswered(account);
         if (!settings.filter_ids.isEmpty()) NewsHints.setFoldersAnswered(account);
         if (!TextUtils.isEmpty(settings.for_you_translate_to_lang)) NewsHints.setTranslateAnswered(account);
-        NewsSettings s = get(account);
         boolean include = !settings.exclude_archive;
         HashSet<Integer> filter = new HashSet<>(settings.filter_ids);
         String to = settings.for_you_translate_to_lang;
@@ -144,14 +178,17 @@ public class NewsSettings {
 
     /** News opens: the full settings from the server. */
     public static void load(int account) {
+        LocalAccountSession login = LocalAccountSession.capture(account);
+        if (!login.isCurrent()) return;
         ConnectionsManager.getInstance(account).sendRequest(new TL_feed.TL_feed_getSettings(), (response, error) -> {
-            if (response instanceof TL_feed.FeedSettings) apply(account, (TL_feed.FeedSettings) response);
+            if (response instanceof TL_feed.FeedSettings) apply(login, (TL_feed.FeedSettings) response);
         });
     }
 
     /** Saves Added's sources as cached (a one-post feed.getFeed carries them); done gets whether the server took them. */
     public static void saveSources(int account, Utilities.Callback<Boolean> done) {
         NewsSettings s = get(account);
+        if (!s.login.isCurrent()) return;
         TL_feed.TL_feed_getFeed req = new TL_feed.TL_feed_getFeed();
         req.filter_id = 0;
         req.limit = 1;
@@ -160,7 +197,8 @@ public class NewsSettings {
         req.settings.filter_ids = new ArrayList<>(s.folders);
         ConnectionsManager.getInstance(account).sendRequest(req, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
             TL_feed.FeedSettings settings = response instanceof TL_feed.FeedMessages ? settingsOf((TL_feed.FeedMessages) response) : null;
-            apply(account, settings);
+            if (!s.login.isCurrent()) return;
+            apply(s.login, settings);
             if (done != null) done.run(settings != null);
         }));
     }
@@ -168,12 +206,14 @@ public class NewsSettings {
     /** Saves For you's translation as cached: the target while it is on, and the Don't translate list. */
     public static void saveForYou(int account, Utilities.Callback<Boolean> done) {
         NewsSettings s = get(account);
+        if (!s.login.isCurrent()) return;
         TL_feed.TL_feed_setForYouSettings req = new TL_feed.TL_feed_setForYouSettings();
         if (s.translateEnabled) req.translate_to_lang = NewsTranslator.target(account);
         req.do_not_translate_langs = s.skipped == null ? new ArrayList<>() : new ArrayList<>(s.skipped);
         ConnectionsManager.getInstance(account).sendRequest(req, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
             boolean ok = response instanceof TL_feed.FeedSettings;
-            if (ok) apply(account, (TL_feed.FeedSettings) response);
+            if (!s.login.isCurrent()) return;
+            if (ok) apply(s.login, (TL_feed.FeedSettings) response);
             if (done != null) done.run(ok);
         }));
     }
@@ -181,18 +221,20 @@ public class NewsSettings {
     /** The user picked a News tab (not a page load or a search). */
     public static void setSelectedTab(int account, boolean added) {
         NewsSettings s = get(account);
-        if (s.openAdded == added) return;
+        if (!s.login.isCurrent() || s.openAdded == added) return;
         s.openAdded = added;
         s.write(account);
         TL_feed.TL_feed_setSelectedTab req = new TL_feed.TL_feed_setSelectedTab();
         req.open_added = added;
         ConnectionsManager.getInstance(account).sendRequest(req, (response, error) -> {
-            if (response instanceof TL_feed.FeedSettings) apply(account, (TL_feed.FeedSettings) response);
+            if (response instanceof TL_feed.FeedSettings) apply(s.login, (TL_feed.FeedSettings) response);
         });
     }
 
     /** Hides a channel from For you (and its search), or lets it back; this session's list follows at once. */
     public static void setChannelHidden(int account, long chatId, boolean hide, Utilities.Callback<TLRPC.TL_error> done) {
+        LocalAccountSession login = LocalAccountSession.capture(account);
+        if (!login.isCurrent()) return;
         if (hide) addHiddenChannel(account, chatId);
         else removeHiddenChannel(account, chatId);
         MessagesController controller = MessagesController.getInstance(account);
@@ -207,6 +249,7 @@ public class NewsSettings {
         req.channel = channel;
         req.hidden = hide;
         ConnectionsManager.getInstance(account).sendRequest(req, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
+            if (!login.isCurrent()) return;
             if (error != null && hide && "HIDDEN_CHANNELS_LIMIT".equals(error.text)) removeHiddenChannel(account, chatId);
             if (done != null) done.run(error);
         }));
@@ -415,7 +458,7 @@ public class NewsSettings {
         NewsSettings s = get(account);
         if (!s.interestsRead) {
             s.interestsRead = true;
-            String value = MessagesController.getMainSettings(account).getString(INTERESTS_KEY, null);
+            String value = s.preferences.getString(INTERESTS_KEY, null);
             if (value != null) {
                 try {
                     SerializedData data = new SerializedData(Base64.decode(value, Base64.DEFAULT));
@@ -448,9 +491,10 @@ public class NewsSettings {
     }
 
     private void writeInterests(int account) {
+        if (!login.isCurrent()) return;
         SerializedData data = new SerializedData();
         interests.serializeToStream(data);
-        MessagesController.getMainSettings(account).edit().putString(INTERESTS_KEY, Base64.encodeToString(data.toByteArray(), Base64.NO_WRAP)).apply();
+        preferences.edit().putString(INTERESTS_KEY, Base64.encodeToString(data.toByteArray(), Base64.NO_WRAP)).apply();
         data.cleanup();
     }
 

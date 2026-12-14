@@ -98,8 +98,9 @@ public class BottomSheetTabs extends FrameLayout {
     }
 
     public void openTab(WebTabData tab) {
+        if (tab == null || currentAccount != UserConfig.selectedAccount || !tab.belongsTo(currentAccount)) return;
         BaseFragment lastFragment = LaunchActivity.getLastFragment();
-        if (lastFragment == null || lastFragment.getParentActivity() == null) return;
+        if (lastFragment == null || lastFragment.getParentActivity() == null || lastFragment.getCurrentAccount() != currentAccount) return;
         if (lastFragment instanceof ChatActivity) {
             if (((ChatActivity) lastFragment).getChatActivityEnterView() != null) {
                 ((ChatActivity) lastFragment).getChatActivityEnterView().closeKeyboard();
@@ -141,17 +142,20 @@ public class BottomSheetTabs extends FrameLayout {
             doNotDismiss = true;
             BaseFragment chatActivity = ChatActivity.of(tab.props.botId);
             AndroidUtilities.runOnUIThread(() -> {
-                lastFragment.presentFragment(chatActivity);
+                if (currentAccount == UserConfig.selectedAccount && tab.belongsTo(currentAccount)) {
+                    lastFragment.presentFragment(chatActivity);
+                }
                 doNotDismiss = false;
             }, 220);
         }
     }
 
     public WebTabData tryReopenTab(WebViewRequestProps props) {
+        if (props == null || !props.isCurrentLogin() || props.currentAccount != currentAccount
+                || currentAccount != UserConfig.selectedAccount) return null;
         ArrayList<WebTabData> tabs = this.tabs.get(currentAccount);
         if (tabs == null) this.tabs.put(currentAccount, tabs = new ArrayList<>());
 
-        if (props == null) return null;
         for (int i = 0; i < tabs.size(); ++i) {
             WebTabData tab = tabs.get(i);
             if (props.equals(tab.props)) {
@@ -252,11 +256,22 @@ public class BottomSheetTabs extends FrameLayout {
     public static final HashMap<Integer, ArrayList<WebTabData>> tabs = new HashMap<>();
     public static final HashMap<Integer, ArrayList<TabDrawable>> tabDrawables = new HashMap<>();
 
+    public static void forgetRetired(int account) {
+        ArrayList<WebTabData> saved = tabs.get(account);
+        ArrayList<TabDrawable> drawables = tabDrawables.get(account);
+        if (drawables != null) drawables.removeIf(item -> !item.tab.belongsTo(account));
+        if (saved == null) return;
+        for (WebTabData tab : new ArrayList<>(saved)) {
+            if (!tab.belongsTo(account) && saved.remove(tab)) tab.destroy();
+        }
+    }
+
     public void updateCurrentAccount() {
         setCurrentAccount(UserConfig.selectedAccount);
     }
 
     public void setCurrentAccount(int account) {
+        forgetRetired(account);
         if (currentAccount != account) {
             currentAccount = account;
 
@@ -387,10 +402,11 @@ public class BottomSheetTabs extends FrameLayout {
         final ArrayList<WebTabData> tabs = getTabs();
         final ArrayList<TabDrawable> tabDrawables = getTabDrawables();
 
-        for (int i = 0; i < tabs.size(); ++i) {
-            tabs.get(i).destroy();
-        }
+        final ArrayList<WebTabData> removed = new ArrayList<>(tabs);
         tabs.clear();
+        // Detach the old drawables now. Only the animation holds them until its last frame.
+        BottomSheetTabs.tabDrawables.remove(currentAccount);
+        for (WebTabData tab : removed) tab.destroy();
         for (int i = 0; i < tabDrawables.size(); ++i) {
             TabDrawable drawable = tabDrawables.get(i);
             drawable.index = -1;
@@ -402,12 +418,14 @@ public class BottomSheetTabs extends FrameLayout {
     }
 
     public boolean tryRemoveTabWith(ArticleViewer articleViewer) {
-        for (int account = 0; account < this.tabs.size(); ++account) {
-            ArrayList<WebTabData> tabs = this.tabs.get(account);
+        if (articleViewer == null) return false;
+        for (int account : new ArrayList<>(BottomSheetTabs.tabs.keySet())) {
+            ArrayList<WebTabData> tabs = BottomSheetTabs.tabs.get(account);
             if (tabs != null) {
                 for (WebTabData tab : tabs) {
                     if (tab.articleViewer == articleViewer) {
-                        return removeTab(account, tab, true);
+                        removeTab(account, tab, true);
+                        return true;
                     }
                 }
             }
@@ -420,8 +438,13 @@ public class BottomSheetTabs extends FrameLayout {
             callback.run(true);
             return;
         }
-        if (!tab.confirmDismiss) {
-            removeTab(tab, true);
+        final int slot = currentAccount;
+        if (!tab.belongsTo(slot) || !getTabs(slot).contains(tab)) {
+            callback.run(false);
+            return;
+        }
+        if (!tab.confirmDismiss || tab.props == null) {
+            removeTab(slot, tab, true);
             callback.run(true);
             return;
         }
@@ -441,8 +464,10 @@ public class BottomSheetTabs extends FrameLayout {
             .setMessage(getString(R.string.BotWebViewChangesMayNotBeSaved))
             .setPositiveButton(getString(R.string.BotWebViewCloseAnyway), (d, w) -> {
                 clicked[0] = true;
-                removeTab(tab, true);
-                callback.run(true);
+                boolean current = slot == currentAccount && slot == UserConfig.selectedAccount
+                        && tab.belongsTo(slot) && getTabs(slot).contains(tab);
+                if (current) removeTab(slot, tab, true);
+                callback.run(current);
                 dialog[0].dismiss();
             })
             .setNegativeButton(getString(R.string.Cancel), (d, w) -> {
@@ -470,7 +495,7 @@ public class BottomSheetTabs extends FrameLayout {
         final ArrayList<WebTabData> tabs = getTabs(currentAccount);
         final ArrayList<TabDrawable> tabDrawables = getTabDrawables(currentAccount);
 
-        tabs.remove(tab);
+        if (tab == null || !tabs.remove(tab)) return false;
         if (destroy) {
             tab.destroy();
         }
@@ -482,7 +507,7 @@ public class BottomSheetTabs extends FrameLayout {
                 drawable.position = index;
             }
         }
-        updateMultipleTitle();
+        if (currentAccount == this.currentAccount) updateMultipleTitle();
         final ArrayList<TabDrawable> finalTabDrawables = tabDrawables;
         AndroidUtilities.runOnUIThread(() -> {
             for (int i = 0; i < finalTabDrawables.size(); ++i) {
@@ -494,10 +519,12 @@ public class BottomSheetTabs extends FrameLayout {
             }
             invalidate();
         }, 320);
-        updateVisibility(true);
-        invalidate();
-        if (accessibilityHelper != null) {
-            accessibilityHelper.invalidateRoot();
+        if (currentAccount == this.currentAccount) {
+            updateVisibility(true);
+            invalidate();
+            if (accessibilityHelper != null) {
+                accessibilityHelper.invalidateRoot();
+            }
         }
         return tabs.isEmpty();
     }
@@ -936,6 +963,13 @@ public class BottomSheetTabs extends FrameLayout {
     }
 
     public static class WebTabData {
+        private final org.telegram.messenger.LocalAccountSession originalLogin =
+                org.telegram.messenger.LocalAccountSession.capture(UserConfig.selectedAccount);
+
+        public boolean belongsTo(int account) {
+            return props != null ? props.currentAccount == account && props.isCurrentLogin()
+                    : originalLogin.account() == account && originalLogin.isCurrent();
+        }
 
         public WebViewRequestProps props;
         public Bundle webViewState;
@@ -951,6 +985,7 @@ public class BottomSheetTabs extends FrameLayout {
         public boolean allowSwipes = true;
 
         public Bitmap previewBitmap;
+        boolean destroyed;
         public Object previewNode;
 
         public boolean overrideActionBarColor;
@@ -999,6 +1034,8 @@ public class BottomSheetTabs extends FrameLayout {
         }
 
         public void destroy() {
+            if (destroyed) return;
+            destroyed = true;
             try {
                 if (webView != null) {
                     webView.destroy();
@@ -1009,6 +1046,17 @@ public class BottomSheetTabs extends FrameLayout {
                 }
             } catch (Exception e) {
                 FileLog.e(e);
+            } finally {
+                // Previews and favicons may still be shared by a drawing frame or by history.
+                previewBitmap = null;
+                previewNode = null;
+                favicon = null;
+                webView = null;
+                view2 = null;
+                webViewState = null;
+                articleViewer = null;
+                proxy = null;
+                sensors = null;
             }
         }
 

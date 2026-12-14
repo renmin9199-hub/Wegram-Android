@@ -1,5 +1,7 @@
 package org.telegram.ui.bots;
 
+import org.telegram.messenger.LocalAccountSession;
+
 import static org.telegram.messenger.AndroidUtilities.dp;
 import static org.telegram.ui.ActionBar.Theme.key_windowBackgroundWhiteBlackText;
 
@@ -113,6 +115,7 @@ public class BotWebViewMenuContainer extends FrameLayout implements Notification
     private long lastSwipeTime;
 
     private int currentAccount;
+    private LocalAccountSession login;
     private long botId;
     private String botUrl;
 
@@ -145,6 +148,7 @@ public class BotWebViewMenuContainer extends FrameLayout implements Notification
     ActionBarColorsAnimating actionBarColors;
 
     private Runnable pollRunnable = () -> {
+        if (login == null || !login.isCurrent()) return;
         if (!dismissed) {
             TLRPC.TL_messages_prolongWebView prolongWebView = new TLRPC.TL_messages_prolongWebView();
             prolongWebView.bot = MessagesController.getInstance(currentAccount).getInputUser(botId);
@@ -192,6 +196,7 @@ public class BotWebViewMenuContainer extends FrameLayout implements Notification
 
         tab.props = new WebViewRequestProps();
         tab.props.currentAccount = currentAccount;
+        tab.props.login = login;
         tab.props.botId = botId;
         tab.props.peerId = botId;
         tab.props.buttonUrl = botUrl;
@@ -227,7 +232,8 @@ public class BotWebViewMenuContainer extends FrameLayout implements Notification
 
     // not really used, tab is already open from BotWebViewAttachedSheet place
     public boolean restoreState(BaseFragment fragment, BottomSheetTabs.WebTabData tab) {
-        if (tab == null || tab.props == null) return false;
+        if (tab == null || tab.props == null || !tab.belongsTo(fragment.getCurrentAccount())) return false;
+        login = tab.props.login;
 //        setBackgroundColor(tab.backgroundColor, false);
 //        setActionBarColor(tab.actionBarColor, tab.overrideActionBarColor, false);
         currentAccount = tab.props.currentAccount;
@@ -892,10 +898,14 @@ public class BotWebViewMenuContainer extends FrameLayout implements Notification
      * Shows menu for the bot
      */
     public void show(int currentAccount, long botId, String botUrl) {
+        LocalAccountSession next = LocalAccountSession.capture(currentAccount);
+        if (!next.isCurrent()) return;
         dismissed = false;
-        if (this.currentAccount != currentAccount || this.botId != botId || !Objects.equals(this.botUrl, botUrl)) {
+        if (!next.equals(login) || this.botId != botId || !Objects.equals(this.botUrl, botUrl)) {
             isLoaded = false;
+            loadedResponse = null;
         }
+        login = next;
         this.currentAccount = currentAccount;
         this.botId = botId;
         this.botUrl = botUrl;
@@ -950,6 +960,9 @@ public class BotWebViewMenuContainer extends FrameLayout implements Notification
     }
 
     private void loadWebView() {
+        LocalAccountSession requestLogin = login;
+        if (requestLogin == null || !requestLogin.isCurrent()) return;
+        long requestBot = botId;
 //        if (loadedResponse != null) {
 //            processResponse(loadedResponse);
 //            return;
@@ -983,7 +996,7 @@ public class BotWebViewMenuContainer extends FrameLayout implements Notification
         req.from_bot_menu = true;
 
         ConnectionsManager.getInstance(currentAccount).sendRequest(req, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
-            processResponse(response);
+            if (requestLogin.equals(login) && requestLogin.isCurrent() && botId == requestBot) processResponse(response);
         }));
     }
 

@@ -23,8 +23,8 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
+import android.graphics.Canvas;
 import android.graphics.PorterDuff;
-import android.graphics.drawable.Drawable;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -114,6 +114,7 @@ import org.telegram.ui.Components.blur3.BlurredBackgroundDrawableViewFactory;
 import org.telegram.ui.Components.blur3.drawable.BlurredBackgroundDrawable;
 import org.telegram.ui.Components.blur3.drawable.color.impl.BlurredBackgroundProviderImpl;
 import org.telegram.ui.Components.inset.WindowAnimatedInsetsProvider;
+import org.telegram.utils.glass.fade.GlassFadeBlurredDrawable;
 import org.telegram.utils.localization.WegramStrings;
 
 import java.util.ArrayList;
@@ -127,6 +128,28 @@ public class ContactsActivity extends BaseFragment implements FactorAnimator.Tar
     private static final int ANIMATOR_ID_SECTION_LETTERS = 0;
     private static final int FOLDER_ASSIGN = 101;
     private static final int FOLDER_TAB_HEIGHT = DialogsActivity.FILTER_TABS_HEIGHT + 7 + 7;
+
+    private final Theme.ResourcesProvider wallpaperContactColors = new Theme.ResourcesProvider() {
+        @Override
+        public int getColor(int key) {
+            if (key == Theme.key_windowBackgroundWhiteGrayText && !searching
+                    && simpleActionBar != null && !simpleActionBar.isActionModeShowed()
+                    && hasThemedHeader() && DialogsActivity.ThemedPageReadability.hasPistachioCherryArtwork()) {
+                return DialogsActivity.ThemedPageReadability.PISTACHIO_CHERRY_SECONDARY_TEXT;
+            }
+            return Theme.getColor(key, getResourceProvider());
+        }
+
+        @Override
+        public Theme.ThemeInfo getEffectiveTheme() {
+            return Theme.getEffectiveTheme(getResourceProvider());
+        }
+
+        @Override
+        public boolean hasThemeKey(int key) {
+            return Theme.hasThemeKey(key, getResourceProvider());
+        }
+    };
 
     /** Section letters appear after the list fades in with the name sorting. */
     private final FactorAnimator animatorSectionLetters = new FactorAnimator(ANIMATOR_ID_SECTION_LETTERS,
@@ -335,6 +358,10 @@ public class ContactsActivity extends BaseFragment implements FactorAnimator.Tar
                     updateContactFolderTabsVisibility();
                 }
                 checkUi_floatingButtonVisible();
+                refreshWallpaperContactColors();
+                if (contentView != null) {
+                    contentView.invalidate();
+                }
             }
 
             @Override
@@ -347,6 +374,10 @@ public class ContactsActivity extends BaseFragment implements FactorAnimator.Tar
                 listViewAdapter.notifyDataSetChanged();
                 updateContactFolderTabsVisibility();
                 checkUi_floatingButtonVisible();
+                refreshWallpaperContactColors();
+                if (contentView != null) {
+                    contentView.invalidate();
+                }
             }
 
             @Override
@@ -418,6 +449,11 @@ public class ContactsActivity extends BaseFragment implements FactorAnimator.Tar
         }
         listViewAdapter = new ContactsAdapter(context, this, onlyUsers ? 1 : 0, needPhonebook, ignoreUsers, selectedContacts, inviteViaLink) {
             @Override
+            protected UserCell createContactUserCell(Context context) {
+                return hasThemedHeader() ? createWallpaperContactCell(context, 58) : super.createContactUserCell(context);
+            }
+
+            @Override
             public void notifyDataSetChanged() {
                 super.notifyDataSetChanged();
                 if (listView != null && listView.getAdapter() == this) {
@@ -447,6 +483,65 @@ public class ContactsActivity extends BaseFragment implements FactorAnimator.Tar
         listViewAdapter.includeSearch = false;
 
         fragmentView = contentView = new SizeNotifierFrameLayout(context) {
+            private float themedToolbarListClip;
+
+            @Override
+            protected void onSizeChanged(int w, int h, int oldw, int oldh) {
+                super.onSizeChanged(w, h, oldw, oldh);
+                if (w != oldw && hasThemedHeader()) {
+                    WegramDialogsHeader.prepare(this, w);
+                }
+            }
+
+            @Override
+            protected void dispatchDraw(Canvas canvas) {
+                themedToolbarListClip = 0f;
+                int actionBarFadeAlpha = 255;
+                if (hasThemedHeader()) {
+                    final float modeAlpha = 1f - Math.max(simpleActionBar.getSearchFactor(), simpleActionBar.getActionModeFactor());
+                    if (WegramDialogsHeader.draw(canvas, this, 0, getHeight(), modeAlpha)) {
+                        actionBarFadeAlpha = Math.round(255 * (1f - modeAlpha));
+                        final float toolbarBottom = toolbarClipBottom();
+                        themedToolbarListClip = toolbarBottom * modeAlpha;
+                        final RecyclerView.Adapter<?> adapter = listView.getAdapter();
+                        final boolean hasRows = adapter == listViewAdapter ? !listViewAdapter.isEmpty()
+                                : adapter != null && adapter.getItemCount() > 0;
+                        DialogsActivity.ThemedPageReadability.draw(canvas, this, hasRows, true, modeAlpha);
+                        if (modeAlpha < 1f) {
+                            postInvalidateOnAnimation();
+                        }
+                    }
+                }
+                if (simpleActionBar.getBackground() instanceof GlassFadeBlurredDrawable fade
+                        && fade.getAlpha() != actionBarFadeAlpha) {
+                    fade.setAlpha(actionBarFadeAlpha);
+                }
+                super.dispatchDraw(canvas);
+            }
+
+            private float toolbarClipBottom() {
+                float bottom = simpleActionBar.getBottom();
+                if (contactFolderTabs != null && contactFolderTabs.getVisibility() == View.VISIBLE) {
+                    bottom = Math.max(bottom, contactFolderTabs.getY() + contactFolderTabs.getHeight());
+                }
+                if (listView.getLayoutParams() instanceof MarginLayoutParams layout) {
+                    bottom = Math.max(bottom, layout.topMargin + listView.getPaddingTop());
+                }
+                return Math.min(bottom, getHeight());
+            }
+
+            @Override
+            protected boolean drawChild(Canvas canvas, View child, long drawingTime) {
+                if (child != listView || themedToolbarListClip <= 0f) {
+                    return super.drawChild(canvas, child, drawingTime);
+                }
+                final int save = canvas.save();
+                canvas.clipRect(0, themedToolbarListClip, getWidth(), getHeight());
+                final boolean result = super.drawChild(canvas, child, drawingTime);
+                canvas.restoreToCount(save);
+                return result;
+            }
+
             @Override
             protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
                 measureChildWithMargins(simpleActionBar, widthMeasureSpec, 0, heightMeasureSpec, 0);
@@ -1119,6 +1214,25 @@ public class ContactsActivity extends BaseFragment implements FactorAnimator.Tar
         }
     }
 
+    private UserCell createWallpaperContactCell(Context context, int avatarPadding) {
+        return new UserCell(context, avatarPadding, 1, false, wallpaperContactColors) {
+            @Override
+            protected void onAttachedToWindow() {
+                super.onAttachedToWindow();
+                updateColors();
+            }
+        };
+    }
+
+    private void refreshWallpaperContactColors() {
+        if (listView == null || !hasThemedHeader() || !DialogsActivity.ThemedPageReadability.hasPistachioCherryArtwork()) return;
+        for (int i = 0; i < listView.getChildCount(); i++) {
+            if (listView.getChildAt(i) instanceof UserCell cell) {
+                cell.updateColors();
+            }
+        }
+    }
+
     private void setContactsEmptyView(View desired) {
         View previous = listView.getEmptyView();
         if (previous != desired) {
@@ -1248,7 +1362,10 @@ public class ContactsActivity extends BaseFragment implements FactorAnimator.Tar
         @NonNull
         @Override
         public RecyclerView.ViewHolder onCreateViewHolder(@NonNull ViewGroup parent, int viewType) {
-            UserCell cell = new UserCell(parent.getContext(), 8, 1, false, getResourceProvider());
+            final Theme.ResourcesProvider resources = getResourceProvider();
+            UserCell cell = hasThemedHeader() && resources == null
+                    ? createWallpaperContactCell(parent.getContext(), 8)
+                    : new UserCell(parent.getContext(), 8, 1, false, resources);
             cell.setLayoutParams(new RecyclerView.LayoutParams(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
             cell.avatarImageView.getImageReceiver().setCurrentAccount(currentAccount);
             return new RecyclerListView.Holder(cell);
@@ -1284,6 +1401,10 @@ public class ContactsActivity extends BaseFragment implements FactorAnimator.Tar
             AndroidUtilities.hideKeyboard(fragmentView.findFocus());
             simpleActionBar.setActionModeCount(selectedContacts.size(), false);
             simpleActionBar.showActionMode();
+            refreshWallpaperContactColors();
+            if (contentView != null) {
+                contentView.invalidate();
+            }
         }
 
         simpleActionBar.setActionModeCount(selectedContacts.size(), updateAnimated);
@@ -1295,6 +1416,10 @@ public class ContactsActivity extends BaseFragment implements FactorAnimator.Tar
 
     private void hideActionMode() {
         simpleActionBar.hideActionMode();
+        refreshWallpaperContactColors();
+        if (contentView != null) {
+            contentView.invalidate();
+        }
         int count = listView.getChildCount();
         for (int i = 0; i < count; i++) {
             View view = listView.getChildAt(i);
@@ -1506,10 +1631,19 @@ public class ContactsActivity extends BaseFragment implements FactorAnimator.Tar
     @Override
     public void onResume() {
         super.onResume();
+        if (hasThemedHeader()) {
+            WegramDialogsHeader.onResume(contentView);
+        }
         if (listViewAdapter != null) {
             listViewAdapter.notifyDataSetChanged();
         }
         refreshContactFolders();
+    }
+
+    private boolean hasThemedHeader() {
+        return delegate == null && !returnAsResult && !destroyAfterSelect && !createSecretChat
+                && !onlyUsers && chatId == 0 && channelId == 0 && !inPreviewMode
+                && WegramDialogsHeader.usesAppTheme(getResourceProvider());
     }
 
     @Override
@@ -1916,6 +2050,9 @@ public class ContactsActivity extends BaseFragment implements FactorAnimator.Tar
                 listView.invalidate();
             }
             if (contentView != null) {
+                if (hasThemedHeader()) {
+                    WegramDialogsHeader.prepare(contentView, contentView.getWidth());
+                }
                 contentView.invalidate();
             }
             if (contactFolderTabs != null) {

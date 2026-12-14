@@ -14,8 +14,37 @@ parser.add_argument('--jdk', type=Path, required=True)
 args = parser.parse_args()
 root = Path(__file__).resolve().parents[2]
 files = {
-'android/content/Context.java':'''package android.content; public class Context { public static final String NOTIFICATION_SERVICE="notification"; public Object getSystemService(String s){return android.app.Service.manager;} public String getString(int id){return "string"+id;} }''',
-'android/content/Intent.java':'''package android.content; public class Intent { public static final String ACTION_MAIN="main", CATEGORY_LAUNCHER="launcher", ACTION_BOOT_COMPLETED="boot", ACTION_MY_PACKAGE_REPLACED="replaced"; public static final int FLAG_ACTIVITY_NEW_TASK=1,FLAG_ACTIVITY_CLEAR_TOP=2; public String action; public int flags; public Class<?> target; public Intent(){} public Intent(Context c,Class<?> target){this.target=target;} public Intent setAction(String v){action=v;return this;} public String getAction(){return action;} public Intent addCategory(String v){return this;} public Intent addFlags(int v){flags|=v;return this;} }''',
+'android/content/Context.java':'''package android.content; public class Context {
+ public static final String NOTIFICATION_SERVICE="notification";
+ public final java.util.List<Intent> broadcasts=new java.util.ArrayList<>();
+ public void sendBroadcast(Intent intent){broadcasts.add(intent);}
+ public Object getSystemService(String s){return android.app.Service.manager;}
+ public String getString(int id){return "string"+id;}
+}''',
+'android/content/Intent.java':'''package android.content; public class Intent {
+ public static final String ACTION_MAIN="main", CATEGORY_LAUNCHER="launcher", ACTION_BOOT_COMPLETED="boot", ACTION_MY_PACKAGE_REPLACED="replaced";
+ public static final int FLAG_ACTIVITY_NEW_TASK=1,FLAG_ACTIVITY_CLEAR_TOP=2;
+ public String action,extra; public int flags; public Class<?> target; public int[] ids;
+ public Intent(){} public Intent(Context c,Class<?> target){this.target=target;}
+ public Intent putExtra(String key,int[] value){extra=key;ids=value;return this;}
+ public Intent setAction(String v){action=v;return this;} public String getAction(){return action;}
+ public Intent addCategory(String v){return this;} public Intent addFlags(int v){flags|=v;return this;}
+}''',
+'android/content/ComponentName.java':'''package android.content;
+ public record ComponentName(Context context, Class<?> provider) {}''',
+'android/appwidget/AppWidgetManager.java':'''package android.appwidget;
+ import android.content.*;
+ public class AppWidgetManager {
+  public static final String ACTION_APPWIDGET_UPDATE="refresh", EXTRA_APPWIDGET_IDS="ids";
+  public static AppWidgetManager instance=new AppWidgetManager();
+  public static AppWidgetManager getInstance(Context c){return instance;}
+  public final java.util.Map<Class<?>,int[]> ids=new java.util.HashMap<>();
+  public int[] getAppWidgetIds(ComponentName name){return ids.getOrDefault(name.provider(),new int[0]);}
+ }''',
+'org/telegram/messenger/WidgetProviders.java':'''package org.telegram.messenger;
+ import android.content.*;
+ class ChatsWidgetProvider extends BroadcastReceiver {public void onReceive(Context c,Intent i){}}
+ class ContactsWidgetProvider extends BroadcastReceiver {public void onReceive(Context c,Intent i){}}''',
 'android/content/BroadcastReceiver.java':'''package android.content; public abstract class BroadcastReceiver { public abstract void onReceive(Context c,Intent i); }''',
 'android/os/IBinder.java':'''package android.os; public interface IBinder {}''',
 'android/os/Build.java':'''package android.os; public class Build { public static class VERSION { public static int SDK_INT=34; } public static class VERSION_CODES { public static final int M=23,N=24,O=26; } }''',
@@ -79,8 +108,23 @@ public class ServiceLifecycleTest {
   reset(34);BackgroundConnectionPolicy.run=false;NotificationsService disabled=new NotificationsService();disabled.onCreate();check(ApplicationLoader.initCalls==0,"disabled cold start avoids native init");check(disabled.onStartCommand(null,0,1)==Service.START_NOT_STICKY,"disabled cold start stops");check(disabled.removals==1,"disabled cold start removes temporary foreground");
   reset(34);Service.reject=true;NotificationsService rejected=new NotificationsService();rejected.onCreate();check(ApplicationLoader.initCalls==0&&rejected.stops==1,"promotion rejection stops without init");check(rejected.onStartCommand(null,0,1)==Service.START_NOT_STICKY,"rejection no restart storm");check(FileLog.failures>0&&ApplicationLoader.events.toString().equals("[start failed]"),"promotion rejection recorded and reported to loader");
   reset(34);AppStartReceiver receiver=new AppStartReceiver();receiver.onReceive(new Context(),new Intent().setAction("org.telegram.start"));check(ApplicationLoader.startOpportunities==0,"legacy broadcast ignored");SharedConfig.passcodeHash="configured";receiver.onReceive(new Context(),new Intent().setAction(Intent.ACTION_BOOT_COMPLETED));check(ApplicationLoader.startOpportunities==1&&SharedConfig.appLocked,"boot delegates the start decision and preserves lock");
-  reset(34);receiver.onReceive(new Context(),new Intent().setAction(Intent.ACTION_MY_PACKAGE_REPLACED));
+  reset(34);Context upgrade=new Context();
+  var widgets=android.appwidget.AppWidgetManager.instance;
+  widgets.ids.put(ChatsWidgetProvider.class,new int[]{11,12});
+  widgets.ids.put(ContactsWidgetProvider.class,new int[]{21});
+  receiver.onReceive(upgrade,new Intent().setAction(Intent.ACTION_MY_PACKAGE_REPLACED));
   check(org.telegram.ui.LauncherIconController.repairs==1&&ApplicationLoader.startOpportunities==1,"upgrade repairs the icon and delegates the start decision");
+  check(upgrade.broadcasts.size()==2,"upgrade refreshes both widget providers");
+  for (Intent update:upgrade.broadcasts) {
+   check("refresh".equals(update.action)&&"ids".equals(update.extra)&&widgets.ids.remove(update.target)==update.ids,
+       "each provider receives its own installed widget IDs");
+  }
+  upgrade.broadcasts.clear();
+  receiver.onReceive(upgrade,new Intent().setAction(Intent.ACTION_MY_PACKAGE_REPLACED));
+  check(upgrade.broadcasts.isEmpty(),"no broadcasts without installed widgets");
+  android.appwidget.AppWidgetManager.instance=null;
+  receiver.onReceive(upgrade,new Intent().setAction(Intent.ACTION_MY_PACKAGE_REPLACED));
+  check(upgrade.broadcasts.isEmpty(),"missing widget manager is harmless");
   System.out.println("PASS: "+assertions+" lifecycle assertions; APIs 21/23/26/34/36, policy stop, FGS rejection, boot and upgrade receivers.");
  }
 }'''

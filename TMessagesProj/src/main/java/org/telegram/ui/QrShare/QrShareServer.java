@@ -76,6 +76,11 @@ final class QrShareServer implements NotificationCenter.NotificationCenterDelega
     }
 
     private final int account;
+    private final org.telegram.messenger.NativeAccountCache session;
+
+    static void retire(int account) {
+        localThemes[account] = null;
+    }
     private final QrShareView view;
     private final Link link;
 
@@ -134,11 +139,13 @@ final class QrShareServer implements NotificationCenter.NotificationCenterDelega
 
     QrShareServer(int account, QrShareView view, Link link) {
         this.account = account;
+        this.session = org.telegram.messenger.NativeAccountCache.get(account);
         this.view = view;
         this.link = link;
     }
 
     void start() {
+        if (!session.current()) return;
         view.setTimerOnly(link.contactToken);
         view.setTemporaryLink(link.contactToken);
         final LocalTheme local = localThemes(account).get(link.peerId);
@@ -181,7 +188,7 @@ final class QrShareServer implements NotificationCenter.NotificationCenterDelega
         // the last choice is still saved
         AndroidUtilities.cancelRunOnUIThread(saveTheme);
         saveTheme();
-        if (tokenRequestId != 0) {
+        if (session.current() && tokenRequestId != 0) {
             ConnectionsManager.getInstance(account).cancelRequest(tokenRequestId, true);
             tokenRequestId = 0;
         }
@@ -189,6 +196,7 @@ final class QrShareServer implements NotificationCenter.NotificationCenterDelega
 
     @Override
     public void didReceivedNotification(int id, int account, Object... args) {
+        if (!session.current()) return;
         if (id == NotificationCenter.privacyRulesUpdated) {
             // the paid messages setting has come or changed
             updateFee();
@@ -205,11 +213,12 @@ final class QrShareServer implements NotificationCenter.NotificationCenterDelega
     }
 
     private SharedPreferences getPrefs() {
-        return MessagesController.getMainSettings(account);
+        return session.preferences("qr_tokens");
     }
 
     /** The chip with the fee; the permanent free code of the last time comes back once there is a fee. */
     private void updateFee() {
+        if (!session.current()) return;
         final long stars = getFeeStars();
         view.setFeeStars(stars);
         if (stars > 0 && !freeModeRestored) {
@@ -242,6 +251,7 @@ final class QrShareServer implements NotificationCenter.NotificationCenterDelega
     /* Ticks: the temporary codes and the contact token */
 
     private void tick() {
+        if (!session.current()) return;
         AndroidUtilities.cancelRunOnUIThread(tick);
         if (released) {
             return;
@@ -258,8 +268,10 @@ final class QrShareServer implements NotificationCenter.NotificationCenterDelega
     }
 
     private void requestContactToken() {
+        if (!session.current()) return;
         contactTokenRequestTime = SystemClock.elapsedRealtime();
         MessagesController.getInstance(account).requestContactToken(token -> {
+            if (!session.current()) return;
             if (released || token == null) {
                 return;
             }
@@ -275,6 +287,7 @@ final class QrShareServer implements NotificationCenter.NotificationCenterDelega
 
     /** The chip has switched the mode; the free modes need a code of their kind. */
     void onFeeMode(int newMode) {
+        if (!session.current()) return;
         if (mode == newMode) {
             return;
         }
@@ -304,6 +317,7 @@ final class QrShareServer implements NotificationCenter.NotificationCenterDelega
 
     /** "Reset Code": all the codes are revoked; with the timer a temporary one from a new secret comes at once. */
     void onResetCode() {
+        if (!session.current()) return;
         requestToken(true, mode == QrShareView.FEE_TIMER);
     }
 
@@ -321,8 +335,9 @@ final class QrShareServer implements NotificationCenter.NotificationCenterDelega
     }
 
     private void requestToken(boolean revoke, boolean temporary) {
+        if (!session.current()) return;
         // the latest request wins, e.g. when the timer is switched on and off quickly
-        if (tokenRequestId != 0) {
+        if (session.current() && tokenRequestId != 0) {
             ConnectionsManager.getInstance(account).cancelRequest(tokenRequestId, true);
         }
         final TLRPC.TL_contacts_exportNoPaidMessagesToken req = new TLRPC.TL_contacts_exportNoPaidMessagesToken();
@@ -330,6 +345,7 @@ final class QrShareServer implements NotificationCenter.NotificationCenterDelega
         req.temporary = temporary;
         final int[] requestId = new int[1];
         requestId[0] = tokenRequestId = ConnectionsManager.getInstance(account).sendRequestTyped(req, AndroidUtilities::runOnUIThread, (res, err) -> {
+            if (!session.current()) return;
             if (tokenRequestId != requestId[0] || released) {
                 return;
             }
@@ -404,6 +420,7 @@ final class QrShareServer implements NotificationCenter.NotificationCenterDelega
     }
 
     private void onFullTheme(@Nullable TLRPC.ShareTheme res) {
+        if (!session.current()) return;
         if (released) {
             return;
         }
@@ -528,6 +545,7 @@ final class QrShareServer implements NotificationCenter.NotificationCenterDelega
      * built-in table) is applied again, now with its server id known.
      */
     void onPaletteChanged() {
+        if (!session.current()) return;
         if (released) {
             return;
         }
@@ -555,6 +573,7 @@ final class QrShareServer implements NotificationCenter.NotificationCenterDelega
 
     /** The user has changed the theme: it is saved from what the screen shows (a gift, else the emoji with the colour). */
     void onThemeChanged() {
+        if (!session.current()) return;
         themeChangedByUser = true;
         backdropWaitsForIds = false;
         if (!link.themeEditable) {
@@ -645,6 +664,7 @@ final class QrShareServer implements NotificationCenter.NotificationCenterDelega
     }
 
     private void saveTheme() {
+        if (!session.current()) return;
         if (pendingTheme == null) {
             return;
         }
@@ -664,6 +684,7 @@ final class QrShareServer implements NotificationCenter.NotificationCenterDelega
         final int account = this.account;
         final long peerId = link.peerId;
         requestId[0] = themeRequestId = ConnectionsManager.getInstance(account).sendRequestTyped(req, AndroidUtilities::runOnUIThread, (res, err) -> {
+            if (!session.current()) return;
             if (themeRequestId == requestId[0]) {
                 themeRequestId = 0;
             }

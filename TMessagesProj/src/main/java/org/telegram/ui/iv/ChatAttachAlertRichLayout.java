@@ -1169,7 +1169,7 @@ public class ChatAttachAlertRichLayout extends ChatAttachAlert.AttachAlertLayout
     private void openLocationPicker(BlockRow row) {
         if (parentAlert.baseFragment == null) return;
         if (row == null || !(row.block instanceof TL_iv.pageBlockMap)) return;
-        if (!AndroidUtilities.isMapsInstalled(parentAlert.baseFragment)) return;
+        if (!org.telegram.messenger.WegramMaps.canPick(getContext()) || !AndroidUtilities.isMapsInstalled(parentAlert.baseFragment)) return;
         final ChatAttachAlert pickerAlert = new ChatAttachAlert(getContext(), parentAlert.baseFragment, false, false, false, null);
         pickerAlert.setDelegate(new ChatAttachAlert.ChatAttachViewDelegate() {
             @Override

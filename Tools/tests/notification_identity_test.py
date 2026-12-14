@@ -30,8 +30,8 @@ def persistence_harness(source):
     getter = extract_block(config, 'public String getNotificationSessionId()')
     selector = extract_block(config, 'public static void setSelectedAccount(int account)')
     logout = extract_block(config, 'public void clearConfig()')
-    assert 'clearConfig(true);' in logout, 'Normal logout must invoke the shared invalidation path'
-    clear = extract_block(config, 'void clearConfig(boolean clearSharedConfigWhenLast)')
+    assert 'clearConfig(true, 0, null);' in logout, 'Normal logout must invoke the shared invalidation path'
+    clear = extract_block(config, 'private boolean clearConfig(boolean clearSharedConfigWhenLast,')
     invalidation = extract_block(clear, 'synchronized (sync)')
     return '''package persistence;
 import java.util.*;
@@ -53,9 +53,13 @@ class UserConfig {
  static final UserConfig[] instances=new UserConfig[10];
  static UserConfig getInstance(int a){if(instances[a]==null)instances[a]=new UserConfig(a);return instances[a];}
  void loadConfig(boolean startAccount){selectedAccount=getPreferences().getInt("selectedAccount",0);}
- void markActivated(boolean active){}
+ void markActivated(boolean active){} void resetSessionState(){}
+ boolean matchesLoginSession(long owner, String session){throw new AssertionError("ordinary logout checked a deletion session");}
+ boolean persistDeletedSlotPreferences(){throw new AssertionError("ordinary logout used a deletion write");}
  UserConfig(int a){prefs=new Preferences(a);} Preferences getPreferences(){return prefs;}
-''' + getter + '\n' + selector + '\npublic void clearConfig(){' + invalidation + '''}
+''' + getter + '\n' + selector + '\npublic void clearConfig(){invalidateAccount(true,0,null);}' + '''
+ private boolean invalidateAccount(boolean clearSharedConfigWhenLast,long deletionOwner,String deletionSession){
+''' + invalidation + ''' return true;}
 }
 class BackgroundConnectionPolicy { static void onSelectedAccountChanged(){} }
 class WegramPrivateChatProtection { static void onForegroundAccountChanged(){} }
@@ -107,7 +111,25 @@ def verify_open_chat_wiring(root):
     java = main / 'java/org/telegram'
     launcher = (java / 'ui/LaunchActivity.java').read_text(encoding='utf-8')
     open_intent = extract_block(launcher, 'private boolean handleIntent(Intent intent, boolean isNew, boolean restore, boolean fromPassword, Browser.Progress')
-    assert open_intent.index('!NotificationAccountIdentity.isCurrent') < open_intent.index('switchToAccount')
+    assert open_intent.index('NotificationAccountIdentity.isCurrent(intent, requestedAccount)') < open_intent.index('switchToAccount')
+    assert 'trustedAccount ? requestedAccount : fallbackAccount' in open_intent
+    assert open_intent.index('if (passcodeRequired)') < open_intent.index('if (!passcodeRequired)')
+    assert open_intent.index('if (!passcodeRequired)') < open_intent.index('switchToAccount')
+    assert 'final boolean sharing = Intent.ACTION_SEND.equals(intent.getAction());' in open_intent
+    assert 'final boolean trustedAccount = !sharing &&' in open_intent
+    assert 'if (!sharing && !trustedAccount &&' in open_intent
+    locked = extract_block(open_intent, 'if (passcodeRequired)')
+    assert locked.index('passcodeSaveIntent = intent;') < locked.index('return false;')
+    resolve = 'dialogId = resolveDirectShareDialog(intent, currentAccount);'
+    assert open_intent.index(locked) < open_intent.index(resolve) < open_intent.index('openDialogsToSend(false)')
+    assert 'openDialogsToSend(false)' in extract_block(open_intent[open_intent.index(resolve):], 'if (dialogId == 0)')
+    publisher = extract_block((java / 'messenger/MediaDataController.java').read_text(encoding='utf-8'),
+                              'public void buildShortcuts()')
+    for extra in ('NotificationAccountIdentity.attach(shortcutIntent, currentAccount)',
+                  'shortcutIntent.putExtra("dialogId", peerId)', 'shortcutIntent.putExtra("hash", SharedConfig.directShareHash)'):
+        assert publisher.index(extra) < publisher.index('.setIntent(shortcutIntent)')
+    for handler in ('GiftInfoBottomSheet.handleIntent', 'GiftRecipientSheet.handleIntent', 'AndroidUtilities.handleProxyIntent'):
+        assert open_intent.index('switchToAccount') < open_intent.index(handler)
     assert 'OpenChatReceiver.isOpenChatAction(intent)' in open_intent
     assert open_intent.index('OpenAttachedMenuBotReceiver.getShortcutBotId') < open_intent.index('switchToAccount')
     attached = extract_block(launcher, 'private void processAttachedMenuBotFromShortcut(')
@@ -123,6 +145,10 @@ STUBS = {
     'android/content/Intent.java': '''package android.content;
 public class Intent {
  private final java.util.Map<String,Object> extras = new java.util.HashMap<>();
+ public static final String CATEGORY_BROWSABLE="android.intent.category.BROWSABLE";
+ private String category;
+ public Intent addCategory(String value){category=value;return this;}
+ public boolean hasCategory(String value){return value.equals(category);}
  private String action;
  public Intent(){}
  public Intent(Context context, Class<?> type){}
@@ -179,7 +205,18 @@ class UserConfig {
  boolean isClientActivated(){return active;} long getClientUserId(){return userId;} String getNotificationSessionId(){return session;}
  long getLocalDataSession(long owner){return active&&owner==userId?1:0;}
 }
-class ApplicationLoader { static void postInitApplication(){} }
+class ApplicationLoader { static final Object applicationContext=new Object(); static void postInitApplication(){} }
+class SharedConfig { static boolean directShare=true; static String directShareHash="device-hash"; }
+class ShortcutInfoCompat {
+ final String id; final android.content.Intent intent;
+ ShortcutInfoCompat(String id,android.content.Intent intent){this.id=id;this.intent=intent;}
+ String getId(){return id;} android.content.Intent getIntent(){return intent;}
+}
+class ShortcutManagerCompat {
+ static final String EXTRA_SHORTCUT_ID="android.intent.extra.shortcut.ID";
+ static List<ShortcutInfoCompat> shortcuts=new ArrayList<>();
+ static List<ShortcutInfoCompat> getDynamicShortcuts(Object context){return shortcuts;}
+}
 class FileLog { static void e(Throwable error){} }
 class Queue { final ArrayDeque<Runnable> tasks=new ArrayDeque<>(); void postRunnable(Runnable r){tasks.add(r);} void drain(){while(!tasks.isEmpty())tasks.remove().run();} }
 class AndroidUtilities { static Queue ui=new Queue(); static void runOnUIThread(Runnable r){ui.postRunnable(r);} }
@@ -227,6 +264,46 @@ public class NotificationIdentityHarness {
  static int assertions;
  static void check(boolean b,String msg){assertions++;if(!b)throw new AssertionError(msg);}
  static Intent notification(int a){Intent i=new Intent();NotificationAccountIdentity.attach(i,a);return i;}
+ /* DIRECT_SHARE_RESOLVER */
+ static void verifyDirectShare(){
+  UserConfig.selectedAccount=8;
+  UserConfig owner=UserConfig.getInstance(8);
+  final long did=-5000000033L;
+  final String key="did3_"+did;
+  final String hash=SharedConfig.directShareHash;
+  Intent share=new Intent().putExtra(ShortcutManagerCompat.EXTRA_SHORTCUT_ID,key);
+  Intent target=notification(8).putExtra("dialogId",did).putExtra("hash",hash);
+  Intent unsigned=new Intent().putExtra("dialogId",did).putExtra("hash",hash);
+  check(resolveDirectShareDialog(share,8)==0,"removed shortcut opens picker");
+  ShortcutManagerCompat.shortcuts.add(new ShortcutInfoCompat(key,unsigned));
+  check(resolveDirectShareDialog(share,8)==0,"hash alone cannot identify a published login");
+  check(resolveDirectShareDialog(unsigned,8)==0,"hash alone cannot identify a direct target");
+  ShortcutManagerCompat.shortcuts.set(0,new ShortcutInfoCompat(key,target));
+  check(resolveDirectShareDialog(share,8)==did,"current login can use a chooser shortcut ID");
+  check(resolveDirectShareDialog(target,8)==did,"current login can use inline target extras");
+  UserConfig.selectedAccount=9;
+  check(resolveDirectShareDialog(share,9)==0,"cached shortcut from another account opens picker");
+  check(resolveDirectShareDialog(target,9)==0,"inline target from another account opens picker");
+  check(resolveDirectShareDialog(share,8)==0,"outdated activity account opens picker");
+  UserConfig.selectedAccount=8;
+  String original=owner.session;
+  owner.session="new-login";
+  check(resolveDirectShareDialog(share,8)==0,"same owner re-login opens picker");
+  check(resolveDirectShareDialog(target,8)==0,"stale inline target opens picker");
+  owner.session=original;
+  owner.userId++;
+  check(resolveDirectShareDialog(share,8)==0,"reused slot opens picker");
+  owner.userId--;
+  SharedConfig.directShareHash="rotated";
+  check(resolveDirectShareDialog(share,8)==0,"mismatched hash opens picker");
+  SharedConfig.directShareHash=null;
+  check(resolveDirectShareDialog(share,8)==0,"missing hash opens picker");
+  SharedConfig.directShareHash=hash;
+  SharedConfig.directShare=false;
+  check(resolveDirectShareDialog(share,8)==0,"disabled direct share opens picker");
+  SharedConfig.directShare=true;
+  check(resolveDirectShareDialog(share.addCategory(Intent.CATEGORY_BROWSABLE),8)==0,"browsable share opens picker");
+ }
  static Intent message(int a,long did){
   Intent i=notification(a).putExtra("dialog_id",did).putExtra("max_id",42).putExtra("mid",42).putExtra("did",did);
   Bundle reply=new Bundle();reply.text="hello";return i.putExtra("remote",reply);
@@ -368,6 +445,8 @@ public class NotificationIdentityHarness {
   check(!PushAccountRouter.isCurrent(5,5000000005L,UserConfig.getInstance(5).session),"inactive push session rejected");
   verifyShortcuts();
   verifyAttachedBotShortcuts();
+  verifyDirectShare();
+  System.out.println("PASS direct share: current login and hash required for shortcut IDs and inline targets.");
   System.out.println("PASS "+assertions+" assertions: ten slot identities, high-slot reply/read/callback routing, logout/reuse, same-user relogin, stale navigation, delayed reply/read/repeat rejection, strict 64-bit push account parsing/routing.");
  }
 }'''
@@ -381,12 +460,14 @@ def main():
     root = Path(__file__).resolve().parents[2]
     verify_open_chat_wiring(root)
     source = root / 'TMessagesProj/src/main/java/org/telegram/messenger'
+    resolver = extract_block((source.parent / 'ui/LaunchActivity.java').read_text(encoding='utf-8'),
+                             'private static long resolveDirectShareDialog(')
     with tempfile.TemporaryDirectory(prefix='notification-identity-') as temp:
         folder = Path(temp)
         for name, text in STUBS.items():
             path = folder/name
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(text, encoding='utf-8')
+            path.write_text(text.replace('/* DIRECT_SHARE_RESOLVER */', resolver), encoding='utf-8')
         persistence = folder/'persistence/SessionPersistenceHarness.java'
         persistence.parent.mkdir()
         persistence.write_text(persistence_harness(source), encoding='utf-8')

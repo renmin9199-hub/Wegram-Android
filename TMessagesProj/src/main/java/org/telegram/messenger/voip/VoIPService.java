@@ -116,6 +116,7 @@ import org.telegram.messenger.MessageObject;
 import org.telegram.messenger.MessagesController;
 import org.telegram.messenger.MessagesStorage;
 import org.telegram.messenger.NotificationCenter;
+import org.telegram.messenger.NotificationAccountIdentity;
 import org.telegram.messenger.NotificationsController;
 import org.telegram.messenger.R;
 import org.telegram.messenger.SharedConfig;
@@ -986,7 +987,7 @@ public class VoIPService extends Service implements SensorEventListener, AudioMa
 			if (intent.getBooleanExtra("start_incall_activity", false)) {
 				Intent intent1 = new Intent(this, LaunchActivity.class).setAction(user != null ? "voip" : "voip_chat").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
 				if (chat != null) {
-					intent1.putExtra("currentAccount", currentAccount);
+					NotificationAccountIdentity.attach(intent1, currentAccount);
 				}
 				startActivity(intent1);
 			}
@@ -4281,7 +4282,7 @@ public class VoIPService extends Service implements SensorEventListener, AudioMa
 	private void showNotification(String name, Bitmap photo) {
 		Intent intent = new Intent(this, LaunchActivity.class).setAction(groupCall != null ? "voip_chat" : "voip");
 		if (groupCall != null) {
-			intent.putExtra("currentAccount", currentAccount);
+			NotificationAccountIdentity.attach(intent, currentAccount);
 		}
 		Notification.Builder builder = new Notification.Builder(this)
 				.setContentText(name)

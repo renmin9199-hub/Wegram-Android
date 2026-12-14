@@ -85,6 +85,7 @@ import org.telegram.messenger.FileLog;
 import org.telegram.messenger.FilePathDatabase;
 import org.telegram.messenger.FourierTransform;
 import org.telegram.messenger.MessageObject;
+import org.telegram.messenger.NativeAccountCache;
 import org.telegram.messenger.MessagesController;
 import org.telegram.messenger.NotificationCenter;
 import org.telegram.messenger.R;
@@ -445,11 +446,11 @@ public class VideoPlayer implements Player.Listener, VideoListener, AnalyticsLis
 
     public static Quality getSavedQuality(ArrayList<Quality> qualities, MessageObject messageObject) {
         if (messageObject == null) return null;
-        return getSavedQuality(qualities, messageObject.getDialogId(), messageObject.getId());
+        return getSavedQuality(qualities, messageObject.currentAccount, messageObject.getDialogId(), messageObject.getId());
     }
 
-    public static Quality getSavedQuality(ArrayList<Quality> qualities, long did, int mid) {
-        final SharedPreferences preferences = ApplicationLoader.applicationContext.getSharedPreferences("media_saved_pos", Activity.MODE_PRIVATE);
+    public static Quality getSavedQuality(ArrayList<Quality> qualities, int account, long did, int mid) {
+        final SharedPreferences preferences = NativeAccountCache.get(account).preferences("progress");
         final String setting = preferences.getString(did + "_" + mid + "q2", "");
         if (TextUtils.isEmpty(setting)) return null;
         for (Quality q : qualities) {
@@ -461,30 +462,23 @@ public class VideoPlayer implements Player.Listener, VideoListener, AnalyticsLis
 
     public static void saveQuality(Quality q, MessageObject messageObject) {
         if (messageObject == null) return;
-        saveQuality(q, messageObject.getDialogId(), messageObject.getId());
+        saveQuality(q, messageObject.currentAccount, messageObject.getDialogId(), messageObject.getId());
     }
 
-    public static void saveQuality(Quality q, long did, int mid) {
-        final SharedPreferences preferences = ApplicationLoader.applicationContext.getSharedPreferences("media_saved_pos", Activity.MODE_PRIVATE);
-        final SharedPreferences.Editor editor = preferences.edit();
-        if (q == null) {
-            editor.remove(did + "_" + mid + "q2");
-        } else {
-            editor.putString(did + "_" + mid + "q2", q.width + "x" + q.height + (q.original ? "s" : ""));
-        }
-        editor.apply();
+    public static void saveQuality(Quality q, int account, long did, int mid) {
+        NativeAccountCache.get(account).updateProgress(did + "_" + mid + "q2",
+                q == null ? null : q.width + "x" + q.height + (q.original ? "s" : ""));
     }
 
     public static void saveLooping(boolean looping, MessageObject messageObject) {
         if (messageObject == null) return;
-        final SharedPreferences preferences = ApplicationLoader.applicationContext.getSharedPreferences("media_saved_pos", Activity.MODE_PRIVATE);
         final String key = messageObject.getDialogId() + "_" + messageObject.getId() + "loop";
-        preferences.edit().putBoolean(key, looping).apply();
+        NativeAccountCache.get(messageObject.currentAccount).updateProgress(key, looping);
     }
 
     public static Boolean getLooping(MessageObject messageObject) {
         if (messageObject == null) return null;
-        final SharedPreferences preferences = ApplicationLoader.applicationContext.getSharedPreferences("media_saved_pos", Activity.MODE_PRIVATE);
+        final SharedPreferences preferences = NativeAccountCache.get(messageObject.currentAccount).preferences("progress");
         final String key = messageObject.getDialogId() + "_" + messageObject.getId() + "loop";
         if (!preferences.contains(key)) return null;
         return preferences.getBoolean(key, false);

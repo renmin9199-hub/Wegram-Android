@@ -134,7 +134,18 @@ public class NewsActivity extends BaseFragment implements MainTabsActivity.TabFr
     @Override
     public void onThemeColorsChanged() {
         super.onThemeColorsChanged();
+        if (fragmentView != null && hasThemedBackground()) {
+            fragmentView.invalidate();
+        }
+        if (headerFade != null) {
+            headerFade.invalidate();
+        }
         try {
+            if (hasThemedBackground()) {
+                for (FeedState state : feeds) {
+                    if (state.list != null) state.list.invalidate();
+                }
+            }
             if (saveInterestsBlurSource != null) {
                 saveInterestsBlurSource.setColor(getThemedColor(Theme.key_windowBackgroundWhite));
             }
@@ -253,7 +264,7 @@ public class NewsActivity extends BaseFragment implements MainTabsActivity.TabFr
     private HashSet<Long> sourcesFrozenOut;
 
     // [NEWS-TRANSLATE] the feeds' translation and For you's question about it (0 the question, 1 the languages)
-    private final NewsTranslator translator = new NewsTranslator(currentAccount, this::onPostTranslated);
+    private NewsTranslator translator;
     private int translateStep;
     private boolean translateFolding;
     private final HashSet<String> translateSkipPicked = new HashSet<>();
@@ -271,7 +282,15 @@ public class NewsActivity extends BaseFragment implements MainTabsActivity.TabFr
     }
 
     private boolean allowsNativeNews() {
-        return WegramNewsFollowing.canUseOfficialNews(currentAccount);
+        return (followingOwner == 0 || sameNewsLogin()) && WegramNewsFollowing.canUseOfficialNews(currentAccount);
+    }
+
+    private boolean sameNewsLogin() {
+        return followingSession != 0 && getUserConfig().getLocalDataSession(followingOwner) == followingSession;
+    }
+
+    private boolean hasThemedBackground() {
+        return withNativeFeeds && !inPreviewMode && WegramDialogsHeader.usesAppTheme(getResourceProvider());
     }
 
     private int currentFeedPage() {
@@ -282,6 +301,7 @@ public class NewsActivity extends BaseFragment implements MainTabsActivity.TabFr
         if (!super.onFragmentCreate()) return false;
         followingOwner = getUserConfig().getClientUserId();
         followingSession = getUserConfig().getLocalDataSession(followingOwner);
+        translator = new NewsTranslator(currentAccount, this::onPostTranslated);
         getNotificationCenter().addWeakObserver(this, NotificationCenter.wegramNewsFollowingChanged);
         NotificationCenter.getGlobalInstance().addWeakObserver(this, NotificationCenter.reloadInterface);
         if (!withNativeFeeds) return true;
@@ -393,9 +413,10 @@ public class NewsActivity extends BaseFragment implements MainTabsActivity.TabFr
         simpleActionBar.setActionBarMenuOnItemClick(new ActionBar.ActionBarMenuOnItemClick() {
             @Override public void onItemClick(int id) {
                 if (id == MODE_TOGGLE) setExpandedMode(!expandedMode);
-                else if (id == STANDALONE_SETTINGS) openNewsSettings();
+                else if (id == STANDALONE_SETTINGS) openFollowingSettings();
                 else if (id == -1 && standalone) finishFragment();
                 else if (id == -1 && NewsAds.CONSTRUCTOR && withNativeFeeds) showAdsMenu(); // [NEWS-ADS] the trial ads' constructor in the left corner
+                else if (id == -1 && currentFeedPage() == FOLLOWING) openFollowingSettings();
                 else if (id == -1) openNewsSettings(); // [NEWS-SETTINGS] the gear
             }
         });
@@ -403,7 +424,8 @@ public class NewsActivity extends BaseFragment implements MainTabsActivity.TabFr
         headerMenu = menu;
         // One button in the corner island: it shows the mode a tap switches to.
         if (standalone) {
-            menu.addItem(STANDALONE_SETTINGS, R.drawable.news_customize).setContentDescription(getString(R.string.NewsSettings));
+            menu.addItem(STANDALONE_SETTINGS, R.drawable.news_customize)
+                    .setContentDescription(WegramUi.text(context, R.string.WgNewsFollowingTitle));
         } else {
             modeToggle = menu.addItem(MODE_TOGGLE, expandedMode ? R.drawable.news_compact : R.drawable.news_expanded);
             updateModeToggle(false);
@@ -425,6 +447,14 @@ public class NewsActivity extends BaseFragment implements MainTabsActivity.TabFr
                 updateListPaddings();
                 super.onMeasure(widthMeasureSpec, heightMeasureSpec);
             }
+
+            @Override protected void onDraw(Canvas canvas) {
+                super.onDraw(canvas);
+                if (hasThemedBackground()) {
+                    WegramDialogsHeader.draw(canvas, this, 0, getHeight(), 1f - searchFieldOpen);
+                }
+            }
+
             // The user's own touch, wheel or key on News (the main tab bar is not News's).
             @Override public boolean dispatchTouchEvent(MotionEvent ev) {
                 for (FeedReports.Reads r : reads) if (r != null) r.tracker.userActivity();
@@ -440,6 +470,7 @@ public class NewsActivity extends BaseFragment implements MainTabsActivity.TabFr
                 return super.dispatchKeyEvent(event);
             }
         };
+        root.setWillNotDraw(false);
         ViewCompat.setOnApplyWindowInsetsListener(root, (view, insets) -> {
             androidx.core.graphics.Insets system = AndroidUtilities.getDefaultWindowInsets(insets, false);
             navigationBarHeight = system.bottom;
@@ -469,13 +500,17 @@ public class NewsActivity extends BaseFragment implements MainTabsActivity.TabFr
                 if (current != shownTab && (current == 0 || current == 1)) {
                     shownTab = current;
                     // [NEWS-SETTINGS] the user's pick is remembered on the server
-                    if (!restoringTab) {
+                    if (!restoringTab && sameNewsLogin()) {
                         tabChosen = true;
                         NewsSettings.setSelectedTab(currentAccount, current == 1);
                     }
                 }
                 if (current != lastSelectedPage) {
                     lastSelectedPage = current;
+                    if (!standalone && !(NewsAds.CONSTRUCTOR && withNativeFeeds)) {
+                        simpleActionBar.setBackButtonContentDescription(current == FOLLOWING
+                                ? WegramUi.text(context, R.string.WgNewsFollowingTitle) : getString(R.string.NewsSettings));
+                    }
                     maybeRefreshOnOpen(current);
                     trackNewPostsSeen(current);
                     updateNewPostsPill(current, true);
@@ -569,6 +604,7 @@ public class NewsActivity extends BaseFragment implements MainTabsActivity.TabFr
         headerFade = new HeaderFade(context) {
             private final Paint fadePaint = new Paint();
             private int fadeColor, fadeHeight;
+
             @Override protected void onDraw(Canvas canvas) {
                 int color = getThemedColor(Theme.key_windowBackgroundWhite);
                 if (fadePaint.getShader() == null || fadeColor != color || fadeHeight != getHeight()) {
@@ -582,6 +618,9 @@ public class NewsActivity extends BaseFragment implements MainTabsActivity.TabFr
                         ColorUtils.setAlphaComponent(color, 0),
                     }, null, Shader.TileMode.CLAMP));
                 }
+                final float artwork = hasThemedBackground() && Theme.getWegramDialogsHeaderAsset() != null
+                        ? 1f - searchFieldOpen : 0f;
+                fadePaint.setAlpha(Math.round(255f * (1f - .35f * artwork)));
                 canvas.drawRect(0, 0, getWidth(), getHeight(), fadePaint);
             }
         };
@@ -827,7 +866,7 @@ public class NewsActivity extends BaseFragment implements MainTabsActivity.TabFr
                 else openMessage(page, message);
             }
             else if (item.id == FOLLOWING_FILTER) showFollowingFilter();
-            else if (item.id == FOLLOWING_SETTINGS) openNewsSettings();
+            else if (item.id == FOLLOWING_SETTINGS) openFollowingSettings();
             else if (item.id == RETRY) loadFeed(page, state.retryRefresh);
             else if (item.id == RETRY_CATEGORIES) loadCategories();
         }, (item, view, position, x, y) -> {
@@ -925,6 +964,9 @@ public class NewsActivity extends BaseFragment implements MainTabsActivity.TabFr
     private void setSearching(boolean value) {
         if (searching == value) return;
         searching = value;
+        if (headerFade != null) {
+            headerFade.invalidate();
+        }
         if (!value) search("");
         animateSearchField(value);
         updateNewPostsPill(0, true);
@@ -1199,7 +1241,7 @@ public class NewsActivity extends BaseFragment implements MainTabsActivity.TabFr
         }
         int requestId = getConnectionsManager().sendRequest(request, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
             if (destroyed || !allowsNativeNews()) return;
-            if (response instanceof TL_feed.FeedMessages) NewsSettings.apply(currentAccount, NewsSettings.settingsOf((TL_feed.FeedMessages) response));
+            if (response instanceof TL_feed.FeedMessages) NewsSettings.apply(currentAccount, followingOwner, followingSession, NewsSettings.settingsOf((TL_feed.FeedMessages) response));
             state.loading = false;
             if (state.refreshPending) {
                 state.refreshPending = false;
@@ -1349,6 +1391,12 @@ public class NewsActivity extends BaseFragment implements MainTabsActivity.TabFr
 
     @Override public void onResume() {
         super.onResume();
+        if (hasThemedBackground()) {
+            WegramDialogsHeader.onResume(fragmentView);
+            if (headerFade != null) {
+                headerFade.invalidate();
+            }
+        }
         if (standalone || pager != null && pager.isAttachedToWindow()) {
             newsSurfaceVisible = true;
             setFollowingVisible(currentFeedPage() == FOLLOWING);
@@ -1514,7 +1562,7 @@ public class NewsActivity extends BaseFragment implements MainTabsActivity.TabFr
         categoriesLoading = true;
         categoriesError = false;
         int id = getConnectionsManager().sendRequest(new TL_feed.TL_feed_getInterestCategories(), (response, error) -> AndroidUtilities.runOnUIThread(() -> {
-            if (destroyed) return;
+            if (destroyed || !sameNewsLogin()) return;
             categoriesLoading = false;
             if (!(response instanceof TL_feed.TL_interestCategories)) {
                 categoriesError = true;
@@ -1741,6 +1789,7 @@ public class NewsActivity extends BaseFragment implements MainTabsActivity.TabFr
     private void answerArchive(boolean include) {
         if (sourcesFoldingCard != NewsSettings.CARD_NONE) return;
         freezeAddedSources();
+        if (!sameNewsLogin()) return;
         NewsSettings.setIncludesArchive(currentAccount, include);
         // the folders question follows in the same card when there is one
         if (sourcesCard() != NewsSettings.CARD_FOLDERS) sourcesFoldingCard = NewsSettings.CARD_ARCHIVE;
@@ -1750,6 +1799,7 @@ public class NewsActivity extends BaseFragment implements MainTabsActivity.TabFr
     }
 
     private void answerFolders() {
+        if (!sameNewsLogin()) return;
         if (sourcesFoldingCard != NewsSettings.CARD_NONE) return;
         freezeAddedSources();
         HashSet<Integer> offered = new HashSet<>();
@@ -1879,6 +1929,7 @@ public class NewsActivity extends BaseFragment implements MainTabsActivity.TabFr
     }
 
     private void answerTranslate(boolean translate) {
+        if (!sameNewsLogin()) return;
         if (translateFolding) return;
         if (translate) NewsSettings.setSkippedLanguages(currentAccount, translateSkipPicked);
         NewsSettings.setTranslate(currentAccount, true, translate);
@@ -2005,6 +2056,7 @@ public class NewsActivity extends BaseFragment implements MainTabsActivity.TabFr
 
     /** Puts the language on Don't translate (saved to the server); its posts on screen go back to their originals. */
     private void dontTranslate(String lang) {
+        if (!sameNewsLogin()) return;
         HashSet<String> skip = NewsSettings.getSkippedLanguages(currentAccount);
         if (skip == null) skip = new HashSet<>();
         if (skip.add(lang)) {
@@ -2019,6 +2071,10 @@ public class NewsActivity extends BaseFragment implements MainTabsActivity.TabFr
     }
 
     // MARK: [NEWS-SETTINGS]
+
+    private void openFollowingSettings() {
+        presentFragment(WegramKeywordSettingsActivity.forNewsFollowing(currentAccount));
+    }
 
     void openNewsSettings() {
         presentFragment(new NewsSettingsActivity(new NewsSettingsActivity.Delegate() {
@@ -2091,13 +2147,13 @@ public class NewsActivity extends BaseFragment implements MainTabsActivity.TabFr
     }
 
     private void saveCategories() {
-        if (savingCategories || selectedCategories.isEmpty() || selectedCategories.equals(savedCategories)) return;
+        if (!sameNewsLogin() || savingCategories || selectedCategories.isEmpty() || selectedCategories.equals(savedCategories)) return;
         savingCategories = true;
         updateInterestsButton(true);
         TL_feed.TL_feed_setInterestCategories req = new TL_feed.TL_feed_setInterestCategories();
         req.category_ids.addAll(selectedCategories);
         int id = getConnectionsManager().sendRequest(req, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
-            if (destroyed) return;
+            if (destroyed || !sameNewsLogin()) return;
             savingCategories = false;
             if (response instanceof TLRPC.TL_boolTrue) {
                 savedCategories.clear();
@@ -2489,6 +2545,7 @@ public class NewsActivity extends BaseFragment implements MainTabsActivity.TabFr
             return;
         }
         // [NEWS-SETTINGS] hidden from For you on the server (listed under Hidden Channels); For you leaves it out at once
+        if (!sameNewsLogin()) return;
         NewsSettings.setChannelHidden(currentAccount, -message.getDialogId(), true, error -> {
             if (error != null && "HIDDEN_CHANNELS_LIMIT".equals(error.text) && !destroyed) {
                 BulletinFactory.of(this).createSimpleBulletin(R.raw.error, getString(R.string.NewsHiddenChannelsLimit)).show();
@@ -3546,6 +3603,7 @@ public class NewsActivity extends BaseFragment implements MainTabsActivity.TabFr
     private static final boolean ROW_SWIPE_ENABLED = false;
 
     private class FeedList extends UniversalRecyclerView implements FeedItemCell.Host, FeedAdCell.Host {
+        private final Paint artworkCardPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final int page;
         private final int touchSlop;
         private FeedItemCell swipeCell;
@@ -3652,6 +3710,19 @@ public class NewsActivity extends BaseFragment implements MainTabsActivity.TabFr
         @Override public boolean drawChild(Canvas canvas, View child, long drawingTime) {
             if (!capturing && child instanceof FeedItemCell && ((FeedItemCell) child).isScrimHidden()) return false;
             if (!capturing && child instanceof FeedAdCell && ((FeedAdCell) child).isScrimHidden()) return false;
+            if (!capturing && page != SEARCH && hasThemedBackground()
+                    && Theme.getWegramDialogsHeaderAsset() != null && searchFieldOpen < 1f
+                    && (child instanceof FeedItemCell || child instanceof FeedPromptCell
+                    || child instanceof FeedCategoriesCell || child instanceof FeedAdCell)) {
+                final int cardColor = Theme.isCurrentThemeDark() ? WegramDialogsHeader.getBackgroundColor()
+                        : getThemedColor(Theme.key_windowBackgroundWhite);
+                final float cardOpacity = DialogsActivity.ThemedPageReadability.hasPistachioCherryArtwork() ? 1f : .95f;
+                artworkCardPaint.setColor(Theme.multAlpha(cardColor, cardOpacity * child.getAlpha() * (1f - searchFieldOpen)));
+                final float left = child.getX() + dp(6);
+                final float top = child.getY() + dp(2);
+                canvas.drawRoundRect(left, top, left + child.getWidth() - dp(12),
+                        top + child.getHeight() - dp(4), dp(12), dp(12), artworkCardPaint);
+            }
             return super.drawChild(canvas, child, drawingTime);
         }
 
@@ -4030,6 +4101,9 @@ public class NewsActivity extends BaseFragment implements MainTabsActivity.TabFr
                 return super.dispatchTouchEvent(ev);
             }
         };
+        if (hasThemedBackground()) {
+            field.setOverThemePageArtwork();
+        }
         field.setPadding(dp(4), dp(4), dp(4), dp(4));
         field.setPivotX(0);
         field.setPivotY(0);
@@ -4153,6 +4227,18 @@ public class NewsActivity extends BaseFragment implements MainTabsActivity.TabFr
         searchFieldAnimator.addUpdateListener(a -> {
             searchFieldOpen = (float) a.getAnimatedValue();
             updateSearchField();
+            if (hasThemedBackground() && Theme.getWegramDialogsHeaderAsset() != null) {
+                if (fragmentView != null) {
+                    fragmentView.invalidate();
+                }
+                if (headerFade != null) {
+                    headerFade.invalidate();
+                }
+                final View list = feeds[currentFeedPage()].list;
+                if (list != null) {
+                    list.invalidate();
+                }
+            }
         });
         searchFieldAnimator.setDuration(350); // the chat list's search transition (EASE_OUT_QUINT, 350 ms)
         searchFieldAnimator.setInterpolator(CubicBezierInterpolator.EASE_OUT_QUINT);
@@ -4372,7 +4458,7 @@ public class NewsActivity extends BaseFragment implements MainTabsActivity.TabFr
         }
         int requestId = getConnectionsManager().sendRequest(request, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
             if (destroyed || !allowsNativeNews()) return;
-            if (response instanceof TL_feed.FeedMessages) NewsSettings.apply(currentAccount, NewsSettings.settingsOf((TL_feed.FeedMessages) response));
+            if (response instanceof TL_feed.FeedMessages) NewsSettings.apply(currentAccount, followingOwner, followingSession, NewsSettings.settingsOf((TL_feed.FeedMessages) response));
             state.openRefreshInFlight = false;
             if (state.loading && state.refreshing) return;
 

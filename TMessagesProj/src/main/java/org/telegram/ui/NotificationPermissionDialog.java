@@ -40,6 +40,7 @@ import org.telegram.ui.Components.AnimatedFloat;
 import org.telegram.ui.Components.AnimatedTextView;
 import org.telegram.ui.Components.CubicBezierInterpolator;
 import org.telegram.ui.Components.LayoutHelper;
+import org.telegram.ui.Components.WegramUnreadBadgeColors;
 import org.telegram.ui.Components.RLottieImageView;
 
 public class NotificationPermissionDialog extends BottomSheet implements NotificationCenter.NotificationCenterDelegate {
@@ -177,7 +178,6 @@ public class NotificationPermissionDialog extends BottomSheet implements Notific
         public CounterView(Context context) {
             super(context);
 
-            fillPaint.setColor(Theme.getColor(Theme.key_featuredStickers_addButton));
             strokePaint.setColor(Theme.getColor(Theme.key_dialogBackground));
             strokePaint.setStyle(Paint.Style.STROKE);
             strokePaint.setStrokeWidth(AndroidUtilities.dp(4));
@@ -188,9 +188,17 @@ public class NotificationPermissionDialog extends BottomSheet implements Notific
             textDrawable.getPaint().setStrokeWidth(AndroidUtilities.dp(.24f));
             textDrawable.getPaint().setStrokeJoin(Paint.Join.ROUND);
             textDrawable.setTextSize(AndroidUtilities.dp(13.3f));
-            textDrawable.setTextColor(Theme.getColor(Theme.key_featuredStickers_buttonText));
             textDrawable.setOverrideFullWidth(AndroidUtilities.dp(64));
             textDrawable.setGravity(Gravity.CENTER_HORIZONTAL);
+            updateBadgeColors();
+        }
+
+        private void updateBadgeColors() {
+            final boolean usePreset = WegramUnreadBadgeColors.usesPreset();
+            fillPaint.setColor(Theme.getColor(usePreset
+                    ? WegramUnreadBadgeColors.backgroundKey(false) : Theme.key_featuredStickers_addButton));
+            textDrawable.setTextColor(Theme.getColor(usePreset
+                    ? WegramUnreadBadgeColors.textKey(false) : Theme.key_featuredStickers_buttonText));
         }
 
         private int lastCount;
@@ -264,7 +272,7 @@ public class NotificationPermissionDialog extends BottomSheet implements Notific
         @Override
         public void updateColors() {
             try {
-                fillPaint.setColor(Theme.getColor(Theme.key_featuredStickers_addButton));
+                updateBadgeColors();
                 strokePaint.setColor(Theme.getColor(Theme.key_dialogBackground));
                 invalidate();
         

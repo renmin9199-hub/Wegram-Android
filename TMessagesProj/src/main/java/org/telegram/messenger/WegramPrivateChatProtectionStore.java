@@ -38,11 +38,12 @@ public final class WegramPrivateChatProtectionStore {
     private static final String RECEIPTS = "receipts";
     private static final AtomicReferenceArray<Snapshot> cache = new AtomicReferenceArray<>(UserConfig.MAX_ACCOUNT_COUNT);
     private static final AtomicReferenceArray<Login> warmRequests = new AtomicReferenceArray<>(UserConfig.MAX_ACCOUNT_COUNT);
+    private static final WegramKeywordPersistence.ReadFence<Snapshot> policyWrite = new WegramKeywordPersistence.ReadFence<>();
 
     public enum Action { DELETE_MESSAGES, DELETE_CHAT, BLOCK_AND_DELETE_CHAT }
     public enum Target { NAME, MESSAGE }
     public enum Status { PENDING, FAILED, SUCCESS, PARTIAL }
-    public enum Error { STALE, STORAGE, TOO_MANY_RULES, TOO_LONG, INVALID_PATTERN, CONSENT_REQUIRED }
+    public enum Error { STALE, STORAGE, STORAGE_UNKNOWN, TOO_MANY_RULES, TOO_LONG, INVALID_PATTERN, INVALID_LITERAL, CONSENT_REQUIRED }
 
     private static final Settings DEFAULT = new Settings(false, Action.DELETE_MESSAGES,
             false, "", "", Collections.emptySet());
@@ -287,13 +288,22 @@ public final class WegramPrivateChatProtectionStore {
         if (login.matches(snapshot)) {
             return snapshot.settings.enabled && snapshot.hasRules() ? snapshot.enabledAt : 0;
         }
-        try {
-            String value = WegramLocal.settings(SECTION, owner).getString(POLICY, null);
-            if (value == null) return 0;
-            JSONObject policy = new JSONObject(value);
-            return login.current() && policy.getBoolean("enabled")
-                    && (!policy.getString("name_rules").trim().isEmpty() || !policy.getString("message_rules").trim().isEmpty())
-                    ? policy.getInt("enabled_at") : 0;
+        try (var fence = policyWrite.acquire(owner)) {
+            for (int attempt = 0; attempt < 2 && login.current(); attempt++) {
+                WegramKeywordPersistence.ReadFence.Stamp<Snapshot> stamp = fence.current();
+                Snapshot previous = stamp.previous();
+                if (previous != null) {
+                    return login.current() && previous.settings.enabled && previous.hasRules() ? previous.enabledAt : 0;
+                }
+                String value = WegramLocal.settings(SECTION, owner).getString(POLICY, null);
+                if (stamp != fence.current()) continue;
+                if (value == null) return 0;
+                JSONObject policy = new JSONObject(value);
+                return login.current() && policy.getBoolean("enabled")
+                        && (!policy.getString("name_rules").trim().isEmpty() || !policy.getString("message_rules").trim().isEmpty())
+                        ? policy.getInt("enabled_at") : 0;
+            }
+            return -1;
         } catch (JSONException | RuntimeException e) {
             return -1;
         }
@@ -314,14 +324,34 @@ public final class WegramPrivateChatProtectionStore {
     public static void save(int account, long owner, long session, long revision, Settings draft,
             Utilities.Callback<SaveResult> callback) {
         Login login = new Login(account, owner, session);
+        Utilities.globalQueue.postRunnable(() -> completePolicySave(login, writePolicy(login, load(login), revision, draft), callback));
+    }
+
+    public static void saveKeywordRules(int account, long owner, long session, long revision,
+            Target target, String source, Utilities.Callback<SaveResult> callback) {
+        Login login = new Login(account, owner, session);
         Utilities.globalQueue.postRunnable(() -> {
-            SaveResult result = writePolicy(login, revision, draft);
-            AndroidUtilities.runOnUIThread(() -> callback.run(login.current() ? result : error(null, Error.STALE)));
+            Snapshot old = load(login);
+            if (old == null || old.revision != revision) {
+                completePolicySave(login, error(old, old == null && login.current() ? Error.STORAGE : Error.STALE), callback);
+                return;
+            }
+            Settings prior = old.settings;
+            Settings draft = new Settings(prior.enabled, prior.action, prior.dangerConsent,
+                    target == Target.NAME ? source : prior.nameRules,
+                    target == Target.MESSAGE ? source : prior.messageRules, prior.allowlist);
+            completePolicySave(login, writePolicy(login, old, revision, draft), callback);
         });
     }
 
-    private static SaveResult writePolicy(Login login, long revision, Settings draft) {
-        Snapshot old = load(login);
+    private static void completePolicySave(Login login, SaveResult result, Utilities.Callback<SaveResult> callback) {
+        AndroidUtilities.runOnUIThread(() -> callback.run(login.current() ? result : error(null, Error.STALE)));
+        if (result.error == null && login.current()) {
+            WegramPrivateChatProtection.onPolicyChanged(login.account);
+        }
+    }
+
+    private static SaveResult writePolicy(Login login, Snapshot old, long revision, Settings draft) {
         if (old == null || old.revision != revision) return error(old, Error.STALE);
         if (draft == null || draft.action == null) return error(old, Error.STORAGE);
         if (draft.enabled && draft.action != Action.DELETE_MESSAGES && !draft.dangerConsent) {
@@ -339,11 +369,28 @@ public final class WegramPrivateChatProtectionStore {
             }
             Snapshot next = new Snapshot(login, revision + 1, enabledAt, draft, names, messages, old.receipts,
                     old.statsDay, old.todaySuccesses);
-            if (!persist(login, POLICY, encodePolicy(next)) || !publish(login, next)) {
-                return error(old, Error.STORAGE);
+            SharedPreferences preferences = WegramLocal.settings(SECTION, login.owner);
+            String previousPolicy = preferences.getString(POLICY, null);
+            SharedPreferences.Editor restore = preferences.edit();
+            if (previousPolicy == null) restore.remove(POLICY);
+            else restore.putString(POLICY, previousPolicy);
+            SharedPreferences.Editor editor = preferences.edit().putString(POLICY, encodePolicy(next));
+            try (var fence = policyWrite.acquire(login.owner)) {
+                fence.begin(old);
+                try {
+                    WegramKeywordPersistence.Result result = WegramKeywordPersistence.save(preferences, editor, restore, login::current);
+                    switch (result) {
+                        case STALE: return error(old, Error.STALE);
+                        case FAILED: return error(old, Error.STORAGE);
+                        case UNKNOWN: return error(old, Error.STORAGE_UNKNOWN);
+                        case SAVED: break;
+                    }
+                    if (!publish(login, next)) return error(old, Error.STALE);
+                    return new SaveResult(next, null, 0, false);
+                } finally {
+                    fence.end();
+                }
             }
-            WegramPrivateChatProtection.onPolicyChanged(login.account);
-            return new SaveResult(next, null, 0, false);
         } catch (InvalidRule bad) {
             return new SaveResult(old, bad.error, bad.line, bad.target == Target.NAME);
         } catch (JSONException | RuntimeException error) {
@@ -593,6 +640,14 @@ public final class WegramPrivateChatProtectionStore {
         }
     }
 
+    static boolean validSyncRules(String source, Target target) {
+        try {
+            return source.isEmpty() || !compile(source, target).isEmpty();
+        } catch (InvalidRule | RuntimeException invalid) {
+            return false;
+        }
+    }
+
     private static List<Rule> compile(String text, Target target) throws InvalidRule {
         if (text.length() > MAX_RULE_SOURCE_LENGTH) throw new InvalidRule(target, 0, Error.TOO_LONG);
         String[] lines = text.split("\\r\\n|[\\n\\r\\u2028\\u2029]");
@@ -615,7 +670,7 @@ public final class WegramPrivateChatProtectionStore {
                 }
             } else {
                 String literal = normalizeLiteral(rule);
-                if (literal.isEmpty()) throw new InvalidRule(target, line, Error.INVALID_PATTERN);
+                if (literal.isEmpty()) throw new InvalidRule(target, line, Error.INVALID_LITERAL);
                 rules.add(new Rule(new Match(target, line, false, rule), null, literal));
             }
         }

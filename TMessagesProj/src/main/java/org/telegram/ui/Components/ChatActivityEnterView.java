@@ -20248,6 +20248,10 @@ public class ChatActivityEnterView extends FrameLayout implements
             return Theme.getColor(Theme.key_chat_messagePanelSend, resourcesProvider);
         }
 
+        public int getFilledIconColorKey() {
+            return Theme.key_chat_messagePanelVoicePressed;
+        }
+
         public final AnimatedFloat open = new AnimatedFloat(this, 0, 420, CubicBezierInterpolator.EASE_OUT_QUINT);
         public final ButtonBounce bounce = new ButtonBounce(this);
 
@@ -20589,7 +20593,7 @@ public class ChatActivityEnterView extends FrameLayout implements
         public void updateColors() {
             int color = Theme.getColor(isNewDesignSendButton ? Theme.key_chat_messagePanelSendForeground : Theme.key_chat_messagePanelSend, resourcesProvider);
             int c = Theme.getColor(Theme.key_glass_defaultIcon, resourcesProvider);
-            int inverseColor = Theme.getColor(Theme.key_chat_messagePanelVoicePressed, resourcesProvider);
+            int inverseColor = Theme.getColor(getFilledIconColorKey(), resourcesProvider);
             if (color != drawableColor || c != inactiveDrawableColor || inverseColor != drawableInverseColor) {
                 drawableColor = color;
                 inactiveDrawableColor = c;

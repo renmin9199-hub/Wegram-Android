@@ -13,7 +13,10 @@ struct stat { uint64_t st_size; uint32_t st_mode; };
 
 extern "C" {
     FILE *fopen(const char *, const char *);
+    FILE *fdopen(int, const char *);
     int fclose(FILE *);
+    int close(int);
+    int mkstemp(char *);
     int fstat(int, struct stat *);
     size_t fread(void *, size_t, size_t, FILE *);
     size_t fwrite(const void *, size_t, size_t, FILE *);
@@ -21,8 +24,7 @@ extern "C" {
     long ftell(FILE *);
     int rename(const char *, const char *);
     int remove(const char *);
-    int link(const char *, const char *);
-    int chmod(const char *, int);
+    int fchmod(int, int);
     int fsync(int);
     int ferror(FILE *);
     int hostErrno();
@@ -58,6 +60,7 @@ public:
         for (size_t i = 0; i < sizeof(value) - 1 && text[i]; i++) value[i] = text[i];
     }
     const char *c_str() const { return value; }
+    char *data() { return value; }
     bool operator==(const char *other) const {
         size_t i = 0;
         while (value[i] && value[i] == other[i]) i++;
@@ -134,7 +137,7 @@ public:
 
 #include "Config.h"
 
-constexpr int ConnectionStateWaitingForNetwork = 1, HandshakeTypePerm = 1, DEFAULT_DATACENTER_ID = 0;
+constexpr int ConnectionStateWaitingForNetwork = 1, HandshakeTypePerm = 1, DEFAULT_DATACENTER_ID = 0x7fffffff;
 int RAND_bytes(uint8_t *, int) { __builtin_trap(); }
 int authorizationReads;
 struct Datacenter {
@@ -145,10 +148,21 @@ struct Datacenter {
     void clearAuthKey(int) {}
 };
 struct DataCenters {
-    Datacenter *first = nullptr;
-    Datacenter *&operator[](uint32_t) { return first; }
-    bool empty() const { return first == nullptr; }
-    void clear() { first = nullptr; }
+    struct Entry { uint32_t id; Datacenter *second; };
+    Entry entry{};
+    bool present = false;
+    Datacenter *&operator[](uint32_t id) {
+        if (!present) {
+            entry = {id, nullptr};
+            present = true;
+        }
+        if (entry.id != id) __builtin_trap();
+        return entry.second;
+    }
+    Entry *find(uint32_t id) { return present && entry.id == id ? &entry : end(); }
+    Entry *end() { return &entry + 1; }
+    bool empty() const { return !present; }
+    void clear() { present = false; }
 };
 struct Permission {
     bool allowed = true;
@@ -168,7 +182,7 @@ public:
     void initEngine() { engineStarts++; }
     void initDatacenters() { dcStarts++; }
     void saveConfig() { __builtin_trap(); }
-    Datacenter *getDatacenterWithId(uint32_t) { return datacenters.first; }
+    Datacenter *getDatacenterWithId(uint32_t);
     int getCurrentTime() { return 0; }
     template <typename Task> void scheduleTask(Task) { __builtin_trap(); }
 
@@ -194,11 +208,14 @@ extern "C" int startAccount() {
     auto &manager = ConnectionsManager::getInstance(0);
     ConnectionsManager::switchBackend(true);
     manager.loadConfig();
+    manager.getDatacenterWithId(DEFAULT_DATACENTER_ID);
+    const bool insertedDefault = manager.config->hasUnverifiedAccountBackend() && !manager.datacenters.empty();
     return (manager.config->hasUnverifiedAccountBackend() ? 1 : 0)
             | (manager.engineStarts << 1) | (manager.dcStarts << 2) | (authorizationReads << 3)
             | (manager.backgroundConnectionAllowed.allowed ? 16 : 0)
             | (manager.networkPaused ? 32 : 0)
-            | (ConnectionsManager::isTestBackend() ? 64 : 0);
+            | (ConnectionsManager::isTestBackend() ? 64 : 0)
+            | (insertedDefault ? 128 : 0);
 }
 
 extern "C" void saveAccount(int value) {

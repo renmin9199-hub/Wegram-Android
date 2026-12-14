@@ -7,11 +7,12 @@ import org.telegram.tgnet.SerializedData;
 import org.telegram.tgnet.tl.TL_aicompose;
 
 import java.util.ArrayList;
-import java.util.Base64;
+import android.util.Base64;
 
 public final class AiTonesController {
 
     public final int currentAccount;
+    private final NativeAccountCache cache;
 
     public final ArrayList<TL_aicompose.AiComposeTone> tones = new ArrayList<>();
     public long hash;
@@ -21,9 +22,23 @@ public final class AiTonesController {
 
     public AiTonesController(int currentAccount) {
         this.currentAccount = currentAccount;
+        cache = NativeAccountCache.get(currentAccount);
+    }
+
+    /** False once the slot's login changed after this controller was created (e.g. created before sign-in). */
+    boolean belongsTo(LocalAccountSession login) {
+        return cache.belongsTo(login);
+    }
+
+    public void retire() {
+        requestId = -1;
+        tones.clear();
+        hash = requestedTime = 0;
+        open = loadedLocal = false;
     }
 
     public void invalidate() {
+        if (!cache.current()) return;
         requestedTime = 0;
         if (open) {
             load();
@@ -33,11 +48,13 @@ public final class AiTonesController {
     private int requestId = -1;
     private long requestedTime = 0;
     public void request() {
+        if (!cache.current()) return;
         if (requestId >= 0) return;
         if (System.currentTimeMillis() - requestedTime < 30 * 60 * 1000) return;
         final TL_aicompose.getTones req = new TL_aicompose.getTones();
         req.hash = hash;
         requestId = ConnectionsManager.getInstance(currentAccount).sendRequestTyped(req, AndroidUtilities::runOnUIThread, (tones, error) -> {
+            if (!cache.current()) return;
             requestId = -1;
             requestedTime = System.currentTimeMillis();
             if (tones instanceof TL_aicompose.TL_tones) {
@@ -56,6 +73,7 @@ public final class AiTonesController {
     }
 
     public void cancel() {
+        if (!cache.current()) return;
         if (requestId >= 0) {
             ConnectionsManager.getInstance(currentAccount).cancelRequest(requestId, true);
             requestId = -1;
@@ -67,16 +85,18 @@ public final class AiTonesController {
     }
 
     public void notifyUpdate() {
+        if (!cache.current()) return;
         NotificationCenter.getInstance(currentAccount).postNotificationName(NotificationCenter.loadedAiComposeTones, this);
     }
 
     public void load() {
+        if (!cache.current()) return;
         if (!loadedLocal) {
             loadedLocal = true;
             try {
-                final String base64 = MessagesController.getInstance(currentAccount).getMainSettings().getString("ai_styles", null);
+                final String base64 = cache.preferences("ai_tones").getString("ai_styles", null);
                 if (base64 != null) {
-                    final SerializedData data = new SerializedData(Base64.getDecoder().decode(base64));
+                    final SerializedData data = new SerializedData(Base64.decode(base64, Base64.DEFAULT));
                     final TL_aicompose.Tones tones = TL_aicompose.Tones.TLdeserialize(data, data.readInt32(true), true);
                     if (tones instanceof TL_aicompose.TL_tones) {
                         hash = ((TL_aicompose.TL_tones) tones).hash;
@@ -92,17 +112,19 @@ public final class AiTonesController {
     }
 
     private void save() {
+        if (!cache.current()) return;
         final TL_aicompose.TL_tones tones = new TL_aicompose.TL_tones();
         tones.hash = hash;
         tones.tones.addAll(this.tones);
         final SerializedData data = new SerializedData(tones.getObjectSize());
         tones.serializeToStream(data);
-        MessagesController.getInstance(currentAccount).getMainSettings().edit()
-            .putString("ai_styles", Base64.getEncoder().encodeToString(data.toByteArray()))
+        cache.preferences("ai_tones").edit()
+            .putString("ai_styles", Base64.encodeToString(data.toByteArray(), Base64.NO_WRAP))
             .apply();
     }
 
     public void edit(TL_aicompose.TL_aiComposeTone tone) {
+        if (!cache.current()) return;
         for (int i = 0; i < tones.size(); ++i) {
             if (tones.get(i) instanceof TL_aicompose.TL_aiComposeTone && ((TL_aicompose.TL_aiComposeTone) tones.get(i)).id == tone.id) {
                 tones.set(i, tone);
@@ -123,12 +145,14 @@ public final class AiTonesController {
     }
 
     public void remove(TL_aicompose.AiComposeTone tone) {
+        if (!cache.current()) return;
         tones.remove(tone);
         save();
         notifyUpdate();
     }
 
     public void unsave(TL_aicompose.AiComposeTone tone) {
+        if (!cache.current()) return;
         remove(tone);
 
         final TL_aicompose.saveTone req = new TL_aicompose.saveTone();
@@ -138,6 +162,7 @@ public final class AiTonesController {
     }
 
     public void add(TL_aicompose.AiComposeTone tone) {
+        if (!cache.current()) return;
         boolean has = false;
         if (tone instanceof TL_aicompose.TL_aiComposeTone) {
             final long id = ((TL_aicompose.TL_aiComposeTone) tone).id;

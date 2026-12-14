@@ -41,8 +41,9 @@ public final class WegramNewsFollowing {
     private static final String WORDS_SINCE = "words_since";
     private static final String ALERTS_SINCE = "alerts_since";
     private static final AtomicReferenceArray<Rules> rulesBySlot = new AtomicReferenceArray<>(UserConfig.MAX_ACCOUNT_COUNT);
+    private static final WegramKeywordPersistence.ReadFence<Rules> rulesWrite = new WegramKeywordPersistence.ReadFence<>();
     private static final AtomicReference<Session> requested = new AtomicReference<>();
-    private static volatile Snapshot snapshot;
+    private static final AtomicReference<Snapshot> snapshot = new AtomicReference<>();
 
     private WegramNewsFollowing() {}
 
@@ -95,8 +96,13 @@ public final class WegramNewsFollowing {
         final List<String> folded;
         final int wordsSince;
         final int alertsSince;
+        final boolean readable;
 
         Rules(Session session, List<String> words, int wordsSince, int alertsSince) {
+            this(session, words, wordsSince, alertsSince, true);
+        }
+
+        Rules(Session session, List<String> words, int wordsSince, int alertsSince, boolean readable) {
             this.session = session;
             this.words = Collections.unmodifiableList(words);
             ArrayList<String> folded = new ArrayList<>(words.size());
@@ -106,6 +112,7 @@ public final class WegramNewsFollowing {
             this.folded = Collections.unmodifiableList(folded);
             this.wordsSince = wordsSince;
             this.alertsSince = alertsSince;
+            this.readable = readable;
         }
 
         boolean matches(String body) {
@@ -155,11 +162,22 @@ public final class WegramNewsFollowing {
 
     private static final class Snapshot {
         final Session session;
+        final List<String> foldedWords;
         final List<Item> posts;
 
-        Snapshot(Session session, List<Item> posts) {
-            this.session = session;
+        Snapshot(Rules rules, List<Item> posts) {
+            this.session = rules.session;
+            this.foldedWords = rules.folded;
             this.posts = posts;
+        }
+
+        Snapshot withRules(Rules rules) {
+            if (foldedWords.equals(rules.folded)) return this;
+            ArrayList<Item> matching = new ArrayList<>();
+            for (Item item : posts) {
+                if (rules.matches(item.body)) matching.add(item);
+            }
+            return new Snapshot(rules, matching);
         }
     }
 
@@ -193,14 +211,29 @@ public final class WegramNewsFollowing {
 
     private static Rules rules(Session session) {
         Rules cached = rulesBySlot.get(session.account);
-        if (session.same(cached == null ? null : cached.session)) {
-            return cached;
+        if (cached != null && session.same(cached.session) && session.active()) return cached;
+        try (var fence = rulesWrite.acquire(session.owner)) {
+            for (int attempt = 0; attempt < 2 && session.active(); attempt++) {
+                cached = rulesBySlot.get(session.account);
+                if (cached != null && session.same(cached.session)) return cached;
+                WegramKeywordPersistence.ReadFence.Stamp<Rules> stamp = fence.current();
+                Rules previous = stamp.previous();
+                if (previous != null) {
+                    // The same owner can sign in again while the old session's commit rolls back.
+                    return new Rules(session, previous.words, previous.wordsSince, previous.alertsSince, previous.readable);
+                }
+                Rules loaded = loadRules(session);
+                if (stamp != fence.current()) continue;
+                if (session.active() && rulesBySlot.compareAndSet(session.account, cached, loaded)) return loaded;
+            }
         }
-        if (!session.active()) {
-            return new Rules(session, Collections.emptyList(), 0, 0);
-        }
+        return new Rules(session, Collections.emptyList(), 0, 0, false);
+    }
+
+    private static Rules loadRules(Session session) {
         SharedPreferences prefs = WegramLocal.settings(SECTION, session.owner);
         ArrayList<String> words = new ArrayList<>();
+        boolean readable = true;
         try {
             JSONArray json = new JSONArray(prefs.getString(WORDS, "[]"));
             for (int i = 0; i < json.length() && i < MAX_WORDS; i++) {
@@ -208,35 +241,48 @@ public final class WegramNewsFollowing {
             }
         } catch (JSONException error) {
             words.clear();
+            readable = false;
             FileLog.e("Wegram News Following word list could not be read");
         }
         List<String> normalized = normalizeWords(words);
-        Rules loaded = new Rules(session, normalized == null ? Collections.emptyList() : normalized,
-                prefs.getInt(WORDS_SINCE, 0), prefs.getInt(ALERTS_SINCE, 0));
-        if (session.active() && rulesBySlot.compareAndSet(session.account, cached, loaded)) {
-            return loaded;
-        }
-        Rules latest = rulesBySlot.get(session.account);
-        return latest != null && session.same(latest.session) ? latest : loaded;
+        return new Rules(session, normalized == null ? Collections.emptyList() : normalized,
+                prefs.getInt(WORDS_SINCE, 0), prefs.getInt(ALERTS_SINCE, 0), readable && normalized != null);
     }
 
     public static List<String> getWords(int account) {
         return rules(current(account)).words;
     }
 
+    public static void readWords(int account, long owner, long generation, Utilities.Callback<List<String>> completion) {
+        Session session = new Session(account, owner, generation);
+        Storage.QUEUE.execute(() -> {
+            List<String> words = null;
+            try {
+                if (session.active()) {
+                    Rules current = rules(session);
+                    if (current.readable) words = current.words;
+                }
+            } catch (RuntimeException ignored) {
+                // Propagate an unavailable read without replacing the editor's current list.
+            }
+            final List<String> result = words;
+            AndroidUtilities.runOnUIThread(() -> completion.run(session.active() ? result : null));
+        });
+    }
+
     public static boolean areAlertsEnabled(int account) {
         return rules(current(account)).alertsSince > 0;
     }
 
-    public static void setWords(int account, long owner, long generation, List<String> words,
-                                Utilities.Callback<Boolean> completion) {
+    public static void setWords(int account, long owner, long generation, List<String> expectedWords,
+                                List<String> words, Utilities.Callback<WegramKeywordPersistence.Result> completion) {
         List<String> normalized = normalizeWords(words);
         if (normalized == null) {
-            AndroidUtilities.runOnUIThread(() -> completion.run(false));
+            AndroidUtilities.runOnUIThread(() -> completion.run(WegramKeywordPersistence.Result.FAILED));
             return;
         }
         Session session = new Session(account, owner, generation);
-        updateSettings(session, prior -> {
+        updateSettings(session, expectedWords, prior -> {
             int since = normalized.isEmpty() ? 0 : prior.wordsSince > 0 ? prior.wordsSince : serverTime(account);
             return !normalized.isEmpty() && since <= 0 ? null
                     : new Rules(session, normalized, since, prior.alertsSince);
@@ -246,40 +292,58 @@ public final class WegramNewsFollowing {
     public static void setAlertsEnabled(int account, long owner, long generation, boolean enabled,
                                         Utilities.Callback<Boolean> completion) {
         Session session = new Session(account, owner, generation);
-        updateSettings(session, prior -> {
+        updateSettings(session, null, prior -> {
             int since = !enabled ? 0 : prior.alertsSince > 0 ? prior.alertsSince : serverTime(account);
             return enabled && since <= 0 ? null : new Rules(session, prior.words, prior.wordsSince, since);
-        }, completion);
+        }, result -> completion.run(result == WegramKeywordPersistence.Result.SAVED));
     }
 
-    private static void updateSettings(Session session, UnaryOperator<Rules> update, Utilities.Callback<Boolean> completion) {
+    private static void updateSettings(Session session, List<String> expectedWords, UnaryOperator<Rules> update,
+            Utilities.Callback<WegramKeywordPersistence.Result> completion) {
         Storage.QUEUE.execute(() -> {
-            boolean saved = false;
+            WegramKeywordPersistence.Result result = WegramKeywordPersistence.Result.STALE;
             try {
                 if (session.active()) {
                     Rules prior = rules(session);
-                    Rules next = update.apply(prior);
-                    if (next != null && session.active()) {
-                        SharedPreferences prefs = WegramLocal.settings(SECTION, session.owner);
-                        if (settingsEditor(prefs, next).commit() && session.active()) {
-                            rulesBySlot.set(session.account, next);
-                            saved = true;
-                            if (!prior.words.equals(next.words)) {
-                                Storage.pendingAlbums.keySet().removeIf(key -> key.owner() == session.owner);
-                                pruneRules(session);
-                            }
-                        } else {
-                            // A failed Android commit can still change the in-memory preferences.
-                            settingsEditor(prefs, prior).apply();
+                    if (expectedWords != null && !prior.readable) {
+                        result = WegramKeywordPersistence.Result.UNKNOWN;
+                    } else if (expectedWords == null || prior.words.equals(expectedWords)) {
+                        Rules next = update.apply(prior);
+                        result = next == null ? WegramKeywordPersistence.Result.FAILED : persistRules(prior, next);
+                        if (result == WegramKeywordPersistence.Result.SAVED && session.active() && !prior.words.equals(next.words)) {
+                            Storage.pendingAlbums.keySet().removeIf(key -> key.owner() == session.owner);
+                            refreshDisplayedPosts(session, next);
+                            pruneRules(session);
                         }
                     }
                 }
             } catch (RuntimeException error) {
-                FileLog.e("Wegram News Following settings could not be saved", error);
+                if (result == WegramKeywordPersistence.Result.STALE) {
+                    result = WegramKeywordPersistence.Result.FAILED;
+                }
             }
-            final boolean persisted = saved;
-            AndroidUtilities.runOnUIThread(() -> completion.run(persisted && session.active()));
+            final WegramKeywordPersistence.Result persisted = result;
+            AndroidUtilities.runOnUIThread(() -> completion.run(session.active() ? persisted : WegramKeywordPersistence.Result.STALE));
         });
+    }
+
+    private static WegramKeywordPersistence.Result persistRules(Rules previous, Rules next) {
+        Session session = next.session;
+        SharedPreferences prefs = WegramLocal.settings(SECTION, session.owner);
+        SharedPreferences.Editor editor = settingsEditor(prefs, next);
+        SharedPreferences.Editor restore = settingsEditor(prefs, previous);
+        try (var fence = rulesWrite.acquire(session.owner)) {
+            fence.begin(previous);
+            try {
+                WegramKeywordPersistence.Result result = WegramKeywordPersistence.save(prefs, editor, restore, session::active);
+                if (result == WegramKeywordPersistence.Result.SAVED && session.active()) {
+                    rulesBySlot.set(session.account, next);
+                }
+                return result;
+            } finally {
+                fence.end();
+            }
+        }
     }
 
     private static SharedPreferences.Editor settingsEditor(SharedPreferences prefs, Rules rules) {
@@ -545,10 +609,11 @@ public final class WegramNewsFollowing {
             return;
         }
         requested.set(session);
-        if (rules(session).words.isEmpty()) {
-            snapshot = new Snapshot(session, Collections.emptyList());
+        Rules rules = rules(session);
+        if (rules.words.isEmpty()) {
+            snapshot.set(new Snapshot(rules, Collections.emptyList()));
         } else {
-            snapshot = null;
+            snapshot.set(null);
             Storage.QUEUE.execute(() -> publish(session));
         }
     }
@@ -556,12 +621,33 @@ public final class WegramNewsFollowing {
     public static void unload(int account) {
         Session shown = requested.get();
         if (shown != null && shown.account == account && requested.compareAndSet(shown, null)) {
-            snapshot = null;
+            snapshot.set(null);
         }
     }
 
     private static boolean dataExists() {
         return ApplicationLoader.applicationContext.getDatabasePath(WegramNewsFollowingStore.FILE).isFile();
+    }
+
+    private static void refreshDisplayedPosts(Session session, Rules rules) {
+        Session visible = requested.get();
+        if (!session.same(visible) || !session.active() || session.account != UserConfig.selectedAccount) {
+            return;
+        }
+        // Recheck the displayed posts on the worker before touching the database. A failed
+        // cleanup can then leave valid matches visible while the updated words take effect.
+        for (int attempt = 0; attempt < 2 && requested.get() == visible; attempt++) {
+            Snapshot available = snapshot.get();
+            if (available == null || !session.same(available.session)) break;
+            Snapshot checked = available.withRules(rules);
+            if (checked == available || snapshot.compareAndSet(available, checked)) break;
+        }
+        AndroidUtilities.runOnUIThread(() -> {
+            if (requested.get() == visible && session.active() && session.account == UserConfig.selectedAccount
+                    && rules(session).folded.equals(rules.folded)) {
+                NotificationCenter.getInstance(session.account).postNotificationName(NotificationCenter.wegramNewsFollowingChanged);
+            }
+        });
     }
 
     private static void pruneRules(Session session) {
@@ -580,10 +666,10 @@ public final class WegramNewsFollowing {
                     db.endTransaction();
                 }
             }
-            publish(session);
         } catch (RuntimeException error) {
             FileLog.e("Wegram News Following could not remove unmatched posts", error);
         }
+        publish(session);
     }
 
     private static void publish(Session session) {
@@ -605,9 +691,12 @@ public final class WegramNewsFollowing {
                 }
                 Map<Long, TLRPC.Chat> localChats = new HashMap<>();
                 if (!missing.isEmpty() && session.active()) {
-                    for (TLRPC.Chat chat : MessagesStorage.getInstance(session.account).getChats(new ArrayList<>(missing))) {
+                    for (TLRPC.Chat chat : MessagesStorage.getInstance(session.account).getChatsSync(new ArrayList<>(missing))) {
                         localChats.put(chat.id, chat);
                     }
+                }
+                if (!session.active() || requested.get() != visible) {
+                    return;
                 }
                 for (WegramNewsFollowingStore.Post cached : records) {
                     if (!rules.matches(cached.body)) {
@@ -636,9 +725,10 @@ public final class WegramNewsFollowing {
             return;
         }
         AndroidUtilities.runOnUIThread(() -> {
+            Snapshot available = snapshot.get();
             if (requested.get() == visible && session.active() && session.account == UserConfig.selectedAccount
-                    && rules(session).folded.equals(rules.folded)) {
-                snapshot = new Snapshot(session, result);
+                    && rules(session).folded.equals(rules.folded)
+                    && snapshot.compareAndSet(available, new Snapshot(rules, result))) {
                 NotificationCenter.getInstance(session.account).postNotificationName(NotificationCenter.wegramNewsFollowingChanged);
             }
         });
@@ -646,18 +736,17 @@ public final class WegramNewsFollowing {
 
     public static List<MessageObject> getPosts(int account, String word) {
         Session session = current(account);
-        Snapshot available = snapshot;
+        Snapshot available = snapshot.get();
         if (available == null || !session.same(available.session) || !session.active()
-                || account != UserConfig.selectedAccount) {
+                || account != UserConfig.selectedAccount || !available.foldedWords.equals(rules(session).folded)) {
             return Collections.emptyList();
         }
         ArrayList<MessageObject> result = new ArrayList<>();
-        Rules rules = rules(session);
         String filter = fold(word);
         MessagesController controller = MessagesController.getInstance(account);
         boolean official = canUseOfficialNews(account);
         for (Item item : available.posts) {
-            if (!rules.matches(item.body) || !item.body.contains(filter)) {
+            if (!item.body.contains(filter)) {
                 continue;
             }
             TLRPC.Chat current = controller.getChat(item.channel.id);

@@ -41,8 +41,8 @@ public final class ForwardGroupStore {
     // other fragments must keep seeing the last confirmed snapshot while the queue repairs it.
     private static final Map<SharedPreferences, PendingWrite> pendingWrites = new WeakHashMap<>();
     private static final String ORDER_KEY = "group_order";
-    private static final int MAX_GROUPS = 100;
-    private static final int MAX_TARGETS_PER_GROUP = 250;
+    static final int MAX_GROUPS = 100;
+    static final int MAX_TARGETS_PER_GROUP = 250;
     public static final int MAX_NAME_LENGTH = 64;
     private static final Comparator<Group> BY_NAME = Comparator
             .comparing((Group group) -> group.name, String.CASE_INSENSITIVE_ORDER)
@@ -293,7 +293,7 @@ public final class ForwardGroupStore {
         }
     }
 
-    private static boolean validId(String id) {
+    static boolean validId(String id) {
         if (id == null || id.length() != 36) {
             return false;
         }
@@ -302,6 +302,38 @@ public final class ForwardGroupStore {
         } catch (IllegalArgumentException ignored) {
             return false;
         }
+    }
+
+    /** Called on globalQueue for writes, like save/remove. Recheck conflicts at commit time. */
+    boolean mergeForSync(List<Group> incoming, boolean preview) throws JSONException {
+        if (!isActive()) return false;
+        if (incoming.isEmpty()) return true;
+        Map<String, ?> saved = confirmedValues();
+        List<Group> existing = readGroups(saved);
+        Map<String, String> changes = new HashMap<>();
+        JSONArray order = groupOrder(existing, null);
+        Set<String> names = new java.util.TreeSet<>(String.CASE_INSENSITIVE_ORDER);
+        Set<String> ids = new java.util.TreeSet<>(String.CASE_INSENSITIVE_ORDER);
+        ids.addAll(saved.keySet());
+        for (Group group : existing) names.add(group.name);
+        for (Group group : incoming) {
+            if (!validId(group.id) || group.name.trim().isEmpty() || group.name.length() > MAX_NAME_LENGTH
+                    || group.targets.isEmpty() || group.targets.size() > MAX_TARGETS_PER_GROUP) return false;
+            if (ids.contains(group.id) || names.contains(group.name)) continue;
+            if (order.length() >= MAX_GROUPS) return false;
+            JSONArray targets = new JSONArray();
+            for (TopicKey target : group.targets) {
+                if (target.dialogId == 0 || DialogObject.isEncryptedDialog(target.dialogId)) return false;
+                targets.put(new JSONArray().put(target.dialogId).put(target.topicId));
+            }
+            changes.put(group.id, new JSONObject().put("name", group.name).put("targets", targets).toString());
+            ids.add(group.id);
+            names.add(group.name);
+            order.put(group.id);
+        }
+        if (preview || changes.isEmpty()) return isActive();
+        changes.put(ORDER_KEY, order.toString());
+        return commit(saved, changes) == WriteResult.SAVED;
     }
 
     private static List<Group> readGroups(Map<String, ?> saved) {
@@ -396,7 +428,7 @@ public final class ForwardGroupStore {
         public final String name;
         public final List<TopicKey> targets;
 
-        private Group(String id, String name, List<TopicKey> targets) {
+        Group(String id, String name, List<TopicKey> targets) {
             this.id = id;
             this.name = name;
             this.targets = Collections.unmodifiableList(targets);

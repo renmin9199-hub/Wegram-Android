@@ -3,6 +3,7 @@
 from pathlib import Path
 import sqlite3
 import sys
+import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # Also supports embedded Windows Python.
 
@@ -14,8 +15,45 @@ SOURCE = (Path(__file__).resolve().parents[2]
 SQL_NAMES = (
     "CREATE_PEERS", "CREATE_PENDING_INDEX", "CREATE_INITIALIZED", "INSERT_PEER", "UPDATE_INCOMING",
     "UPDATE_RESOLVED", "UPDATE_SEEN", "RETRACT_INCOMING", "RECONCILE_PREVIOUS", "SELECT_PENDING",
-    "SELECT_INITIALIZED", "INSERT_INITIALIZED",
+    "SELECT_INITIALIZED", "INSERT_INITIALIZED", "CREATE_OUTGOING", "INSERT_OUTGOING", "SELECT_OUTGOING",
+    "PRUNE_OUTGOING", "DELETE_OUTGOING",
 )
+
+
+def test_outgoing_recovery(sql):
+    with tempfile.TemporaryDirectory() as directory:
+        path = Path(directory) / "unreplied.sqlite"
+        with sqlite3.connect(path) as original:
+            for schema in ("CREATE_PEERS", "CREATE_PENDING_INDEX", "CREATE_INITIALIZED"):
+                original.execute(sql[schema])
+            for owner in (FIRST_OWNER, SECOND_OWNER):
+                original.execute(sql["INSERT_PEER"], (owner, SHARED_PEER))
+                original.execute(sql["UPDATE_INCOMING"], (10, MESSAGE_TIME, owner, SHARED_PEER, 10, 10))
+        original.close()
+
+        # Upgrade an on-disk v1 store, then save a seeded proof with its initialization marker.
+        with sqlite3.connect(path) as upgraded:
+            upgraded.execute(sql["CREATE_OUTGOING"])
+            upgraded.execute(sql["INSERT_INITIALIZED"], (FIRST_OWNER,))
+            for owner, message in ((FIRST_OWNER, 11), (FIRST_OWNER, 12), (FIRST_OWNER, 13), (SECOND_OWNER, 13)):
+                upgraded.execute(sql["INSERT_OUTGOING"], (owner, message, SHARED_PEER))
+            upgraded.execute(sql["PRUNE_OUTGOING"], (FIRST_OWNER, FIRST_OWNER, 2))
+        upgraded.close()
+
+        with sqlite3.connect(path) as restarted:
+            def recover(owner):
+                return restarted.execute(sql["SELECT_OUTGOING"], (owner, owner)).fetchall()
+
+            assert restarted.execute(sql["SELECT_INITIALIZED"], (FIRST_OWNER,)).fetchone()
+            assert recover(FIRST_OWNER) == [(13, SHARED_PEER), (12, SHARED_PEER)]
+            assert recover(SECOND_OWNER) == [(13, SHARED_PEER)]
+            restarted.execute(sql["DELETE_OUTGOING"], (FIRST_OWNER, 13))
+            assert recover(FIRST_OWNER) == [(12, SHARED_PEER)] and recover(SECOND_OWNER) == [(13, SHARED_PEER)]
+            restarted.execute(sql["UPDATE_RESOLVED"], (12, FIRST_OWNER, SHARED_PEER, 12))
+            assert not recover(FIRST_OWNER)
+            restarted.execute(sql["UPDATE_INCOMING"], (14, MESSAGE_TIME + 1, SECOND_OWNER, SHARED_PEER, 14, 14))
+            assert not recover(SECOND_OWNER)
+        restarted.close()
 
 
 def main():
@@ -63,7 +101,8 @@ def main():
         db.rollback()
         assert pending(FIRST_OWNER) == [(SHARED_PEER, 16, MESSAGE_TIME + 4)]
         assert pending(SECOND_OWNER) == [(SHARED_PEER, 12, MESSAGE_TIME + 1)]
-    print("PASS production Unreplied SQL: ordering, manual reply and no-reply watermarks, retraction, owner isolation and rollback")
+    test_outgoing_recovery(sql)
+    print("PASS production Unreplied SQL: watermarks, retraction, rollback, owner isolation and bounded outgoing restart recovery")
 
 
 if __name__ == "__main__":

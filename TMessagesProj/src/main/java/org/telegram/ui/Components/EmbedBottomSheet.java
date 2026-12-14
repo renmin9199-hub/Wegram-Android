@@ -40,7 +40,6 @@ import android.view.ViewGroup;
 import android.view.ViewTreeObserver;
 import android.view.WindowManager;
 import android.view.animation.DecelerateInterpolator;
-import android.webkit.CookieManager;
 import android.webkit.JavascriptInterface;
 import android.webkit.RenderProcessGoneDetail;
 import android.webkit.WebChromeClient;
@@ -62,6 +61,7 @@ import org.telegram.messenger.LocaleController;
 import org.telegram.messenger.MessageObject;
 import org.telegram.messenger.MessagesController;
 import org.telegram.messenger.R;
+import org.telegram.ui.web.AccountWebView;
 import org.telegram.messenger.Utilities;
 import org.telegram.messenger.browser.Browser;
 import org.telegram.ui.ActionBar.AlertDialog;
@@ -82,7 +82,7 @@ import java.util.Locale;
 @SuppressLint("WrongConstant")
 public class EmbedBottomSheet extends BottomSheet {
 
-    private WebView webView;
+    private AccountWebView webView;
     private WebPlayerView videoView;
     private View customView;
     private FrameLayout fullscreenVideoContainer;
@@ -456,7 +456,7 @@ public class EmbedBottomSheet extends BottomSheet {
         containerLayout.setOnTouchListener((v, event) -> true);
         setCustomView(containerLayout);
 
-        webView = new WebView(context) {
+        webView = new AccountWebView(context, currentAccount) {
             @Override
             protected void onAttachedToWindow() {
                 AndroidUtilities.checkAndroidTheme(context, true);
@@ -487,8 +487,7 @@ public class EmbedBottomSheet extends BottomSheet {
         webView.getSettings().setMediaPlaybackRequiresUserGesture(false);
 
         webView.getSettings().setMixedContentMode(WebSettings.MIXED_CONTENT_ALWAYS_ALLOW);
-        CookieManager cookieManager = CookieManager.getInstance();
-        cookieManager.setAcceptThirdPartyCookies(webView, true);
+        webView.enableThirdPartyCookies(false);
 
         webView.setWebChromeClient(new WebChromeClient() {
 
@@ -576,7 +575,7 @@ public class EmbedBottomSheet extends BottomSheet {
 
         containerLayout.addView(webView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT, Gravity.TOP | Gravity.LEFT, 0, 0, 0, 48 + 36 + (hasDescription ? 22 : 0)));
 
-        videoView = new WebPlayerView(context, true, false, new WebPlayerView.WebPlayerViewDelegate() {
+        videoView = new WebPlayerView(context, currentAccount, true, false, new WebPlayerView.WebPlayerViewDelegate() {
             @Override
             public void onInitFailed() {
                 webView.setVisibility(View.VISIBLE);

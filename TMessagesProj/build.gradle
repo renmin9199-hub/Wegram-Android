@@ -173,6 +173,7 @@ android {
         buildConfigField 'boolean', 'WEGRAM_PUBLIC_BETA', (providers.gradleProperty('wegramPublicBeta').orNull == 'true' ||
                 providers.gradleProperty('wegramOfficialRelease').orNull == 'true' || wegramPlayRelease).toString()
         buildConfigField 'boolean', 'WEGRAM_PLAY_RELEASE', wegramPlayRelease.toString()
+        buildConfigField 'boolean', 'WEGRAM_EXTERNAL_MAPS', rootProject.wegramExternalMaps.toString()
         buildConfigField 'boolean', 'WEGRAM_DEVELOPER_FEATURES', (providers.gradleProperty('wegramDev').orNull == 'true').toString()
         minSdk 23
 

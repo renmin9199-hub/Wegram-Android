@@ -17,7 +17,6 @@ import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
-import android.webkit.CookieManager;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
@@ -41,7 +40,7 @@ import org.telegram.messenger.FileLog;
 import org.telegram.messenger.LocaleController;
 import org.telegram.messenger.MessagesController;
 import org.telegram.messenger.R;
-import org.telegram.messenger.UserConfig;
+import org.telegram.ui.web.AccountWebView;
 import org.telegram.messenger.Utilities;
 import org.telegram.messenger.browser.Browser;
 import org.telegram.tgnet.TLRPC;
@@ -74,14 +73,14 @@ public class PhotoViewerWebView extends FrameLayout {
         YT_ERR_NOT_AVAILABLE_IN_APP = 101,
         YT_ERR_NOT_AVAILABLE_IN_APP_ALT = 150;
 
-    private int currentAccount = UserConfig.selectedAccount;
+    private final int currentAccount;
 
     private PhotoViewer photoViewer;
 
     private LinearLayout errorLayout;
     private TextView errorMessage;
     private TextView errorButton;
-    private WebView webView;
+    private AccountWebView webView;
     private View progressBarBlackBackground;
     private RadialProgressView progressBar;
     private View pipItem;
@@ -245,13 +244,14 @@ public class PhotoViewerWebView extends FrameLayout {
     }
 
     @SuppressLint("SetJavaScriptEnabled")
-    public PhotoViewerWebView(PhotoViewer photoViewer, Context context, View pip) {
+    public PhotoViewerWebView(PhotoViewer photoViewer, Context context, View pip, int account) {
         super(context);
+        this.currentAccount = account;
 
         this.photoViewer = photoViewer;
 
         pipItem = pip;
-        webView = new WebView(context) {
+        webView = new AccountWebView(context, currentAccount) {
             @Override
             public boolean onTouchEvent(MotionEvent event) {
                 processTouch(event);
@@ -287,8 +287,7 @@ public class PhotoViewerWebView extends FrameLayout {
 
         if (Build.VERSION.SDK_INT >= 21) {
             webView.getSettings().setMixedContentMode(WebSettings.MIXED_CONTENT_ALWAYS_ALLOW);
-            CookieManager cookieManager = CookieManager.getInstance();
-            cookieManager.setAcceptThirdPartyCookies(webView, true);
+            webView.enableThirdPartyCookies(false);
         }
 
         webView.setWebViewClient(new WebViewClient() {

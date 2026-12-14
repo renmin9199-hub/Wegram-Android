@@ -15,6 +15,7 @@ import org.telegram.messenger.LocaleController;
 import org.telegram.messenger.MessagesController;
 import org.telegram.messenger.R;
 import org.telegram.messenger.UserConfig;
+import org.telegram.messenger.LocalAccountSession;
 import org.telegram.messenger.Utilities;
 import org.telegram.messenger.browser.Browser;
 import org.telegram.tgnet.ConnectionsManager;
@@ -50,7 +51,7 @@ public class PasswordRequest {
         boolean sheet,
         boolean progress
     ) {
-        init(currentAccount, makeRequestReturn, null, null, null, done, sheet, progress, new RequestScope(null));
+        init(currentAccount, makeRequestReturn, null, null, null, done, sheet, progress, new RequestScope(currentAccount, null, null));
     }
 
     public static <Result extends TLObject> void open(
@@ -60,7 +61,7 @@ public class PasswordRequest {
         boolean sheet,
         boolean progress
     ) {
-        init(currentAccount, null, makeRequestCallback, null, null, done, sheet, progress, new RequestScope(null));
+        init(currentAccount, null, makeRequestCallback, null, null, done, sheet, progress, new RequestScope(currentAccount, null, null));
     }
 
     /** Releases operation-owned secrets after completion or dismissal of password entry. */
@@ -70,7 +71,7 @@ public class PasswordRequest {
         Utilities.Callback3<Result, TLRPC.TL_error, TLRPC.InputCheckPasswordSRP> done,
         boolean sheet, boolean progress, Runnable cleanup
     ) {
-        init(currentAccount, makeRequest, null, null, null, done, sheet, progress, new RequestScope(cleanup));
+        init(currentAccount, makeRequest, null, null, null, done, sheet, progress, new RequestScope(currentAccount, cleanup, null));
     }
 
     public static <Result extends TLObject> void open(
@@ -79,7 +80,7 @@ public class PasswordRequest {
         Utilities.Callback3<Result, TLRPC.TL_error, TLRPC.InputCheckPasswordSRP> done,
         boolean sheet, boolean progress, Runnable cleanup
     ) {
-        init(currentAccount, null, makeRequest, null, null, done, sheet, progress, new RequestScope(cleanup));
+        init(currentAccount, null, makeRequest, null, null, done, sheet, progress, new RequestScope(currentAccount, cleanup, null));
     }
 
     /**
@@ -92,7 +93,7 @@ public class PasswordRequest {
         Utilities.Callback3<Result, TLRPC.TL_error, TLRPC.InputCheckPasswordSRP> done,
         boolean sheet, boolean progress, Runnable cleanup, Runnable cancelled
     ) {
-        init(currentAccount, makeRequest, null, null, null, done, sheet, progress, new RequestScope(cleanup, cancelled));
+        init(currentAccount, makeRequest, null, null, null, done, sheet, progress, new RequestScope(currentAccount, cleanup, cancelled));
     }
 
     private static final class RequestScope {
@@ -100,14 +101,22 @@ public class PasswordRequest {
         final Runnable cancelled;
         boolean finished;
         boolean delivering;
-        RequestScope(Runnable cleanup) { this(cleanup, null); }
-        RequestScope(Runnable cleanup, Runnable cancelled) { this.cleanup = cleanup; this.cancelled = cancelled; }
+        final LocalAccountSession login;
+        RequestScope(int account, Runnable cleanup, Runnable cancelled) {
+            login = LocalAccountSession.capture(account);
+            this.cleanup = cleanup;
+            this.cancelled = cancelled;
+        }
+        boolean active() {
+            if (!login.isCurrent()) close();
+            return !finished;
+        }
         void close() {
             if (finished) return;
             finished = true;
             if (cleanup != null) cleanup.run();
             // closed with done not running: nothing runs after finished, so it is either done or cancelled, once
-            if (cancelled != null && !delivering) cancelled.run();
+            if (cancelled != null && !delivering && login.isCurrent()) cancelled.run();
         }
         TwoStepVerificationActivity passwordFragment() {
             return new TwoStepVerificationActivity() {
@@ -130,7 +139,7 @@ public class PasswordRequest {
         boolean progress,
         RequestScope scope
     ) {
-        if (scope.finished) return;
+        if (!scope.active()) return;
         final BaseFragment lastFragment = LaunchActivity.getSafeLastFragment();
         if (lastFragment == null || lastFragment.getContext() == null) { scope.close(); return; }
         final Activity parentActivity = lastFragment.getParentActivity();
@@ -141,21 +150,21 @@ public class PasswordRequest {
         if (progress) progressDialog.showDelayed(250);
 
         final Utilities.Callback<TLMethod<Result>> send = request -> {
-            if (scope.finished || request == null) {
+            if (!scope.active() || request == null) {
                 progressDialog.dismiss();
                 scope.close();
                 return;
             }
             ConnectionsManager.getInstance(currentAccount).sendRequestTyped(request, AndroidUtilities::runOnUIThread, (response, error) -> {
                 progressDialog.dismiss();
-                if (scope.finished) return;
+                if (!scope.active()) return;
                 if (error != null) {
                     if ("PASSWORD_MISSING".equals(error.text) || error.text.startsWith("PASSWORD_TOO_FRESH_") || error.text.startsWith("SESSION_TOO_FRESH_")) {
                         if (passwordFragment != null) {
                             passwordFragment.needHideProgress();
                         }
                         ConnectionsManager.getInstance(currentAccount).sendRequestTyped(new TL_account.getPassword(), AndroidUtilities::runOnUIThread, (response2, error2) -> {
-                            if (scope.finished) return;
+                            if (!scope.active()) return;
                             if (error2 == null) {
                                 TwoStepVerificationActivity passwordFragment2 = scope.passwordFragment();
                                 passwordFragment2.setCurrentAccount(currentAccount);
@@ -254,7 +263,7 @@ public class PasswordRequest {
                         }, ConnectionsManager.RequestFlagWithoutLogin);
                     } else if ("SRP_ID_INVALID".equals(error.text)) {
                         ConnectionsManager.getInstance(currentAccount).sendRequestTyped(new TL_account.getPassword(), AndroidUtilities::runOnUIThread, (response2, error2) -> {
-                            if (scope.finished) return;
+                            if (!scope.active()) return;
                             if (error2 == null) {
                                 TwoStepVerificationActivity fragment = passwordFragment;
                                 if (fragment == null) {
@@ -264,7 +273,7 @@ public class PasswordRequest {
                                     fragment.setDelegate(1, password2 -> init(currentAccount, makeRequestReturn, makeRequestCallback, password2, newFragment, done, sheet, progress, scope));
                                     fragment.preload(() -> {
                                         final BaseFragment lastFragment2 = LaunchActivity.getSafeLastFragment();
-                                        if (scope.finished) return;
+                                        if (!scope.active()) return;
                                         if (lastFragment2 == null) { scope.close(); return; }
                                         if (sheet) {
                                             BaseFragment.BottomSheetParams params = new BaseFragment.BottomSheetParams();

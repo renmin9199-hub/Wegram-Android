@@ -127,8 +127,11 @@ public class WebActionBar extends FrameLayout {
     public static final int forward_item = 9;
     public static final int instant_item = 10;
 
-    public WebActionBar(Context context, Theme.ResourcesProvider resourcesProvider) {
+    private final BrowserHistory browserHistory;
+
+    public WebActionBar(Context context, Theme.ResourcesProvider resourcesProvider, BrowserHistory browserHistory) {
         super(context);
+        this.browserHistory = browserHistory;
         this.resourcesProvider = resourcesProvider;
 
         titlePaint.setTypeface(AndroidUtilities.bold());
@@ -241,7 +244,7 @@ public class WebActionBar extends FrameLayout {
                 o.add(R.drawable.msg_saved, getString(R.string.WebBookmark), click.run(bookmark_item));
                 o.add(R.drawable.msg_share, getString(R.string.ShareFile), click.run(share_item));
                 o.addGap();
-                if (!BrowserHistory.getHistory().isEmpty()) {
+                if (!browserHistory.getHistory().isEmpty()) {
                     o.add(R.drawable.menu_views_recent, getString(R.string.WebHistory), click.run(history_item));
                 }
                 o.add(R.drawable.menu_browser_bookmarks, getString(R.string.WebBookmarks), click.run(bookmarks_item));

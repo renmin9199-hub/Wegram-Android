@@ -51,7 +51,6 @@ import android.view.ViewGroup;
 import android.view.ViewParent;
 import android.view.WindowManager;
 import android.view.inputmethod.EditorInfo;
-import android.webkit.CookieManager;
 import android.webkit.JavascriptInterface;
 import android.webkit.RenderProcessGoneDetail;
 import android.webkit.WebSettings;
@@ -98,6 +97,7 @@ import org.telegram.messenger.MessageObject;
 import org.telegram.messenger.MessagesController;
 import org.telegram.messenger.NotificationCenter;
 import org.telegram.messenger.R;
+import org.telegram.ui.web.AccountWebView;
 import org.telegram.messenger.SRPHelper;
 import org.telegram.messenger.SharedConfig;
 import org.telegram.messenger.UserConfig;
@@ -221,7 +221,7 @@ public class PaymentFormActivity extends BaseFragment implements NotificationCen
     private ContextProgressView progressViewButton;
     private AnimatorSet doneItemAnimation;
     @Nullable
-    private WebView webView;
+    private AccountWebView webView;
     private String webViewUrl;
     private boolean shouldNavigateBack;
     private ScrollView scrollView;
@@ -1191,7 +1191,7 @@ public class PaymentFormActivity extends BaseFragment implements NotificationCen
                 doneItem.setEnabled(false);
                 doneItem.getContentView().setVisibility(View.INVISIBLE);
                 AndroidUtilities.checkAndroidTheme(context, true);
-                webView = new WebView(context) {
+                webView = new AccountWebView(context, currentAccount) {
                     @Override
                     public boolean onTouchEvent(MotionEvent event) {
                         ((ViewGroup) fragmentView).requestDisallowInterceptTouchEvent(true);
@@ -1213,8 +1213,7 @@ public class PaymentFormActivity extends BaseFragment implements NotificationCen
 
                 if (Build.VERSION.SDK_INT >= 21) {
                     webView.getSettings().setMixedContentMode(WebSettings.MIXED_CONTENT_ALWAYS_ALLOW);
-                    CookieManager cookieManager = CookieManager.getInstance();
-                    cookieManager.setAcceptThirdPartyCookies(webView, true);
+                    webView.enableThirdPartyCookies(false);
                 }
                 if (Build.VERSION.SDK_INT >= 17) {
                     webView.addJavascriptInterface(new TelegramWebviewProxy(), "TelegramWebviewProxy");
@@ -2477,7 +2476,7 @@ public class PaymentFormActivity extends BaseFragment implements NotificationCen
 
                 AndroidUtilities.checkAndroidTheme(context, true);
                 try {
-                    webView = new WebView(context) {
+                    webView = new AccountWebView(context, currentAccount) {
                         @Override
                         public boolean onTouchEvent(MotionEvent event) {
                             getParent().requestDisallowInterceptTouchEvent(true);
@@ -2495,8 +2494,7 @@ public class PaymentFormActivity extends BaseFragment implements NotificationCen
 
                     if (Build.VERSION.SDK_INT >= 21) {
                         webView.getSettings().setMixedContentMode(WebSettings.MIXED_CONTENT_ALWAYS_ALLOW);
-                        CookieManager cookieManager = CookieManager.getInstance();
-                        cookieManager.setAcceptThirdPartyCookies(webView, true);
+                        webView.enableThirdPartyCookies(false);
                     }
 
                     webView.setWebViewClient(new WebViewClient() {
@@ -4600,6 +4598,10 @@ public class PaymentFormActivity extends BaseFragment implements NotificationCen
     }
 
     private void checkPassword() {
+        final UserConfig paymentConfig = UserConfig.getInstance(currentAccount);
+        final long paymentOwner = paymentConfig.getClientUserId();
+        final long paymentSession = paymentConfig.getLocalDataSession(paymentOwner);
+        if (paymentSession == 0) return;
         if (UserConfig.getInstance(currentAccount).tmpPassword != null) {
             if (UserConfig.getInstance(currentAccount).tmpPassword.valid_until < ConnectionsManager.getInstance(currentAccount).getCurrentTime() + 60) {
                 UserConfig.getInstance(currentAccount).tmpPassword = null;
@@ -4643,6 +4645,7 @@ public class PaymentFormActivity extends BaseFragment implements NotificationCen
                             x_bytes = null;
                         }
 
+                        if (paymentConfig.getLocalDataSession(paymentOwner) != paymentSession) return;
                         final TL_account.getTmpPassword req1 = new TL_account.getTmpPassword();
                         req1.period = 60 * 30;
 
@@ -4650,8 +4653,9 @@ public class PaymentFormActivity extends BaseFragment implements NotificationCen
                             showEditDoneProgress(true, false);
                             setDonePressed(false);
                             if (response1 != null) {
+                                if (!paymentConfig.setTemporaryPaymentPassword(paymentOwner, paymentSession,
+                                        (TL_account.tmpPassword) response1)) return;
                                 passwordOk = true;
-                                UserConfig.getInstance(currentAccount).tmpPassword = (TL_account.tmpPassword) response1;
                                 UserConfig.getInstance(currentAccount).saveConfig(false);
                                 goToNextStep();
                             } else {

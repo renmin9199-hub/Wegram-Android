@@ -7,9 +7,19 @@ def wegramPublicBeta = providers.gradleProperty('wegramPublicBeta').orNull == 't
 def wegramDev = providers.gradleProperty('wegramDev').orNull == 'true'
 def wegramOfficialRelease = providers.gradleProperty('wegramOfficialRelease').orNull == 'true'
 def wegramPlayRelease = providers.gradleProperty('wegramPlayRelease').orNull == 'true'
+def wegramWebsiteApkMatrix = providers.gradleProperty('wegramWebsiteApkMatrix').orNull == 'true'
 def hasDevelopmentConfig = providers.environmentVariable('WEGRAM_DEV_PROPERTIES_FILE').isPresent()
 def injectedTestOnly = providers.gradleProperty('android.injected.testOnly').orNull == 'true'
 def requestedAbis = providers.gradleProperty('android.injected.build.abi').orNull
+def supportedAbis = ['armeabi-v7a', 'arm64-v8a', 'x86', 'x86_64']
+def requestedPlayAbis = providers.gradleProperty('wegramPlayAbis').orNull
+def playAbis = requestedPlayAbis == null ? supportedAbis : requestedPlayAbis.split(',', -1).toList()
+if (requestedPlayAbis != null && (!wegramPlayRelease || !supportedAbis.containsAll(playAbis) ||
+        playAbis.size() != playAbis.toSet().size() ||
+        (playAbis.contains('armeabi-v7a') && !playAbis.contains('arm64-v8a')) ||
+        (playAbis.contains('x86') && !playAbis.contains('x86_64')))) {
+    throw new GradleException('Select only explicit Google Play ABIs and include the 64-bit counterpart of each 32-bit ABI.')
+}
 def checkReleaseIsolation = {
     if (wegramDev || hasDevelopmentConfig || injectedTestOnly) {
         throw new GradleException('Official Wegram release builds cannot use developer or test-only configuration.')
@@ -18,11 +28,14 @@ def checkReleaseIsolation = {
         throw new GradleException('Official Wegram release builds must use all configured ABIs.')
     }
 }
-if (wegramOfficialRelease || wegramPlayRelease) {
+if (wegramOfficialRelease || wegramPlayRelease || wegramWebsiteApkMatrix) {
     checkReleaseIsolation()
 }
 if (wegramPlayRelease && wegramPublicBeta) {
     throw new GradleException('Choose either the Google Play release or the existing Wegram Public Beta.')
+}
+if (wegramWebsiteApkMatrix && (!wegramPublicBeta || wegramPlayRelease)) {
+    throw new GradleException('The standalone ABI APK matrix is only for the Wegram website and GitHub release.')
 }
 gradle.taskGraph.whenReady { graph ->
     if (wegramPlayRelease && graph.allTasks.any { task ->
@@ -90,7 +103,7 @@ android {
 
     androidResources {
         noCompress += "pack"
-        localeFilters += ["zz"]
+        localeFilters += ["zz", "ar", "de", "es", "it", "ko", "nl", "pt-rBR", "ru", "uk"]
     }
 
     signingConfigs {
@@ -189,6 +202,8 @@ android {
             manifest.srcFile 'src/playRelease/AndroidManifest.xml'
             res.srcDir 'src/playRelease/res'
         }
+    } else if (wegramPublicBeta || wegramOfficialRelease) {
+        sourceSets.maybeCreate('afatRelease').manifest.srcFile 'src/websiteRelease/AndroidManifest.xml'
     }
 
     flavorDimensions = ["minApi"]
@@ -196,13 +211,13 @@ android {
     productFlavors {
         bundleAfat {
             ndk {
-                abiFilters "armeabi-v7a", "arm64-v8a", "x86", "x86_64"
+                abiFilters.addAll(supportedAbis)
             }
             buildConfigField "boolean", "BUNDLE", "true"
         }
         afat {
             ndk {
-                abiFilters "armeabi-v7a", "arm64-v8a", "x86", "x86_64"
+                abiFilters.addAll(playAbis)
             }
             sourceSets.debug {
                 manifest.srcFile '../TMessagesProj/config/debug/AndroidManifest_SDK23.xml'
@@ -217,8 +232,21 @@ android {
         }
     }
 
+    if (wegramWebsiteApkMatrix) {
+        // Standalone APKs from one release variant share DEX, resources, identity and signing.
+        splits {
+            abi {
+                enable true
+                reset()
+                include(*supportedAbis)
+                universalApk true
+            }
+        }
+    }
+
     defaultConfig {
-        manifestPlaceholders = [wegramMapsKey: wegramPlayRelease ? rootProject.wegramPlayMapsKey : rootProject.wegramMapsKey]
+        manifestPlaceholders = [wegramMapsKey: wegramPlayRelease ? rootProject.wegramPlayMapsKey : rootProject.wegramMapsKey,
+                                wegramMapMode: rootProject.wegramExternalMaps ? 'external' : 'embedded']
         minSdk 23
         targetSdk 36
         versionCode = Integer.parseInt(APP_VERSION_CODE)
@@ -250,7 +278,7 @@ android {
     }
 }
 
-if (wegramPlayRelease) {
+if (wegramPlayRelease || wegramWebsiteApkMatrix) {
     androidComponents.beforeVariants(androidComponents.selector().all()) { variant ->
         if (variant.name != 'afatRelease') {
             variant.enable = false
@@ -295,7 +323,9 @@ if (rootProject.wegramFirebase) {
 
 // Version code digit by flavor and the variant filter are in TelegramBuildAppPlugin.
 telegramApp {
-    apkName = "app.apk"
     // APK and AAB share the published afat version sequence.
     versionCodeSuffix = 9
+    if (!wegramWebsiteApkMatrix) {
+        apkName = "app.apk"
+    }
 }

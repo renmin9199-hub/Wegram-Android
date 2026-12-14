@@ -30,9 +30,12 @@ public class URLSpanBotCommand extends URLSpanNoUnderline {
 
     @Override
     public void updateDrawState(TextPaint p) {
+        final int textColor = p.getColor();
         super.updateDrawState(p);
         if (currentType == 2) {
             p.setColor(0xffffffff);
+        } else if (p.linkColor != 0) {
+            p.setColor(enabled ? p.linkColor : textColor);
         } else if (currentType == 1) {
             p.setColor(Theme.getColor(enabled ? Theme.key_chat_messageLinkOut : Theme.key_chat_messageTextOut));
         } else {

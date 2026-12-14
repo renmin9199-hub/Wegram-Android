@@ -1314,6 +1314,11 @@ public class MessageSendPreview extends Dialog implements NotificationCenter.Not
             public int getFillColor() {
                 return sendButton.getFillColor();
             }
+
+            @Override
+            public int getFilledIconColorKey() {
+                return sendButton.getFilledIconColorKey();
+            }
         };
         this.sendButton.setScaleX(anchorSendButton.getScaleX());
         this.sendButton.setScaleY(anchorSendButton.getScaleY());

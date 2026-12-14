@@ -53,6 +53,7 @@ final class WegramSettingsCell extends LinearLayout {
         radio = new RadioButton(context);
         radio.setSize(dp(20));
         radio.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
+        ThemeBind.radioColors(radio, Theme.key_radioBackground, Theme.key_radioBackgroundChecked, theme);
         addView(radio, LayoutHelper.createLinear(38, 24, Gravity.CENTER_VERTICAL, 0, 0, 0, 0));
 
         LinearLayout text = new LinearLayout(context);
@@ -82,8 +83,6 @@ final class WegramSettingsCell extends LinearLayout {
         value.setText(item.textValue);
         value.setVisibility(item.textValue == null ? GONE : VISIBLE);
         radio.setVisibility(type == RADIO ? VISIBLE : GONE);
-        radio.setColor(Theme.getColor(Theme.key_radioBackground, theme),
-                Theme.getColor(Theme.key_radioBackgroundChecked, theme));
         radio.setChecked(checked, false);
         toggle.setVisibility(type == TOGGLE ? VISIBLE : GONE);
         toggle.setChecked(checked, false);
@@ -96,7 +95,8 @@ final class WegramSettingsCell extends LinearLayout {
         if (divider) {
             int left = getLayoutDirection() == LAYOUT_DIRECTION_RTL ? 0 : dp(21);
             int right = getWidth() - (getLayoutDirection() == LAYOUT_DIRECTION_RTL ? dp(21) : 0);
-            canvas.drawLine(left, getHeight() - 1, right, getHeight() - 1, Theme.dividerPaint);
+            canvas.drawLine(left, getHeight() - 1, right, getHeight() - 1,
+                    Theme.getThemePaint(Theme.key_paint_divider, theme));
         }
     }
 

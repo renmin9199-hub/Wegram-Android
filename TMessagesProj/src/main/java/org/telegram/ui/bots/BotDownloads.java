@@ -1,5 +1,8 @@
 package org.telegram.ui.bots;
 
+import org.telegram.messenger.LocalAccountSession;
+import org.telegram.messenger.WegramLocal;
+
 import static org.telegram.messenger.AndroidUtilities.dp;
 
 import android.app.Activity;
@@ -68,7 +71,12 @@ import java.util.Set;
 
 public class BotDownloads {
 
-    private static final String PREF = "botdownloads_";
+    private static final String PREF = "bot_downloads";
+    private final LocalAccountSession login;
+
+    static void forgetRetired(int account) {
+        instances.values().removeIf(value -> value.currentAccount == account && !value.login.isCurrent());
+    }
 
     public final Context context;
     public final int currentAccount;
@@ -83,7 +91,7 @@ public class BotDownloads {
     public static BotDownloads get(Context context, int currentAccount, long botId) {
         final Pair<Integer, Long> key = new Pair<>(currentAccount, botId);
         BotDownloads instance = instances.get(key);
-        if (instance == null) {
+        if (instance == null || !instance.login.isCurrent()) {
             instances.put(key, instance = new BotDownloads(context, currentAccount, botId));
         }
         return instance;
@@ -92,10 +100,12 @@ public class BotDownloads {
     private BotDownloads(Context context, int currentAccount, long botId) {
         this.context = context;
         this.currentAccount = currentAccount;
+        this.login = LocalAccountSession.capture(currentAccount);
         this.botId = botId;
         this.downloadManager = (DownloadManager) context.getSystemService(Context.DOWNLOAD_SERVICE);
 
-        final SharedPreferences prefs = context.getSharedPreferences(PREF + currentAccount, Activity.MODE_PRIVATE);
+        if (!login.isCurrent()) return;
+        final SharedPreferences prefs = WegramLocal.settings(PREF, login.owner());
         final Set<String> jsons = prefs.getStringSet("" + botId, null);
         if (jsons != null) {
             for (String json : jsons) {
@@ -112,6 +122,7 @@ public class BotDownloads {
     }
 
     public FileDownload getCached(String url) {
+        if (!login.isCurrent()) return null;
         for (FileDownload file : files) {
             if (TextUtils.equals(file.url, url) && file.done)
                 return file;
@@ -120,6 +131,7 @@ public class BotDownloads {
     }
 
     public FileDownload download(String url, String file_name) {
+        if (!login.isCurrent()) return null;
         final FileDownload cached = getCached(url);
         if (cached != null) {
             currentFile = cached;
@@ -159,20 +171,21 @@ public class BotDownloads {
     }
 
     public void cancel(FileDownload file) {
-        if (file == null) return;
+        if (file == null || !login.isCurrent()) return;
         file.cancelled = true;
         if (file.id != null) {
             downloadManager.remove(file.id);
             file.id = null;
         }
         files.remove(file);
+        save();
         postNotify();
     }
 
     public void save() {
-        final SharedPreferences prefs = context.getSharedPreferences(PREF + currentAccount, Activity.MODE_PRIVATE);
+        if (!login.isCurrent()) return;
+        final SharedPreferences prefs = WegramLocal.settings(PREF, login.owner());
         final SharedPreferences.Editor edit = prefs.edit();
-        edit.clear();
         final HashSet<String> set = new HashSet<>();
         for (FileDownload file : files) {
             set.add(file.toJSON().toString());
@@ -182,6 +195,7 @@ public class BotDownloads {
     }
 
     private void postNotify() {
+        if (!login.isCurrent()) return;
         NotificationCenter.getInstance(currentAccount).postNotificationName(NotificationCenter.botDownloadsUpdate);
     }
 
@@ -245,7 +259,7 @@ public class BotDownloads {
 
         private final Runnable updateProgressRunnable = this::updateProgress;
         private void updateProgress() {
-            if (done || cancelled)
+            if (done || cancelled || !login.isCurrent())
                 return;
             AndroidUtilities.cancelRunOnUIThread(updateProgressRunnable);
             last_progress_time = System.currentTimeMillis();
@@ -302,6 +316,7 @@ public class BotDownloads {
         }
 
         public void open() {
+            if (!login.isCurrent()) return;
             if (file != null && file.exists()) {
                 AndroidUtilities.openForView(file, file.getName(), null, LaunchActivity.instance, null, true);
             }
@@ -321,10 +336,10 @@ public class BotDownloads {
 
     }
 
-    private static HashMap<String, Pair<String, Long>> cachedMimeAndSizes = new HashMap<>();
+    private static final android.util.LruCache<String, Pair<String, Long>> cachedMimeAndSizes = new android.util.LruCache<>(64);
     public static void getMimeAndSize(final String url, Utilities.Callback2<String, Long> whenDone) {
-        if (cachedMimeAndSizes.containsKey(url)) {
-            final Pair<String, Long> pair = cachedMimeAndSizes.get(url);
+        final Pair<String, Long> pair = cachedMimeAndSizes.get(url);
+        if (pair != null) {
             whenDone.run(pair.first, pair.second);
             return;
         }
@@ -881,9 +896,8 @@ public class BotDownloads {
     public static void clear() {
         Context context = ApplicationLoader.applicationContext;
         if (context == null) return;
-        for (int i = 0; i < UserConfig.MAX_ACCOUNT_COUNT; ++i) {
-            final SharedPreferences prefs = context.getSharedPreferences(PREF + i, Activity.MODE_PRIVATE);
-            prefs.edit().clear().apply();
+        for (long owner : UserConfig.getLoggedInAccountIds()) {
+            if (owner > 0) WegramLocal.settings(PREF, owner).edit().clear().apply();
         }
         instances.clear();
     }

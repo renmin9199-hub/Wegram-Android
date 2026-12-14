@@ -136,7 +136,9 @@ public class NotificationsController extends BaseController implements Notificat
     private boolean notifyCheck = false;
     private int lastOnlineFromOtherDevice = 0;
     private boolean inChatSoundEnabled;
-    private int lastBadgeCount = -1;
+    // The launcher has one badge, even when the last update came from a different account.
+    // All writers run on notificationsQueue.
+    private static int lastBadgeCount = -1;
     private String launcherClassName;
 
     public long lastNotificationChannelCreateTime;
@@ -542,7 +544,16 @@ public class NotificationsController extends BaseController implements Notificat
         return LocaleController.formatString(stringId, name, GramWallet.formatGramsWithUnit(action.amount), action.comment);
     }
 
+    public void resetLocalNotificationPreferences() {
+        inChatSoundEnabled = true;
+        showBadgeNumber = true;
+        showBadgeMuted = false;
+        showBadgeMessages = true;
+    }
+
     public void cleanup() {
+        // MessagesController clears preferences synchronously before this slot can be reused.
+        resetLocalNotificationPreferences();
         popupMessages.clear();
         popupReplyMessages.clear();
         channelGroupsCreated = false;
@@ -563,7 +574,6 @@ public class NotificationsController extends BaseController implements Notificat
             lastWearNotifiedMessageId.clear();
             delayedPushMessages.clear();
             notifyCheck = false;
-            lastBadgeCount = 0;
             try {
                 if (notificationDelayWakelock.isHeld()) {
                     notificationDelayWakelock.release();
@@ -572,10 +582,6 @@ public class NotificationsController extends BaseController implements Notificat
                 FileLog.e(e);
             }
             setBadge(getTotalAllUnreadCount());
-            SharedPreferences preferences = getAccountInstance().getNotificationsSettings();
-            SharedPreferences.Editor editor = preferences.edit();
-            editor.clear();
-            editor.commit();
 
             if (Build.VERSION.SDK_INT >= 26) {
                 try {
@@ -583,6 +589,7 @@ public class NotificationsController extends BaseController implements Notificat
                     systemNotificationManager.deleteNotificationChannelGroup("groups" + currentAccount);
                     systemNotificationManager.deleteNotificationChannelGroup("private" + currentAccount);
                     systemNotificationManager.deleteNotificationChannelGroup("stories" + currentAccount);
+                systemNotificationManager.deleteNotificationChannelGroup("reactions" + currentAccount);
                     systemNotificationManager.deleteNotificationChannelGroup("other" + currentAccount);
 
                     String keyStart = currentAccount + "channel";
@@ -1976,7 +1983,7 @@ public class NotificationsController extends BaseController implements Notificat
         notificationsQueue.postRunnable(() -> setBadge(getTotalAllUnreadCount()));
     }
 
-    private void setBadge(int count) {
+    private static void setBadge(int count) {
         if (lastBadgeCount == count) {
             return;
         }
@@ -3485,12 +3492,14 @@ public class NotificationsController extends BaseController implements Notificat
     public static void refreshAccountNotificationScope() {
         AndroidUtilities.executeOnUIThread(() -> {
             boolean popupChanged = false;
+            NotificationsController badgeController = null;
             for (int account = 0; account < UserConfig.MAX_ACCOUNT_COUNT; account++) {
                 NotificationsController controller = getInstanceIfCreated(account);
                 if (controller == null) {
                     continue;
                 }
                 if (AccountNotificationScope.allowsAccount(account)) {
+                    badgeController = controller;
                     controller.showNotifications();
                 } else {
                     controller.hideNotifications();
@@ -3499,6 +3508,11 @@ public class NotificationsController extends BaseController implements Notificat
                         popupChanged = true;
                     }
                 }
+            }
+            if (badgeController != null) {
+                badgeController.updateBadge();
+            } else {
+                notificationsQueue.postRunnable(() -> setBadge(0));
             }
             if (popupChanged) {
                 NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.pushMessagesUpdated);
@@ -3964,7 +3978,9 @@ public class NotificationsController extends BaseController implements Notificat
                                 editor.remove("priority_messages");
                                 editor.remove("priority_group").remove("vibrate_messages").remove("GlobalSoundPath").remove("GlobalSound");
                             } else {
-                                long dialogId = Utilities.parseLong(id.substring(9, id.indexOf('_', 9)));
+                                int start = keyStart.length() + 1;
+                                int end = id.indexOf('_', start);
+                                long dialogId = end > start ? Utilities.parseLong(id.substring(start, end)) : 0;
                                 if (dialogId != 0) {
                                     if (editor == null) {
                                         editor = getAccountInstance().getNotificationsSettings().edit();
@@ -6261,7 +6277,7 @@ public class NotificationsController extends BaseController implements Notificat
     public void setDialogNotificationsSettings(long dialog_id, long topicId, int setting) {
         SharedPreferences preferences = getAccountInstance().getNotificationsSettings();
         SharedPreferences.Editor editor = preferences.edit();
-        TLRPC.Dialog dialog = MessagesController.getInstance(UserConfig.selectedAccount).dialogs_dict.get(dialog_id);
+        TLRPC.Dialog dialog = MessagesController.getInstance(currentAccount).dialogs_dict.get(dialog_id);
         if (setting == SETTING_MUTE_UNMUTE) {
             boolean defaultEnabled = isGlobalNotificationsEnabled(dialog_id, false, false);
             if (defaultEnabled) {
@@ -6275,7 +6291,7 @@ public class NotificationsController extends BaseController implements Notificat
                 dialog.notify_settings = new TLRPC.TL_peerNotifySettings();
             }
         } else {
-            int untilTime = ConnectionsManager.getInstance(UserConfig.selectedAccount).getCurrentTime();
+            int untilTime = ConnectionsManager.getInstance(currentAccount).getCurrentTime();
             if (setting == SETTING_MUTE_HOUR) {
                 untilTime += 60 * 60;
             } else if (setting == SETTING_MUTE_8_HOURS) {
@@ -6294,8 +6310,8 @@ public class NotificationsController extends BaseController implements Notificat
                 editor.putInt("notifyuntil_" + NotificationsController.getSharedPrefKey(dialog_id, topicId), untilTime);
                 flags = ((long) untilTime << 32) | 1;
             }
-            NotificationsController.getInstance(UserConfig.selectedAccount).removeNotificationsForDialog(dialog_id);
-            MessagesStorage.getInstance(UserConfig.selectedAccount).setDialogFlags(dialog_id, flags);
+            removeNotificationsForDialog(dialog_id);
+            MessagesStorage.getInstance(currentAccount).setDialogFlags(dialog_id, flags);
             if (dialog != null) {
                 dialog.notify_settings = new TLRPC.TL_peerNotifySettings();
                 dialog.notify_settings.mute_until = untilTime;

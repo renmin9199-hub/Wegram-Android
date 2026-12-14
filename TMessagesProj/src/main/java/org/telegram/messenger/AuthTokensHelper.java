@@ -2,6 +2,7 @@ package org.telegram.messenger;
 
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.text.TextUtils;
 
 
 
@@ -12,7 +13,7 @@ import java.util.ArrayList;
 
 public class AuthTokensHelper {
 
-    public static ArrayList<TLRPC.TL_auth_loggedOut> getSavedLogOutTokens() {
+    public static synchronized ArrayList<TLRPC.TL_auth_loggedOut> getSavedLogOutTokens() {
         SharedPreferences preferences = ApplicationLoader.applicationContext.getSharedPreferences("saved_tokens", Context.MODE_PRIVATE);
         int count = preferences.getInt("count", 0);
 
@@ -23,17 +24,25 @@ public class AuthTokensHelper {
         ArrayList<TLRPC.TL_auth_loggedOut> tokens = new ArrayList<>();
         for (int i = 0; i < count; i++) {
             String value = preferences.getString("log_out_token_" + i, "");
-            SerializedData serializedData = new SerializedData(Utilities.hexToBytes(value));
-            TLRPC.TL_auth_loggedOut token = TLRPC.TL_auth_loggedOut.TLdeserialize(serializedData, serializedData.readInt32(true), true);
-            if (token != null) {
-                tokens.add(token);
+            if (TextUtils.isEmpty(value)) continue;
+            SerializedData serializedData = null;
+            try {
+                serializedData = new SerializedData(Utilities.hexToBytes(value));
+                TLRPC.TL_auth_loggedOut token = TLRPC.TL_auth_loggedOut.TLdeserialize(serializedData, serializedData.readInt32(true), true);
+                if (token != null) {
+                    tokens.add(token);
+                }
+            } catch (RuntimeException e) {
+                FileLog.e("Could not decode a saved logout token");
+            } finally {
+                if (serializedData != null) serializedData.cleanup();
             }
         }
 
         return tokens;
     }
 
-    public static void saveLogOutTokens(ArrayList<TLRPC.TL_auth_loggedOut> tokens) {
+    public static synchronized void saveLogOutTokens(ArrayList<TLRPC.TL_auth_loggedOut> tokens) {
         SharedPreferences preferences = ApplicationLoader.applicationContext.getSharedPreferences("saved_tokens", Context.MODE_PRIVATE);
         ArrayList<TLRPC.TL_auth_loggedOut> activeTokens = new ArrayList<>();
         preferences.edit().clear().apply();
@@ -133,12 +142,27 @@ public class AuthTokensHelper {
         }
     }
 
-    public static void addLogOutToken(TLRPC.TL_auth_loggedOut response) {
+    public static synchronized void addLogOutToken(TLRPC.TL_auth_loggedOut response) {
         SharedPreferences preferences = ApplicationLoader.applicationContext.getSharedPreferences("saved_tokens", Context.MODE_PRIVATE);
         int count = preferences.getInt("count", 0);
         SerializedData data = new SerializedData(response.getObjectSize());
         response.serializeToStream(data);
-        preferences.edit().putString("log_out_token_" + count, Utilities.bytesToHex(data.toByteArray())).putInt("count", count + 1).apply();
+        SharedPreferences.Editor editor = preferences.edit();
+        if (count >= 20) {
+            // Keep the 19 newest non-empty tokens so a missing slot never becomes an undecodable entry.
+            ArrayList<String> kept = new ArrayList<>();
+            for (int i = count - 1; i >= 0 && kept.size() < 19; i--) {
+                String value = preferences.getString("log_out_token_" + i, null);
+                if (!TextUtils.isEmpty(value)) kept.add(0, value);
+            }
+            editor.clear();
+            for (int i = 0; i < kept.size(); i++) {
+                editor.putString("log_out_token_" + i, kept.get(i));
+            }
+            count = kept.size();
+        }
+        editor.putString("log_out_token_" + count, Utilities.bytesToHex(data.toByteArray())).putInt("count", count + 1).apply();
+        data.cleanup();
         BackupAgent.requestBackup();
     }
 

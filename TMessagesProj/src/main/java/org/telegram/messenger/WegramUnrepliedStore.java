@@ -34,6 +34,8 @@ public final class WegramUnrepliedStore {
     private static final String CREATE_PENDING_INDEX = "CREATE INDEX unreplied_pending ON unreplied_peer "
             + "(owner_id, incoming_date DESC, incoming_id DESC, peer_id) WHERE incoming_id > resolved_id";
     private static final String CREATE_INITIALIZED = "CREATE TABLE unreplied_initialized (owner_id INTEGER PRIMARY KEY)";
+    private static final String CREATE_OUTGOING = "CREATE TABLE unreplied_outgoing (owner_id INTEGER NOT NULL, "
+            + "message_id INTEGER NOT NULL, peer_id INTEGER NOT NULL, PRIMARY KEY(owner_id, message_id))";
     private static final String INSERT_PEER = "INSERT OR IGNORE INTO unreplied_peer (owner_id, peer_id) VALUES (?, ?)";
     private static final String UPDATE_INCOMING = "UPDATE unreplied_peer SET incoming_id = ?, incoming_date = ? "
             + "WHERE owner_id = ? AND peer_id = ? AND incoming_id < ? AND retracted_through < ?";
@@ -46,10 +48,24 @@ public final class WegramUnrepliedStore {
             + "WHERE owner_id = ? AND peer_id = ? AND incoming_id = 0 AND retracted_id = ? AND resolved_id < ?";
     private static final String SELECT_PENDING = "SELECT peer_id, incoming_id, incoming_date FROM unreplied_peer "
             + "WHERE owner_id = ? AND incoming_id > resolved_id ORDER BY incoming_date DESC, incoming_id DESC, peer_id";
+    private static final int PAGE_SIZE = 500;
+    private static final String NEXT_PENDING_PAGE = "SELECT peer_id, incoming_id, incoming_date FROM unreplied_peer "
+            + "WHERE owner_id = ? AND incoming_id > resolved_id AND incoming_date <= ? "
+            + "AND (incoming_date < ? OR incoming_id < ? OR (incoming_id = ? AND peer_id > ?)) "
+            + "ORDER BY incoming_date DESC, incoming_id DESC, peer_id LIMIT " + PAGE_SIZE;
     private static final String SELECT_PENDING_PEER = "SELECT incoming_id FROM unreplied_peer "
             + "WHERE owner_id = ? AND peer_id = ? AND incoming_id > resolved_id";
     private static final String SELECT_INITIALIZED = "SELECT 1 FROM unreplied_initialized WHERE owner_id = ?";
     private static final String INSERT_INITIALIZED = "INSERT OR IGNORE INTO unreplied_initialized (owner_id) VALUES (?)";
+    private static final String INSERT_OUTGOING = "INSERT OR IGNORE INTO unreplied_outgoing (owner_id, message_id, peer_id) VALUES (?, ?, ?)";
+    private static final String DELETE_OUTGOING = "DELETE FROM unreplied_outgoing WHERE owner_id = ? AND message_id = ?";
+    private static final String LIVE_OUTGOING = "SELECT o.message_id FROM unreplied_outgoing AS o JOIN unreplied_peer AS p "
+            + "ON p.owner_id = o.owner_id AND p.peer_id = o.peer_id WHERE o.owner_id = ? "
+            + "AND p.incoming_id > p.resolved_id AND o.message_id > p.incoming_id";
+    private static final String SELECT_OUTGOING = "SELECT message_id, peer_id FROM unreplied_outgoing "
+            + "WHERE owner_id = ? AND message_id IN (" + LIVE_OUTGOING + ") ORDER BY message_id DESC";
+    private static final String PRUNE_OUTGOING = "DELETE FROM unreplied_outgoing WHERE owner_id = ? AND message_id NOT IN ("
+            + LIVE_OUTGOING + " ORDER BY o.message_id DESC LIMIT ?)";
 
     private static final AtomicReference<Snapshot> visibleSnapshot = new AtomicReference<>();
     private static final AtomicLongArray trackingVersions = new AtomicLongArray(UserConfig.MAX_ACCOUNT_COUNT);
@@ -64,7 +80,7 @@ public final class WegramUnrepliedStore {
 
         private static final class Database extends SQLiteOpenHelper {
             private Database(Context context) {
-                super(context, "wegram_unreplied.db", null, 1);
+                super(context, "wegram_unreplied.db", null, 2);
                 setWriteAheadLoggingEnabled(true);
             }
 
@@ -72,10 +88,15 @@ public final class WegramUnrepliedStore {
                 db.execSQL(CREATE_PEERS);
                 db.execSQL(CREATE_PENDING_INDEX);
                 db.execSQL(CREATE_INITIALIZED);
+                db.execSQL(CREATE_OUTGOING);
             }
 
             @Override public void onUpgrade(SQLiteDatabase db, int oldVersion, int newVersion) {
-                throw new UnsupportedOperationException("Unsupported unreplied database version");
+                if (oldVersion == 1 && newVersion == 2) {
+                    db.execSQL(CREATE_OUTGOING);
+                } else {
+                    throw new UnsupportedOperationException("Unsupported unreplied database version");
+                }
             }
         }
 
@@ -266,6 +287,7 @@ public final class WegramUnrepliedStore {
     public static void loadSnapshot(int account, long owner, long session, Utilities.Callback<Snapshot> completion) {
         Storage.QUEUE.execute(() -> {
             Snapshot result = reloadVisible(account, owner, session);
+            if (result != null) resumeOutgoing(account, owner, session, result.trackingVersion);
             if (completion != null) AndroidUtilities.runOnUIThread(() -> {
                 // Report cancellation without handing the callback any data from another login or tab.
                 Snapshot current = visibleSnapshot.get();
@@ -288,10 +310,22 @@ public final class WegramUnrepliedStore {
                 needsInitialization = !reader.moveToFirst() || reconcile;
             }
             ArrayList<Pending> pending = new ArrayList<>();
-            try (Cursor reader = db.rawQuery(SELECT_PENDING, args)) {
-                while (reader.moveToNext()) {
-                    pending.add(new Pending(reader.getLong(0), reader.getInt(1), reader.getInt(2)));
+            // Keep only the small per-peer watermarks in the index. Page by its complete
+            // sort key, so ties are stable and a switch can cancel a large read between pages.
+            String query = SELECT_PENDING + " LIMIT " + PAGE_SIZE;
+            while (true) {
+                int before = pending.size();
+                try (Cursor reader = db.rawQuery(query, args)) {
+                    while (reader.moveToNext()) {
+                        pending.add(new Pending(reader.getLong(0), reader.getInt(1), reader.getInt(2)));
+                    }
                 }
+                if (pending.size() - before < PAGE_SIZE) break;
+                if (!isVisible(account, owner, session) || !isTrackingVersion(account, owner, session, version)) return null;
+                Pending last = pending.get(pending.size() - 1);
+                String date = Integer.toString(last.date), id = Integer.toString(last.messageId);
+                query = NEXT_PENDING_PAGE;
+                args = new String[]{Long.toString(owner), date, date, id, id, Long.toString(last.peerId)};
             }
             if (!isVisible(account, owner, session) || !isTrackingVersion(account, owner, session, version)) return null;
             Snapshot next = new Snapshot(account, owner, session, version, needsInitialization, reconcile, pending);
@@ -329,27 +363,42 @@ public final class WegramUnrepliedStore {
         recordBatch(account, owner, session, version, events, false, completion);
     }
 
+    static void recordDialogPage(int account, long owner, long session, long version,
+                                 List<Event> fresh, List<Event> tracked) {
+        if (fresh.isEmpty() && tracked.isEmpty()) return;
+        writeTracked(account, owner, session, version, db -> {
+            String ownerId = Long.toString(owner);
+            List<Event> events = new ArrayList<>(fresh);
+            for (Event event : tracked) {
+                try (Cursor reader = db.rawQuery(SELECT_PENDING_PEER, new String[]{ownerId, Long.toString(event.peerId)})) {
+                    if (reader.moveToFirst() && event.messageId > reader.getInt(0)) events.add(event);
+                }
+            }
+            if (events.isEmpty()) return false;
+            applyEvents(db, owner, events);
+            return true;
+        }, true, false, null);
+    }
+
     static void selectPendingOutgoing(int account, long owner, long session, long version,
             Map<Integer, Long> candidates, Utilities.Callback<Map<Integer, Long>> completion) {
         if (candidates.isEmpty()) return;
-        Storage.QUEUE.execute(() -> {
-            if (!isTrackingVersion(account, owner, session, version)) return;
-            try {
-                SQLiteDatabase db = Storage.db();
-                Map<Integer, Long> matched = new LinkedHashMap<>();
-                String ownerId = Long.toString(owner);
-                for (Map.Entry<Integer, Long> candidate : candidates.entrySet()) {
-                    try (Cursor reader = db.rawQuery(SELECT_PENDING_PEER,
-                            new String[]{ownerId, Long.toString(candidate.getValue())})) {
-                        if (reader.moveToFirst() && candidate.getKey() > reader.getInt(0)) {
-                            matched.put(candidate.getKey(), candidate.getValue());
-                        }
+        Map<Integer, Long> matched = new LinkedHashMap<>();
+        writeTracked(account, owner, session, version, db -> {
+            String ownerId = Long.toString(owner);
+            for (Map.Entry<Integer, Long> candidate : candidates.entrySet()) {
+                try (Cursor reader = db.rawQuery(SELECT_PENDING_PEER,
+                        new String[]{ownerId, Long.toString(candidate.getValue())})) {
+                    if (reader.moveToFirst() && candidate.getKey() > reader.getInt(0)) {
+                        matched.put(candidate.getKey(), candidate.getValue());
                     }
                 }
-                completion.run(matched);
-            } catch (RuntimeException error) {
-                FileLog.e(error);
             }
+            if (matched.isEmpty()) return false;
+            rememberOutgoing(db, owner, matched);
+            return true;
+        }, false, false, saved -> {
+            if (saved) completion.run(matched);
         });
     }
 
@@ -445,10 +494,55 @@ public final class WegramUnrepliedStore {
         statement.executeUpdateDelete();
     }
 
+    // The durable copy is account-local and capped like the in-memory proof queue.
+    private static void rememberOutgoing(SQLiteDatabase db, long owner, Map<Integer, Long> candidates) {
+        if (candidates.isEmpty()) return;
+        try (SQLiteStatement insert = db.compileStatement(INSERT_OUTGOING)) {
+            for (Map.Entry<Integer, Long> candidate : candidates.entrySet()) {
+                insert.bindLong(1, owner);
+                insert.bindLong(2, candidate.getKey());
+                insert.bindLong(3, candidate.getValue());
+                insert.executeInsert();
+            }
+        }
+        db.execSQL(PRUNE_OUTGOING, new Object[]{owner, owner, WegramUnreplied.MAX_OUTGOING_PROOFS * 2});
+    }
+
+    private static void resumeOutgoing(int account, long owner, long session, long version) {
+        Map<Integer, Long> candidates = new LinkedHashMap<>();
+        try {
+            String ownerId = Long.toString(owner);
+            try (Cursor reader = Storage.db().rawQuery(SELECT_OUTGOING, new String[]{ownerId, ownerId})) {
+                while (reader.moveToNext()) {
+                    candidates.put(reader.getInt(0), reader.getLong(1));
+                }
+            }
+            WegramUnreplied.queueExactOutgoing(account, owner, session, version, candidates);
+        } catch (RuntimeException error) {
+            FileLog.e(error);
+        }
+    }
+
+    static void forgetExactOutgoing(int account, long owner, long session, long version, Set<Integer> finished) {
+        if (finished.isEmpty()) return;
+        writeTracked(account, owner, session, version, db -> {
+            try (SQLiteStatement delete = db.compileStatement(DELETE_OUTGOING)) {
+                for (int message : finished) {
+                    delete.bindLong(1, owner);
+                    delete.bindLong(2, message);
+                    delete.executeUpdateDelete();
+                }
+            }
+            return true;
+        }, false, false, null);
+    }
+
     static void completeInitialization(int account, long owner, long session, long version,
-                                       Utilities.Callback<Boolean> completion) {
+                                       Map<Integer, Long> outgoing, Utilities.Callback<Boolean> completion) {
         writeTracked(account, owner, session, version, db -> {
             db.execSQL(INSERT_INITIALIZED, new Object[]{owner});
+            // A process killed before the first retry still has every retained ID.
+            rememberOutgoing(db, owner, outgoing);
             return true;
         }, true, true, completion);
     }
@@ -582,6 +676,7 @@ public final class WegramUnrepliedStore {
                         String[] args = {Long.toString(owner)};
                         db.delete("unreplied_peer", "owner_id = ?", args);
                         db.delete("unreplied_initialized", "owner_id = ?", args);
+                        db.delete("unreplied_outgoing", "owner_id = ?", args);
                         db.setTransactionSuccessful();
                         result = true;
                     } finally {

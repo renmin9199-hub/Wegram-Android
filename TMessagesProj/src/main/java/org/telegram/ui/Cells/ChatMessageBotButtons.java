@@ -127,7 +127,6 @@ class ChatMessageBotButtons {
                     if (emojiId != 0) {
                         botButton.animatedEmojiDrawable = new AnimatedEmojiDrawable(AnimatedEmojiDrawable.CACHE_TYPE_MESSAGES, cell.currentAccount, emojiId);
                         botButton.animatedEmojiDrawable.addView(cell::invalidateOutbounds);
-                        botButton.animatedEmojiDrawable.setColorFilter(new PorterDuffColorFilter(0xFFFFFFFF, PorterDuff.Mode.SRC_IN));
                     } else if (iconRes != 0) {
                         botButton.iconDrawable = cell.getResources().getDrawable(iconRes);
                         botButton.iconDrawable.setColorFilter(new PorterDuffColorFilter(0xFFFFFFFF, PorterDuff.Mode.SRC_IN));
@@ -194,7 +193,8 @@ class ChatMessageBotButtons {
                         ((SpannableStringBuilder) buttonText).setSpan(span, 0, 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
                     }
                     buttonText = Emoji.replaceEmoji(buttonText, buttonPaint.getFontMetricsInt(), false);
-                    if (oldButton != null && oldButton.title != null && TextUtils.equals(oldButton.title.getText(), buttonText)) {
+                    if (oldButton != null && oldButton.title != null && oldButton.title.paint == buttonPaint
+                            && TextUtils.equals(oldButton.title.getText(), buttonText)) {
                         botButton.title = oldButton.title;
                     } else {
                         botButton.title = new Text(buttonText, buttonPaint);
@@ -261,7 +261,7 @@ class ChatMessageBotButtons {
                     cell.invalidateOutbounds();
                     result = true;
                     if (button.selectorDrawable == null) {
-                        button.selectorDrawable = Theme.createRadSelectorDrawable(cell.getThemedColor(Theme.key_chat_serviceBackgroundSelector), 6, 6);
+                        button.createSelectorDrawable(cell.resourcesProvider);
                         button.selectorDrawable.setCallback(cell);
                         button.selectorDrawable.setBounds((int) (button.x * widthForButtons) + addX, y2, (int) (button.x * widthForButtons) + addX + (int) (button.width * widthForButtons), y2 + button.height);
                     }

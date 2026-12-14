@@ -19,6 +19,7 @@ import org.telegram.messenger.NotificationCenter;
 import org.telegram.messenger.R;
 import org.telegram.messenger.UserConfig;
 import org.telegram.messenger.UserObject;
+import org.telegram.messenger.Utilities;
 import org.telegram.messenger.WegramPrivateChatProtectionStore;
 import org.telegram.messenger.WegramPrivateChatProtectionStore.Action;
 import org.telegram.messenger.WegramPrivateChatProtectionStore.HistoryEntry;
@@ -34,6 +35,7 @@ import org.telegram.ui.ActionBar.ThemeBind;
 import org.telegram.ui.Components.BulletinFactory;
 import org.telegram.ui.Components.EditTextBoldCursor;
 import org.telegram.ui.Components.LayoutHelper;
+import org.telegram.ui.Components.RecyclerListView;
 import org.telegram.ui.Components.UItem;
 import org.telegram.ui.Components.UniversalAdapter;
 import org.telegram.ui.Components.UniversalFragment;
@@ -58,14 +60,13 @@ import static org.telegram.messenger.LocaleController.getString;
 final class WegramPrivateChatProtectionActivity extends UniversalFragment implements NotificationCenter.NotificationCenterDelegate {
     private static final int ENABLE = 1, NAME_RULES = 2, MESSAGE_RULES = 3, ACTION = 5;
     private static final int ALLOWLIST = 6, HISTORY = 7, RETRY = 9;
-    private static final int ADD = 10, APPEND = 11, REPLACE = 12, CLEAR = 13;
+    private static final int CLEAR = 13;
     private static final int PICK_CHATS = 14, PICK_CONTACTS = 15, ADD_USERNAME = 16;
     private static final int ITEM_START = 1000;
     private static final int USERNAME_TIMEOUT_MS = 15000;
     private static final int HISTORY_REFRESH_WINDOW_MS = 400;
 
-    private enum Page { SETTINGS, NAMES, MESSAGES, ALLOWLIST, HISTORY }
-    private record RuleIdentity(String rule, int occurrence) {}
+    private enum Page { SETTINGS, ALLOWLIST, HISTORY }
     private record HistoryIdentity(long userId, int messageId) {}
 
     private final Page page;
@@ -115,11 +116,27 @@ final class WegramPrivateChatProtectionActivity extends UniversalFragment implem
     }
 
     @Override
+    protected boolean useSimpleActionBar() {
+        return true;
+    }
+
+    @Override
+    public boolean isSupportEdgeToEdge() {
+        return true;
+    }
+
+    @Override
+    protected RecyclerListView getListViewForSimpleGlass() {
+        return listView;
+    }
+
+    @Override
     public View createView(Context context) {
+        setHasOwnBackground(true);
         View view = super.createView(context);
-        ThemeBind.backgroundColor(view, Theme.key_windowBackgroundGray, getResourceProvider());
-        listView.setSections(true);
-        listView.setSectionOutlineColorKey(Theme.key_divider);
+        listView.adapter.setApplyBackground(false);
+        listView.setSections();
+        listView.setSectionsDrawBackground(true);
         return view;
     }
 
@@ -159,8 +176,6 @@ final class WegramPrivateChatProtectionActivity extends UniversalFragment implem
     @Override
     protected CharSequence getTitle() {
         return text(switch (page) {
-            case NAMES -> R.string.WgProtectionNameRules;
-            case MESSAGES -> R.string.WgProtectionMessageRules;
             case ALLOWLIST -> R.string.WgProtectionAllowlist;
             case HISTORY -> R.string.WgProtectionHistory;
             default -> R.string.WgProtectionTitle;
@@ -172,17 +187,17 @@ final class WegramPrivateChatProtectionActivity extends UniversalFragment implem
         visibleRows.clear();
         Context localized = WegramStrings.contextForLanguage(getContext());
         if (snapshot == null) {
-            items.add(WegramSettingsRows.hint(loadFailed
+            items.add(UItem.asShadow(loadFailed
                     ? localized.getString(R.string.WgProtectionLoadFailed) : getString(R.string.Loading)));
             if (loadFailed) {
                 items.add(button(RETRY, getString(R.string.Retry),
                         isCurrentSession() && !loading && !writing && usernameRequest == 0));
+                items.add(UItem.asShadow(null));
             }
         } else {
             boolean editable = canEdit();
             switch (page) {
                 case SETTINGS -> fillSettings(items, snapshot.settings, localized, editable);
-                case NAMES, MESSAGES -> fillRules(items, snapshot.settings, localized, editable);
                 case ALLOWLIST -> fillAllowlist(items, snapshot.settings.allowlist, localized, editable);
                 case HISTORY -> fillHistory(items, snapshot, localized, editable);
             }
@@ -198,7 +213,7 @@ final class WegramPrivateChatProtectionActivity extends UniversalFragment implem
     private void fillSettings(ArrayList<UItem> items, Settings settings, Context localized, boolean editable) {
         items.add(WegramSettingsRows.toggle(ENABLE, localized.getString(R.string.WgProtectionEnable), settings.enabled)
                 .setEnabled(editable));
-        items.add(WegramSettingsRows.hint(localized.getString(R.string.WgProtectionDescription)));
+        items.add(UItem.asShadow(localized.getString(R.string.WgProtectionDescription)));
         items.add(action(NAME_RULES, localized.getString(R.string.WgProtectionNameRules),
                 localized.getString(R.string.WgProtectionRuleCount, rules(settings.nameRules).size()), editable));
         items.add(action(MESSAGE_RULES, localized.getString(R.string.WgProtectionMessageRules),
@@ -208,33 +223,14 @@ final class WegramPrivateChatProtectionActivity extends UniversalFragment implem
         items.add(UItem.asShadow(null));
         items.add(action(ALLOWLIST, localized.getString(R.string.WgProtectionAllowlist), null, editable));
         items.add(action(HISTORY, localized.getString(R.string.WgProtectionHistory), null, editable));
-    }
-
-    private void fillRules(ArrayList<UItem> items, Settings settings, Context localized, boolean editable) {
-        items.add(WegramSettingsRows.hint(localized.getString(R.string.WgProtectionRuleHint)));
-        items.add(button(ADD, localized.getString(R.string.WgProtectionRuleAdd), editable));
-        items.add(button(APPEND, localized.getString(R.string.WgProtectionRuleAppend), editable));
-        items.add(button(REPLACE, localized.getString(R.string.WgProtectionRuleReplace), editable));
-        List<String> entries = rules(ruleSource(settings));
-        Map<String, Integer> occurrences = new HashMap<>();
-        for (int i = 0; i < entries.size(); i++) {
-            String rule = entries.get(i);
-            int occurrence = occurrences.merge(rule, 1, Integer::sum);
-            UItem row = WegramSettingsRows.action(rowId(new RuleIdentity(rule, occurrence)), rule, null).setEnabled(editable);
-            row.intValue = i;
-            row.object = rule;
-            items.add(row);
-        }
-        if (!entries.isEmpty()) {
-            items.add(UItem.asButton(CLEAR, localized.getString(R.string.WgProtectionRuleClear)).red().setEnabled(editable));
-        }
+        items.add(UItem.asShadow(null));
     }
 
     private void fillAllowlist(ArrayList<UItem> items, Set<Long> entries, Context localized, boolean editable) {
-        items.add(WegramSettingsRows.hint(localized.getString(R.string.WgProtectionAllowlistHint)));
         items.add(button(PICK_CHATS, localized.getString(R.string.WgProtectionPickChats), editable));
         items.add(button(PICK_CONTACTS, localized.getString(R.string.WgProtectionPickContacts), editable));
         items.add(button(ADD_USERNAME, localized.getString(R.string.WgProtectionAddUsername), editable));
+        items.add(UItem.asShadow(localized.getString(R.string.WgProtectionAllowlistHint)));
         MessagesController messages = getMessagesController();
         for (long id : entries) {
             TLRPC.User user = messages.getUser(id);
@@ -244,6 +240,9 @@ final class WegramPrivateChatProtectionActivity extends UniversalFragment implem
             row.object = id;
             items.add(row);
         }
+        if (!entries.isEmpty()) {
+            items.add(UItem.asShadow(null));
+        }
     }
 
     private void fillHistory(ArrayList<UItem> items, Snapshot snapshot, Context localized, boolean editable) {
@@ -252,9 +251,9 @@ final class WegramPrivateChatProtectionActivity extends UniversalFragment implem
         items.add(UItem.asButton(CLEAR, localized.getString(R.string.WgProtectionHistoryClear)).red().setEnabled(editable
                 && (todaySuccessCount != 0 || !snapshot.history.isEmpty())));
         items.add(button(RETRY, getString(R.string.Refresh), editable));
-        items.add(WegramSettingsRows.hint(localized.getString(R.string.WgProtectionHistoryHint)));
+        items.add(UItem.asShadow(localized.getString(R.string.WgProtectionHistoryHint)));
         if (snapshot.history.isEmpty()) {
-            items.add(WegramSettingsRows.hint(localized.getString(R.string.WgProtectionHistoryEmpty)));
+            items.add(UItem.asShadow(localized.getString(R.string.WgProtectionHistoryEmpty)));
             return;
         }
         Locale locale = localized.getResources().getConfiguration().locale;
@@ -291,6 +290,7 @@ final class WegramPrivateChatProtectionActivity extends UniversalFragment implem
             item.object = row.userId;
             items.add(item);
         }
+        items.add(UItem.asShadow(null));
     }
 
     @Override
@@ -303,7 +303,6 @@ final class WegramPrivateChatProtectionActivity extends UniversalFragment implem
         if (!canEdit() || (usesBoundRow(item) && !Integer.valueOf(item.id).equals(view.getTag()))) return;
         switch (page) {
             case SETTINGS -> clickSettings(item.id);
-            case NAMES, MESSAGES -> clickRule(item);
             case ALLOWLIST -> clickAllowlist(item);
             case HISTORY -> {
                 if (item.id == CLEAR) confirm(R.string.WgProtectionHistoryClear, R.string.WgProtectionHistoryClearConfirm,
@@ -343,8 +342,8 @@ final class WegramPrivateChatProtectionActivity extends UniversalFragment implem
         Settings settings = origin.settings;
         switch (id) {
             case ENABLE -> changeAction(origin, !settings.enabled, settings.action);
-            case NAME_RULES -> open(Page.NAMES);
-            case MESSAGE_RULES -> open(Page.MESSAGES);
+            case NAME_RULES -> openKeywords(true);
+            case MESSAGE_RULES -> openKeywords(false);
             case ACTION -> {
                 Action[] actions = { Action.DELETE_MESSAGES, Action.DELETE_CHAT, Action.BLOCK_AND_DELETE_CHAT };
                 CharSequence[] labels = { text(actionLabel(actions[0])), text(actionLabel(actions[1])), text(actionLabel(actions[2])) };
@@ -370,57 +369,49 @@ final class WegramPrivateChatProtectionActivity extends UniversalFragment implem
     private void saveAction(Snapshot origin, boolean enabled, Action action, boolean consent) {
         Settings previous = origin.settings;
         save(origin, new Settings(enabled, action, consent,
-                previous.nameRules, previous.messageRules, previous.allowlist), null);
+                previous.nameRules, previous.messageRules, previous.allowlist));
     }
 
-    private void clickRule(UItem item) {
-        Snapshot origin = snapshot;
-        switch (item.id) {
-            case ADD, APPEND, REPLACE -> editRules(origin, item.id, -1);
-            case CLEAR -> confirm(R.string.WgProtectionRuleClear, R.string.WgProtectionRuleClearConfirm,
-                    R.string.Clear, () -> saveRules(origin, "", null));
-            default -> {
-                if (item.id < ITEM_START) return;
-                int index = item.intValue;
-                List<String> currentRules = rules(ruleSource(origin.settings));
-                if (index < 0 || index >= currentRules.size() || !currentRules.get(index).equals(item.object)) return;
-                choose(getTitle(), new CharSequence[]{getString(R.string.Edit), getString(R.string.Delete)}, which -> {
-                    if (which == 0) {
-                        editRules(origin, ADD, index);
-                    } else {
-                        currentRules.remove(index);
-                        saveRules(origin, TextUtils.join("\n", currentRules), null);
-                    }
-                });
-            }
+    private void openKeywords(boolean names) {
+        int title = names ? R.string.WgProtectionNameRules : R.string.WgProtectionMessageRules;
+        presentPage(new WegramKeywordSettingsActivity(currentAccount, title, true,
+                WegramPrivateChatProtectionStore.MAX_RULES, WegramPrivateChatProtectionStore.MAX_RULE_LENGTH,
+                new KeywordBackend(names)));
+    }
+
+    private record KeywordBackend(boolean names) implements WegramKeywordSettingsActivity.Backend {
+        private WegramKeywordSettingsActivity.State state(Snapshot snapshot, long owner, long session) {
+            if (snapshot == null || snapshot.owner != owner || snapshot.session != session) return null;
+            return new WegramKeywordSettingsActivity.State(
+                    rules(names ? snapshot.settings.nameRules : snapshot.settings.messageRules), snapshot.revision);
         }
-    }
 
-    private void editRules(Snapshot origin, int operation, int index) {
-        boolean multiple = operation == APPEND || operation == REPLACE;
-        int title = index >= 0 ? R.string.Edit : operation == APPEND ? R.string.WgProtectionRuleAppend
-                : operation == REPLACE ? R.string.WgProtectionRuleReplace : R.string.WgProtectionRuleAdd;
-        List<String> currentRules = rules(ruleSource(origin.settings));
-        String initial = index >= 0 ? currentRules.get(index) : operation == REPLACE ? ruleSource(origin.settings) : "";
-        int limit = multiple ? WegramPrivateChatProtectionStore.MAX_RULE_SOURCE_LENGTH : WegramPrivateChatProtectionStore.MAX_RULE_LENGTH;
-        input(text(title), initial, null, multiple, limit, R.string.WgProtectionRuleLimit, (field, dialog) -> {
-            List<String> added = rules(field.getText().toString());
-            if (added.isEmpty() || !multiple && added.size() != 1) {
-                field.setError(text(R.string.WgProtectionRuleHint));
-                return;
-            }
-            List<String> next = operation == REPLACE ? new ArrayList<>() : new ArrayList<>(currentRules);
-            if (index >= 0) next.set(index, added.get(0));
-            else next.addAll(added);
-            saveRules(origin, TextUtils.join("\n", next), dialog);
-        });
-    }
+        @Override
+        public void load(int account, long owner, long session,
+                         Utilities.Callback<WegramKeywordSettingsActivity.State> completion) {
+            WegramPrivateChatProtectionStore.read(account, snapshot -> completion.run(state(snapshot, owner, session)));
+        }
 
-    private void saveRules(Snapshot origin, String ruleText, AlertDialog editor) {
-        Settings previous = origin.settings;
-        save(origin, new Settings(previous.enabled, previous.action, previous.dangerConsent,
-                page == Page.NAMES ? ruleText : previous.nameRules,
-                page == Page.MESSAGES ? ruleText : previous.messageRules, previous.allowlist), editor);
+        @Override
+        public void save(int account, long owner, long session, WegramKeywordSettingsActivity.State expected,
+                         List<String> words, Utilities.Callback<WegramKeywordSettingsActivity.SaveResult> completion) {
+            String source = TextUtils.join("\n", words);
+            WegramPrivateChatProtectionStore.saveKeywordRules(account, owner, session, expected.revision(),
+                    names ? Target.NAME : Target.MESSAGE, source, result -> {
+                WegramKeywordSettingsActivity.SaveStatus status = result.error == null
+                        ? WegramKeywordSettingsActivity.SaveStatus.SAVED : switch (result.error) {
+                            case STALE -> WegramKeywordSettingsActivity.SaveStatus.STALE;
+                            case STORAGE_UNKNOWN -> WegramKeywordSettingsActivity.SaveStatus.UNKNOWN;
+                            case INVALID_PATTERN -> WegramKeywordSettingsActivity.SaveStatus.INVALID_REGEX;
+                            case INVALID_LITERAL -> WegramKeywordSettingsActivity.SaveStatus.INVALID_LITERAL;
+                            case TOO_MANY_RULES -> WegramKeywordSettingsActivity.SaveStatus.LIMIT;
+                            case TOO_LONG -> WegramKeywordSettingsActivity.SaveStatus.TOO_LONG;
+                            default -> WegramKeywordSettingsActivity.SaveStatus.FAILED;
+                        };
+                completion.run(new WegramKeywordSettingsActivity.SaveResult(status, state(result.snapshot, owner, session),
+                        result.nameRule == names ? result.line : 0));
+            });
+        }
     }
 
     private void clickAllowlist(UItem item) {
@@ -428,7 +419,7 @@ final class WegramPrivateChatProtectionActivity extends UniversalFragment implem
         switch (item.id) {
             case PICK_CHATS -> chooseChats(origin);
             case PICK_CONTACTS -> chooseContacts(origin);
-            case ADD_USERNAME -> input(text(R.string.WgProtectionAddUsername), "", text(R.string.WgProtectionUsernameHint), false, 33,
+            case ADD_USERNAME -> input(text(R.string.WgProtectionAddUsername), "", text(R.string.WgProtectionUsernameHint), 33,
                     R.string.WgProtectionUsernameFailed,
                     (field, dialog) -> resolveUsername(origin, field, dialog));
             default -> {
@@ -536,7 +527,7 @@ final class WegramPrivateChatProtectionActivity extends UniversalFragment implem
         Set<Long> entries = new LinkedHashSet<>(previous.allowlist);
         boolean changed = add ? entries.addAll(ids) : entries.removeAll(ids);
         if (changed) save(origin, new Settings(previous.enabled, previous.action, previous.dangerConsent,
-                previous.nameRules, previous.messageRules, entries), null);
+                previous.nameRules, previous.messageRules, entries));
     }
 
     private void clearHistory() {
@@ -581,30 +572,30 @@ final class WegramPrivateChatProtectionActivity extends UniversalFragment implem
         historyRefreshScheduled = false;
     }
 
-    private void save(Snapshot origin, Settings next, AlertDialog editor) {
+    private void save(Snapshot origin, Settings next) {
         if (!canEdit() || origin.revision != snapshot.revision) {
             error(R.string.WgProtectionSettingsChanged);
             return;
         }
         writing = true;
-        if (editor != null) editor.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(false);
         updateRows();
         WegramPrivateChatProtectionStore.save(currentAccount, owner, session, origin.revision, next, result -> {
             writing = false;
             if (!isCurrentSession()) return;
             if (result.error == null && result.snapshot != null) {
                 snapshot = result.snapshot;
-                if (editor != null && editor.isShowing()) editor.dismiss();
                 updateRows();
                 scheduleHistoryRefresh();
                 return;
             }
-            if (editor != null && editor.isShowing()) editor.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(true);
             if (result.error == WegramPrivateChatProtectionStore.Error.STALE) {
                 error(R.string.WgProtectionSettingsChanged);
                 load();
             } else if (result.error == WegramPrivateChatProtectionStore.Error.INVALID_PATTERN) {
                 error(R.string.WgProtectionRuleInvalid, result.line);
+                updateRows();
+            } else if (result.error == WegramPrivateChatProtectionStore.Error.INVALID_LITERAL) {
+                error(R.string.WgKeywordInvalidLiteral);
                 updateRows();
             } else if (result.error == WegramPrivateChatProtectionStore.Error.TOO_LONG
                     || result.error == WegramPrivateChatProtectionStore.Error.TOO_MANY_RULES) {
@@ -661,10 +652,6 @@ final class WegramPrivateChatProtectionActivity extends UniversalFragment implem
         };
     }
 
-    private String ruleSource(Settings settings) {
-        return page == Page.NAMES ? settings.nameRules : settings.messageRules;
-    }
-
     private static List<String> rules(String source) {
         List<String> rules = new ArrayList<>();
         for (String line : source.split("\\r\\n|[\\n\\r\\u2028\\u2029]")) {
@@ -702,8 +689,8 @@ final class WegramPrivateChatProtectionActivity extends UniversalFragment implem
                 .setPositiveButton(getString(action), (dismissed, which) -> {
                     if (canEdit() && !isPaused()) accepted.run();
                 }).create();
-        if (showDialog(dialog) != null && dialog.getButton(AlertDialog.BUTTON_POSITIVE) instanceof TextView) {
-            ((TextView) dialog.getButton(AlertDialog.BUTTON_POSITIVE)).setTextColor(getThemedColor(Theme.key_text_RedBold));
+        if (showDialog(dialog) != null) {
+            dialog.makeRed(AlertDialog.BUTTON_POSITIVE);
         }
     }
 
@@ -711,29 +698,30 @@ final class WegramPrivateChatProtectionActivity extends UniversalFragment implem
         void submit(EditTextBoldCursor field, AlertDialog dialog);
     }
 
-    private void input(CharSequence title, String initial, String hint, boolean multiple, int maxLength, int limitError,
+    private void input(CharSequence title, String initial, String hint, int maxLength, int limitError,
                        EditorSubmit submit) {
         Context context = getContext();
         if (context == null || !canEdit()) return;
         EditTextBoldCursor field = new EditTextBoldCursor(context);
-        field.setSingleLine(!multiple);
-        field.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
-                | (multiple ? InputType.TYPE_TEXT_FLAG_MULTI_LINE : 0));
+        field.setSingleLine(true);
+        field.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
         field.setTextSize(16);
         field.setGravity(Gravity.START | Gravity.TOP);
-        if (multiple) {
-            field.setMinLines(4);
-            field.setMaxLines(8);
-        }
         if (hint != null) field.setHint(hint);
         field.setFilters(new InputFilter[]{(source, start, end, dest, dstart, dend) -> {
             if ((long) dest.length() - (dend - dstart) + (end - start) <= maxLength) return null;
             field.setError(text(limitError));
             return dest.subSequence(dstart, dend);
         }});
+        Theme.ResourcesProvider resources = getResourceProvider();
         field.setText(initial);
         field.setSelection(field.length());
-        ThemeBind.textColor(field, Theme.key_dialogTextBlack, getResourceProvider());
+        field.setBackground(Theme.createEditTextDrawable(context,
+                Theme.getColor(Theme.key_dialogInputField, resources),
+                Theme.getColor(Theme.key_dialogInputFieldActivated, resources)));
+        ThemeBind.textColor(field, Theme.key_dialogTextBlack, resources);
+        ThemeBind.hintTextColor(field, Theme.key_dialogTextHint, resources);
+        ThemeBind.cursorColor(field, Theme.key_dialogTextBlack, resources);
         FrameLayout box = new FrameLayout(context);
         box.addView(field, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT,
                 Gravity.TOP | Gravity.LEFT, 24, 0, 24, 0));

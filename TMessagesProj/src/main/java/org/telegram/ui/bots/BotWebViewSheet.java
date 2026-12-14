@@ -259,6 +259,7 @@ public class BotWebViewSheet extends Dialog implements NotificationCenter.Notifi
     private PasscodeView passcodeView;
 
     private Runnable pollRunnable = () -> {
+        if (this.requestProps == null || !this.requestProps.isCurrentLogin()) return;
         if (!dismissed && queryId != 0) {
             TLRPC.TL_messages_prolongWebView prolongWebView = new TLRPC.TL_messages_prolongWebView();
             prolongWebView.bot = MessagesController.getInstance(currentAccount).getInputUser(botId);
@@ -362,7 +363,7 @@ public class BotWebViewSheet extends Dialog implements NotificationCenter.Notifi
     public float showOffsetY;
 
     public boolean restoreState(BaseFragment fragment, BottomSheetTabs.WebTabData tab) {
-        if (tab == null || tab.props == null) return false;
+        if (tab == null || tab.props == null || !tab.belongsTo(fragment.getCurrentAccount())) return false;
         fromTab = true;
         if (overrideBackgroundColor = tab.overrideBackgroundColor) {
             setBackgroundColor(tab.backgroundColor, true, false);
@@ -1432,6 +1433,7 @@ public class BotWebViewSheet extends Dialog implements NotificationCenter.Notifi
     }
 
     public void requestWebView(BaseFragment fragment, WebViewRequestProps props) {
+        if (!props.isCurrentLogin()) return;
         this.requestProps = props;
         this.currentAccount = props.currentAccount;
         this.peerId = props.peerId;
@@ -1575,7 +1577,7 @@ public class BotWebViewSheet extends Dialog implements NotificationCenter.Notifi
                     ConnectionsManager.getInstance(currentAccount).sendRequest(req, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
                         if (error != null) {
 
-                        } else if (requestProps != null) {
+                        } else if (requestProps == props && props.isCurrentLogin()) {
                             requestProps.applyResponse(response);
                             loadFromResponse();
                         }
@@ -1609,7 +1611,7 @@ public class BotWebViewSheet extends Dialog implements NotificationCenter.Notifi
                     ConnectionsManager.getInstance(currentAccount).sendRequest(req, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
                         if (error != null) {
 
-                        } else if (requestProps != null) {
+                        } else if (requestProps == props && props.isCurrentLogin()) {
                             requestProps.applyResponse(response);
                             loadFromResponse();
                         }
@@ -1650,7 +1652,7 @@ public class BotWebViewSheet extends Dialog implements NotificationCenter.Notifi
                     ConnectionsManager.getInstance(currentAccount).sendRequest(req, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
                         if (error != null) {
 
-                        } else if (requestProps != null) {
+                        } else if (requestProps == props && props.isCurrentLogin()) {
                             requestProps.applyResponse(response);
                             loadFromResponse();
                         }
@@ -1686,7 +1688,7 @@ public class BotWebViewSheet extends Dialog implements NotificationCenter.Notifi
                     ConnectionsManager.getInstance(currentAccount).sendRequest(req, (response2, error2) -> AndroidUtilities.runOnUIThread(() -> {
                         if (error2 != null) {
 
-                        } else if (requestProps != null) {
+                        } else if (requestProps == props && props.isCurrentLogin()) {
                             requestProps.applyResponse(response2);
                             loadFromResponse();
                         }
@@ -1717,7 +1719,7 @@ public class BotWebViewSheet extends Dialog implements NotificationCenter.Notifi
                     ConnectionsManager.getInstance(currentAccount).sendRequest(req, (response2, error2) -> AndroidUtilities.runOnUIThread(() -> {
                         if (error2 != null) {
 
-                        } else if (requestProps != null) {
+                        } else if (requestProps == props && props.isCurrentLogin()) {
                             requestProps.applyResponse(response2);
                             loadFromResponse();
                         }
@@ -1736,7 +1738,7 @@ public class BotWebViewSheet extends Dialog implements NotificationCenter.Notifi
                     ConnectionsManager.getInstance(currentAccount).sendRequestTyped(req, AndroidUtilities::runOnUIThread, (response2, error2) -> {
                         if (error2 != null) {
 
-                        } else if (requestProps != null) {
+                        } else if (requestProps == props && props.isCurrentLogin()) {
                             requestProps.applyResponse(response2);
                             loadFromResponse();
                         }
@@ -1978,7 +1980,7 @@ public class BotWebViewSheet extends Dialog implements NotificationCenter.Notifi
     }
 
     private void loadFromResponse() {
-        if (requestProps == null) return;
+        if (requestProps == null || !requestProps.isCurrentLogin()) return;
         final long pollTimeout = Math.max(0, POLL_PERIOD - (System.currentTimeMillis() - requestProps.responseTime));
         boolean sameOrigin = false;
         String url = null;

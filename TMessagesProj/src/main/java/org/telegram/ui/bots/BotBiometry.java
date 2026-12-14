@@ -1,5 +1,8 @@
 package org.telegram.ui.bots;
 
+import org.telegram.messenger.LocalAccountSession;
+import org.telegram.messenger.WegramLocal;
+
 import android.app.Activity;
 import android.content.Context;
 import android.content.SharedPreferences;
@@ -60,7 +63,12 @@ import javax.crypto.spec.IvParameterSpec;
 
 public class BotBiometry {
 
-    public static final String PREF = "2botbiometry_";
+    public static final String PREF = "bot_biometry";
+    private final LocalAccountSession login;
+
+    static void forgetRetired(int account) {
+        instances.values().removeIf(value -> value.currentAccount == account && !value.login.isCurrent());
+    }
 
     public final Context context;
     public final int currentAccount;
@@ -78,7 +86,7 @@ public class BotBiometry {
     public static BotBiometry get(Context context, int currentAccount, long botId) {
         final Pair<Integer, Long> key = new Pair<>(currentAccount, botId);
         BotBiometry instance = instances.get(key);
-        if (instance == null) {
+        if (instance == null || !instance.login.isCurrent()) {
             instances.put(key, instance = new BotBiometry(context, currentAccount, botId));
         }
         return instance;
@@ -87,12 +95,14 @@ public class BotBiometry {
     private BotBiometry(Context context, int currentAccount, long botId) {
         this.context = context;
         this.currentAccount = currentAccount;
+        this.login = LocalAccountSession.capture(currentAccount);
         this.botId = botId;
         load();
     }
 
     public void load() {
-        SharedPreferences prefs = context.getSharedPreferences(PREF + currentAccount, Activity.MODE_PRIVATE);
+        if (!login.isCurrent()) return;
+        SharedPreferences prefs = WegramLocal.settings(PREF, login.owner());
         this.encrypted_token = prefs.getString(String.valueOf(botId), null);
         this.iv = prefs.getString(String.valueOf(botId)+"_iv", null);
         this.access_granted = this.encrypted_token != null;
@@ -101,14 +111,15 @@ public class BotBiometry {
     }
 
     public boolean asked() {
-        return access_requested;
+        return login.isCurrent() && access_requested;
     }
 
     public boolean granted() {
-        return access_granted;
+        return login.isCurrent() && access_granted;
     }
 
     public void setGranted(boolean granted) {
+        if (!login.isCurrent()) return;
         this.access_requested = true;
         this.access_granted = granted;
         save();
@@ -132,7 +143,9 @@ public class BotBiometry {
     private BiometricPrompt prompt;
 
     public void requestToken(String reason, Utilities.Callback2<Boolean, String> whenDecrypted) {
+        if (!login.isCurrent()) return;
         prompt(reason, true, null, (success, result, cryptoObject) -> {
+            if (!login.isCurrent()) return;
             String token = null;
             if (result != null) {
                 try {
@@ -165,7 +178,9 @@ public class BotBiometry {
     }
 
     public void updateToken(String reason, String token, Utilities.Callback<Boolean> whenDone) {
+        if (!login.isCurrent()) return;
         prompt(reason, false, token, (success, result, cryptoObject) -> {
+            if (!login.isCurrent()) return;
             if (result != null) {
                 try {
                     if (TextUtils.isEmpty(token)) {
@@ -305,15 +320,25 @@ public class BotBiometry {
 
     @RequiresApi(api = Build.VERSION_CODES.M)
     private SecretKey getSecretKey() throws Exception {
-        if (keyStore == null) {
-            keyStore = KeyStore.getInstance("AndroidKeyStore");
-            keyStore.load(null);
+        synchronized (BotBiometry.class) {
+            if (!login.isCurrent()) throw new IllegalStateException("Login changed");
+            return loadOrCreateKey();
         }
-        if (keyStore.containsAlias("9bot_" + botId)) {
-            return ((SecretKey) keyStore.getKey("9bot_" + botId, null));
+    }
+
+    @RequiresApi(api = Build.VERSION_CODES.M)
+    private SecretKey loadOrCreateKey() throws Exception {
+        if (keyStore == null) {
+            KeyStore store = KeyStore.getInstance("AndroidKeyStore");
+            store.load(null);
+            keyStore = store;
+        }
+        String alias = keyAlias(login.owner(), botId);
+        if (keyStore.containsAlias(alias)) {
+            return ((SecretKey) keyStore.getKey(alias, null));
         } else {
             KeyGenParameterSpec.Builder keygenBuilder = new KeyGenParameterSpec.Builder(
-                    "9bot_" + botId,
+                    alias,
                     KeyProperties.PURPOSE_ENCRYPT | KeyProperties.PURPOSE_DECRYPT
             );
             keygenBuilder.setBlockModes(KeyProperties.BLOCK_MODE_CBC);
@@ -344,6 +369,7 @@ public class BotBiometry {
 
     public JSONObject getStatus() throws JSONException {
         JSONObject object = new JSONObject();
+        if (!login.isCurrent()) return object;
         final String availableType = getAvailableType(context);
         if (availableType != null) {
             object.put("available", true);
@@ -359,7 +385,9 @@ public class BotBiometry {
     }
 
     public static String getDeviceId(Context context, int currentAccount, long botId) {
-        final SharedPreferences prefs = context.getSharedPreferences(PREF + currentAccount, Activity.MODE_PRIVATE);
+        LocalAccountSession login = LocalAccountSession.capture(currentAccount);
+        if (!login.isCurrent()) return "";
+        final SharedPreferences prefs = WegramLocal.settings(PREF, login.owner());
         String deviceId = prefs.getString("device_id" + botId, null);
         if (deviceId == null) {
             byte[] bytes = new byte[32];
@@ -370,7 +398,8 @@ public class BotBiometry {
     }
 
     public void save() {
-        final SharedPreferences prefs = context.getSharedPreferences(PREF + currentAccount, Activity.MODE_PRIVATE);
+        if (!login.isCurrent()) return;
+        final SharedPreferences prefs = WegramLocal.settings(PREF, login.owner());
         final SharedPreferences.Editor edit = prefs.edit();
         if (access_requested) {
             edit.putBoolean(botId + "_requested", true);
@@ -408,7 +437,12 @@ public class BotBiometry {
     ) {
         if (whenDone == null) return;
 
-        final SharedPreferences prefs = context.getSharedPreferences(PREF + currentAccount, Activity.MODE_PRIVATE);
+        LocalAccountSession login = LocalAccountSession.capture(currentAccount);
+        if (!login.isCurrent()) {
+            whenDone.run(new ArrayList<>());
+            return;
+        }
+        final SharedPreferences prefs = WegramLocal.settings(PREF, login.owner());
 
         final ArrayList<Long> botIds = new ArrayList<>();
         final Map<String, ?> values = prefs.getAll();
@@ -438,8 +472,10 @@ public class BotBiometry {
         }
 
         MessagesStorage.getInstance(currentAccount).getStorageQueue().postRunnable(() -> {
+            if (!login.isCurrent()) return;
             ArrayList<TLRPC.User> bots = MessagesStorage.getInstance(currentAccount).getUsers(botIds);
             AndroidUtilities.runOnUIThread(() -> {
+                if (!login.isCurrent()) return;
                 ArrayList<Bot> result = new ArrayList<>();
                 for (int i = 0; i < bots.size(); ++i) {
                     final TLRPC.User user = bots.get(i);
@@ -457,7 +493,9 @@ public class BotBiometry {
         long botId,
         boolean disabled
     ) {
-        final SharedPreferences prefs = context.getSharedPreferences(PREF + currentAccount, Activity.MODE_PRIVATE);
+        LocalAccountSession login = LocalAccountSession.capture(currentAccount);
+        if (!login.isCurrent()) return;
+        final SharedPreferences prefs = WegramLocal.settings(PREF, login.owner());
         final SharedPreferences.Editor edit = prefs.edit();
         edit.putBoolean(botId + "_disabled", disabled);
         if (!disabled && prefs.getString(String.valueOf(botId), null) == null) {
@@ -471,29 +509,56 @@ public class BotBiometry {
         int currentAccount,
         long botId
     ) {
-        final SharedPreferences prefs = context.getSharedPreferences(PREF + currentAccount, Activity.MODE_PRIVATE);
+        LocalAccountSession login = LocalAccountSession.capture(currentAccount);
+        if (!login.isCurrent()) return;
+        final SharedPreferences prefs = WegramLocal.settings(PREF, login.owner());
         final SharedPreferences.Editor edit = prefs.edit();
-        edit.remove(String.valueOf(botId)).remove(botId + "_requested");
+        edit.remove(String.valueOf(botId)).remove(botId + "_requested").remove(botId + "_iv").remove(botId + "_disabled");
         edit.apply();
+        instances.remove(new Pair<>(currentAccount, botId));
 
         try {
-            if (keyStore == null) {
-                keyStore = KeyStore.getInstance("AndroidKeyStore");
-                keyStore.load(null);
+            // getSecretKey() and clearDeletedOwner() use the same lock; never expose a half-loaded store.
+            synchronized (BotBiometry.class) {
+                if (keyStore == null) {
+                    KeyStore store = KeyStore.getInstance("AndroidKeyStore");
+                    store.load(null);
+                    keyStore = store;
+                }
+                keyStore.deleteEntry(keyAlias(login.owner(), botId));
             }
-            keyStore.deleteEntry("bot_" + botId);
-            keyStore.deleteEntry("2bot_" + botId);
         } catch (Exception e) {
             FileLog.e(e);
+        }
+    }
+
+    static String keyAlias(long owner, long botId) {
+        return "wegram_biometry_" + owner + "_" + botId;
+    }
+
+    static synchronized boolean clearDeletedOwner(long owner) {
+        if (owner <= 0) return false;
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return true;
+        try {
+            KeyStore store = KeyStore.getInstance("AndroidKeyStore");
+            store.load(null);
+            String prefix = "wegram_biometry_" + owner + "_";
+            for (String alias : java.util.Collections.list(store.aliases())) {
+                if (alias.startsWith(prefix) && alias.substring(prefix.length()).matches("[1-9][0-9]{0,18}")) {
+                    store.deleteEntry(alias);
+                }
+            }
+            return true;
+        } catch (Exception unavailable) {
+            return false;
         }
     }
 
     public static void clear() {
         Context context = ApplicationLoader.applicationContext;
         if (context == null) return;
-        for (int i = 0; i < UserConfig.MAX_ACCOUNT_COUNT; ++i) {
-            final SharedPreferences prefs = context.getSharedPreferences(PREF + i, Activity.MODE_PRIVATE);
-            prefs.edit().clear().apply();
+        for (long owner : UserConfig.getLoggedInAccountIds()) {
+            if (owner > 0) WegramLocal.settings(PREF, owner).edit().clear().apply();
         }
         instances.clear();
     }

@@ -5770,7 +5770,7 @@ public class PeerStoriesView extends SizeNotifierFrameLayout implements Notifica
                 boolean isVideo = storyItem.media != null && MessageObject.isVideoDocument(storyItem.media.getDocument());
                 if (isVideo) {
                     TLRPC.Document document = StoriesController.getStoryVideoDocument(currentAccount, storyItem);
-                    if (storyItem.fileReference == 0) {
+                    if (storyItem.fileReference == 0 || FileLoader.getInstance(currentAccount).getParentObject(storyItem.fileReference) != storyItem) {
                         storyItem.fileReference = FileLoader.getInstance(currentAccount).getFileReference(storyItem);
                     }
                     String params = null;
@@ -6010,7 +6010,7 @@ public class PeerStoriesView extends SizeNotifierFrameLayout implements Notifica
                     currentStory.storyItem.dialogId = dialogId;
                     try {
                         document = StoriesController.getStoryVideoDocument(currentAccount, currentStory.storyItem);
-                        if (currentStory.storyItem.fileReference == 0) {
+                        if (currentStory.storyItem.fileReference == 0 || FileLoader.getInstance(currentAccount).getParentObject(currentStory.storyItem.fileReference) != currentStory.storyItem) {
                             currentStory.storyItem.fileReference = FileLoader.getInstance(currentAccount).getFileReference(currentStory.storyItem);
                         }
                         String params = "?account=" + currentAccount +

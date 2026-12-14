@@ -192,6 +192,99 @@ public final class QuickReplyStore {
         List<Reply> apply(List<Reply> current);
     }
 
+    // Only the portable text and its formatting leave this device. In particular an input
+    // mention embeds a session-specific InputUser/access hash. Keep its visible text only.
+    private static boolean localEntity(TLRPC.MessageEntity entity) {
+        if (entity instanceof TLRPC.TL_inputMessageEntityMentionName) return true;
+        if (entity instanceof TLRPC.TL_messageEntityTextUrl) {
+            String url = key(entity.url);
+            return url.startsWith("file:") || url.startsWith("content:");
+        }
+        return false;
+    }
+
+    private static JSONArray encodeRows(List<Reply> replies, boolean portable) throws JSONException {
+        JSONArray rows = new JSONArray();
+        for (Reply reply : replies) {
+            byte[] payload = reply.payload;
+            if (portable) {
+                TLRPC.TL_textWithEntities formatted = decode(payload);
+                if (formatted == null) return null;
+                if (formatted.entities.removeIf(QuickReplyStore::localEntity)) {
+                    SerializedData data = new SerializedData();
+                    try {
+                        formatted.serializeToStream(data);
+                        payload = data.toByteArray();
+                    } finally {
+                        data.cleanup();
+                    }
+                }
+            }
+            rows.put(new JSONObject().put("id", reply.id).put("name", reply.name)
+                    .put("command", reply.command).put("keywords", new JSONArray(reply.keywords))
+                    .put("content", Base64.encodeToString(payload, Base64.NO_WRAP)));
+        }
+        return rows;
+    }
+
+    public static JSONArray exportForSync(int account, long owner, long session) throws JSONException {
+        if (session == 0 || session(account, owner) != session) return null;
+        Library library = library(account, owner);
+        if (!library.canWrite() || library.replies.size() > MAX_REPLIES) return null;
+        JSONArray rows = encodeRows(library.replies, true);
+        return session(account, owner) == session && parseSync(rows) != null ? rows : null;
+    }
+
+    private static List<Reply> parseSync(JSONArray rows) {
+        if (rows == null || rows.length() > MAX_REPLIES) return null;
+        String raw = rows.toString();
+        if (raw == null || raw.getBytes(StandardCharsets.UTF_8).length > MAX_LIBRARY_BYTES) return null;
+        Library library = read(raw);
+        if (!library.canWrite()) return null;
+        for (Reply reply : library.replies) {
+            if (reply.nameKey.isEmpty() || !isCommand(reply.command) || trim(reply.text).isEmpty()) return null;
+            TLRPC.TL_textWithEntities formatted = decode(reply.payload);
+            if (formatted == null) return null;
+            for (TLRPC.MessageEntity entity : formatted.entities) {
+                if (localEntity(entity)) return null;
+            }
+        }
+        return library.replies;
+    }
+
+    private static List<Reply> mergedReplies(List<Reply> local, List<Reply> imported) {
+        HashSet<String> commands = new HashSet<>();
+        for (Reply reply : local) commands.add(reply.commandKey);
+        ArrayList<Reply> merged = new ArrayList<>(local);
+        for (Reply reply : imported) {
+            if (indexOf(local, reply.id) < 0 && !commands.contains(reply.commandKey)) merged.add(reply);
+        }
+        return merged;
+    }
+
+    /** Validate against the current library before applying any of the snapshot's categories. */
+    public static boolean canMergeForSync(int account, long owner, long session, JSONArray rows) throws JSONException {
+        if (session == 0 || session(account, owner) != session) return false;
+        List<Reply> imported = parseSync(rows);
+        if (imported == null) return false;
+        if (imported.isEmpty()) return true;
+        Library library = library(account, owner);
+        if (!library.canWrite()) return false;
+        List<Reply> merged = mergedReplies(library.replies, imported);
+        return merged.size() <= MAX_REPLIES
+                && encodeRows(merged, false).toString().getBytes(StandardCharsets.UTF_8).length <= MAX_LIBRARY_BYTES;
+    }
+
+    public static void mergeForSync(int account, long owner, long session, JSONArray rows, WriteCallback callback) {
+        List<Reply> imported = parseSync(rows);
+        if (imported == null || imported.isEmpty()) {
+            AndroidUtilities.runOnUIThread(() -> callback.onComplete(imported == null ? WriteResult.INVALID_FIELDS
+                    : session != 0 && session(account, owner) == session ? WriteResult.SAVED : WriteResult.STALE));
+            return;
+        }
+        enqueue(account, owner, session, current -> mergedReplies(current, imported), callback);
+    }
+
     private static synchronized void enqueue(int account, long owner, long session, Mutation mutation, WriteCallback callback) {
         if (session == 0 || deleting.contains(owner)) {
             AndroidUtilities.runOnUIThread(() -> callback.onComplete(WriteResult.STALE));
@@ -368,13 +461,7 @@ public final class QuickReplyStore {
             if (replies.size() > Math.max(MAX_REPLIES, before.library.replies.size())) {
                 return WriteResult.CAPACITY_LIMIT;
             }
-            JSONArray rows = new JSONArray();
-            for (Reply reply : replies) {
-                rows.put(new JSONObject().put("id", reply.id).put("name", reply.name)
-                        .put("command", reply.command).put("keywords", new JSONArray(reply.keywords))
-                        .put("content", Base64.encodeToString(reply.payload, Base64.NO_WRAP)));
-            }
-            String raw = rows.toString();
+            String raw = encodeRows(replies, false).toString();
             int size = raw.getBytes(StandardCharsets.UTF_8).length;
             if (size > MAX_LIBRARY_BYTES && (!(before.raw instanceof String)
                     || size > ((String) before.raw).getBytes(StandardCharsets.UTF_8).length)) {

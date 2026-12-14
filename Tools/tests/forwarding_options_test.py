@@ -87,14 +87,34 @@ public class UserConfig {
 public class MessagesStorage {
  public static class TopicKey {public long dialogId,topicId;public static TopicKey of(long d,long t){TopicKey k=new TopicKey();k.dialogId=d;k.topicId=t;return k;}}
 }""",
+    "org/telegram/messenger/DialogObject.java": """package org.telegram.messenger;
+import org.telegram.tgnet.TLRPC;
+public class DialogObject {
+ public static long getPeerDialogId(Object peer){return 0;}
+ public static boolean isEncryptedDialog(long dialogId){return false;}
+}""",
+    "org/telegram/messenger/ForwardReceipt.java": """package org.telegram.messenger;
+import java.util.function.IntSupplier;
+public class ForwardReceipt {
+ public record Submission(int sendResult, int capturedCount) {}
+ public void select(MessagesStorage.TopicKey target) {}
+ public void recordLocalRejection(MessagesStorage.TopicKey target, int code) {}
+ public static Submission submitBody(int account, long dialogId, IntSupplier nativeSend) {
+  int code = nativeSend.getAsInt();
+  return new Submission(code, code == 0 ? 1 : 0);
+ }
+}""",
     "org/telegram/messenger/MessagesController.java": """package org.telegram.messenger;
-import java.util.*;
+import java.util.*;import org.telegram.tgnet.TLRPC;
 public class MessagesController {
  private static final MessagesController[] all=new MessagesController[10];
  public final Set<Long> protectedPeers=new HashSet<>(); public final Prefs prefs=new Prefs();
  public static MessagesController getInstance(int a){if(all[a]==null)all[a]=new MessagesController();return all[a];}
  public boolean isPeerNoForwards(long peer){return protectedPeers.contains(peer);}
+ public boolean isMonoForum(long dialogId){return false;}
+ public TopicsController getTopicsController(){return new TopicsController();}
  public static Prefs getNotificationsSettings(int a){return getInstance(a).prefs;}
+ public static class TopicsController {public TLRPC.TL_forumTopic findTopic(long chatId,long topicId){return null;}}
  public static class Prefs {public final Set<String> enabled=new HashSet<>();public boolean getBoolean(String k,boolean fallback){return enabled.contains(k)||fallback;}}
 }""",
     "org/telegram/tgnet/InputSerializedData.java": """package org.telegram.tgnet;
@@ -361,7 +381,9 @@ def main():
     files["org/telegram/messenger/MessageObject.java"] = """package org.telegram.messenger;
 import org.telegram.tgnet.TLRPC;public class MessageObject {
  public int currentAccount,type; public long dialogId; public TLRPC.Message messageOwner;
- public boolean blurred,liveLocation,sponsored,quickReply;
+ public boolean blurred,liveLocation,sponsored,quickReply,isTopicMainMessage;
+ public MessageObject(){}
+ public MessageObject(int account,TLRPC.Message message,boolean generateLayout,boolean checkMediaExists){currentAccount=account;messageOwner=message;}
  public int getId(){return messageOwner.id;} public long getDialogId(){return dialogId;}
  public boolean needDrawBluredPreview(){return blurred;}public boolean isLiveLocation(){return liveLocation;}
  public boolean isSponsored(){return sponsored;}public boolean isQuickReply(){return quickReply;}
@@ -381,6 +403,8 @@ import org.telegram.tgnet.TLRPC;public class MessageObject {
     files["org/telegram/tgnet/TLRPC.java"] = """package org.telegram.tgnet;
 import java.util.*;public class TLRPC {
  public static class Message {public int id;public boolean noforwards;public Object media;}
+ public static class TL_messageEmpty extends Message {}
+ public static class TL_forumTopic {public Object from_id;public Message topicStartMessage;}
  public static class TL_message_secret extends Message {}
  public static class TL_messageMediaWidget {}
  public static class InputPeer extends TLObject {public long dialogId;public InputPeer(long id){dialogId=id;}public void serializeToStream(OutputSerializedData s){s.writeInt64(dialogId);}}
@@ -427,15 +451,24 @@ import org.telegram.tgnet.*;public class ActualForwardRequest {
     def invocation(text, marker):
         start = text.index(marker)
         return text[start:text.index(";", start) + 1]
-    def comment_invocations(text, marker, account):
+    def call_expression(text, marker):
         start = text.index(marker)
-        end = text.index(f"SendMessagesHelper.getInstance({account}).sendMessage(params);", start)
+        paren = text.index("(", start)
+        depth = 1
+        end = paren + 1
+        while depth:
+            depth += (text[end] == "(") - (text[end] == ")")
+            end += 1
+        return text[start:end] + ";"
+    def comment_invocations(text, marker, tail):
+        start = text.index(marker)
+        end = text.index(tail, start)
         end = text.index(";", end) + 1
         return text[start:end]
-    chat_call = invocation(chat_source, "SendMessagesHelper.getInstance(forwardingAccount).sendMessage(fmessages, did,")
-    share_call = invocation(share_source, "SendMessagesHelper.getInstance(currentAccount).sendMessage(sendingMessageObjects, key,")
-    chat_comment = comment_invocations(chat_source, "final SendMessagesHelper.SendMessageParams params = SendMessagesHelper.SendMessageParams.of(message, did, replyTopics.get(a)", "forwardingAccount")
-    share_comment = comment_invocations(share_source, "SendMessagesHelper.SendMessageParams params = SendMessagesHelper.SendMessageParams.of(forwardingSnapshot.comment, key", "currentAccount")
+    chat_call = call_expression(chat_source, "sender.sendMessage(fmessages, did,")
+    share_call = call_expression(share_source, "sender.sendMessage(sendingMessageObjects, did,")
+    chat_comment = comment_invocations(chat_source, "SendMessagesHelper.SendMessageParams params = SendMessagesHelper.SendMessageParams.of(message,", "sender.sendMessage(params);")
+    share_comment = comment_invocations(share_source, "SendMessagesHelper.SendMessageParams params = SendMessagesHelper.SendMessageParams.of(\n                                            forwardingSnapshot.comment, did", "sender.sendMessage(params);")
     files["org/telegram/messenger/MessageSuggestionParams.java"] = "package org.telegram.messenger;public class MessageSuggestionParams {}"
     files["org/telegram/messenger/WegramChatPreferences.java"] = "package org.telegram.messenger;public class WegramChatPreferences {public static boolean isLinkPreviewEnabled(){return true;}}"
     files["org/telegram/messenger/SendMessagesHelper.java"] = """package org.telegram.messenger;
@@ -469,17 +502,17 @@ public class SendMessagesHelper {
 import java.util.*;public class ActualUiForwardCalls {
  private static MessageObject reply(MessagesStorage.TopicKey key){if(key.topicId==0)return null;MessageObject m=new MessageObject();m.messageOwner=new org.telegram.tgnet.TLRPC.Message();m.messageOwner.id=(int)key.topicId;return m;}
  public static List<SendMessagesHelper.Captured> chat(ForwardingOptions.Snapshot snapshot,boolean notify,int scheduleDate,int scheduleRepeatPeriod){
-  SendMessagesHelper.sent.clear();SendMessagesHelper.sentComments.clear();final int forwardingAccount=snapshot.account;final ArrayList<MessageObject> fmessages=snapshot.copyMessages();final ArrayList<MessagesStorage.TopicKey> dids=snapshot.copyTargets();
+  SendMessagesHelper.sent.clear();SendMessagesHelper.sentComments.clear();final int forwardingAccount=snapshot.account;final SendMessagesHelper sender=SendMessagesHelper.getInstance(forwardingAccount);final ArrayList<MessageObject> fmessages=snapshot.copyMessages();final ArrayList<MessagesStorage.TopicKey> dids=snapshot.copyTargets();
   ArrayList<MessageObject> replyTopics=new ArrayList<>();ArrayList<Long> monoForumPeers=new ArrayList<>();MessageSuggestionParams suggestion=null;Object sendArguments=null;final String message=snapshot.comment;
   for(MessagesStorage.TopicKey target:dids){replyTopics.add(reply(target));monoForumPeers.add(0L);}
-  for(int a=0;a<dids.size();a++){final long did=dids.get(a).dialogId;final Long price=7L;
+  for(int a=0;a<dids.size();a++){final long did=dids.get(a).dialogId;final MessageObject reply=replyTopics.get(a);final long payStars=7L;final long monoPeer=monoForumPeers.get(a);
    if(message!=null){
 """ + chat_comment + "\n}\n" + chat_call + """
   }return new ArrayList<>(SendMessagesHelper.sent);
  }
  public static List<SendMessagesHelper.Captured> share(ForwardingOptions.Snapshot forwardingSnapshot,boolean withSound){
-  SendMessagesHelper.sent.clear();SendMessagesHelper.sentComments.clear();final int currentAccount=forwardingSnapshot.account;final ArrayList<MessageObject> sendingMessageObjects=forwardingSnapshot.copyMessages();final int video_timestamp=-1;
-  for(MessagesStorage.TopicKey target:forwardingSnapshot.copyTargets()){long key=target.dialogId;Long price=7L;long monoForumPeerId=0;MessageObject replyTopMsg=reply(target);boolean searchTextLinks=true;
+  SendMessagesHelper.sent.clear();SendMessagesHelper.sentComments.clear();final int currentAccount=forwardingSnapshot.account;final SendMessagesHelper sender=SendMessagesHelper.getInstance(currentAccount);final ArrayList<MessageObject> sendingMessageObjects=forwardingSnapshot.copyMessages();final int video_timestamp=-1;
+  for(MessagesStorage.TopicKey target:forwardingSnapshot.copyTargets()){long did=target.dialogId;long price=7L;long monoPeer=0;MessageObject reply=reply(target);boolean searchTextLinks=true;
    if(forwardingSnapshot.comment!=null){
 """ + share_comment + "\n}\n" + share_call + """
   }return new ArrayList<>(SendMessagesHelper.sent);
@@ -488,14 +521,14 @@ import java.util.*;public class ActualUiForwardCalls {
 
     for component, method_name in (("SharedMediaLayout", "sharedMedia"), ("SearchViewPager", "search")):
         component_source = source("org/telegram/ui/Components/" + component + ".java")
-        selected_call = invocation(component_source, "SendMessagesHelper.getInstance(forwardingAccount).sendMessage(messages, did,")
-        selected_comment = comment_invocations(component_source, "SendMessagesHelper.SendMessageParams params = SendMessagesHelper.SendMessageParams.of(snapshot.comment, did", "forwardingAccount")
+        selected_call = call_expression(component_source, "sender.sendMessage(messages, did,")
+        selected_comment = comment_invocations(component_source, "SendMessagesHelper.SendMessageParams params = SendMessagesHelper.SendMessageParams.of(snapshot.comment,", "sender.sendMessage(params);")
         entry_bridge = """
  public static List<SendMessagesHelper.Captured> """ + method_name + """(ForwardingOptions.Snapshot snapshot,boolean notify,int scheduleDate,int scheduleRepeatPeriod){
-  SendMessagesHelper.sent.clear();SendMessagesHelper.sentComments.clear();final int forwardingAccount=snapshot.account;final ArrayList<MessageObject> messages=snapshot.copyMessages();final ArrayList<MessagesStorage.TopicKey> targets=snapshot.copyTargets();
+  SendMessagesHelper.sent.clear();SendMessagesHelper.sentComments.clear();final int forwardingAccount=snapshot.account;final SendMessagesHelper sender=SendMessagesHelper.getInstance(forwardingAccount);final ArrayList<MessageObject> messages=snapshot.copyMessages();final ArrayList<MessagesStorage.TopicKey> targets=snapshot.copyTargets();
   ArrayList<MessageObject> replyTopics=new ArrayList<>();ArrayList<Long> monoForumPeers=new ArrayList<>();
   for(MessagesStorage.TopicKey target:targets){replyTopics.add(reply(target));monoForumPeers.add(0L);}
-  for(int i=0;i<targets.size();i++){final long did=targets.get(i).dialogId;final long payStars=7L;
+  for(int i=0;i<targets.size();i++){final long did=targets.get(i).dialogId;final MessageObject reply=replyTopics.get(i);final long payStars=7L;final long monoPeer=monoForumPeers.get(i);
    if(snapshot.comment!=null){
 """ + selected_comment + "\n}\n" + selected_call + """
   }return new ArrayList<>(SendMessagesHelper.sent);
@@ -511,7 +544,7 @@ import java.util.*;public class ActualUiForwardCalls {
     share_menu = block(share_source, "private boolean onSendLongClick(")
     assert "showSendersName = true" not in share_menu, "Reopening share menu resets the chosen hide option"
     assert "forwardingOptions.isHideSource()" in share_menu
-    assert "messagesCount = sendingMessageObjects.size() + (includeComment ? 1 : 0);" in share_source, "Paid confirmation must count source messages per target"
+    assert re.search(r"ensurePaidMessagesMultiConfirmationTopicKeys\([^;]*sendingMessageObjects\.size\(\) \+ \(includeComment \? 1 : 0\)", share_source), "Paid confirmation must count source messages per target"
     print("PASS static UI wiring: single preview preserves source/caption choices; reopening share menu retains option.", flush=True)
 
 
@@ -526,7 +559,7 @@ import java.util.*;public class ActualUiForwardCalls {
             resource = args.base_root / "TMessagesProj/src/main/res" / locale / "wegram_forwarding.xml"
         elements = ET.fromstring(resource.read_text(encoding="utf-8-sig")).findall("string")
         keys = {entry.attrib["name"] for entry in elements}
-        assert len(keys) == len(elements) == 4, "Duplicate/missing forwarding strings: " + locale
+        assert len(keys) == len(elements) == 5, "Duplicate/missing forwarding strings: " + locale
         assert all("".join(entry.itertext()).strip() for entry in elements), "Empty forwarding string: " + locale
         if resource_keys is None:
             resource_keys = keys

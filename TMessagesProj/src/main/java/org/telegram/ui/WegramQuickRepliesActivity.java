@@ -18,7 +18,6 @@ import android.view.inputmethod.BaseInputConnection;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
-import android.widget.Toast;
 
 import androidx.recyclerview.widget.RecyclerView;
 
@@ -34,6 +33,7 @@ import org.telegram.messenger.UserConfig;
 import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.ActionBar.ThemeBind;
+import org.telegram.ui.Components.BulletinFactory;
 import org.telegram.ui.Components.EditTextBoldCursor;
 import org.telegram.ui.Components.EditTextCaption;
 import org.telegram.ui.Components.LayoutHelper;
@@ -78,9 +78,27 @@ final class WegramQuickRepliesActivity extends UniversalFragment implements Noti
     }
 
     @Override
+    protected boolean useSimpleActionBar() {
+        return true;
+    }
+
+    @Override
+    public boolean isSupportEdgeToEdge() {
+        return true;
+    }
+
+    @Override
+    protected RecyclerListView getListViewForSimpleGlass() {
+        return listView;
+    }
+
+    @Override
     public View createView(Context context) {
+        setHasOwnBackground(true);
         View view = super.createView(context);
-        ThemeBind.backgroundColor(view, Theme.key_windowBackgroundGray, getResourceProvider());
+        listView.adapter.setApplyBackground(false);
+        listView.setSections();
+        listView.setSectionsDrawBackground(true);
         listView.listenReorder((section, rows) -> {
             if (writePending || !hasOwner()) {
                 return;
@@ -317,14 +335,16 @@ final class WegramQuickRepliesActivity extends UniversalFragment implements Noti
                 return;
             }
             for (EditTextBoldCursor input : inputs) {
-                if (input.getText() != null && BaseInputConnection.getComposingSpanStart(input.getText()) >= 0) {
-                    input.setError(text(R.string.WgQuickReplyFinishComposition));
-                    return;
+                input.clearComposingText();
+                if (input.getText() != null) {
+                    BaseInputConnection.removeComposingSpans(input.getText());
                 }
+                input.setError(null);
             }
             if (!requireText(name) || !requireText(command) || !requireText(content)) {
                 return;
             }
+            dialog.setMessage(null);
             final int operation = beginWrite();
             setEditorWriting(dialog, inputs, buttons, true);
             QuickReplyStore.save(currentAccount, owner, reply == null ? 0 : reply.id,
@@ -347,7 +367,7 @@ final class WegramQuickRepliesActivity extends UniversalFragment implements Noti
                             command.setError(text(R.string.WgQuickReplySaveError));
                             command.requestFocus();
                         } else {
-                            showUpdateError(result);
+                            dialog.setMessage(updateErrorText(result));
                         }
                     });
         });
@@ -391,7 +411,7 @@ final class WegramQuickRepliesActivity extends UniversalFragment implements Noti
                 Theme.getColor(Theme.key_dialogInputFieldActivated, resources)));
         ThemeBind.textColor(field, Theme.key_dialogTextBlack, resources);
         ThemeBind.cursorColor(field, Theme.key_dialogTextBlack, resources);
-        ThemeBind.linkTextColor(field, Theme.key_windowBackgroundWhiteLinkText, resources);
+        ThemeBind.linkTextColor(field, Theme.key_dialogTextLink, resources);
         field.setText(initial);
         fields.addView(field, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
         if (help != 0) {
@@ -419,27 +439,34 @@ final class WegramQuickRepliesActivity extends UniversalFragment implements Noti
         if (context == null || !canEdit()) {
             return;
         }
-        showDialog(new AlertDialog.Builder(context, getResourceProvider())
+        AlertDialog dialog = new AlertDialog.Builder(context, getResourceProvider())
                 .setMessage(String.format(text(R.string.WgQuickReplyDeleteConfirm), reply.name))
                 .setNegativeButton(LocaleController.getString(R.string.Cancel), null)
-                .setPositiveButton(LocaleController.getString(R.string.Delete), (dialog, which) -> {
+                .setPositiveButton(LocaleController.getString(R.string.Delete), (d, which) -> {
                     if (canEdit()) {
                         final int operation = beginWrite();
                         QuickReplyStore.delete(currentAccount, owner, reply.id,
                                 result -> finishListWrite(operation, result));
                     }
-                }).create());
+                }).create();
+        if (showDialog(dialog) != null) {
+            dialog.makeRed(AlertDialog.BUTTON_POSITIVE);
+        }
     }
 
     private void showUpdateError(WriteResult result) {
-        Context context = getContext();
-        if (context != null) {
-            final int message = result == WriteResult.READ_ONLY ? R.string.WgQuickReplyReadOnly
-                    : result == WriteResult.CAPACITY_LIMIT ? R.string.WgQuickReplyCapacityLimit
-                    : result == WriteResult.STORAGE_ERROR ? R.string.WgQuickReplyStorageError
-                    : R.string.WgQuickReplyChangeError;
-            Toast.makeText(context, text(message), Toast.LENGTH_SHORT).show();
+        if (getContext() != null) {
+            BulletinFactory.of(this).createErrorBulletin(updateErrorText(result)).show();
         }
+    }
+
+    private String updateErrorText(WriteResult result) {
+        return text(switch (result) {
+            case READ_ONLY -> R.string.WgQuickReplyReadOnly;
+            case CAPACITY_LIMIT -> R.string.WgQuickReplyCapacityLimit;
+            case STORAGE_ERROR -> R.string.WgQuickReplyStorageError;
+            default -> R.string.WgQuickReplyChangeError;
+        });
     }
 
     private String text(int resource) {
@@ -450,11 +477,13 @@ final class WegramQuickRepliesActivity extends UniversalFragment implements Noti
         private final TextView name;
         private final TextView command;
         private final ImageView handle;
+        private final Theme.ResourcesProvider theme;
         private long boundReplyId;
         private boolean divider;
 
         ReplyCell(Context context, Theme.ResourcesProvider theme) {
             super(context);
+            this.theme = theme;
             setLayoutParams(new RecyclerView.LayoutParams(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
             setOrientation(HORIZONTAL);
             setGravity(Gravity.CENTER_VERTICAL);
@@ -503,7 +532,8 @@ final class WegramQuickRepliesActivity extends UniversalFragment implements Noti
             if (divider) {
                 boolean rtl = getLayoutDirection() == LAYOUT_DIRECTION_RTL;
                 canvas.drawLine(rtl ? 0 : dp(21), getHeight() - 1,
-                        getWidth() - (rtl ? dp(21) : 0), getHeight() - 1, Theme.dividerPaint);
+                        getWidth() - (rtl ? dp(21) : 0), getHeight() - 1,
+                        Theme.getThemePaint(Theme.key_paint_divider, theme));
             }
         }
 

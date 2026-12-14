@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="WgSyncTitle">跨裝置同步</string>
+    <string name="WgSyncChoose">選擇儲存或還原的內容</string>
+    <string name="WgSyncContacts">聯絡人分組</string>
+    <string name="WgSyncNotes">頻道備註</string>
+    <string name="WgSyncTargets">轉發目標群組</string>
+    <string name="WgSyncReplies">快速回覆</string>
+    <string name="WgSyncProtection">防騷擾關鍵字</string>
+    <string name="WgSyncNews">新聞關注關鍵字</string>
+    <string name="WgSyncDetails">先在本機儲存，再到登入同一帳號的另一台裝置勾選項目並還原。空項目和包含秘密聊天的轉發目標群組會整組略過。</string>
+    <string name="WgSyncSave">儲存快照至收藏夾</string>
+    <string name="WgSyncRestore">從收藏夾還原</string>
+    <string name="WgSyncVisibility">每次儲存都會在收藏夾新增一份檔案。檔案沒有額外加密或密碼保護。任何已登入此帳號的人都能讀取或轉發。舊快照需在收藏夾手動刪除。</string>
+    <string name="WgSyncCloud">Telegram 自動同步</string>
+    <string name="WgSyncCloudInfo">雲端聊天和草稿、一般聊天資料夾、帳號隱私設定由 Telegram 同步。支援的新聞偏好和下載預設會從伺服器更新，裝置之間可能有延遲。</string>
+    <string name="WgSyncDevice">僅儲存在本機</string>
+    <string name="WgSyncDeviceInfo">待回覆記錄、本機分類順序、授權、語言、本機主題、應用程式鎖、背景連線和下載開關、本機通知、自訂選單及快取均不寫入快照。</string>
+    <string name="WgSyncNone">請先勾選至少一項。</string>
+    <string name="WgSyncWorking">正在處理…</string>
+    <string name="WgSyncVerifyFailed">無法確認兩步驗證狀態，尚未開始傳輸。請檢查網路後重試。</string>
+    <string name="WgSyncVerify">請使用 Telegram 兩步驗證密碼確認本次操作。驗證僅用於授權操作，無法保護檔案本身。</string>
+    <string name="WgSyncNoPassword">此帳號未開啟 Telegram 兩步驗證。是否不驗證密碼繼續操作？</string>
+    <string name="WgSyncContinue">繼續</string>
+    <string name="WgSyncTransferFailed">檔案傳輸失敗，請檢查網路後重試。</string>
+    <string name="WgSyncDataError">無法讀取資料，請檢查帳號、檔案格式及大小。</string>
+    <string name="WgSyncMissing">收藏夾中找不到可用快照。</string>
+    <string name="WgSyncSelectFile">選擇最近的快照</string>
+    <string name="WgSyncEmpty">所選項目沒有可用資料。</string>
+    <string name="WgSyncSaved">快照已儲存。請在另一台裝置上手動還原。</string>
+    <string name="WgSyncApply">還原所選內容</string>
+    <string name="WgSyncMerge">請僅還原可信快照。同名但成員不同的聯絡人分組會另行新增。備註、轉發目標群組和快速回覆衝突時保留本機內容。非空關鍵字清單會取代本機對應清單，防騷擾開關保持不變。</string>
+    <string name="WgSyncDisable">更換使用中的防騷擾規則前，請先關閉防騷擾，還原並核對規則後再手動開啟。</string>
+    <string name="WgSyncPartial">未能完成還原。部分項目可能已寫入，請核對後重試。</string>
+    <string name="WgSyncDone">還原完成，請核對本機所選內容。</string>
+    <string name="WgSyncGuidePurpose">在自己的裝置之間移轉選定的 Wegram 設定。</string>
+    <string name="WgSyncGuideEntry">開啟設定 → WE 設定 → 跨裝置同步。</string>
+    <string name="WgSyncGuideUsage">勾選分組、備註、快速回覆或關鍵字等內容，儲存至收藏夾。在另一台裝置登入同一帳號，勾選內容並選擇快照還原。</string>
+    <string name="WgSyncGuideRules">僅手動同步。已啟用兩步驗證時需驗證操作。檔案不額外加密，所有已登入裝置均可讀取。還原非空關鍵字清單會取代本機對應清單。</string>
+    <string name="WgSyncGuideAliases">備份 匯入 匯出 收藏夾 快照 移轉 換機</string>
+    <string name="WgSyncInterrupted">同步已中斷，請返回此頁後重試。</string>
+</resources>

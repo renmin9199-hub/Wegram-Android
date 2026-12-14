@@ -1301,6 +1301,16 @@ public abstract class BaseFragment {
         public int getColor(int key) {
             return getThemedColor(key);
         }
+
+        @Override
+        public Theme.ThemeInfo getEffectiveTheme() {
+            return Theme.getEffectiveTheme(getResourceProvider());
+        }
+
+        @Override
+        public boolean hasThemeKey(int key) {
+            return Theme.hasThemeKey(key, getResourceProvider());
+        }
     }
 
     public Paint getThemedPaint(String paintKey) {

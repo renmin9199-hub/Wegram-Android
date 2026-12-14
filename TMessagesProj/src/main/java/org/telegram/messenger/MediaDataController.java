@@ -145,12 +145,29 @@ public class MediaDataController extends BaseController {
     }
 
 
+    private final LocalAccountSession mediaLogin;
+    private final NativeAccountCache mediaCache;
+
+    // Do not create a fresh media controller to discard the old login's state.
+    public static void cleanupAccount(int account) {
+        MediaDataController previous;
+        synchronized (lockObjects) {
+            previous = Instance[account];
+            Instance[account] = null;
+        }
+        if (previous != null) previous.cleanup();
+        else clearVoiceDrafts(account);
+        HashtagSearchController.retire(account);
+        ChatThemeController.retire(account);
+    }
+
     public static MediaDataController getInstance(int num) {
+        final LocalAccountSession login = LocalAccountSession.capture(num);
         MediaDataController localInstance = Instance[num];
-        if (localInstance == null) {
+        if (localInstance == null || !localInstance.mediaLogin.equals(login)) {
             synchronized (lockObjects) {
                 localInstance = Instance[num];
-                if (localInstance == null) {
+                if (localInstance == null || !localInstance.mediaLogin.equals(login)) {
                     Instance[num] = localInstance = new MediaDataController(num);
                 }
             }
@@ -161,10 +178,13 @@ public class MediaDataController extends BaseController {
     public MediaDataController(int num) {
         super(num);
 
-        if (currentAccount == 0) {
-            draftPreferences = ApplicationLoader.applicationContext.getSharedPreferences("drafts", Activity.MODE_PRIVATE);
-        } else {
-            draftPreferences = ApplicationLoader.applicationContext.getSharedPreferences("drafts" + currentAccount, Activity.MODE_PRIVATE);
+        mediaLogin = LocalAccountSession.capture(num);
+        mediaCache = NativeAccountCache.get(num);
+        draftPreferences = mediaCache.preferences("drafts");
+        ringtoneDataStore = new RingtoneDataStore(num);
+        if (!mediaLogin.isCurrent()) return;
+        if (!mediaCache.preferences("state").getBoolean("draftsLoaded", false)) {
+            getUserConfig().draftsLoaded = false;
         }
         final ArrayList<TLRPC.Message> replyMessageOwners = new ArrayList<>();
         Map<String, ?> values = draftPreferences.getAll();
@@ -214,7 +234,6 @@ public class MediaDataController extends BaseController {
         loadRecentAndTopReactions(false);
         loadAvatarConstructor(false);
         loadAvatarConstructor(true);
-        ringtoneDataStore = new RingtoneDataStore(currentAccount);
 
         menuBotsUpdateDate = getMessagesController().getMainSettings().getInt("menuBotsUpdateDate", 0);
     }
@@ -348,6 +367,19 @@ public class MediaDataController extends BaseController {
     private boolean[] emojiStatusesFetching = new boolean[4];
 
     public void cleanup() {
+        for (RingtoneUploader uploader : new ArrayList<>(ringtoneUploaderHashMap.values())) uploader.retire();
+        ringtoneUploaderHashMap.clear();
+        ringtoneDataStore.cleanup();
+        draftsFolderIds.clear();
+        recentReactions.clear();
+        topReactions.clear();
+        savedReactions.clear();
+        defaultEmojiThemes.clear();
+        searchResultMessages.clear();
+        searchLocalResultMessages.clear();
+        searchServerResultMessages.clear();
+        searchServerResultMessagesMap[0].clear();
+        searchServerResultMessagesMap[1].clear();
         for (int a = 0; a < recentStickers.length; a++) {
             if (recentStickers[a] != null) {
                 recentStickers[a].clear();
@@ -418,6 +450,7 @@ public class MediaDataController extends BaseController {
         drafts.clear();
         draftMessages.clear();
         draftPreferences.edit().clear().apply();
+        clearVoiceDrafts();
         clearAiChatStyles(); // [AI-ALWAYS]
 
         botInfos.clear();
@@ -5819,9 +5852,8 @@ public class MediaDataController extends BaseController {
                 }
             }
             if (Build.VERSION.SDK_INT >= 26) {
-                String idPrefix = type == SHORTCUT_TYPE_USER_OR_CHAT ? "sdid_" : "bdid_";
                 ShortcutInfoCompat.Builder pinShortcutInfo =
-                    new ShortcutInfoCompat.Builder(ApplicationLoader.applicationContext, idPrefix + dialogId)
+                        new ShortcutInfoCompat.Builder(ApplicationLoader.applicationContext, pinnedId(dialogId, type))
                         .setShortLabel(name)
                         .setIntent(shortcutIntent);
 
@@ -5852,7 +5884,7 @@ public class MediaDataController extends BaseController {
                     final Intent intent = new Intent(ApplicationLoader.applicationContext, ShortcutResultReceiver.class);
                     intent.putExtra("account", currentAccount);
                     intent.putExtra("req_id", req_id);
-                    callbackIntent = PendingIntent.getBroadcast(ApplicationLoader.applicationContext, 0, intent, PendingIntent.FLAG_MUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+                    callbackIntent = PendingIntent.getBroadcast(ApplicationLoader.applicationContext, req_id.hashCode(), intent, PendingIntent.FLAG_MUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
 
                     shortcutCallbacks.put(req_id, callback);
                 }
@@ -5894,13 +5926,12 @@ public class MediaDataController extends BaseController {
         try {
             if (Build.VERSION.SDK_INT >= 26) {
                 ArrayList<String> arrayList = new ArrayList<>();
+                arrayList.add(pinnedId(dialogId, type));
                 if (type == SHORTCUT_TYPE_USER_OR_CHAT) {
-                    arrayList.add("sdid_" + dialogId);
                     arrayList.add("ndid_" + currentAccount + "_" + dialogId);
                 }
-                if (type == SHORTCUT_TYPE_ATTACHED_BOT) {
-                    arrayList.add("bdid_" + dialogId);
-                }
+                String oldId = legacyPinnedId(dialogId, type);
+                if (hasPinnedShortcut(oldId)) arrayList.add(oldId);
                 ShortcutManagerCompat.removeDynamicShortcuts(ApplicationLoader.applicationContext, arrayList);
                 if (Build.VERSION.SDK_INT >= 30) {
                     ShortcutManager shortcutManager = ApplicationLoader.applicationContext.getSystemService(ShortcutManager.class);
@@ -5965,14 +5996,30 @@ public class MediaDataController extends BaseController {
                 : OpenAttachedMenuBotReceiver.attachLegacyShortcutProof(intent, currentAccount);
     }
 
+    private static String legacyPinnedId(long dialogId, int type) {
+        return (type == SHORTCUT_TYPE_USER_OR_CHAT ? "sdid_" : "bdid_") + dialogId;
+    }
+
+    private String pinnedId(long dialogId, int type) {
+        String login = NotificationAccountIdentity.sessionKey(currentAccount);
+        return legacyPinnedId(dialogId, type) + "_" + java.util.UUID.nameUUIDFromBytes(
+                login.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+    }
+
     public boolean isShortcutAdded(long dialogId, int type) {
+        return Build.VERSION.SDK_INT >= 26 && UserConfig.isValidAccount(currentAccount)
+                && hasPinnedShortcut(pinnedId(dialogId, type), legacyPinnedId(dialogId, type));
+    }
+
+    private boolean hasPinnedShortcut(String... ids) {
         if (Build.VERSION.SDK_INT >= 26) {
-            String idPrefix = type == SHORTCUT_TYPE_USER_OR_CHAT ? "sdid_" : "bdid_";
-            String id = idPrefix + dialogId;
             List<ShortcutInfoCompat> shortcuts = ShortcutManagerCompat.getShortcuts(ApplicationLoader.applicationContext, ShortcutManagerCompat.FLAG_MATCH_PINNED);
             for (int i = 0; i < shortcuts.size(); i++) {
-                if (shortcuts.get(i).getId().equals(id)) {
-                    return true;
+                ShortcutInfoCompat info = shortcuts.get(i);
+                for (String id : ids) {
+                    if (id.equals(info.getId()) && NotificationAccountIdentity.isCurrent(info.getIntent(), currentAccount)) {
+                        return true;
+                    }
                 }
             }
         }
@@ -7907,7 +7954,7 @@ public class MediaDataController extends BaseController {
 
     private SharedPreferences aiChatStylesPrefs() {
         if (aiChatStylesPrefs == null) {
-            aiChatStylesPrefs = ApplicationLoader.applicationContext.getSharedPreferences("ai_chat_styles" + currentAccount, Activity.MODE_PRIVATE);
+            aiChatStylesPrefs = mediaCache.preferences("ai_chat_styles");
             for (Map.Entry<String, ?> entry : aiChatStylesPrefs.getAll().entrySet()) {
                 try {
                     final SerializedData data = new SerializedData(Utilities.hexToBytes((String) entry.getValue()));
@@ -7998,8 +8045,9 @@ public class MediaDataController extends BaseController {
     }
 
     private void clearAiChatStyles() {
-        aiChatStyles.clear();
         aiChatStylesPrefs().edit().clear().apply();
+        aiChatStyles.clear();
+        org.telegram.ui.Components.AiAlways.clearCache();
     }
 
     private LongSparseArray<Integer> draftsFolderIds = new LongSparseArray<>();
@@ -8010,16 +8058,19 @@ public class MediaDataController extends BaseController {
     private boolean loadingDrafts;
 
     public void loadDraftsIfNeed() {
-        if (getUserConfig().draftsLoaded || loadingDrafts) {
+        if (!mediaLogin.isCurrent() || getUserConfig().draftsLoaded || loadingDrafts) {
             return;
         }
         loadingDrafts = true;
         getConnectionsManager().sendRequest(new TLRPC.TL_messages_getAllDrafts(), (response, error) -> {
+            if (!mediaLogin.isCurrent()) return;
             if (error != null) {
                 AndroidUtilities.runOnUIThread(() -> loadingDrafts = false);
             } else {
                 getMessagesController().processUpdates((TLRPC.Updates) response, false);
                 AndroidUtilities.runOnUIThread(() -> {
+                    if (!mediaLogin.isCurrent()) return;
+                    mediaCache.preferences("state").edit().putBoolean("draftsLoaded", true).apply();
                     loadingDrafts = false;
                     UserConfig userConfig = getUserConfig();
                     userConfig.draftsLoaded = true;
@@ -8486,6 +8537,7 @@ public class MediaDataController extends BaseController {
     }
 
     public void saveDraft(long dialogId, long threadId, TLRPC.DraftMessage draft, TLRPC.Message replyToMessage, boolean fromServer) {
+        if (!mediaLogin.isCurrent()) return;
         if (getMessagesController().isForum(dialogId) && threadId == 0 && TextUtils.isEmpty(draft.message)) {
             if (draft.reply_to instanceof TLRPC.TL_inputReplyToMessage) {
                 ((TLRPC.TL_inputReplyToMessage) draft.reply_to).reply_to_msg_id = 0;
@@ -8670,6 +8722,7 @@ public class MediaDataController extends BaseController {
     }
 
     private void saveDraftReplyMessage(long dialogId, long threadId, TLRPC.Message message) {
+        if (!mediaLogin.isCurrent()) return;
         if (message == null) {
             return;
         }
@@ -9056,6 +9109,7 @@ public class MediaDataController extends BaseController {
     }
 
     public void uploadRingtone(String filePath) {
+        if (!mediaLogin.isCurrent()) return;
         if (ringtoneUploaderHashMap.containsKey(filePath)) {
             return;
         }
@@ -9064,6 +9118,7 @@ public class MediaDataController extends BaseController {
     }
 
     public void onRingtoneUploaded(String filePath, TLRPC.Document document, boolean error) {
+        if (!mediaLogin.isCurrent()) return;
         ringtoneUploaderHashMap.remove(filePath);
         ringtoneDataStore.onRingtoneUploaded(filePath, document, error);
     }
@@ -9098,6 +9153,7 @@ public class MediaDataController extends BaseController {
         saveRingtone.id.file_reference = document.file_reference;
         saveRingtone.id.access_hash = document.access_hash;
         ConnectionsManager.getInstance(currentAccount).sendRequest(saveRingtone, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
+            if (!mediaLogin.isCurrent()) return;
             if (response != null) {
                 if (response instanceof TL_account.TL_savedRingtoneConverted) {
                     ringtoneDataStore.addTone(((TL_account.TL_savedRingtoneConverted) response).document);
@@ -9851,7 +9907,7 @@ public class MediaDataController extends BaseController {
     }
 
     public void loadEmojiThemes() {
-        SharedPreferences preferences = ApplicationLoader.applicationContext.getSharedPreferences("emojithemes_config_" + currentAccount, Context.MODE_PRIVATE);
+        SharedPreferences preferences = mediaCache.preferences("emojithemes_config");
         int count = preferences.getInt("count", 0);
         ArrayList<ChatThemeBottomSheet.ChatThemeItem> previewItems = new ArrayList<>();
         previewItems.add(new ChatThemeBottomSheet.ChatThemeItem(EmojiThemes.createHomePreviewTheme(currentAccount)));
@@ -9874,6 +9930,7 @@ public class MediaDataController extends BaseController {
                             }
                         }
                         AndroidUtilities.runOnUIThread(() -> {
+                            if (!mediaLogin.isCurrent()) return;
                             defaultEmojiThemes.clear();
                             defaultEmojiThemes.addAll(previewItems);
                         });
@@ -9886,7 +9943,7 @@ public class MediaDataController extends BaseController {
     }
 
     public void generateEmojiPreviewThemes(final ArrayList<TLRPC.TL_theme> emojiPreviewThemes, int currentAccount) {
-        SharedPreferences preferences = ApplicationLoader.applicationContext.getSharedPreferences("emojithemes_config_" + currentAccount, Context.MODE_PRIVATE);
+        SharedPreferences preferences = mediaCache.preferences("emojithemes_config");
         SharedPreferences.Editor editor = preferences.edit();
         editor.putInt("count", emojiPreviewThemes.size());
         for (int i = 0; i < emojiPreviewThemes.size(); ++i) {
@@ -9915,6 +9972,7 @@ public class MediaDataController extends BaseController {
                         previewItems.get(i).chatTheme.loadPreviewColors(currentAccount);
                     }
                     AndroidUtilities.runOnUIThread(() -> {
+                        if (!mediaLogin.isCurrent()) return;
                         defaultEmojiThemes.clear();
                         defaultEmojiThemes.addAll(previewItems);
                         NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.emojiPreviewThemesChanged);
@@ -10028,6 +10086,7 @@ public class MediaDataController extends BaseController {
                 emojiStatusesFetching[type] = false;
                 if (done) {
                     AndroidUtilities.runOnUIThread(() -> {
+                        if (!mediaLogin.isCurrent()) return;
                         getNotificationCenter().postNotificationName(NotificationCenter.recentEmojiStatusesUpdate);
                     });
                 } else {
@@ -10059,6 +10118,7 @@ public class MediaDataController extends BaseController {
                     emojiStatuses[type] = response.statuses;
                     updateEmojiStatuses(type, response);
                     AndroidUtilities.runOnUIThread(() -> {
+                        if (!mediaLogin.isCurrent()) return;
                         getNotificationCenter().postNotificationName(NotificationCenter.recentEmojiStatusesUpdate);
                     });
                 }
@@ -10099,7 +10159,7 @@ public class MediaDataController extends BaseController {
 
     public void clearRecentReactions() {
         recentReactions.clear();
-        SharedPreferences recentReactionsPref = ApplicationLoader.applicationContext.getSharedPreferences("recent_reactions_" + currentAccount, Context.MODE_PRIVATE);
+        SharedPreferences recentReactionsPref = mediaCache.preferences("recent_reactions");
         recentReactionsPref.edit().clear().apply();
         TLRPC.TL_messages_clearRecentReactions clearRecentReaction = new TLRPC.TL_messages_clearRecentReactions();
         ConnectionsManager.getInstance(currentAccount).sendRequest(clearRecentReaction, new RequestDelegate() {
@@ -10118,8 +10178,8 @@ public class MediaDataController extends BaseController {
         if (loadingRecentReactions || loadedRecentReactions && !force) {
             return;
         }
-        SharedPreferences recentReactionsPref = ApplicationLoader.applicationContext.getSharedPreferences("recent_reactions_" + currentAccount, Context.MODE_PRIVATE);
-        SharedPreferences topReactionsPref = ApplicationLoader.applicationContext.getSharedPreferences("top_reactions_" + currentAccount, Context.MODE_PRIVATE);
+        SharedPreferences recentReactionsPref = mediaCache.preferences("recent_reactions");
+        SharedPreferences topReactionsPref = mediaCache.preferences("top_reactions");
 
         recentReactions.clear();
         topReactions.clear();
@@ -10137,6 +10197,7 @@ public class MediaDataController extends BaseController {
             recentReactionsRequest.hash = recentReactionsPref.getLong("hash", 0);
             recentReactionsRequest.limit = 50;
             ConnectionsManager.getInstance(currentAccount).sendRequest(recentReactionsRequest, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
+                if (!mediaLogin.isCurrent()) return;
                 if (error == null) {
                     if (response instanceof TLRPC.TL_messages_reactions) {
                         TLRPC.TL_messages_reactions reactions = (TLRPC.TL_messages_reactions) response;
@@ -10160,6 +10221,7 @@ public class MediaDataController extends BaseController {
             topReactionsRequest.hash = topReactionsPref.getLong("hash", 0);
             topReactionsRequest.limit = 100;
             ConnectionsManager.getInstance(currentAccount).sendRequest(topReactionsRequest, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
+                if (!mediaLogin.isCurrent()) return;
                 if (error == null) {
                     if (response instanceof TLRPC.TL_messages_reactions) {
                         TLRPC.TL_messages_reactions reactions = (TLRPC.TL_messages_reactions) response;
@@ -10189,7 +10251,7 @@ public class MediaDataController extends BaseController {
         if (loadingSavedReactions || loadedSavedReactions && !force) {
             return;
         }
-        SharedPreferences savedReactionsPref = ApplicationLoader.applicationContext.getSharedPreferences("saved_reactions_" + currentAccount, Context.MODE_PRIVATE);
+        SharedPreferences savedReactionsPref = mediaCache.preferences("saved_reactions");
 
         savedReactions.clear();
         savedReactions.addAll(loadReactionsFromPref(savedReactionsPref));
@@ -10201,6 +10263,7 @@ public class MediaDataController extends BaseController {
             TLRPC.TL_messages_getDefaultTagReactions recentReactionsRequest = new TLRPC.TL_messages_getDefaultTagReactions();
             recentReactionsRequest.hash = savedReactionsPref.getLong("hash", 0);
             ConnectionsManager.getInstance(currentAccount).sendRequest(recentReactionsRequest, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
+                if (!mediaLogin.isCurrent()) return;
                 if (error == null) {
                     if (response instanceof TLRPC.TL_messages_reactions) {
                         TLRPC.TL_messages_reactions reactions = (TLRPC.TL_messages_reactions) response;
@@ -10256,7 +10319,7 @@ public class MediaDataController extends BaseController {
     public TLRPC.TL_emojiList groupAvatarConstructorDefault;
 
     private void loadAvatarConstructor(boolean profile) {
-        SharedPreferences preferences = ApplicationLoader.applicationContext.getSharedPreferences("avatar_constructor" + currentAccount, Context.MODE_PRIVATE);
+        SharedPreferences preferences = mediaCache.preferences("avatar_constructor");
         String value;
         long lastCheckTime;
         if (profile) {
@@ -10289,6 +10352,7 @@ public class MediaDataController extends BaseController {
                 req.hash = emojiList.hash;
             }
             getConnectionsManager().sendRequest(req, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
+                if (!mediaLogin.isCurrent()) return;
                 if (response instanceof TLRPC.TL_emojiList) {
                     SerializedData data = new SerializedData(response.getObjectSize());
                     response.serializeToStream(data);
@@ -10310,7 +10374,7 @@ public class MediaDataController extends BaseController {
 
     public TLRPC.TL_emojiList replyIconsDefault;
     public void loadReplyIcons() {
-        SharedPreferences preferences = ApplicationLoader.applicationContext.getSharedPreferences("replyicons_" + currentAccount, Context.MODE_PRIVATE);
+        SharedPreferences preferences = mediaCache.preferences("replyicons");
 
         String value = preferences.getString("replyicons", null);
         long lastCheckTime = preferences.getLong("replyicons_last_check", 0);
@@ -10332,6 +10396,7 @@ public class MediaDataController extends BaseController {
                 req.hash = emojiList.hash;
             }
             getConnectionsManager().sendRequest(req, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
+                if (!mediaLogin.isCurrent()) return;
                 if (response instanceof TLRPC.TL_emojiList) {
                     SerializedData data = new SerializedData(response.getObjectSize());
                     response.serializeToStream(data);
@@ -10348,7 +10413,7 @@ public class MediaDataController extends BaseController {
 
     public TLRPC.TL_emojiList restrictedStatusEmojis;
     public void loadRestrictedStatusEmojis() {
-        SharedPreferences preferences = ApplicationLoader.applicationContext.getSharedPreferences("restrictedstatuses_" + currentAccount, Context.MODE_PRIVATE);
+        SharedPreferences preferences = mediaCache.preferences("restrictedstatuses");
 
         String value = preferences.getString("restrictedstatuses", null);
         long lastCheckTime = preferences.getLong("restrictedstatuses_last_check", 0);
@@ -10370,6 +10435,7 @@ public class MediaDataController extends BaseController {
                 req.hash = emojiList.hash;
             }
             getConnectionsManager().sendRequest(req, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
+                if (!mediaLogin.isCurrent()) return;
                 if (response instanceof TLRPC.TL_emojiList) {
                     SerializedData data = new SerializedData(response.getObjectSize());
                     response.serializeToStream(data);
@@ -10384,58 +10450,98 @@ public class MediaDataController extends BaseController {
         }
     }
 
-    private boolean draftVoicesLoaded = false;
-    public LongSparseArray<DraftVoice> draftVoices = new LongSparseArray<>();
-    private void loadDraftVoiceMessages() {
-        if (draftVoicesLoaded) return;
-        SharedPreferences prefs = ApplicationLoader.applicationContext.getSharedPreferences("2voicedrafts_" + currentAccount, Context.MODE_PRIVATE);
-        Set<? extends Map.Entry<String, ?>> entries = prefs.getAll().entrySet();
-        draftVoices.clear();
-        for (Map.Entry<String, ?> entry : entries) {
-            String key = entry.getKey();
-            String value = (String) entry.getValue();
-            DraftVoice draft = DraftVoice.fromString(value);
-            if (draft == null) continue;
-            draftVoices.put(Long.parseLong(key), draft);
-        }
-        draftVoicesLoaded = true;
+    // Use the complete dialog/topic pair. Objects.hash truncates both long identifiers to a single int.
+    private static String voiceDraftKey(long owner, String login, long dialog, long topic) {
+        return owner + ":" + login + ":" + dialog + ":" + topic;
     }
+
+    private SharedPreferences voiceDrafts() {
+        return ApplicationLoader.applicationContext.getSharedPreferences("3voicedrafts_" + currentAccount, Context.MODE_PRIVATE);
+    }
+
+    private void clearVoiceDrafts() {
+        clearVoiceDrafts(currentAccount);
+    }
+
+    private static void clearVoiceDrafts(int currentAccount) {
+        // Old hashes have no reliable owner or dialog. Never bind one to a later login.
+        ApplicationLoader.applicationContext.getSharedPreferences("2voicedrafts_" + currentAccount, Context.MODE_PRIVATE)
+                .edit().clear().apply();
+        SharedPreferences prefs = ApplicationLoader.applicationContext.getSharedPreferences("3voicedrafts_" + currentAccount, Context.MODE_PRIVATE);
+        Map<String, ?> entries = prefs.getAll();
+        prefs.edit().clear().apply();
+        if (entries.isEmpty()) return;
+        Utilities.globalQueue.postRunnable(() -> {
+            File audioDir = FileLoader.getDirectory(FileLoader.MEDIA_DIR_AUDIO);
+            if (audioDir == null) return;
+            for (Object value : entries.values()) {
+                DraftVoice draft = value instanceof String ? DraftVoice.fromString((String) value) : null;
+                if (draft == null) continue;
+                File file = new File(draft.path);
+                try {
+                    if (audioDir.getCanonicalFile().equals(file.getCanonicalFile().getParentFile())
+                            && file.getName().matches("(audio_recording_voice_[0-9]+_[0-9]+|[0-9]+_-2147483648_-?[0-9]+)\\.ogg")) {
+                        AutoDeleteMediaTask.unlockFile(file);
+                        file.delete();
+                    }
+                } catch (java.io.IOException | SecurityException e) {
+                    FileLog.w("Could not remove a retired voice draft");
+                }
+            }
+        });
+    }
+
     public void toggleDraftVoiceOnce(long dialog_id, long topic_id, boolean once) {
         DraftVoice draft = getDraftVoice(dialog_id, topic_id);
         if (draft != null && draft.once != once) {
             draft.once = once;
-            SharedPreferences prefs = ApplicationLoader.applicationContext.getSharedPreferences("2voicedrafts_" + currentAccount, Context.MODE_PRIVATE);
-            prefs.edit().putString(Objects.hash(dialog_id, topic_id) + "", draft.toString()).apply();
+            pushDraftVoiceMessage(dialog_id, topic_id, draft);
         }
     }
+
     public void setDraftVoiceRegion(long dialog_id, long topic_id, float left, float right) {
         DraftVoice draft = getDraftVoice(dialog_id, topic_id);
         if (draft != null && (Math.abs(draft.left - left) >= 0.001f || Math.abs(draft.right - right) >= 0.001f)) {
             draft.left = left;
             draft.right = right;
-            SharedPreferences prefs = ApplicationLoader.applicationContext.getSharedPreferences("2voicedrafts_" + currentAccount, Context.MODE_PRIVATE);
-            prefs.edit().putString(Objects.hash(dialog_id, topic_id) + "", draft.toString()).apply();
+            pushDraftVoiceMessage(dialog_id, topic_id, draft);
         }
     }
+
     public void pushDraftVoiceMessage(long dialog_id, long topic_id, DraftVoice draft) {
-        SharedPreferences prefs = ApplicationLoader.applicationContext.getSharedPreferences("2voicedrafts_" + currentAccount, Context.MODE_PRIVATE);
-        final long hash = Objects.hash(dialog_id, topic_id);
-        final String key = hash + "";
-        if (draft == null) {
-            prefs.edit().remove(key).apply();
-            draftVoices.remove(hash);
-        } else {
-            prefs.edit().putString(key, draft.toString()).apply();
-            draftVoices.put(hash, draft);
-        }
+        UserConfig config = getUserConfig();
+        long owner = draft != null ? draft.owner : config.getClientUserId();
+        long session = draft != null ? draft.session : config.getLocalDataSession(owner);
+        config.runForLocalDataSession(owner, session, () -> {
+            String key = voiceDraftKey(owner, config.getNotificationSessionId(), dialog_id, topic_id);
+            SharedPreferences.Editor edit = voiceDrafts().edit();
+            if (draft == null) edit.remove(key);
+            else edit.putString(key, draft.toString());
+            edit.apply();
+            return true;
+        });
     }
+
     public DraftVoice getDraftVoice(long dialog_id, long topic_id) {
-        loadDraftVoiceMessages();
-        return draftVoices.get(Objects.hash(dialog_id, topic_id));
+        UserConfig config = getUserConfig();
+        long owner = config.getClientUserId();
+        long session = config.getLocalDataSession(owner);
+        if (session == 0) return null;
+        String key = voiceDraftKey(owner, config.getNotificationSessionId(), dialog_id, topic_id);
+        DraftVoice draft = DraftVoice.fromString(voiceDrafts().getString(key, null));
+        if (draft == null || config.getLocalDataSession(owner) != session) return null;
+        draft.owner = owner;
+        draft.session = session;
+        return draft;
     }
 
     public static class DraftVoice {
+        long owner, session;
         public String path;
+
+        boolean isCurrent(int account) {
+            return session != 0 && UserConfig.getInstance(account).getLocalDataSession(owner) == session;
+        }
         public long samplesCount;
         public int writedFrame;
         public long recordTimeCount;
@@ -10449,6 +10555,8 @@ public class MediaDataController extends BaseController {
                 return null;
             }
             DraftVoice draft = new DraftVoice();
+            draft.owner = mediaController.recordingAudio.user_id;
+            draft.session = mediaController.recordingDataSession;
             draft.path = path;
             draft.samplesCount = mediaController.samplesCount;
             draft.writedFrame = mediaController.writtenFrame;
@@ -10475,8 +10583,15 @@ public class MediaDataController extends BaseController {
                 writedFrame + "\n" +
                 recordTimeCount + "\n" +
                 (once ? 1 : 0) + ";" + left + ";" + right + "\n" +
-                new String(recordSamplesArray)
+                android.util.Base64.encodeToString(sampleBytes(recordSamplesArray), android.util.Base64.NO_WRAP) + "\n" +
+                id
             );
+        }
+
+        private static byte[] sampleBytes(char[] samples) {
+            java.nio.ByteBuffer result = java.nio.ByteBuffer.allocate(samples.length * 2);
+            for (char sample : samples) result.putChar(sample);
+            return result.array();
         }
 
         public static DraftVoice fromString(String string) {
@@ -10500,15 +10615,11 @@ public class MediaDataController extends BaseController {
                     draft.left = 0.0f;
                     draft.right = 1.0f;
                 }
-                String[] recordSamplesParts = new String[parts.length - 5];
-                for (int i = 0; i < recordSamplesParts.length; ++i) {
-                    recordSamplesParts[i] = parts[5 + i];
-                }
-                String recordSamplesString = TextUtils.join("\n", recordSamplesParts);
-                draft.recordSamples = new short[recordSamplesString.length()];
-                for (int i = 0; i < draft.recordSamples.length; ++i) {
-                    draft.recordSamples[i] = (short) recordSamplesString.charAt(i);
-                }
+                if (parts.length != 7) return null;
+                java.nio.ByteBuffer samples = java.nio.ByteBuffer.wrap(android.util.Base64.decode(parts[5], android.util.Base64.NO_WRAP));
+                draft.recordSamples = new short[samples.remaining() / 2];
+                for (int i = 0; i < draft.recordSamples.length; ++i) draft.recordSamples[i] = samples.getShort();
+                draft.id = Long.parseLong(parts[6]);
                 return draft;
             } catch (Exception e) {
                 FileLog.e(e);

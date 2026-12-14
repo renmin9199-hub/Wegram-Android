@@ -2,8 +2,10 @@
   "repository": "renmin9199-hub/Wegram-Android",
   "websitePages": [
     "https://wegram.cc/",
+    "https://wegram.cc/zh/",
     "https://wegram.cc/en/",
     "https://wegram.tech/",
+    "https://wegram.tech/zh/",
     "https://wegram.tech/en/"
   ],
   "mirrors": [],

@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="WgFeatureGuide">Feature Guide</string>
+    <string name="WgGuideSearch">Search features</string>
+    <string name="WgGuideEmpty">No matching features</string>
+    <string name="WgGuideChats">Chat List and Folders</string>
+    <string name="WgGuideMessages">Message Actions</string>
+    <string name="WgGuideContacts">Contacts and Community Tools</string>
+    <string name="WgGuideSafety">Safety and Spam Protection</string>
+    <string name="WgGuideAccounts">Accounts and Notifications</string>
+    <string name="WgGuideContent">News and Content</string>
+    <string name="WgGuideAppearance">Appearance</string>
+    <string name="WgGuideServices">Bot Box and Services</string>
+    <string name="WgGuidePurpose">What it does</string>
+    <string name="WgGuideEntry">Where to find it</string>
+    <string name="WgGuideUsage">How to use it</string>
+    <string name="WgGuideRules">Rules and limits</string>
+    <string name="WgGuideOpenSettings">Go to settings</string>
+    <string name="WgGuideFolderShowUnreadTitle">Show Unread</string>
+    <string name="WgGuideFolderShowUnreadPurpose">Temporarily show unread chats in a folder.</string>
+    <string name="WgGuideFolderShowUnreadEntry">Chats → touch and hold All Chats or a supported folder → Show Unread.</string>
+    <string name="WgGuideFolderShowUnreadUsage">Use the banner above the list or choose Show All Chats in the folder menu to turn off the filter.</string>
+    <string name="WgGuideFolderShowUnreadRules">Folders configured to exclude read chats already apply that rule and do not offer a separate toggle.</string>
+    <string name="WgGuideFolderShowUnreadAliases">filter unread only read chats folder tab long press</string>
+    <string name="WgGuideAddAccountTitle">Add Account</string>
+    <string name="WgGuideNotificationScopeTitle">Show notifications for</string>
+    <string name="WgGuideBackgroundConnectionTitle">Background Connection</string>
+    <string name="WgGuideBackgroundNotificationsTitle">Keep-Alive Service</string>
+</resources>

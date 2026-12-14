@@ -12,10 +12,8 @@ import android.animation.Animator;
 import android.animation.AnimatorListenerAdapter;
 import android.animation.ValueAnimator;
 import android.annotation.SuppressLint;
-import android.app.Activity;
 import android.content.Context;
 import android.content.DialogInterface;
-import android.content.SharedPreferences;
 import android.graphics.Bitmap;
 import android.graphics.BitmapShader;
 import android.graphics.Canvas;
@@ -1427,42 +1425,28 @@ public class PeerColorActivity extends BaseFragment implements NotificationCente
     }
 
     private Theme.ResourcesProvider parentResourcesProvider;
+    private Theme.ThemeInfo previewThemeInfo;
+    private SparseIntArray explicitPreviewColors;
     private final SparseIntArray currentColors = new SparseIntArray();
     private final MessageDrawable msgInDrawable, msgInDrawableSelected;
 
     public void updateThemeColors() {
-        SharedPreferences preferences = ApplicationLoader.applicationContext.getSharedPreferences("themeconfig", Activity.MODE_PRIVATE);
-        String dayThemeName = preferences.getString("lastDayTheme", "Blue");
-        if (Theme.getTheme(dayThemeName) == null || Theme.getTheme(dayThemeName).isDark()) {
-            dayThemeName = "Blue";
-        }
-        String nightThemeName = preferences.getString("lastDarkTheme", "Dark Blue");
-        if (Theme.getTheme(nightThemeName) == null || !Theme.getTheme(nightThemeName).isDark()) {
-            nightThemeName = "Dark Blue";
-        }
-        Theme.ThemeInfo themeInfo = Theme.getActiveTheme();
-        if (dayThemeName.equals(nightThemeName)) {
-            if (themeInfo.isDark() || dayThemeName.equals("Dark Blue") || dayThemeName.equals("Night")) {
-                dayThemeName = "Blue";
-            } else {
-                nightThemeName = "Dark Blue";
-            }
-        }
-
-        if (isDark) {
-            themeInfo = Theme.getTheme(nightThemeName);
-        } else {
-            themeInfo = Theme.getTheme(dayThemeName);
-        }
+        Theme.ThemeInfo activeTheme = Theme.getActiveTheme();
+        Theme.ThemeInfo themeInfo = activeTheme != null && activeTheme.isDark() == isDark
+                ? activeTheme : Theme.getWegramThemeForMode(isDark);
+        previewThemeInfo = themeInfo;
 
         currentColors.clear();
         final String[] wallpaperLink = new String[1];
         final SparseIntArray themeColors;
         if (themeInfo.assetName != null) {
             themeColors = Theme.getThemeFileValues(null, themeInfo.assetName, wallpaperLink);
-        } else {
+        } else if (themeInfo.pathToFile != null) {
             themeColors = Theme.getThemeFileValues(new File(themeInfo.pathToFile), null, wallpaperLink);
+        } else {
+            themeColors = new SparseIntArray();
         }
+        explicitPreviewColors = themeColors;
         int[] defaultColors = Theme.getDefaultColors();
         if (defaultColors != null) {
             for (int i = 0; i < defaultColors.length; ++i) {
@@ -1550,6 +1534,17 @@ public class PeerColorActivity extends BaseFragment implements NotificationCente
             @Override
             public Paint getPaint(String paintKey) {
                 return Theme.ResourcesProvider.super.getPaint(paintKey);
+            }
+
+            @Override
+            public Theme.ThemeInfo getEffectiveTheme() {
+                return previewThemeInfo == null ? Theme.getEffectiveTheme(parentResourcesProvider) : previewThemeInfo;
+            }
+
+            @Override
+            public boolean hasThemeKey(int key) {
+                return explicitPreviewColors == null ? Theme.hasThemeKey(key, parentResourcesProvider)
+                        : explicitPreviewColors.indexOfKey(key) >= 0;
             }
 
             @Override

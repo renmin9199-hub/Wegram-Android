@@ -13,6 +13,7 @@ import org.telegram.messenger.MessagesStorage;
 import org.telegram.messenger.NotificationCenter;
 import org.telegram.messenger.R;
 import org.telegram.messenger.UserConfig;
+import org.telegram.messenger.LocalAccountSession;
 import org.telegram.tgnet.ConnectionsManager;
 import org.telegram.tgnet.NativeByteBuffer;
 import org.telegram.tgnet.TLRPC;
@@ -33,12 +34,24 @@ public class BusinessLinksController {
         }
     }
 
+    private final LocalAccountSession accountLogin;
+
+    public static void retire(int account) {
+        synchronized (lockObjects[account]) {
+            BusinessLinksController old = Instance[account];
+            Instance[account] = null;
+            if (old == null) return;
+            old.links.clear();
+        }
+    }
+
     public static BusinessLinksController getInstance(int num) {
+        final LocalAccountSession login = LocalAccountSession.capture(num);
         BusinessLinksController localInstance = Instance[num];
-        if (localInstance == null) {
+        if (localInstance == null || !localInstance.accountLogin.equals(login)) {
             synchronized (lockObjects[num]) {
                 localInstance = Instance[num];
-                if (localInstance == null) {
+                if (localInstance == null || !localInstance.accountLogin.equals(login)) {
                     Instance[num] = localInstance = new BusinessLinksController(num);
                 }
             }
@@ -55,6 +68,7 @@ public class BusinessLinksController {
 
     private BusinessLinksController(int currentAccount) {
         this.currentAccount = currentAccount;
+        accountLogin = LocalAccountSession.capture(currentAccount);
     }
 
     public static String stripHttps(String link) {
@@ -69,6 +83,7 @@ public class BusinessLinksController {
     }
 
     public void load(boolean forceReload) {
+        if (!accountLogin.isCurrent()) return;
         if (!loaded) {
             load(true, forceReload);
         } else if (forceReload) {
@@ -77,6 +92,7 @@ public class BusinessLinksController {
     }
 
     private void load(boolean fromCache, boolean forceReload) {
+        if (!accountLogin.isCurrent()) return;
         if (loading || loaded && (!forceReload || fromCache)) {
             return;
         }
@@ -86,6 +102,7 @@ public class BusinessLinksController {
         if (fromCache) {
             MessagesStorage storage = MessagesStorage.getInstance(currentAccount);
             storage.getStorageQueue().postRunnable(() -> {
+                if (!accountLogin.isCurrent()) return;
                 final ArrayList<TL_account.TL_businessChatLink> result = new ArrayList<>();
                 final ArrayList<TLRPC.User> users = new ArrayList<>();
                 final ArrayList<TLRPC.Chat> chats = new ArrayList<>();
@@ -131,6 +148,7 @@ public class BusinessLinksController {
                 }
 
                 AndroidUtilities.runOnUIThread(() -> {
+                    if (!accountLogin.isCurrent()) return;
                     links.clear();
                     links.addAll(result);
                     MessagesController.getInstance(currentAccount).putUsers(users, true);
@@ -144,6 +162,7 @@ public class BusinessLinksController {
         } else {
             TL_account.getBusinessChatLinks req = new TL_account.getBusinessChatLinks();
             ConnectionsManager.getInstance(currentAccount).sendRequest(req, (res, err) -> AndroidUtilities.runOnUIThread(() -> {
+                if (!accountLogin.isCurrent()) return;
                 if (res instanceof TL_account.businessChatLinks) {
                     TL_account.businessChatLinks businessChatLinks = (TL_account.businessChatLinks) res;
 
@@ -168,11 +187,13 @@ public class BusinessLinksController {
     }
 
     public void createEmptyLink() {
+        if (!accountLogin.isCurrent()) return;
         TL_account.createBusinessChatLink req = new TL_account.createBusinessChatLink();
         req.link = new TL_account.TL_inputBusinessChatLink();
         req.link.message = "";
 
         ConnectionsManager.getInstance(currentAccount).sendRequest(req, (res, err) -> AndroidUtilities.runOnUIThread(() -> {
+            if (!accountLogin.isCurrent()) return;
             if (res instanceof TL_account.TL_businessChatLink) {
                 TL_account.TL_businessChatLink businessChatLink = (TL_account.TL_businessChatLink) res;
                 links.add(businessChatLink);
@@ -186,6 +207,7 @@ public class BusinessLinksController {
     }
 
     public void deleteLinkUndoable(BaseFragment fragment, String slug) {
+        if (!accountLogin.isCurrent()) return;
         TL_account.TL_businessChatLink link = findLink(slug);
         if (link != null) {
             int index = links.indexOf(link);
@@ -194,14 +216,17 @@ public class BusinessLinksController {
 
             BulletinFactory.of(fragment).createUndoBulletin(LocaleController.getString(R.string.BusinessLinkDeleted), true,
                     () -> {
+                        if (!accountLogin.isCurrent()) return;
                         links.add(index, link);
                         NotificationCenter.getInstance(currentAccount).postNotificationName(NotificationCenter.businessLinksUpdated);
                     },
                     () -> {
+                        if (!accountLogin.isCurrent()) return;
                         TL_account.deleteBusinessChatLink req = new TL_account.deleteBusinessChatLink();
                         req.slug = slug;
 
                         ConnectionsManager.getInstance(currentAccount).sendRequest(req, (res, err) -> AndroidUtilities.runOnUIThread(() -> {
+                            if (!accountLogin.isCurrent()) return;
                             if (res instanceof TLRPC.TL_boolTrue) {
                                 if (links.contains(link)) {
                                     links.remove(link);
@@ -217,6 +242,7 @@ public class BusinessLinksController {
     }
 
     public void editLinkMessage(String slug, String message, ArrayList<TLRPC.MessageEntity> entities, Runnable onDone) {
+        if (!accountLogin.isCurrent()) return;
         TL_account.TL_businessChatLink link = findLink(slug);
         if (link == null) {
             return;
@@ -231,6 +257,7 @@ public class BusinessLinksController {
     }
 
     public void editLinkTitle(String slug, String title) {
+        if (!accountLogin.isCurrent()) return;
         TL_account.TL_businessChatLink link = findLink(slug);
         if (link == null) {
             return;
@@ -245,10 +272,12 @@ public class BusinessLinksController {
     }
 
     private void saveToCache() {
+        if (!accountLogin.isCurrent()) return;
         ArrayList<TL_account.TL_businessChatLink> linksCopy = new ArrayList<>(links);
 
         MessagesStorage storage = MessagesStorage.getInstance(currentAccount);
         storage.getStorageQueue().postRunnable(() -> {
+            if (!accountLogin.isCurrent()) return;
             SQLitePreparedStatement state = null;
             try {
                 SQLiteDatabase db = storage.getDatabase();
@@ -274,6 +303,7 @@ public class BusinessLinksController {
     }
 
     private void editLink(TL_account.TL_businessChatLink link, TL_account.TL_inputBusinessChatLink inputLink, Runnable onDone) {
+        if (!accountLogin.isCurrent()) return;
         TL_account.editBusinessChatLink req = new TL_account.editBusinessChatLink();
         req.slug = link.link;
 
@@ -286,6 +316,7 @@ public class BusinessLinksController {
         req.link = inputLink;
 
         ConnectionsManager.getInstance(currentAccount).sendRequest(req, (res, err) -> AndroidUtilities.runOnUIThread(() -> {
+            if (!accountLogin.isCurrent()) return;
             if (res instanceof TL_account.TL_businessChatLink) {
                 TL_account.TL_businessChatLink updatedLink = (TL_account.TL_businessChatLink) res;
                 int index = links.indexOf(link);

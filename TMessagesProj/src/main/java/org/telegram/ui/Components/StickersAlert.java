@@ -113,6 +113,8 @@ import java.util.regex.Pattern;
 
 public class StickersAlert extends BottomSheet implements NotificationCenter.NotificationCenterDelegate {
 
+    private final WegramPackClone packClone = new WegramPackClone();
+
     public final static boolean DISABLE_STICKER_EDITOR = false;
     public final static int STICKERS_MAX_COUNT = 120;
 
@@ -1123,9 +1125,11 @@ public class StickersAlert extends BottomSheet implements NotificationCenter.Not
         containerView.addView(optionsButton, LayoutHelper.createFrame(40, 40, Gravity.TOP | Gravity.RIGHT, 0, 5, 5, 0));
         optionsButton.addSubItem(1, R.drawable.msg_share, LocaleController.getString(R.string.StickersShare));
         optionsButton.addSubItem(2, R.drawable.msg_link, LocaleController.getString(R.string.CopyLink));
+        WegramPackClone.addOption(optionsButton, false);
 
         optionsButton.setOnClickListener(v -> {
             checkOptions();
+            WegramPackClone.updateOption(optionsButton, parentFragment, currentAccount, stickerSet == null ? null : stickerSet.set);
             optionsButton.toggleSubMenu();
         });
         optionsButton.setDelegate(this::onSubItemClick);
@@ -1328,15 +1332,14 @@ public class StickersAlert extends BottomSheet implements NotificationCenter.Not
     }
 
     private void onSubItemClick(int id) {
-        if (stickerSet == null) {
+        if (stickerSet == null || stickerSet.set == null) {
             return;
         }
-        String stickersUrl;
-        if (stickerSet.set != null && stickerSet.set.emojis) {
-            stickersUrl = "https://" + MessagesController.getInstance(currentAccount).linkPrefix + "/addemoji/" + stickerSet.set.short_name;
-        } else {
-            stickersUrl = "https://" + MessagesController.getInstance(currentAccount).linkPrefix + "/addstickers/" + stickerSet.set.short_name;
+        if (id == WegramPackClone.MENU_ID) {
+            packClone.open(this, parentFragment, currentAccount, stickerSet.set, null);
+            return;
         }
+        String stickersUrl = WegramPackClone.exportLink(currentAccount, stickerSet.set);
         if (id == 1) {
             Context context = parentActivity;
             if (context == null && parentFragment != null) {
@@ -1973,6 +1976,9 @@ public class StickersAlert extends BottomSheet implements NotificationCenter.Not
     @Override
     public void dismiss() {
         super.dismiss();
+        if (isDismissed()) {
+            packClone.cancel();
+        }
         stickersShaker.stopShake(false);
         if (!ignoreMasterDismiss && masterDismissListener != null) {
             masterDismissListener.run();

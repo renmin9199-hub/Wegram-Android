@@ -2191,6 +2191,16 @@ public class AlertDialog extends Dialog implements Drawable.Callback, Notificati
         public int getColor(int key) {
             return getThemedColor(key);
         }
+
+        @Override
+        public Theme.ThemeInfo getEffectiveTheme() {
+            return Theme.getEffectiveTheme(resourcesProvider);
+        }
+
+        @Override
+        public boolean hasThemeKey(int key) {
+            return Theme.hasThemeKey(key, resourcesProvider);
+        }
     }
 
     public void showDelayed(long delay) {

@@ -1,6 +1,7 @@
 package org.telegram.ui;
 
 import android.content.Context;
+import android.text.TextUtils;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
@@ -117,12 +118,8 @@ final class WegramSettingsRows {
 
         @Override
         public void bindView(View view, UItem item, boolean divider, UniversalAdapter adapter, UniversalRecyclerView listView) {
-            DetailCell cell = (DetailCell) view;
-            cell.setTag(item.id);
-            cell.setTextAndValue(item.text, item.textValue, false);
-            int gravity = LocaleController.isRTL ? Gravity.RIGHT : Gravity.LEFT;
-            cell.getTextView().setGravity(gravity);
-            cell.getValueTextView().setGravity(gravity);
+            view.setTag(item.id);
+            ((DetailCell) view).bind(item.text, item.textValue);
         }
     }
 
@@ -157,7 +154,7 @@ final class WegramSettingsRows {
     private static final class HeaderFactory extends UItem.UItemFactory<HeaderCell> {
         @Override
         public HeaderCell createView(Context context, RecyclerListView listView, int account, int classGuid, Theme.ResourcesProvider theme) {
-            HeaderCell cell = new HeaderCell(context, Theme.key_windowBackgroundWhiteBlueHeader, 21, 15, false, theme);
+            HeaderCell cell = new HeaderCell(context, Theme.key_windowBackgroundWhiteBlueHeader, 20, 7, false, theme);
             TextView title = cell.getTextView();
             wrapText(title, 14);
             ViewGroup.LayoutParams params = title.getLayoutParams();
@@ -170,7 +167,7 @@ final class WegramSettingsRows {
         public void bindView(View view, UItem item, boolean divider, UniversalAdapter adapter, UniversalRecyclerView listView) {
             HeaderCell cell = (HeaderCell) view;
             TextView title = cell.getTextView();
-            title.setMinHeight(dp(25));
+            title.setMinHeight(dp(33));
             title.setGravity((LocaleController.isRTL ? Gravity.RIGHT : Gravity.LEFT) | Gravity.CENTER_VERTICAL);
             cell.setText(item.text);
         }
@@ -211,6 +208,12 @@ final class WegramSettingsRows {
         view.setEllipsize(null);
     }
 
+    static TextDetailSettingsCell detailView(Context context, Theme.ResourcesProvider theme, CharSequence title, CharSequence value) {
+        DetailCell cell = new DetailCell(context, theme);
+        cell.bind(title, value);
+        return cell;
+    }
+
     private static final class DetailCell extends TextDetailSettingsCell {
         DetailCell(Context context, Theme.ResourcesProvider theme) {
             super(context);
@@ -222,16 +225,35 @@ final class WegramSettingsRows {
             ThemeBind.textColor(getValueTextView(), Theme.key_windowBackgroundWhiteGrayText2, theme);
         }
 
+        void bind(CharSequence text, CharSequence value) {
+            final boolean singleLine = TextUtils.isEmpty(value);
+            setTextAndValue(text, singleLine ? null : value, false);
+            final int horizontalGravity = LocaleController.isRTL ? Gravity.RIGHT : Gravity.LEFT;
+            TextView title = getTextView();
+            TextView detail = getValueTextView();
+            title.setGravity(horizontalGravity);
+            detail.setGravity(horizontalGravity);
+            detail.setVisibility(singleLine ? GONE : VISIBLE);
+            setMinimumHeight(dp(singleLine ? 50 : 64));
+            FrameLayout.LayoutParams titleParams = (FrameLayout.LayoutParams) title.getLayoutParams();
+            titleParams.gravity = horizontalGravity | (singleLine ? Gravity.CENTER_VERTICAL : Gravity.TOP);
+            titleParams.topMargin = dp(10);
+            titleParams.bottomMargin = singleLine ? dp(10) : 0;
+            title.setLayoutParams(titleParams);
+        }
+
         @Override
         protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
-            TextView title = getTextView();
-            FrameLayout.LayoutParams titleParams = (FrameLayout.LayoutParams) title.getLayoutParams();
-            int availableWidth = Math.max(0, MeasureSpec.getSize(widthMeasureSpec)
-                    - getPaddingLeft() - getPaddingRight() - titleParams.leftMargin - titleParams.rightMargin);
-            title.measure(MeasureSpec.makeMeasureSpec(availableWidth, MeasureSpec.AT_MOST),
-                    MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED));
-            FrameLayout.LayoutParams detailParams = (FrameLayout.LayoutParams) getValueTextView().getLayoutParams();
-            detailParams.topMargin = titleParams.topMargin + title.getMeasuredHeight() + dp(2);
+            if (getValueTextView().getVisibility() == VISIBLE) {
+                TextView title = getTextView();
+                FrameLayout.LayoutParams titleParams = (FrameLayout.LayoutParams) title.getLayoutParams();
+                int availableWidth = Math.max(0, MeasureSpec.getSize(widthMeasureSpec)
+                        - getPaddingLeft() - getPaddingRight() - titleParams.leftMargin - titleParams.rightMargin);
+                title.measure(MeasureSpec.makeMeasureSpec(availableWidth, MeasureSpec.AT_MOST),
+                        MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED));
+                FrameLayout.LayoutParams detailParams = (FrameLayout.LayoutParams) getValueTextView().getLayoutParams();
+                detailParams.topMargin = titleParams.topMargin + title.getMeasuredHeight() + dp(2);
+            }
             super.onMeasure(widthMeasureSpec, heightMeasureSpec);
         }
     }

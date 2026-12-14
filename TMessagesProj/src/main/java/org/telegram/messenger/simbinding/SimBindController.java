@@ -25,6 +25,7 @@ import org.telegram.tgnet.TLObject;
 import org.telegram.tgnet.tl.TL_account;
 
 import java.util.concurrent.atomic.AtomicReferenceArray;
+import java.util.function.Consumer;
 
 /**
  * SIM binding (India, DoT), diagnostics only: this client never binds, reports the SIM or freezes itself. It only
@@ -110,9 +111,12 @@ public class SimBindController extends BaseController {
      * Explicit logout: {@code sendLogOut} (auth.logOut) runs after one bounded diagnostics upload, or at once when
      * diagnostics are off. The local logout doesn't wait for it.
      */
-    public void beforeLogout(Runnable sendLogOut) {
+    public void beforeLogout(Consumer<Runnable> runIfCurrent, Runnable sendLogOut) {
         final boolean enabled = diagnostics.isEnabled();
-        Utilities.stageQueue.postRunnable(() -> diagnostics.beforeLogout(enabled, enabled ? diagEvent(SimBindDiagnostics.TRIGGER_LOGOUT) : null, sendLogOut));
+        Utilities.stageQueue.postRunnable(() -> {
+            TL_account.inputSimBindDiagnosticEvent event = enabled ? diagEvent(SimBindDiagnostics.TRIGGER_LOGOUT) : null;
+            runIfCurrent.accept(() -> diagnostics.beforeLogout(enabled, event, sendLogOut));
+        });
     }
 
     public void cleanup() {

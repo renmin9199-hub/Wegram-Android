@@ -9,7 +9,8 @@
 #include <sys/stat.h>
 #include <unistd.h>
 #include <errno.h>
-#include <cstring>
+#include <cstdio>
+#include <cstdlib>
 #include "Config.h"
 #include "ConnectionsManager.h"
 #include "FileLog.h"
@@ -44,6 +45,20 @@ AccountHeader readAccountHeader(const std::string &path) {
     }
     return header[2] == 0xbc799737 ? AccountHeader::Production : AccountHeader::Malformed;
 }
+
+bool isolateOtherBackendBackup(const std::string &backupPath) {
+    std::string isolatedPath = backupPath + ".other-backend.XXXXXX";
+    int fd = mkstemp(isolatedPath.data());
+    if (fd == -1) {
+        return false;
+    }
+    // Replace the reserved name without overwriting any previously isolated backup.
+    if (close(fd) == 0 && rename(backupPath.c_str(), isolatedPath.c_str()) == 0) {
+        return true;
+    }
+    remove(isolatedPath.c_str());
+    return false;
+}
 }
 
 Config::Config(int32_t instance, std::string fileName) {
@@ -61,7 +76,7 @@ Config::Config(int32_t instance, std::string fileName) {
         } else if (backup == expected) {
             verifiedAccountConfig = true;
             // POSIX rename replaces atomically and leaves both files intact on failure.
-            readAccountBackupInPlace = rename(backupPath.c_str(), configPath.c_str()) != 0;
+            readBackupInPlace = rename(backupPath.c_str(), configPath.c_str()) != 0;
         } else {
             verifiedAccountConfig = primary == expected;
             discardMalformedAccountBackupOnWrite = backup == AccountHeader::Malformed && verifiedAccountConfig;
@@ -75,8 +90,7 @@ Config::Config(int32_t instance, std::string fileName) {
     if (backup != nullptr) {
         if (LOGS_ENABLED) DEBUG_D("Config(%p, %s) backup file found %s", this, configPath.c_str(), backupPath.c_str());
         fclose(backup);
-        remove(configPath.c_str());
-        rename(backupPath.c_str(), configPath.c_str());
+        readBackupInPlace = rename(backupPath.c_str(), configPath.c_str()) != 0;
     }
 }
 
@@ -85,7 +99,7 @@ NativeByteBuffer *Config::readConfig() {
         return nullptr;
     }
     NativeByteBuffer *buffer = nullptr;
-    const auto &path = readAccountBackupInPlace ? backupPath : configPath;
+    const auto &path = readBackupInPlace ? backupPath : configPath;
     FILE *file = fopen(path.c_str(), "rb");
     if (file != nullptr) {
         fseek(file, 0, SEEK_END);
@@ -120,95 +134,53 @@ NativeByteBuffer *Config::readConfig() {
 }
 
 void Config::writeConfig(NativeByteBuffer *buffer) {
-    if (unverifiedAccountBackend || readAccountBackupInPlace) {
+    if (unverifiedAccountBackend) {
         return;
     }
+    if (readBackupInPlace) {
+        if (rename(backupPath.c_str(), configPath.c_str()) != 0) {
+            return;
+        }
+        readBackupInPlace = false;
+    }
     if (preserveOppositeAccountBackup) {
-        // Preserve the other backend's data before freeing the regular transaction backup path.
-        const std::string isolatedBackup = backupPath + ".other-backend";
-        if (link(backupPath.c_str(), isolatedBackup.c_str()) != 0 || remove(backupPath.c_str()) != 0) {
+        if (!isolateOtherBackendBackup(backupPath)) {
             return;
         }
         preserveOppositeAccountBackup = false;
     }
     if (discardMalformedAccountBackupOnWrite) {
-        // Keep the verified primary untouched until it can become the transaction backup.
         if (remove(backupPath.c_str()) != 0 && errno != ENOENT) {
             return;
         }
         discardMalformedAccountBackupOnWrite = false;
     }
-    if (LOGS_ENABLED) DEBUG_D("Config(%p, %s) start write config", this, configPath.c_str());
-    FILE *file = fopen(configPath.c_str(), "rb");
-    FILE *backup = fopen(backupPath.c_str(), "rb");
-    bool error = false;
-    bool hasBackupFile = false;
-    if (file != nullptr) {
-        if (backup == nullptr) {
-            fclose(file);
-            if (rename(configPath.c_str(), backupPath.c_str()) != 0) {
-                if (LOGS_ENABLED) DEBUG_E("Config(%p) unable to rename file %s to backup file %s", this, configPath.c_str(), backupPath.c_str());
-                error = true;
-            } else {
-                hasBackupFile = true;
-            }
-        } else {
-            fclose(file);
-            fclose(backup);
-            remove(configPath.c_str());
-        }
-    }
-    if (error) {
+
+    // A failed or interrupted write leaves the existing primary intact.
+    std::string pendingPath = configPath + ".tmp.XXXXXX";
+    int fd = mkstemp(pendingPath.data());
+    if (fd == -1) {
+        if (LOGS_ENABLED) DEBUG_E("Config(%p, %s) unable to create temporary config", this, configPath.c_str());
         return;
     }
-    file = fopen(configPath.c_str(), "wb");
-    if (chmod(configPath.c_str(), 0660)) {
-        if (LOGS_ENABLED) DEBUG_E("Config(%p, %s) chmod failed", this, configPath.c_str());
-    }
+    FILE *file = fdopen(fd, "wb");
     if (file == nullptr) {
-        if (LOGS_ENABLED) DEBUG_E("Config(%p, %s) unable to open file for writing", this, configPath.c_str());
+        close(fd);
+        remove(pendingPath.c_str());
+        if (LOGS_ENABLED) DEBUG_E("Config(%p, %s) unable to open temporary config", this, configPath.c_str());
         return;
     }
     uint32_t size = buffer->position();
-    if (fwrite(&size, sizeof(uint32_t), 1, file) == 1) {
-        if (fwrite(buffer->bytes(), sizeof(uint8_t), size, file) != size) {
-            if (LOGS_ENABLED) DEBUG_E("Config(%p, %s) failed to write config data to file", this, configPath.c_str());
-            error = true;
-        }
-    } else {
-        if (LOGS_ENABLED) DEBUG_E("Config(%p, %s) failed to write config size to file", this, configPath.c_str());
-        error = true;
-    }
-    if (fflush(file)) {
-        if (LOGS_ENABLED) DEBUG_E("Config(%p, %s) fflush failed", this, configPath.c_str());
-        error = true;
-    }
-    int fd = fileno(file);
-    if (fd == -1) {
-        if (LOGS_ENABLED) DEBUG_E("Config(%p, %s) fileno failed", this, configPath.c_str());
-        error = true;
-    } else {
-        if (LOGS_ENABLED) DEBUG_D("Config(%p, %s) fileno = %d", this, configPath.c_str(), fd);
-    }
-    if (fd != -1 && fsync(fd) == -1) {
-        if (LOGS_ENABLED) DEBUG_E("Config(%p, %s) fsync failed", this, configPath.c_str());
-        error = true;
-    }
-    if (fclose(file)) {
-        if (LOGS_ENABLED) DEBUG_E("Config(%p, %s) fclose failed", this, configPath.c_str());
-        error = true;
-    }
-    if (error) {
-        if (LOGS_ENABLED) DEBUG_E("Config(%p, %s) failed to write config", this, configPath.c_str());
-        if (remove(configPath.c_str())) {
-            if (LOGS_ENABLED) DEBUG_E("Config(%p, %s) remove config failed", this, configPath.c_str());
-        }
-    } else {
-        if (hasBackupFile && remove(backupPath.c_str())) {
-            if (LOGS_ENABLED) DEBUG_E("Config(%p, %s) remove backup failed, %s", this, backupPath.c_str(), strerror(errno));
-        }
-    }
-    if (!error) {
+    const bool written = fchmod(fd, 0660) == 0
+            && fwrite(&size, sizeof(uint32_t), 1, file) == 1
+            && fwrite(buffer->bytes(), sizeof(uint8_t), size, file) == size
+            && fflush(file) == 0
+            && fsync(fd) == 0;
+    const bool closed = fclose(file) == 0;
+    if (written && closed && rename(pendingPath.c_str(), configPath.c_str()) == 0) {
         if (LOGS_ENABLED) DEBUG_D("Config(%p, %s) config write ok", this, configPath.c_str());
+    } else {
+        if (LOGS_ENABLED) DEBUG_E("Config(%p, %s) failed to commit config", this, configPath.c_str());
+        remove(pendingPath.c_str());
     }
 }

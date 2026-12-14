@@ -191,6 +191,7 @@ import org.telegram.messenger.MessageSuggestionParams;
 import org.telegram.messenger.MessagesController;
 import org.telegram.messenger.MessagesStorage;
 import org.telegram.messenger.NotificationCenter;
+import org.telegram.messenger.NotificationAccountIdentity;
 import org.telegram.messenger.QuickReplyStore;
 import org.telegram.messenger.NotificationsController;
 import org.telegram.messenger.R;
@@ -15328,23 +15329,24 @@ public class ChatActivity extends BaseFragment implements
             final String firstUrl = urls == null || urls.isEmpty() ? null : urls.get(0).toString();
 
             if (currentEncryptedChat != null && messagesController.secretWebpagePreview == 2) {
+                final UserConfig previewConfig = getUserConfig();
+                final long previewOwner = previewConfig.getClientUserId();
+                final long previewSession = previewConfig.getLocalDataSession(previewOwner);
                 AndroidUtilities.runOnUIThread(() -> {
                     if (waitingForWebpageId != myId || isFinished || chatActivityEnterView == null
                             || !chatActivityEnterView.shouldSearchTextLinkPreview()) return;
                     AlertDialog.Builder builder = new AlertDialog.Builder(getParentActivity(), themeDelegate);
                     builder.setTitle(LocaleController.getString(R.string.AppName));
                     builder.setPositiveButton(LocaleController.getString(R.string.OK), (dialog, which) -> {
-                        messagesController.secretWebpagePreview = 1;
-                        MessagesController.getGlobalMainSettings().edit().putInt("secretWebpage2", getMessagesController().secretWebpagePreview).commit();
+                        if (!previewConfig.setSecretWebpagePreview(previewOwner, previewSession, 1)) return;
                         foundUrls = null;
                         searchLinks(charSequence, force);
                     });
                     builder.setNegativeButton(LocaleController.getString(R.string.Cancel), null);
                     builder.setMessage(LocaleController.getString(R.string.SecretLinkPreviewAlert));
-                    showDialog(builder.create());
-
-                    messagesController.secretWebpagePreview = 0;
-                    MessagesController.getGlobalMainSettings().edit().putInt("secretWebpage2", messagesController.secretWebpagePreview).commit();
+                    if (previewConfig.setSecretWebpagePreview(previewOwner, previewSession, 0)) {
+                        showDialog(builder.create());
+                    }
                 });
                 return;
             }
@@ -32799,7 +32801,7 @@ public class ChatActivity extends BaseFragment implements
                             GroupCallActivity.create((LaunchActivity) getParentActivity(), AccountInstance.getInstance(currentAccount), null, null, false, null);
                         } else {
                             Intent intent = new Intent(getParentActivity(), LaunchActivity.class).setAction("voip_chat");
-                            intent.putExtra("currentAccount", VoIPService.getSharedInstance().getAccount());
+                            NotificationAccountIdentity.attach(intent, VoIPService.getSharedInstance().getAccount());
                             getParentActivity().startActivity(intent);
                         }
                     } else {
@@ -33031,7 +33033,17 @@ public class ChatActivity extends BaseFragment implements
             }
 
             final AtomicBoolean waitForLangDetection = new AtomicBoolean(false);
-            final AtomicReference<Runnable> onLangDetectionDone = new AtomicReference(null);
+            final AtomicReference<Runnable> onLangDetectionDone = new AtomicReference<>();
+            final Runnable finishLangDetection = () -> {
+                waitForLangDetection.set(false);
+                final Runnable showPendingMenu = onLangDetectionDone.getAndSet(null);
+                if (showPendingMenu != null) {
+                    showPendingMenu.run();
+                }
+            };
+            final UserConfig menuAccount = getUserConfig();
+            final long menuOwner = menuAccount.getClientUserId();
+            final long menuSession = menuAccount.getLocalDataSession(menuOwner);
 
             Rect rect = new Rect();
 
@@ -33856,6 +33868,7 @@ public class ChatActivity extends BaseFragment implements
                 }
                 scrimPopupWindowItems = new ActionBarMenuSubItem[items.size()];
                 scrimPopupRedItem = null;
+                final ActionBarMenuSubItem[] moreItemRef = new ActionBarMenuSubItem[1];
                 for (int a = 0, N = items.size(); a < N; a++) {
                     final Integer option = options.get(a);
                     if (option == OPTION_DELETE && showWelcomeMessageRevertOption(selectedObject)) {
@@ -33906,10 +33919,21 @@ public class ChatActivity extends BaseFragment implements
                         }
                     }
                     scrimPopupWindowItems[a] = cell;
+                    final boolean toMoreActions = useLocalMenu && !favorites.contains(option);
                     if (option == OPTION_REMOVE_ADS) {
-                        popupLayout.addView(new ActionBarPopupWindow.GapView(contentView.getContext(), themeDelegate), LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 8));
+                        ActionBarPopupWindow.GapView gap = new ActionBarPopupWindow.GapView(contentView.getContext(), themeDelegate);
+                        LinearLayout.LayoutParams gapParams = LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 8);
+                        if (toMoreActions) {
+                            moreActions.addView(gap, gapParams);
+                        } else {
+                            popupLayout.addView(gap, gapParams);
+                        }
                     }
-                    if (useLocalMenu && !favorites.contains(option)) moreActions.addView(cell); else popupLayout.addView(cell);
+                    if (toMoreActions) {
+                        moreActions.addView(cell);
+                    } else {
+                        popupLayout.addView(cell);
+                    }
                     final int i = a;
                     cell.setOnClickListener(v1 -> {
                         if (selectedObject == null || i >= options.size()) {
@@ -33993,31 +34017,31 @@ public class ChatActivity extends BaseFragment implements
                             });
                         } else if (LanguageDetector.hasSupport()) {
                             final String[] fromLang = {null};
+                            final boolean canTranslateRestricted = currentChat != null
+                                    && (currentChat.has_link || ChatObject.isPublic(currentChat))
+                                    || message.messageOwner.fwd_from != null;
                             cell.setVisibility(View.GONE);
                             waitForLangDetection.set(true);
                             LanguageDetector.detectLanguage(
                                 finalMessageText.toString(),
                                 (String lang) -> {
                                     fromLang[0] = lang;
-                                    if (fromLang[0] != null && (!fromLang[0].equals(toLang) || !fromLang[0].equals(toLangDefault) || fromLang[0].equals(TranslateController.UNKNOWN_LANGUAGE)) && (
-                                        translateEnabled && !RestrictedLanguagesSelectActivity.getRestrictedLanguages().contains(fromLang[0]) ||
-                                        (currentChat != null && (currentChat.has_link || ChatObject.isPublic(currentChat)) || selectedObject.messageOwner.fwd_from != null) && ("uk".equals(fromLang[0]) || "ru".equals(fromLang[0]))
+                                    if (!isFinished && selectedObject == message && getUserConfig() == menuAccount
+                                            && menuAccount.getLocalDataSession(menuOwner) == menuSession
+                                            && lang != null && (!lang.equals(toLang) || !lang.equals(toLangDefault) || lang.equals(TranslateController.UNKNOWN_LANGUAGE)) && (
+                                        translateEnabled && !RestrictedLanguagesSelectActivity.getRestrictedLanguages().contains(lang) ||
+                                        canTranslateRestricted && ("uk".equals(lang) || "ru".equals(lang))
                                     )) {
                                         cell.setVisibility(View.VISIBLE);
+                                        if (moreItemRef[0] != null && cell.getParent() == moreActions) {
+                                            moreItemRef[0].setVisibility(View.VISIBLE);
+                                        }
                                     }
-                                    waitForLangDetection.set(false);
-                                    if (onLangDetectionDone.get() != null) {
-                                        onLangDetectionDone.get().run();
-                                        onLangDetectionDone.set(null);
-                                    }
+                                    finishLangDetection.run();
                                 },
                                 (Exception e) -> {
                                     FileLog.e("mlkit: failed to detect language in message");
-                                    waitForLangDetection.set(false);
-                                    if (onLangDetectionDone.get() != null) {
-                                        onLangDetectionDone.get().run();
-                                        onLangDetectionDone.set(null);
-                                    }
+                                    finishLangDetection.run();
                                 }
                             );
                             cell.setOnClickListener(e -> {
@@ -34049,11 +34073,6 @@ public class ChatActivity extends BaseFragment implements
                                     updateTopPanel(true);
                                 }
                             });
-                            cell.postDelayed(() -> {
-                                if (onLangDetectionDone.get() != null) {
-                                    onLangDetectionDone.getAndSet(null).run();
-                                }
-                            }, 250);
                         } else if (translateEnabled) {
                             cell.setOnClickListener(e -> {
                                 if (selectedObject == null || i >= options.size() || getParentActivity() == null) {
@@ -34087,17 +34106,29 @@ public class ChatActivity extends BaseFragment implements
                     }
                 }
                 if (useLocalMenu && moreActions.getChildCount() > 0) {
-                    ActionBarMenuSubItem back = new ActionBarMenuSubItem(getContext(),true,false,themeDelegate);
-                    back.setTextAndIcon(getString(R.string.Back),R.drawable.msg_arrow_back);
-                    back.setOnClickListener(w -> popupLayout.getSwipeBack().closeForeground());
-                    moreActions.addView(back,0);
-                    android.widget.ScrollView scroll = new android.widget.ScrollView(getContext());
-                    scroll.addView(moreActions);
-                    int page = popupLayout.addViewToSwipeBack(scroll);
-                    ActionBarMenuSubItem more = new ActionBarMenuSubItem(getContext(),false,true,themeDelegate);
-                    more.setTextAndIcon(getString(R.string.AccDescrMoreOptions),R.drawable.ic_ab_other);
-                    more.setOnClickListener(w -> popupLayout.getSwipeBack().openForeground(page));
-                    popupLayout.addView(more);
+                    boolean hasVisibleMore = false;
+                    for (int c = 0; c < moreActions.getChildCount(); c++) {
+                        View child = moreActions.getChildAt(c);
+                        if (!(child instanceof ActionBarPopupWindow.GapView) && child.getVisibility() == View.VISIBLE) {
+                            hasVisibleMore = true;
+                            break;
+                        }
+                    }
+                    if (hasVisibleMore || waitForLangDetection.get()) {
+                        ActionBarMenuSubItem back = new ActionBarMenuSubItem(getContext(), true, false, themeDelegate);
+                        back.setTextAndIcon(getString(R.string.Back), R.drawable.msg_arrow_back);
+                        back.setOnClickListener(w -> popupLayout.getSwipeBack().closeForeground());
+                        moreActions.addView(back, 0);
+                        android.widget.ScrollView scroll = new android.widget.ScrollView(getContext());
+                        scroll.addView(moreActions);
+                        int page = popupLayout.addViewToSwipeBack(scroll);
+                        ActionBarMenuSubItem more = new ActionBarMenuSubItem(getContext(), false, true, themeDelegate);
+                        more.setTextAndIcon(getString(R.string.AccDescrMoreOptions), R.drawable.ic_ab_other);
+                        more.setOnClickListener(w -> popupLayout.getSwipeBack().openForeground(page));
+                        more.setVisibility(hasVisibleMore ? View.VISIBLE : View.GONE);
+                        moreItemRef[0] = more;
+                        popupLayout.addView(more);
+                    }
                 }
                 if (selectedObject != null && selectedObject.messageOwner != null && selectedObject.messageOwner.video_processing_pending) {
                     popupLayout.addView(new ActionBarPopupWindow.GapView(contentView.getContext(), themeDelegate), LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 8));
@@ -34417,6 +34448,8 @@ public class ChatActivity extends BaseFragment implements
 
                 @Override
                 public void dismiss(boolean animated) {
+                    onLangDetectionDone.set(null);
+                    AndroidUtilities.cancelRunOnUIThread(finishLangDetection);
                     super.dismiss(animated);
                     if (finalReactionsLayout1 != null) {
                         finalReactionsLayout1.dismissParent(animated);
@@ -34482,17 +34515,22 @@ public class ChatActivity extends BaseFragment implements
             final int finalPopupY = scrimPopupY = popupY;
             scrimPopupContainerLayout.setMaxHeight(maxY + height - popupY);
             ReactionsContainerLayout finalReactionsLayout = reactionsLayout;
+            final ActionBarPopupWindow menuWindow = scrimPopupWindow;
+            final MessageObject menuMessage = selectedObject;
             Runnable showMenu = () -> {
-                if (scrimPopupWindow == null || fragmentView == null || scrimPopupWindow.isShowing() || !AndroidUtilities.isActivityRunning(getParentActivity())) {
+                if (scrimPopupWindow != menuWindow || selectedObject != menuMessage || isFinished
+                        || getUserConfig() != menuAccount || menuAccount.getLocalDataSession(menuOwner) != menuSession
+                        || fragmentView == null || menuWindow.isShowing() || !AndroidUtilities.isActivityRunning(getParentActivity())) {
                     return;
                 }
-                scrimPopupWindow.showAtLocation(chatListView, Gravity.LEFT | Gravity.TOP, finalPopupX, finalPopupY);
-                keepScrimPopupAboveKeyboard(scrimPopupWindow);
+                menuWindow.showAtLocation(chatListView, Gravity.LEFT | Gravity.TOP, finalPopupX, finalPopupY);
+                keepScrimPopupAboveKeyboard(menuWindow);
                 if (isReactionsAvailableFinal && finalReactionsLayout != null) {
                     finalReactionsLayout.startEnterAnimation(true);
                 }
                 AndroidUtilities.runOnUIThread(() -> {
-                    if (scrimPopupWindowItems != null && scrimPopupWindowItems.length > 0 && scrimPopupWindowItems[0] != null) {
+                    if (scrimPopupWindow == menuWindow && scrimPopupWindowItems != null
+                            && scrimPopupWindowItems.length > 0 && scrimPopupWindowItems[0] != null) {
                         scrimPopupWindowItems[0].requestFocus();
                         scrimPopupWindowItems[0].performAccessibilityAction(AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS, null);
                         scrimPopupWindowItems[0].sendAccessibilityEvent(AccessibilityEvent.TYPE_VIEW_FOCUSED);
@@ -34501,6 +34539,8 @@ public class ChatActivity extends BaseFragment implements
             };
             if (waitForLangDetection.get()) {
                 onLangDetectionDone.set(showMenu);
+                // The popup views are not attached yet, so a timeout posted on a menu item would not run.
+                AndroidUtilities.runOnUIThread(finishLangDetection, 250);
             } else {
                 showMenu.run();
             }
@@ -45325,13 +45365,18 @@ public class ChatActivity extends BaseFragment implements
         }
 
         @Override
-        public boolean usesAppThemeForInlineBotButtons() {
-            return chatTheme == null;
+        public Theme.ThemeInfo getEffectiveTheme() {
+            return chatTheme == null ? Theme.getActiveTheme() : null;
         }
 
         @Override
-        public boolean usesAppMessageLinkPalette() {
-            return chatTheme == null && !isDark();
+        public boolean hasThemeKey(int key) {
+            return chatTheme == null ? Theme.hasThemeKey(key) : currentColors.indexOfKey(key) >= 0;
+        }
+
+        @Override
+        public boolean usesAppThemeForInlineBotButtons() {
+            return chatTheme == null;
         }
 
         // a compact chat in a non-compact app draws its bubbles and service elements with its own resources
@@ -45387,14 +45432,12 @@ public class ChatActivity extends BaseFragment implements
                     return animatingColors.valueAt(index);
                 }
             }
-            if (ownCompactResources) {
-                final Integer compactColor = Theme.getCompactColor(key, this);
-                if (compactColor != null) {
-                    return compactColor;
-                }
+            final Integer compactColor = Theme.getCompactColor(key, this);
+            if (compactColor != null) {
+                return compactColor;
             }
             if (chatTheme == null) {
-                return Theme.getColor(key);
+                return Theme.getColorWithoutCompactMapping(key, false);
             }
             int index = currentColors.indexOfKey(key);
             if (index >= 0) {
@@ -45408,7 +45451,7 @@ public class ChatActivity extends BaseFragment implements
                     return currentColors.valueAt(index);
                 }
             }
-            return Theme.getColor(key);
+            return Theme.getColorWithoutCompactMapping(key, false);
         }
 
         @Override
@@ -45418,7 +45461,8 @@ public class ChatActivity extends BaseFragment implements
 
         public int getCurrentColor(int key, boolean ignoreAnimation) {
             if (chatTheme == null && backgroundDrawable == null) {
-                return Theme.getColor(key);
+                final Integer compactColor = Theme.getCompactColor(key, this);
+                return compactColor != null ? compactColor : Theme.getColorWithoutCompactMapping(key, ignoreAnimation);
             }
 
             if (!ignoreAnimation && animatingColors != null) {
@@ -45433,7 +45477,7 @@ public class ChatActivity extends BaseFragment implements
                     return currentColors.valueAt(index);
                 }
             }
-            return Theme.getColor(key);
+            return Theme.getColorWithoutCompactMapping(key, ignoreAnimation);
         }
 
         @Override
@@ -49582,6 +49626,7 @@ public class ChatActivity extends BaseFragment implements
         keys.add(Theme.key_chats_secretName);
         keys.add(Theme.key_chats_name);
         keys.add(Theme.key_chats_unreadCounter);
+        keys.add(Theme.key_chats_unreadCounterText);
         keys.add(Theme.key_avatar_text);
         keys.add(Theme.key_chat_outViews);
         keys.add(Theme.key_chat_inViews);

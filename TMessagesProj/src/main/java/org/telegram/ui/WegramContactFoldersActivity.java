@@ -3,17 +3,21 @@ package org.telegram.ui;
 import static org.telegram.messenger.LocaleController.getString;
 
 import android.app.Activity;
+import android.content.ActivityNotFoundException;
 import android.content.ContentResolver;
 import android.content.Context;
 import android.content.Intent;
 import android.net.Uri;
 import android.text.InputFilter;
 import android.text.InputType;
+import android.view.Gravity;
 import android.view.View;
 import android.widget.EditText;
+import android.widget.FrameLayout;
 
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.DialogObject;
+import org.telegram.messenger.FileLog;
 import org.telegram.messenger.LocaleController;
 import org.telegram.messenger.NotificationCenter;
 import org.telegram.messenger.R;
@@ -25,9 +29,12 @@ import org.telegram.ui.ActionBar.ActionBar;
 import org.telegram.ui.ActionBar.ActionBarMenuItem;
 import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.ActionBar.BaseFragment;
+import org.telegram.ui.ActionBar.SimpleActionBarMenu;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.ActionBar.ThemeBind;
 import org.telegram.ui.Components.EditTextBoldCursor;
+import org.telegram.ui.Components.LayoutHelper;
+import org.telegram.ui.Components.RecyclerListView;
 import org.telegram.ui.Components.UItem;
 import org.telegram.ui.Components.UniversalAdapter;
 import org.telegram.ui.Components.UniversalFragment;
@@ -94,7 +101,7 @@ public final class WegramContactFoldersActivity extends ContactFolderPage {
             items.add(row);
         }
         items.add(UItem.asButton(ROW_NEW, R.drawable.msg_add, text(R.string.WgContactFolderAdd)).accent());
-        items.add(UItem.asShadow(text(R.string.WgContactFolderHelp)));
+        items.add(UItem.asShadow(null));
         items.add(UItem.asHeader(text(R.string.WgContactFolderBackup)));
         items.add(UItem.asButton(ROW_EXPORT, text(R.string.WgContactFolderExport)));
         items.add(UItem.asButton(ROW_IMPORT, text(R.string.WgContactFolderImport)));
@@ -151,26 +158,33 @@ public final class WegramContactFoldersActivity extends ContactFolderPage {
     private void editName(WegramContactFolders.Folder folder) {
         Context context = getContext();
         if (context == null) return;
+        Theme.ResourcesProvider resources = getResourceProvider();
         EditTextBoldCursor input = new EditTextBoldCursor(context);
         input.setSingleLine(true);
         input.setTextSize(17);
         input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
-        input.setFilters(new InputFilter[]{new InputFilter.LengthFilter(100)});
+        input.setFilters(new InputFilter[]{new InputFilter.LengthFilter(WegramContactFolders.MAX_NAME_LENGTH)});
         input.setHint(text(R.string.WgContactFolderName));
-        input.setHintTextColor(getThemedColor(Theme.key_windowBackgroundWhiteHintText));
-        input.setTextColor(getThemedColor(Theme.key_windowBackgroundWhiteBlackText));
-        input.setPadding(AndroidUtilities.dp(24), AndroidUtilities.dp(12), AndroidUtilities.dp(24), AndroidUtilities.dp(12));
+        input.setBackground(Theme.createEditTextDrawable(context,
+                Theme.getColor(Theme.key_dialogInputField, resources),
+                Theme.getColor(Theme.key_dialogInputFieldActivated, resources)));
+        ThemeBind.hintTextColor(input, Theme.key_dialogTextHint, resources);
+        ThemeBind.textColor(input, Theme.key_dialogTextBlack, resources);
+        ThemeBind.cursorColor(input, Theme.key_dialogTextBlack, resources);
         if (folder != null) {
             input.setText(folder.name);
             input.setSelection(input.length());
         }
-        AlertDialog dialog = new AlertDialog.Builder(context, getResourceProvider())
+        FrameLayout box = new FrameLayout(context);
+        box.addView(input, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT,
+                Gravity.TOP | Gravity.LEFT, 24, 6, 24, 6));
+        AlertDialog dialog = new AlertDialog.Builder(context, resources)
                 .setTitle(text(folder == null ? R.string.WgContactFolderAdd : R.string.WgContactFolderRename))
-                .setView(input)
+                .setView(box)
                 .setNegativeButton(getString(R.string.Cancel), null)
                 .setPositiveButton(getString(R.string.Save), null)
                 .create();
-        showDialog(dialog);
+        if (showDialog(dialog) == null) return;
         View save = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
         if (save == null) return;
         save.setOnClickListener(view -> {
@@ -192,6 +206,10 @@ public final class WegramContactFoldersActivity extends ContactFolderPage {
                 }
             });
         });
+        input.requestFocus();
+        AndroidUtilities.runOnUIThread(() -> {
+            if (dialog.isShowing()) AndroidUtilities.showKeyboard(input);
+        }, 100);
     }
 
     private void moveFolder(long id, int delta) {
@@ -209,14 +227,17 @@ public final class WegramContactFoldersActivity extends ContactFolderPage {
     }
 
     private void confirmDelete(WegramContactFolders.Folder folder) {
-        showDialog(new AlertDialog.Builder(getContext(), getResourceProvider())
+        AlertDialog dialog = new AlertDialog.Builder(getContext(), getResourceProvider())
                 .setTitle(folder.name)
                 .setMessage(text(R.string.WgContactFolderDeleteInfo))
                 .setNegativeButton(getString(R.string.Cancel), null)
-                .setPositiveButton(getString(R.string.Delete), (dialog, which) -> saveOperation(
+                .setPositiveButton(getString(R.string.Delete), (d, which) -> saveOperation(
                         () -> store.deleteFolder(folder.id), saved -> {
                             if (saved) reloadFolders(); else showError();
-                        })).create());
+                        })).create();
+        if (showDialog(dialog) != null) {
+            dialog.makeRed(AlertDialog.BUTTON_POSITIVE);
+        }
     }
 
     private void startBackupPicker(boolean export) {
@@ -225,7 +246,12 @@ public final class WegramContactFoldersActivity extends ContactFolderPage {
         intent.addCategory(Intent.CATEGORY_OPENABLE);
         intent.setType(export ? "application/json" : "*/*");
         if (export) intent.putExtra(Intent.EXTRA_TITLE, "Wegram-Contact-Folders.json");
-        startActivityForResult(intent, export ? REQUEST_EXPORT : REQUEST_IMPORT);
+        try {
+            startActivityForResult(intent, export ? REQUEST_EXPORT : REQUEST_IMPORT);
+        } catch (ActivityNotFoundException | SecurityException e) {
+            FileLog.e(e);
+            showError();
+        }
     }
 
     @Override
@@ -323,7 +349,13 @@ public final class WegramContactFoldersActivity extends ContactFolderPage {
                 item.object = folder;
                 items.add(item);
             }
-            if (foldersLoaded) items.add(UItem.asButton(1, getString(R.string.Save)).accent());
+            if (!folders.isEmpty()) {
+                items.add(UItem.asShadow(null));
+            }
+            if (foldersLoaded) {
+                items.add(UItem.asButton(1, getString(R.string.Save)).accent());
+                items.add(UItem.asShadow(null));
+            }
         }
 
         @Override
@@ -407,7 +439,8 @@ public final class WegramContactFoldersActivity extends ContactFolderPage {
         @Override
         public View createView(Context context) {
             View view = super.createView(context);
-            ActionBarMenuItem search = actionBar.createMenu().addItem(1, R.drawable.msg_search);
+            SimpleActionBarMenu menu = simpleActionBar.createMenu();
+            ActionBarMenuItem search = menu.addItem(1, R.drawable.outline_header_search);
             search.setIsSearchField(true).setActionBarMenuItemSearchListener(new ActionBarMenuItem.ActionBarMenuItemSearchListener() {
                 @Override
                 public void onTextChanged(EditText editText) {
@@ -423,8 +456,8 @@ public final class WegramContactFoldersActivity extends ContactFolderPage {
             });
             search.setSearchFieldHint(getString(R.string.Search));
             search.setContentDescription(getString(R.string.Search));
-            actionBar.createMenu().addItem(2, R.drawable.ic_ab_done).setContentDescription(getString(R.string.Save));
-            actionBar.setActionBarMenuOnItemClick(new ActionBar.ActionBarMenuOnItemClick() {
+            menu.addItem(2, R.drawable.ic_ab_done).setContentDescription(getString(R.string.Save));
+            simpleActionBar.setActionBarMenuOnItemClick(new ActionBar.ActionBarMenuOnItemClick() {
                 @Override
                 public void onItemClick(int id) {
                     if (id == -1) finishFragment();
@@ -432,6 +465,15 @@ public final class WegramContactFoldersActivity extends ContactFolderPage {
                 }
             });
             return view;
+        }
+
+        @Override
+        public boolean onBackPressed(boolean invoked) {
+            if (simpleActionBar != null && simpleActionBar.isSearchFieldVisible()) {
+                if (invoked) simpleActionBar.closeSearchField();
+                return false;
+            }
+            return super.onBackPressed(invoked);
         }
 
         @Override
@@ -445,6 +487,7 @@ public final class WegramContactFoldersActivity extends ContactFolderPage {
             int next = addMembers(items, contacts, getString(R.string.Contacts), 100);
             next = addMembers(items, privateChats, text(R.string.WgContactFolderPrivateChats), next);
             if (query.isEmpty() && !missing.isEmpty()) {
+                if (!items.isEmpty()) items.add(UItem.asShadow(null));
                 items.add(UItem.asHeader(text(R.string.WgContactFolderUnavailable)));
                 for (long id : missing) {
                     UItem row = UItem.asCheck(next++, Long.toString(id)).setChecked(selected.contains(id));
@@ -452,8 +495,15 @@ public final class WegramContactFoldersActivity extends ContactFolderPage {
                     items.add(row);
                 }
             }
-            if (items.isEmpty()) items.add(UItem.asShadow(text(R.string.WgContactFolderEmpty)));
-            if (query.isEmpty()) items.add(UItem.asButton(1, getString(R.string.Save)).accent());
+            if (items.isEmpty()) {
+                items.add(UItem.asShadow(text(R.string.WgContactFolderEmpty)));
+            } else {
+                items.add(UItem.asShadow(null));
+            }
+            if (query.isEmpty()) {
+                items.add(UItem.asButton(1, getString(R.string.Save)).accent());
+                items.add(UItem.asShadow(null));
+            }
         }
 
         private int addMembers(ArrayList<UItem> items, List<TLRPC.User> candidates, String header, int next) {
@@ -465,6 +515,7 @@ public final class WegramContactFoldersActivity extends ContactFolderPage {
                 if (!query.isEmpty() && !UserObject.getUserName(user).toLowerCase(Locale.ROOT).contains(query)
                         && (username == null || usernameQuery.isEmpty() || !username.toLowerCase(Locale.ROOT).contains(usernameQuery))) continue;
                 if (!addedHeader) {
+                    if (!items.isEmpty()) items.add(UItem.asShadow(null));
                     items.add(UItem.asHeader(header));
                     addedHeader = true;
                 }
@@ -537,10 +588,25 @@ abstract class ContactFolderPage extends UniversalFragment implements Notificati
     }
 
     @Override
+    protected boolean useSimpleActionBar() {
+        return true;
+    }
+
+    @Override
+    public boolean isSupportEdgeToEdge() {
+        return true;
+    }
+
+    @Override
+    protected RecyclerListView getListViewForSimpleGlass() {
+        return listView;
+    }
+
+    @Override
     public View createView(Context context) {
         setHasOwnBackground(true);
         View view = super.createView(context);
-        ThemeBind.backgroundColor(view, Theme.key_windowBackgroundGray, getResourceProvider());
+        listView.adapter.setApplyBackground(false);
         listView.setSections();
         listView.setSectionsDrawBackground(true);
         return view;

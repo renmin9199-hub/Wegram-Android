@@ -94,11 +94,16 @@ final class WegramDefaultFolders {
         String initial = getTitle(context, session.account, tabId);
         LinearLayout box = new LinearLayout(context);
         box.setPadding(AndroidUtilities.dp(24), 0, AndroidUtilities.dp(24), 0);
+        Theme.ResourcesProvider resources = fragment.getResourceProvider();
         EditTextBoldCursor field = new EditTextBoldCursor(context);
         field.setSingleLine(true);
         field.setTextSize(18);
-        field.setTextColor(Theme.getColor(Theme.key_dialogTextBlack, fragment.getResourceProvider()));
-        field.setHintTextColor(Theme.getColor(Theme.key_dialogTextHint, fragment.getResourceProvider()));
+        field.setBackground(Theme.createEditTextDrawable(context,
+                Theme.getColor(Theme.key_dialogInputField, resources),
+                Theme.getColor(Theme.key_dialogInputFieldActivated, resources)));
+        ThemeBind.textColor(field, Theme.key_dialogTextBlack, resources);
+        ThemeBind.hintTextColor(field, Theme.key_dialogTextHint, resources);
+        ThemeBind.cursorColor(field, Theme.key_dialogTextBlack, resources);
         field.setHint(LocaleController.getString(R.string.FilterNameHint));
         field.setImeOptions(EditorInfo.IME_ACTION_DONE);
         field.setFilters(new InputFilter[]{new InputFilter.LengthFilter(MAX_NAME_LENGTH)});
@@ -174,10 +179,7 @@ final class WegramDefaultFolders {
                 })
                 .create();
         if (fragment.showDialog(alert) != null) {
-            TextView button = (TextView) alert.getButton(AlertDialog.BUTTON_POSITIVE);
-            if (button != null) {
-                ThemeBind.textColor(button, Theme.key_text_RedBold, fragment.getResourceProvider());
-            }
+            alert.makeRed(AlertDialog.BUTTON_POSITIVE);
         }
     }
 

@@ -185,8 +185,9 @@ def main():
     args = parser.parse_args()
 
     extract = runpy.run_path(str(Path(__file__).with_name("wegram_chat_preferences_test.py")))["method"]
-    local_settings = extract((ROOT / "messenger/WegramLocal.java").read_text(encoding="utf-8"),
-                             "public static SharedPreferences settings(")
+    local_source = (ROOT / "messenger/WegramLocal.java").read_text(encoding="utf-8")
+    local_settings = extract(local_source, "public static SharedPreferences settings(") + "\n" + extract(
+        local_source, "private static String settingsName(")
     files = {
         "org/telegram/messenger/WegramDisplayPreferences.java": (ROOT / "messenger/WegramDisplayPreferences.java").read_text(encoding="utf-8"),
         "org/telegram/messenger/WegramLocal.java": "package org.telegram.messenger; import android.content.*; class WegramLocal {" + local_settings + "}",

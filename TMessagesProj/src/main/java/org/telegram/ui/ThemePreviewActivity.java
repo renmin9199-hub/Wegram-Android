@@ -109,6 +109,7 @@ import org.telegram.messenger.VideoEditedInfo;
 import org.telegram.tgnet.ConnectionsManager;
 import org.telegram.tgnet.TLRPC;
 import org.telegram.tgnet.tl.TL_account;
+import org.telegram.tgnet.tl.TL_keyboard;
 import org.telegram.tgnet.tl.TL_stories;
 import org.telegram.ui.ActionBar.ActionBar;
 import org.telegram.ui.ActionBar.ActionBarMenu;
@@ -151,6 +152,7 @@ import org.telegram.ui.Components.Text;
 import org.telegram.ui.Components.UndoView;
 import org.telegram.ui.Components.WallpaperCheckBoxView;
 import org.telegram.ui.Components.WallpaperParallaxEffect;
+import org.telegram.ui.Components.WegramEdgeWallpaperDrawable;
 import org.telegram.ui.Stories.recorder.PreviewView;
 import org.telegram.ui.Stories.recorder.SliderView;
 
@@ -3351,7 +3353,7 @@ public class ThemePreviewActivity extends BaseFragment implements DownloadContro
         }
         float tx = 0;
         float ty = 0;
-        if (backgroundImage != null) {
+        if (!backgroundImage.drawsWidthFittedWallpaper()) {
             if (themeDelegate.serviceBitmap != null) {
                 float bitmapWidth = themeDelegate.serviceBitmap.getWidth();
                 float bitmapHeight = themeDelegate.serviceBitmap.getHeight();
@@ -4804,7 +4806,12 @@ public class ThemePreviewActivity extends BaseFragment implements DownloadContro
         private Context mContext;
 
         private ArrayList<MessageObject> messages;
-        private boolean showSecretMessages = screenType == SCREEN_TYPE_PREVIEW && Utilities.random.nextInt(100) <= 1;
+        private final boolean previewInlineButton = screenType == SCREEN_TYPE_PREVIEW
+                && (Theme.hasThemeKey(Theme.key_chat_inlineBotButtonBackground)
+                        || Theme.hasThemeKey(Theme.key_chat_inlineBotButtonText)
+                        || Theme.hasThemeKey(Theme.key_chat_inlineBotButtonBorder));
+        private final boolean showSecretMessages = screenType == SCREEN_TYPE_PREVIEW
+                && !previewInlineButton && Utilities.random.nextInt(100) <= 1;
 
         public MessagesAdapter(Context context) {
             mContext = context;
@@ -5173,6 +5180,19 @@ public class ThemePreviewActivity extends BaseFragment implements DownloadContro
                     message.out = false;
                     message.peer_id = new TLRPC.TL_peerUser();
                     message.peer_id.user_id = UserConfig.getInstance(currentAccount).getClientUserId();
+                    if (previewInlineButton) {
+                        TL_keyboard.TL_inlineButtonTypeCallback callback = new TL_keyboard.TL_inlineButtonTypeCallback();
+                        callback.data = new byte[0];
+                        TL_keyboard.TL_keyboardInlineButton button = new TL_keyboard.TL_keyboardInlineButton();
+                        button.text = LocaleController.getString(R.string.Info);
+                        button.type = callback;
+                        TL_keyboard.TL_keyboardInlineButtonRow row = new TL_keyboard.TL_keyboardInlineButtonRow();
+                        row.buttons.add(button);
+                        TLRPC.TL_replyInlineMarkup markup = new TLRPC.TL_replyInlineMarkup();
+                        markup.rows.add(row);
+                        message.reply_markup = markup;
+                        message.flags |= 64;
+                    }
                     messageObject = new MessageObject(currentAccount, message, true, false);
                     messageObject.customReplyName = LocaleController.getString(R.string.ThemePreviewLine3Reply);
                     messageObject.replyMessageObject = replyMessageObject;
@@ -5268,6 +5288,21 @@ public class ThemePreviewActivity extends BaseFragment implements DownloadContro
                     @Override
                     public int getColor(int key) {
                         return themeDelegate.getColor(key);
+                    }
+
+                    @Override
+                    public Theme.ThemeInfo getEffectiveTheme() {
+                        return themeDelegate.getEffectiveTheme();
+                    }
+
+                    @Override
+                    public boolean hasThemeKey(int key) {
+                        return themeDelegate.hasThemeKey(key);
+                    }
+
+                    @Override
+                    public boolean isCompactMode() {
+                        return themeDelegate.isCompactMode();
                     }
 
                     @Override
@@ -5701,6 +5736,10 @@ public class ThemePreviewActivity extends BaseFragment implements DownloadContro
 
         public float tx, ty;
 
+        public boolean drawsWidthFittedWallpaper() {
+            return drawBackground && !isMotion && background instanceof WegramEdgeWallpaperDrawable;
+        }
+
         @Override
         protected void onDraw(Canvas canvas) {
             tx = 0;
@@ -5709,6 +5748,9 @@ public class ThemePreviewActivity extends BaseFragment implements DownloadContro
                 if (background instanceof ColorDrawable || background instanceof GradientDrawable || background instanceof MotionBackgroundDrawable) {
                     background.setBounds(0, 0, getMeasuredWidth(), getMeasuredHeight());
                     background.draw(canvas);
+                } else if (drawsWidthFittedWallpaper()) {
+                    ((WegramEdgeWallpaperDrawable) background).drawFitted(
+                            canvas, getMeasuredWidth(), getMeasuredHeight(), 0);
                 } else if (background instanceof BitmapDrawable) {
                     BitmapDrawable bitmapDrawable = (BitmapDrawable) background;
                     if (bitmapDrawable.getTileModeX() == Shader.TileMode.REPEAT) {
@@ -5958,6 +6000,7 @@ public class ThemePreviewActivity extends BaseFragment implements DownloadContro
         private Bitmap serviceBitmap;
         public BitmapShader serviceBitmapShader;
         private Matrix serviceBitmapMatrix;
+        private WegramEdgeWallpaperDrawable serviceEdgeWallpaper;
         public int serviceMessageColorBackup;
         public int serviceSelectedMessageColorBackup;
 
@@ -5975,6 +6018,21 @@ public class ThemePreviewActivity extends BaseFragment implements DownloadContro
                 return parentProvider.getColor(key);
             }
             return Theme.getColor(key);
+        }
+
+        @Override
+        public Theme.ThemeInfo getEffectiveTheme() {
+            return Theme.getEffectiveTheme(parentProvider);
+        }
+
+        @Override
+        public boolean hasThemeKey(int key) {
+            return Theme.hasThemeKey(key, parentProvider);
+        }
+
+        @Override
+        public boolean isCompactMode() {
+            return Theme.isCompactMode(parentProvider);
         }
 
         @Override
@@ -6026,6 +6084,14 @@ public class ThemePreviewActivity extends BaseFragment implements DownloadContro
             int servicePressedColor = getColor(Theme.key_chat_serviceBackgroundSelected);
             Drawable drawable = wallpaperOverride != null ? wallpaperOverride : currentWallpaper;
             boolean drawServiceGradient = (drawable instanceof MotionBackgroundDrawable || drawable instanceof BitmapDrawable) && SharedConfig.getDevicePerformanceClass() != SharedConfig.PERFORMANCE_CLASS_LOW && LiteMode.isEnabled(LiteMode.FLAG_CHAT_BACKGROUND);
+            serviceEdgeWallpaper = null;
+            if (drawServiceGradient && !isMotion) {
+                if (currentWallpaper instanceof WegramEdgeWallpaperDrawable edgeWallpaper) {
+                    serviceEdgeWallpaper = edgeWallpaper;
+                } else if (drawable instanceof WegramEdgeWallpaperDrawable edgeWallpaper) {
+                    serviceEdgeWallpaper = edgeWallpaper;
+                }
+            }
             if (drawServiceGradient) {
                 Bitmap newBitmap = null;
                 if (drawable instanceof MotionBackgroundDrawable) {
@@ -6114,6 +6180,9 @@ public class ThemePreviewActivity extends BaseFragment implements DownloadContro
         public void applyServiceShaderMatrix(int w, int h, float translationX, float translationY) {
             if (/*backgroundDrawable == null || */serviceBitmap == null || serviceBitmapShader == null) {
                 Theme.ResourcesProvider.super.applyServiceShaderMatrix(w, h, translationX, translationY);
+            } else if (serviceEdgeWallpaper != null && w > 0 && h > 0) {
+                serviceEdgeWallpaper.applyFittedShader(serviceBitmap, serviceBitmapShader, serviceBitmapMatrix,
+                        w, h, translationX, translationY);
             } else {
                 Theme.applyServiceShaderMatrix(serviceBitmap, serviceBitmapShader, serviceBitmapMatrix, w, h, translationX, translationY);
             }

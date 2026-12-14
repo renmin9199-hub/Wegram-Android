@@ -259,6 +259,13 @@ public final class ForwardGroupStoreTest {
         check(reader.list().get(0).id.equals(additional) && reader.get(original) != null && preferences.getAll().equals(preferences.onDisk()),
                 "next write repairs every tentative key before persisting new work");
 
+        var incoming = List.of(new ForwardGroupStore.Group(original, "Remote", targets(1)),
+                new ForwardGroupStore.Group(id(10), "After error", targets(1)),
+                new ForwardGroupStore.Group(id(11), "New group", targets(2)));
+        check(store.mergeForSync(incoming, true) && store.get(id(11)) == null, "merge preview is read only");
+        check(store.mergeForSync(incoming, false) && store.mergeForSync(incoming, false), "repeatable merge");
+        check(!store.get(original).name.equals("Remote") && store.get(id(10)) == null
+                && store.get(id(11)).targets.size() == 2 && store.list().size() == 3, "local IDs and names win");
         results.clear();
         store.save(rejected, "Old session", targets(1), results::add);
         UserConfig.selectedAccount = 1;

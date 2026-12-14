@@ -1,0 +1,357 @@
+import android.graphics.Canvas;
+import android.graphics.Color;
+import android.graphics.Paint;
+import android.graphics.PorterDuffColorFilter;
+import android.graphics.RectF;
+import android.graphics.drawable.BitmapDrawable;
+import android.graphics.drawable.ColorDrawable;
+import org.telegram.messenger.BotInlineKeyboard;
+import org.telegram.messenger.BotInlineKeyboard.BackgroundColor;
+import org.telegram.tgnet.tl.TL_keyboard;
+import org.telegram.ui.ActionBar.Theme;
+import org.telegram.ui.Components.AnimatedEmojiDrawable;
+import org.telegram.ui.Components.Text;
+
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+
+final class WegramInlineButtonsFixture {
+    private static final int PRIMARY = 1;
+    private static final int DANGER = 2;
+    private static final int SUCCESS = 4;
+    private static final int PREMIUM_ICON = 8;
+    private static final long EMOJI_ID = 512345678912345678L;
+    private static final RectF BUTTON_BOUNDS = new RectF(0, 0, 140, 44);
+    private static final String BACKGROUND = "chat_inlineBotButtonBackground";
+    private static final String FOREGROUND = "chat_inlineBotButtonText";
+    private static final String BORDER = "chat_inlineBotButtonBorder";
+    private static final String SERVICE = "chat_serviceBackground";
+    private static final String SELECTOR = "chat_serviceBackgroundSelector";
+    private static final String DRAWN_TITLE = "chat_botButtonText";
+    private static final String[] FILES = {
+        "amber_sky", "book_pavilion", "pistachio_cherry", "apricot_rose", "misty_celadon", "obsidian_gold"
+    };
+    private static final int[] PROTOCOL_STYLES = {0, PRIMARY, SUCCESS, DANGER};
+    private static int checks;
+
+    private static void require(boolean condition, String label) {
+        checks++;
+        if (!condition) {
+            throw new AssertionError(label);
+        }
+    }
+
+    private static Map<String, Integer> readPalette(Path path) throws Exception {
+        // Read only the textual palette prefix. The JPEG after WPS can contain arbitrary bytes.
+        String raw = Files.readString(path, StandardCharsets.ISO_8859_1);
+        String[] lines = raw.split("\\nWPS\\r?\\n", 2)[0].split("\\R");
+        Map<String, Integer> colors = new HashMap<>();
+        for (String line : lines) {
+            if (line.startsWith("WLS=") || line.isBlank()) {
+                continue;
+            }
+            int equals = line.indexOf('=');
+            if (equals < 0) {
+                continue;
+            }
+            String argb = line.substring(equals + 1).trim();
+            int color = argb.startsWith("#")
+                    ? (int) Long.parseLong(argb.substring(1), 16) | (argb.length() == 7 ? 0xff000000 : 0)
+                    : Integer.parseInt(argb);
+            colors.put(line.substring(0, equals), color);
+        }
+        return colors;
+    }
+
+    private static TL_keyboard.KeyboardButtonStyle decodeStyle(int flags) {
+        return TL_keyboard.KeyboardButtonStyle.TLdeserialize(
+                new TL_keyboard.InputSerializedData(flags, EMOJI_ID), TL_keyboard.KeyboardButtonStyle.constructor, true);
+    }
+
+    private static BotButton button(TL_keyboard.ButtonTypeProto type, int flags, int nativeText) {
+        BotButton button = new BotButton(() -> {});
+        button.title = new Text(nativeText);
+        TL_keyboard.KeyboardInlineButton protocol = new TL_keyboard.KeyboardInlineButton();
+        protocol.type = type;
+        protocol.text = "literal #p #s #d";
+        protocol.style = decodeStyle(flags);
+        button.button = protocol;
+        button.buttonImpl = new BotInlineKeyboard.ButtonBot(protocol);
+        return button;
+    }
+
+    private static Canvas render(BotButton button, boolean progress, boolean compact, Theme.ResourcesProvider provider) {
+        Canvas canvas = new Canvas();
+        int color = button.title.paint.getColor();
+        int link = button.title.paint.linkColor;
+        require(button.draw(canvas, BUTTON_BOUNDS, progress, true, compact, provider) == progress,
+                "style change must not add a redraw request");
+        require(button.title.paint.getColor() == color && button.title.paint.linkColor == link,
+                "shared text paint leaked across buttons");
+        return canvas;
+    }
+
+    private static int drawnIcon(Canvas canvas, String name) {
+        Canvas.Icon icon = canvas.icons.stream()
+                .filter(entry -> entry.name().equals(name)).findFirst().orElseThrow();
+        return icon.filter() instanceof PorterDuffColorFilter tint ? tint.color : 0;
+    }
+
+    private static int alpha(int color, float factor) {
+        return ((int) Math.min(255, (color >>> 24) * factor) << 24) | (color & 0xffffff);
+    }
+
+    private static void expectOrdinary(Canvas canvas, Map<String, Integer> palette, int nativeText, String label) {
+        int fill = palette.getOrDefault(BACKGROUND, palette.getOrDefault(SERVICE, Theme.NATIVE_SERVICE));
+        int border = palette.getOrDefault(BORDER, Color.TRANSPARENT);
+        require(canvas.layers.getFirst().color() == fill && canvas.layers.getFirst().style() == Paint.Style.FILL,
+                label + " wrong ordinary background");
+        List<Canvas.Layer> strokes = canvas.layers.stream().filter(layer -> layer.style() == Paint.Style.STROKE).toList();
+        require(strokes.size() == (border == Color.TRANSPARENT ? 0 : 1), label + " unexpected border layer");
+        if (!strokes.isEmpty()) {
+            Canvas.Layer stroke = strokes.getFirst();
+            require(stroke.color() == border && stroke.width() == 2f && stroke.clipped(),
+                    label + " border must render the inner half of a 2dp stroke");
+        }
+        int foreground = palette.getOrDefault(FOREGROUND, nativeText);
+        require(canvas.textColors.equals(List.of(foreground)), label + " wrong ordinary foreground");
+        int selector = palette.containsKey(FOREGROUND)
+                ? alpha(foreground, .18f) : palette.getOrDefault(SELECTOR, 0x20ffffff);
+        require(drawnIcon(canvas, "ripple") == selector, label + " wrong ordinary feedback");
+    }
+
+    private static void expectSpecial(Canvas canvas, Map<String, Integer> palette, int style, int title,
+                                      boolean useOfficialPalette, String label) {
+        Map<String, Integer> semanticPalette = useOfficialPalette ? Map.of() : palette;
+        int expected = switch (style) {
+            case PRIMARY -> semanticPalette.getOrDefault("botKeyboard_button_primary", 0xff229af0);
+            case SUCCESS -> semanticPalette.getOrDefault("botKeyboard_button_success", 0xff40b135);
+            case DANGER -> semanticPalette.getOrDefault("botKeyboard_button_danger", 0xffdb4646);
+            default -> throw new AssertionError("bad protocol test input");
+        };
+        require(canvas.layers.size() == 2 && canvas.layers.stream().allMatch(layer -> layer.style() == Paint.Style.FILL),
+                label + " special button must not use the custom stroke or fill");
+        require(canvas.layers.getFirst().color() == palette.getOrDefault(SERVICE, Theme.NATIVE_SERVICE)
+                && canvas.layers.get(1).color() == alpha(expected, .7f),
+                label + " special fill must remain native");
+        require(canvas.textColors.equals(List.of(title)), label + " special foreground must remain native");
+        require(drawnIcon(canvas, "ripple") == semanticPalette.getOrDefault(SELECTOR, 0x20ffffff),
+                label + " special feedback must remain native");
+    }
+
+    private static void verifyPremium(int style, int nativeText, int foreground, String label) {
+        for (boolean colorable : new boolean[] {true, false}) {
+            BotButton button = button(new TL_keyboard.TL_inlineButtonTypeUrl(), style | PREMIUM_ICON, nativeText);
+            require(button.buttonImpl.getIconEmoji() == EMOJI_ID, label + " Premium payload lost");
+            require(button.buttonImpl.getColor() == expectedStyle(style), label + " Premium payload changed style");
+            // The simulated ImageReceiver receives the native filter only once the document provides its colorability.
+            AnimatedEmojiDrawable emoji = new AnimatedEmojiDrawable(colorable);
+            button.animatedEmojiDrawable = emoji;
+            button.createSelectorDrawable(null);
+            render(button, false, false, null);
+            emoji.bind();
+            Canvas canvas = render(button, false, false, null);
+            require(drawnIcon(canvas, colorable ? "mono-emoji" : "color-emoji") == (colorable ? foreground : 0),
+                    label + " Premium tint mismatch");
+        }
+    }
+
+    private static BackgroundColor expectedStyle(int flags) {
+        return switch (flags) {
+            case 0 -> BackgroundColor.NONE;
+            case PRIMARY -> BackgroundColor.PRIMARY;
+            case SUCCESS -> BackgroundColor.SUCCESS;
+            case DANGER -> BackgroundColor.DANGER;
+            default -> throw new AssertionError("bad protocol test input");
+        };
+    }
+
+    private static void verifyReusedButton(BotButton button, Map<String, Integer> palette, String name) {
+        int nativeText = palette.getOrDefault(DRAWN_TITLE, Color.WHITE);
+        button.title = new Text(nativeText);
+        boolean dark = name.equals("misty_celadon") || name.equals("obsidian_gold");
+        int officialText = dark ? Color.WHITE : 0xff000000;
+        Theme.apply(palette, true, true, dark);
+        final int colorReads = Theme.colorReads;
+        for (int style : PROTOCOL_STYLES) {
+            // Mutate the same active protocol button and selector to catch stale caching on layout reuse.
+            button.button.style = decodeStyle(style);
+            require(button.buttonImpl.getColor() == expectedStyle(style), name + " protocol flags " + style);
+            require(button.buttonImpl.getText().contains("#p"), name + " literal marker accidentally parsed");
+            Canvas trace = render(button, false, false, null);
+            String label = name + " / " + expectedStyle(style);
+            int foreground = style == 0 ? palette.get(FOREGROUND) : officialText;
+            if (style == 0) {
+                expectOrdinary(trace, palette, nativeText, label);
+            } else {
+                expectSpecial(trace, palette, style, foreground, true, label);
+            }
+            require(drawnIcon(trace, "url") == foreground, label + " URL arrow color");
+            verifyPremium(style, nativeText, foreground, label);
+        }
+        require(Theme.colorReads - colorReads <= 5, name + " palette re-read on successive draws");
+        button.button.style = decodeStyle(0);
+        expectOrdinary(render(button, false, false, null), palette, nativeText, name + " restored ordinary style");
+    }
+
+    private static void verifyTypesAndLoading(Map<String, Integer> palette) {
+        Theme.apply(palette, false);
+        int foreground = palette.get(FOREGROUND);
+        TL_keyboard.ButtonTypeProto[] types = {
+            new TL_keyboard.TL_inlineButtonTypeCallback(), new TL_keyboard.TL_inlineButtonTypeCopy(),
+            new TL_keyboard.TL_inlineButtonTypeWebView(), new TL_keyboard.TL_inlineButtonTypeSwitchInline(),
+            new TL_keyboard.TL_inlineButtonTypeBuy()
+        };
+        String[] functionIcons = {null, null, "webview", "inline", "card"};
+        for (int index = 0; index < types.length; index++) {
+            for (int style : new int[] {0, PRIMARY}) {
+                BotButton button = button(types[index], style, Color.WHITE);
+                button.createSelectorDrawable(null);
+                Canvas trace = render(button, true, false, null);
+                String label = types[index].getClass().getSimpleName() + " style " + style;
+                int selector = palette.getOrDefault(SELECTOR, 0x20ffffff);
+                int[] expected = style == 0
+                        ? new int[] {0, 0, alpha(foreground, .35f), alpha(foreground, .9f)}
+                        : new int[] {selector, alpha(selector, 2.5f), alpha(selector, 3f), alpha(selector, 10f)};
+                require(Arrays.equals(button.loadingDrawable.colors, expected), label + " loading colors");
+                if (functionIcons[index] != null) {
+                    require(drawnIcon(trace, functionIcons[index]) == (style == 0 ? foreground : Color.WHITE),
+                            label + " functional icon tint");
+                }
+            }
+        }
+    }
+
+    private static void verifyStockCompactColors(Map<String, Integer> palette, boolean dark) {
+        Theme.apply(palette, false, true, dark);
+        int foreground = dark ? Color.WHITE : 0xff000000;
+        int loading = alpha(foreground, .125f);
+        for (int style : new int[]{PRIMARY, SUCCESS, DANGER}) {
+            BotButton button = button(new TL_keyboard.TL_inlineButtonTypeUrl(), style, palette.get(FOREGROUND));
+            button.createSelectorDrawable(null);
+            Canvas trace = render(button, true, true, null);
+            String label = "compact protocol " + style + " dark " + dark;
+            expectSpecial(trace, palette, style, foreground, true, label);
+            require(drawnIcon(trace, "url") == foreground, label + " wrong compact icon");
+            require(Arrays.equals(button.loadingDrawable.colors,
+                    new int[]{loading, alpha(loading, 2.5f), alpha(loading, 3f), alpha(loading, 10f)}),
+                    label + " compact spinner inherits unrelated palette");
+        }
+    }
+
+    private static void verifyLightWallpaperSelection(Map<String, Integer> palette) {
+        BotButton button = button(new TL_keyboard.TL_inlineButtonTypeUrl(), DANGER, palette.get(FOREGROUND));
+        button.createSelectorDrawable(null);
+        Theme.apply(palette, false, true, false);
+        // Deliberately use the same color. The separate paint is what a dialog's wallpaper overrides.
+        final Paint localServicePaint = new Paint();
+        localServicePaint.setColor(palette.getOrDefault(SERVICE, Theme.NATIVE_SERVICE));
+        Theme.ResourcesProvider localWallpaper = new Theme.ResourcesProvider() {
+            @Override public Theme.ThemeInfo getEffectiveTheme() { return Theme.getActiveTheme(); }
+            @Override public Paint getPaint(String key) { return localServicePaint; }
+        };
+        expectSpecial(render(button, false, false, null), palette, DANGER, 0xff000000,
+                true, "bundled wallpaper without shader");
+        expectSpecial(render(button, false, false, localWallpaper), palette, DANGER, Color.WHITE,
+                true, "dialog wallpaper");
+        Theme.setSelectedBackgroundSlug("custom-wallpaper");
+        expectSpecial(render(button, false, false, null), palette, DANGER, Color.WHITE,
+                true, "unknown global custom wallpaper");
+        Theme.setCachedWallpaper(new ColorDrawable(Color.WHITE));
+        for (int style : new int[]{PRIMARY, SUCCESS, DANGER}) {
+            BotButton solidButton = button(new TL_keyboard.TL_inlineButtonTypeUrl(), style, palette.get(FOREGROUND));
+            solidButton.createSelectorDrawable(null);
+            Canvas trace = render(solidButton, false, false, null);
+            expectSpecial(trace, palette, style, Color.BLACK, true, "white custom wallpaper " + style);
+            require(drawnIcon(trace, "url") == Color.BLACK, "white custom wallpaper icon " + style);
+        }
+        Map<String, Integer> clearService = new HashMap<>(palette);
+        clearService.put(SERVICE, 0);
+        Theme.apply(clearService, false, true, false);
+        Theme.setSelectedBackgroundSlug("custom-wallpaper");
+        Theme.setCachedWallpaper(new ColorDrawable(Color.BLACK));
+        expectSpecial(render(button, false, false, null), clearService, DANGER, Color.WHITE,
+                true, "black custom wallpaper");
+        Theme.apply(palette, true, true, false);
+        Theme.setSelectedBackgroundSlug("custom-photo");
+        Theme.setCachedWallpaper(new BitmapDrawable());
+        Theme.serviceMessageColorBackup = 0x66a58c8c;
+        expectSpecial(render(button, false, false, null), palette, DANGER, Color.BLACK,
+                true, "bright custom photo's cached representative color");
+        Theme.serviceMessageColorBackup = 0x66000000;
+        expectSpecial(render(button, false, false, null), palette, DANGER, Color.WHITE,
+                true, "dark custom photo's cached representative color");
+        Theme.apply(palette, false, true, false);
+        Theme.setSelectedBackgroundSlug("custom-wallpaper");
+        expectSpecial(render(button, false, true, null), palette, DANGER, 0xff000000,
+                true, "compact after global custom wallpaper");
+        Theme.setSelectedBackgroundSlug(Theme.THEME_BACKGROUND_SLUG);
+        expectSpecial(render(button, true, false, null), palette, DANGER, 0xff000000,
+                true, "return to bundled wallpaper");
+        int loading = 0x20ffffff;
+        require(Arrays.equals(button.loadingDrawable.colors,
+                new int[]{loading, alpha(loading, 2.5f), alpha(loading, 3f), alpha(loading, 10f)}),
+                "bundled wallpaper loading uses the native selector");
+    }
+
+    private static void verifyFallbacks(Map<String, Integer> palette) {
+        final int nativeText = 0xff123456;
+        BotButton button = button(new TL_keyboard.TL_inlineButtonTypeUrl(), 0, nativeText);
+        button.createSelectorDrawable(null);
+        for (Map<String, Integer> imported : List.of(
+                Map.<String, Integer>of(), Map.of(FOREGROUND, 0xff265f50),
+                Map.of(BACKGROUND, 0xd9faeedc), Map.of(BORDER, 0x267e303c))) {
+            Theme.apply(imported, false);
+            Canvas trace = render(button, false, false, null);
+            expectOrdinary(trace, imported, nativeText, "imported " + imported.keySet());
+            require(drawnIcon(trace, "url") == imported.getOrDefault(FOREGROUND, Theme.NATIVE_ICON),
+                    "inherited native icon lost for partial import");
+        }
+        Theme.apply(palette, false, true, true);
+        Theme.ResourcesProvider preview = new Theme.ResourcesProvider() {
+            @Override public boolean usesAppThemeForInlineBotButtons() { return false; }
+            @Override public boolean hasGradientService() { return true; }
+            @Override public boolean isDark() { return true; }
+        };
+        Map<String, Integer> nativePalette = new HashMap<>(palette);
+        nativePalette.keySet().removeAll(List.of(BACKGROUND, FOREGROUND, BORDER));
+        expectOrdinary(render(button, false, false, preview), nativePalette, nativeText, "preview opt-out");
+        Theme.ResourcesProvider localColors = new Theme.ResourcesProvider() {};
+        expectOrdinary(render(button, false, false, localColors), nativePalette, nativeText, "provider with no named theme");
+        button.button.style = decodeStyle(DANGER);
+        expectSpecial(render(button, false, false, localColors), palette, DANGER, nativeText,
+                false, "provider with no named theme, protocol style");
+        Canvas special = render(button, false, true, preview);
+        require(special.layers.getLast().color() == Theme.DARKEN, "native gradient darkening removed");
+        special.layers.removeLast();
+        expectSpecial(special, palette, DANGER, nativeText, false, "native compact preview");
+        button.button = null;
+        button.buttonImpl = new BotInlineKeyboard.ButtonCustom(0, 0, 0);
+        expectOrdinary(render(button, false, false, null), nativePalette, nativeText, "non-bot custom control");
+    }
+
+    public static void main(String[] args) throws Exception {
+        BotButton reused = button(new TL_keyboard.TL_inlineButtonTypeUrl(), 0, Color.WHITE);
+        reused.createSelectorDrawable(null);
+        List<Map<String, Integer>> palettes = new ArrayList<>();
+        for (String name : FILES) {
+            Map<String, Integer> palette = readPalette(Path.of(args[0], name + ".attheme"));
+            require(palette.keySet().containsAll(List.of(BACKGROUND, FOREGROUND, BORDER)), name + " incomplete palette");
+            palettes.add(palette);
+            verifyReusedButton(reused, palette, name);
+        }
+        verifyTypesAndLoading(palettes.getFirst());
+        verifyStockCompactColors(palettes.getFirst(), false);
+        verifyStockCompactColors(palettes.getLast(), true);
+        verifyLightWallpaperSelection(palettes.getFirst());
+        verifyFallbacks(palettes.getLast());
+        System.out.println("PASS host render traces: 24 theme/protocol combinations, 48 Premium document combinations, "
+                + checks + " assertions");
+    }
+}

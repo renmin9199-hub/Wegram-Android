@@ -53,19 +53,15 @@ public class AiAlways {
     // them). Fix (proofread) has no server form: it stays in the app's own prefs, like everything in a secret chat.
     // One mode at a time: turning one on clears the other.
 
-    private static SharedPreferences prefs() {
-        return ApplicationLoader.applicationContext.getSharedPreferences("anim_ai_always", Context.MODE_PRIVATE);
+    private static SharedPreferences prefs(long owner) {
+        return org.telegram.messenger.WegramLocal.settings("ai_local", owner);
     }
 
-    private static String key(int account, long dialogId) {
-        return account + "_" + dialogId;
-    }
+    private static final Setting ABSENT = new Setting();
+    private static final android.util.LruCache<String, Setting> cache = new android.util.LruCache<>(256);
 
-    private static final android.util.LongSparseArray<Setting> cache = new android.util.LongSparseArray<>();
-    private static final android.util.LongSparseArray<Boolean> cacheLoaded = new android.util.LongSparseArray<>();
-
-    private static long ck(int account, long dialogId) {
-        return dialogId * 8 + account;
+    public static void clearCache() {
+        cache.evictAll();
     }
 
     private static boolean localOnly(long dialogId) {
@@ -83,10 +79,13 @@ public class AiAlways {
     }
 
     private static Setting getLocal(int account, long dialogId) {
-        final long k = ck(account, dialogId);
-        if (cacheLoaded.get(k) != null) return cache.get(k);
+        final long owner = org.telegram.messenger.WegramLocal.owner(account);
+        if (owner == 0) return null;
+        final String k = owner + "_" + dialogId;
+        Setting cached = cache.get(k);
+        if (cached != null) return cached == ABSENT ? null : cached;
         Setting s = null;
-        final String v = prefs().getString(key(account, dialogId), null);
+        final String v = prefs(owner).getString(Long.toString(dialogId), null);
         if (v != null) {
             try {
                 final SerializedData d = new SerializedData(Base64.decode(v, Base64.NO_WRAP));
@@ -105,8 +104,7 @@ public class AiAlways {
                 s = null;
             }
         }
-        cache.put(k, s);
-        cacheLoaded.put(k, true);
+        cache.put(k, s == null ? ABSENT : s);
         return s;
     }
 
@@ -120,12 +118,13 @@ public class AiAlways {
     }
 
     private static void setLocal(int account, long dialogId, Setting s) {
-        final long k = ck(account, dialogId);
-        if (s == null && cacheLoaded.get(k) != null && cache.get(k) == null) return;
-        cache.put(k, s);
-        cacheLoaded.put(k, true);
+        final long owner = org.telegram.messenger.WegramLocal.owner(account);
+        if (owner == 0) return;
+        final String k = owner + "_" + dialogId;
+        if (s == null && cache.get(k) == ABSENT) return;
+        cache.put(k, s == null ? ABSENT : s);
         if (s == null) {
-            prefs().edit().remove(key(account, dialogId)).apply();
+            prefs(owner).edit().remove(Long.toString(dialogId)).apply();
             return;
         }
         final SerializedData d = new SerializedData();
@@ -139,7 +138,7 @@ public class AiAlways {
         final TL_aicompose.InputAiComposeTone tone = normalizeTone(s.tone);
         d.writeBool(tone != null);
         if (tone != null) tone.serializeToStream(d);
-        prefs().edit().putString(key(account, dialogId), Base64.encodeToString(d.toByteArray(), Base64.NO_WRAP)).apply();
+        prefs(owner).edit().putString(Long.toString(dialogId), Base64.encodeToString(d.toByteArray(), Base64.NO_WRAP)).apply();
         d.cleanup();
     }
 

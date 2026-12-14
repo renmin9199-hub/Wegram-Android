@@ -147,7 +147,8 @@ public class ThemeCell extends FrameLayout {
                         if (bytes[a] == '\n') {
                             linesRead++;
                             int len = a - start + 1;
-                            String line = new String(bytes, start, len - 1, "UTF-8");
+                            int lineEnd = a > start && bytes[a - 1] == '\r' ? a - 1 : a;
+                            String line = new String(bytes, start, lineEnd - start, "UTF-8");
                             if (line.startsWith("WPS")) {
                                 break;
                             } else {
@@ -198,7 +199,7 @@ public class ThemeCell extends FrameLayout {
         if (!finished) {
             paint.setColor(Theme.getDefaultColor(Theme.key_actionBarDefault));
         }
-        paintStroke.setColor(accent != null ? accent.accentColor : null);
+        paintStroke.setColor(accent != null ? accent.accentColor : 0);
         if (accent != null && accent.accentColor != 0) {
             paintStroke.setAlpha(180);
         }

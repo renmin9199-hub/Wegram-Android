@@ -431,9 +431,16 @@ public class ApplicationLoader extends Application {
         }
 
         applicationHandler = new Handler(applicationContext.getMainLooper());
+        Utilities.globalQueue.postRunnable(() -> {
+            WegramSnapshotFile.cleanup(applicationContext.getCacheDir());
+            WegramTestUpdatePackage.cleanupExpiredFiles(applicationContext);
+            org.telegram.ui.WegramMenu.scrubLegacyLabels();
+        });
 
         if (WegramDeveloperTools.isEnabled(applicationContext) || WegramTestUpdatePackage.isPublicBetaAvailable(applicationContext)) {
-            Utilities.globalQueue.postRunnable(() -> WegramTestUpdatePackage.cleanupExpiredFiles(applicationContext));
+            Utilities.globalQueue.postRunnable(() -> {
+                WegramPublicUpdateCheck.schedule(applicationContext);
+            });
         }
         AndroidUtilities.runOnUIThread(ApplicationLoader::startPushService);
 

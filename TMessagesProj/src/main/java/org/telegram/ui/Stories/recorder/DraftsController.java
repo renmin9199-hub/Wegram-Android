@@ -15,7 +15,7 @@ import org.telegram.messenger.FileLog;
 import org.telegram.messenger.MediaController;
 import org.telegram.messenger.MediaDataController;
 import org.telegram.messenger.MessageObject;
-import org.telegram.messenger.MessagesController;
+import org.telegram.messenger.LocalAccountSession;
 import org.telegram.messenger.MessagesStorage;
 import org.telegram.messenger.NotificationCenter;
 import org.telegram.messenger.Utilities;
@@ -25,6 +25,7 @@ import org.telegram.tgnet.NativeByteBuffer;
 import org.telegram.tgnet.TLRPC;
 import org.telegram.tgnet.tl.TL_stories;
 import org.telegram.ui.ActionBar.Theme;
+import org.telegram.ui.Stories.StoriesController;
 
 import java.io.File;
 import java.io.IOException;
@@ -37,16 +38,27 @@ public class DraftsController {
 
     public final int currentAccount;
 
-    public DraftsController(int currentAccount) {
+    private final StoriesController stories;
+    private final LocalAccountSession login;
+
+    public DraftsController(int currentAccount, StoriesController stories) {
         this.currentAccount = currentAccount;
+        this.stories = stories;
+        login = LocalAccountSession.capture(currentAccount);
         loadFailed();
+    }
+
+    private boolean current() {
+        return login.isCurrent() && stories.belongsTo(login);
     }
 
     public final ArrayList<StoryEntry> drafts = new ArrayList<>();
 
     private void loadInternal(final boolean failed, Utilities.Callback<ArrayList<StoryDraft>> callback) {
+        if (!current()) return;
         final MessagesStorage storage = MessagesStorage.getInstance(currentAccount);
         storage.getStorageQueue().postRunnable(() -> {
+            if (!current()) return;
             SQLiteCursor cursor = null;
             final ArrayList<StoryDraft> loadedDrafts = new ArrayList<>();
             try {
@@ -74,7 +86,7 @@ public class DraftsController {
                 if (cursor != null) {
                     cursor.dispose();
                 }
-                if (todelete.size() > 0) {
+                if (!todelete.isEmpty() && current()) {
                     for (int i = 0; i < todelete.size(); ++i) {
                         database.executeFast("DELETE FROM story_drafts WHERE id = " + todelete.get(i)).stepThis().dispose();
                     }
@@ -87,7 +99,9 @@ public class DraftsController {
                 }
             }
 
-            AndroidUtilities.runOnUIThread(() -> callback.run(loadedDrafts));
+            AndroidUtilities.runOnUIThread(() -> {
+                if (current()) callback.run(loadedDrafts);
+            });
         });
     }
 
@@ -103,7 +117,7 @@ public class DraftsController {
             ArrayList<Long> ids = new ArrayList<>();
             ArrayList<StoryEntry> deleteEntries = new ArrayList<>();
             for (int i = 0; i < loadedDrafts.size(); ++i) {
-                StoryEntry entry = loadedDrafts.get(i).toEntry();
+                StoryEntry entry = loadedDrafts.get(i).toEntry(currentAccount);
                 if (entry == null) {
                     continue;
                 }
@@ -145,7 +159,7 @@ public class DraftsController {
             ArrayList<StoryEntry> deleteEntries = new ArrayList<>();
             ArrayList<StoryEntry> appendEntries = new ArrayList<>();
             for (int i = 0; i < loadedDrafts.size(); ++i) {
-                StoryEntry entry = loadedDrafts.get(i).toEntry();
+                StoryEntry entry = loadedDrafts.get(i).toEntry(currentAccount);
                 if (entry == null) {
                     continue;
                 }
@@ -167,12 +181,12 @@ public class DraftsController {
             loadingFailed = false;
             loadedFailed = true;
 
-            MessagesController.getInstance(currentAccount).getStoriesController().putUploadingDrafts(appendEntries);
+            if (current()) stories.putUploadingDrafts(appendEntries);
         });
     }
 
     public void edit(StoryEntry entry) {
-        if (entry == null) {
+        if (!current() || entry == null || entry.currentAccount != currentAccount) {
             return;
         }
         prepare(entry);
@@ -183,6 +197,7 @@ public class DraftsController {
         final StoryDraft draft = new StoryDraft(entry);
         final MessagesStorage storage = MessagesStorage.getInstance(currentAccount);
         storage.getStorageQueue().postRunnable(() -> {
+            if (!current()) return;
             SQLitePreparedStatement state = null;
             try {
                 SQLiteDatabase database = storage.getDatabase();
@@ -267,7 +282,7 @@ public class DraftsController {
     }
 
     public void append(StoryEntry entry) {
-        if (entry == null || entry.isRepostMessage) {
+        if (!current() || entry == null || entry.currentAccount != currentAccount || entry.isRepostMessage) {
             return;
         }
         prepare(entry);
@@ -282,6 +297,7 @@ public class DraftsController {
         final MessagesStorage storage = MessagesStorage.getInstance(currentAccount);
         FileLog.d("StoryDraft append " + draft.id + " (edit=" + draft.isEdit + (draft.isEdit ? ", storyId=" + draft.editStoryId + ", " + (draft.editDocumentId != 0 ? "documentId=" + draft.editDocumentId : "photoId=" + draft.editPhotoId) + ", expireDate=" + draft.editExpireDate : "") + ", now="+System.currentTimeMillis()+")");
         storage.getStorageQueue().postRunnable(() -> {
+            if (!current()) return;
             SQLitePreparedStatement state = null;
             try {
                 SQLiteDatabase database = storage.getDatabase();
@@ -344,7 +360,7 @@ public class DraftsController {
     }
 
     public void saveForEdit(StoryEntry entry, long dialogId, TL_stories.StoryItem storyItem) {
-        if (entry == null || entry.isRepostMessage || storyItem == null || storyItem.media == null) {
+        if (!current() || entry == null || entry.currentAccount != currentAccount || entry.isRepostMessage || storyItem == null || storyItem.media == null) {
             return;
         }
 
@@ -375,7 +391,7 @@ public class DraftsController {
     }
 
     public StoryEntry getForEdit(long dialogId, TL_stories.StoryItem storyItem) {
-        if (storyItem == null) {
+        if (!current() || storyItem == null) {
             return null;
         }
         for (StoryEntry draft : drafts) {
@@ -417,13 +433,13 @@ public class DraftsController {
     }
 
     public void delete(ArrayList<StoryEntry> entries) {
-        if (entries == null) {
+        if (!current() || entries == null) {
             return;
         }
         ArrayList<Long> ids = new ArrayList<>();
         for (int i = 0; i < entries.size(); ++i) {
             StoryEntry entry = entries.get(i);
-            if (entry != null) {
+            if (entry != null && entry.currentAccount == currentAccount) {
                 FileLog.d("StoryDraft delete " + entry.draftId + " (edit=" + entry.isEdit + (entry.isEdit ? ", storyId=" + entry.editStoryId + ", " + (entry.editDocumentId != 0 ? "documentId=" + entry.editDocumentId : "photoId=" + entry.editPhotoId) + ", expireDate=" + entry.editExpireDate : "") + ", now="+System.currentTimeMillis()+")");
                 ids.add(entry.draftId);
                 entry.destroy(true);
@@ -435,6 +451,7 @@ public class DraftsController {
         drafts.removeAll(entries);
         final MessagesStorage storage = MessagesStorage.getInstance(currentAccount);
         storage.getStorageQueue().postRunnable(() -> {
+            if (!current()) return;
             try {
                 SQLiteDatabase database = storage.getDatabase();
                 if (database == null) {
@@ -447,6 +464,11 @@ public class DraftsController {
         });
 
         NotificationCenter.getInstance(currentAccount).postNotificationName(NotificationCenter.storiesDraftsUpdated);
+    }
+
+    public void retire() {
+        // Logout owns database teardown. A late UI callback must not delete a new login's files.
+        drafts.clear();
     }
 
     public void cleanup() {
@@ -595,8 +617,8 @@ public class DraftsController {
             this.collageParts = VideoEditedInfo.Part.toParts(entry);
         }
 
-        public StoryEntry toEntry() {
-            StoryEntry entry = new StoryEntry();
+        public StoryEntry toEntry(int account) {
+            StoryEntry entry = new StoryEntry(account);
             entry.draftId = id;
             entry.isDraft = true;
             entry.draftDate = date;

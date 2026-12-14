@@ -428,16 +428,18 @@ public class CallLogActivity extends BaseFragment implements NotificationCenter.
 	private static class CallCell extends FrameLayout {
 
 		private final int currentAccount;
+		private final Theme.ResourcesProvider resourcesProvider;
 		private final AvatarsImageView avatarsImageView;
 		private final ImageView imageView;
 		private final ProfileSearchCell profileSearchCell;
 		private final CheckBox2 checkBox;
 
-		public CallCell(Context context, int currentAccount) {
+		public CallCell(Context context, int currentAccount, Theme.ResourcesProvider resourcesProvider) {
 			super(context);
 			this.currentAccount = currentAccount;
+			this.resourcesProvider = resourcesProvider;
 
-			profileSearchCell = new ProfileSearchCell(context);
+			profileSearchCell = new ProfileSearchCell(context, resourcesProvider);
 			profileSearchCell.setCallCellStyle();
 			profileSearchCell.setPadding(LocaleController.isRTL ? AndroidUtilities.dp(32) : 0, 0, LocaleController.isRTL ? 0 : AndroidUtilities.dp(32), 0);
 			profileSearchCell.setSublabelOffset(AndroidUtilities.dp(LocaleController.isRTL ? 2 : -2), -AndroidUtilities.dp(7));
@@ -483,6 +485,7 @@ public class CallLogActivity extends BaseFragment implements NotificationCenter.
 			} else {
 				subtitle = new SpannableString(String.format(ldir + "  (%d) %s", row.calls.size(), LocaleController.formatDateCallLog(last.date)));
 			}
+			missedIconDrawable = null;
 			switch (row.type) {
 				case TYPE_OUT:
 					subtitle.setSpan(iconOut(), ldir.length(), ldir.length() + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
@@ -491,10 +494,10 @@ public class CallLogActivity extends BaseFragment implements NotificationCenter.
 					subtitle.setSpan(iconIn(), ldir.length(), ldir.length() + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
 					break;
 				case TYPE_MISSED_IN:
-					subtitle.setSpan(iconMissedIn(getContext()), ldir.length(), ldir.length() + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+					subtitle.setSpan(iconMissed(R.drawable.mini_call_in_16), ldir.length(), ldir.length() + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
 					break;
 				case TYPE_MISSED_OUT:
-					subtitle.setSpan(iconMissedOut(getContext()), ldir.length(), ldir.length() + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+					subtitle.setSpan(iconMissed(R.drawable.mini_call_out_16), ldir.length(), ldir.length() + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
 					break;
 			}
 			StringBuilder sb = null;
@@ -536,7 +539,7 @@ public class CallLogActivity extends BaseFragment implements NotificationCenter.
 			imageView.setOnClickListener(imageOnClick);
 		}
 
-		private Drawable iconOutDrawable, iconInDrawable;
+		private Drawable iconOutDrawable, iconInDrawable, missedIconDrawable;
 
 		private ImageSpan iconOut() {
 			if (iconOutDrawable == null) {
@@ -556,17 +559,18 @@ public class CallLogActivity extends BaseFragment implements NotificationCenter.
 			}
 			return new ImageSpan(iconInDrawable, ImageSpan.ALIGN_BOTTOM);
 		}
-		private static ImageSpan iconMissedIn(Context context) {
-			final Drawable redDrawable = context.getResources().getDrawable(R.drawable.mini_call_in_16).mutate();
-			redDrawable.setBounds(0, 0, redDrawable.getIntrinsicWidth(), redDrawable.getIntrinsicHeight());
-			redDrawable.setColorFilter(new PorterDuffColorFilter(Theme.getColor(Theme.key_fill_RedNormal), PorterDuff.Mode.MULTIPLY));
-			return new ImageSpan(redDrawable, ImageSpan.ALIGN_BOTTOM);
+		private ImageSpan iconMissed(int resource) {
+			missedIconDrawable = getContext().getResources().getDrawable(resource).mutate();
+			missedIconDrawable.setBounds(0, 0, missedIconDrawable.getIntrinsicWidth(), missedIconDrawable.getIntrinsicHeight());
+			updateMissedIconColor();
+			return new ImageSpan(missedIconDrawable, ImageSpan.ALIGN_BOTTOM);
 		}
-		private static ImageSpan iconMissedOut(Context context) {
-			final Drawable redDrawable2 = context.getResources().getDrawable(R.drawable.mini_call_out_16).mutate();
-			redDrawable2.setBounds(0, 0, redDrawable2.getIntrinsicWidth(), redDrawable2.getIntrinsicHeight());
-			redDrawable2.setColorFilter(new PorterDuffColorFilter(Theme.getColor(Theme.key_fill_RedNormal), PorterDuff.Mode.MULTIPLY));
-			return new ImageSpan(redDrawable2, ImageSpan.ALIGN_BOTTOM);
+
+		private void updateMissedIconColor() {
+			if (missedIconDrawable != null) {
+				int key = Theme.isWegramMistyCeladon(resourcesProvider) ? Theme.key_calls_callReceivedRedIcon : Theme.key_fill_RedNormal;
+				missedIconDrawable.setColorFilter(new PorterDuffColorFilter(Theme.getColor(key, resourcesProvider), PorterDuff.Mode.MULTIPLY));
+			}
 		}
 
 		public static final class Factory extends UItem.UItemFactory<CallCell> {
@@ -574,7 +578,7 @@ public class CallLogActivity extends BaseFragment implements NotificationCenter.
 
 			@Override
 			public CallCell createView(Context context, RecyclerListView listView, int currentAccount, int classGuid, Theme.ResourcesProvider resourcesProvider) {
-				return new CallCell(context, currentAccount);
+				return new CallCell(context, currentAccount, resourcesProvider);
 			}
 
 			@Override
@@ -1919,6 +1923,7 @@ public class CallLogActivity extends BaseFragment implements NotificationCenter.
         		View child = listView.getChildAt(a);
         		if (child instanceof CallCell) {
         			CallCell cell = (CallCell) child;
+                    cell.updateMissedIconColor();
         			cell.profileSearchCell.update(0);
         		}
         	}
@@ -1932,6 +1937,7 @@ public class CallLogActivity extends BaseFragment implements NotificationCenter.
         keys.add(Theme.key_windowBackgroundWhiteBlueHeader);
         keys.add(Theme.key_windowBackgroundGrayShadow);
         keys.add(Theme.key_fill_RedNormal);
+        keys.add(Theme.key_calls_callReceivedRedIcon);
         keys.add(Theme.key_windowBackgroundWhiteGrayText3);
         keys.add(Theme.key_avatar_backgroundPink);
         keys.add(Theme.key_avatar_backgroundBlue);

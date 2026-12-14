@@ -2766,7 +2766,7 @@ public class ChatAttachAlert extends AttachSheetDialog implements NotificationCe
                     if (!plainTextEnabled && checkCanRemoveRestrictionsByBoosts()) {
                         return;
                     }
-                    if (!AndroidUtilities.isMapsInstalled(baseFragment)) {
+                    if (!org.telegram.messenger.WegramMaps.canPick(getContext()) || !AndroidUtilities.isMapsInstalled(baseFragment)) {
                         return;
                     }
                     if (!plainTextEnabled) {
@@ -3551,6 +3551,13 @@ public class ChatAttachAlert extends AttachSheetDialog implements NotificationCe
             @Override
             public int getFillColor() {
                 return getThemedColor(Theme.key_dialogFloatingButton);
+            }
+
+            @Override
+            public int getFilledIconColorKey() {
+                return Theme.hasThemeKey(Theme.key_wegram_dialogSendButtonForeground, resourcesProvider)
+                        && getFillColor() == Theme.getColor(Theme.key_dialogFloatingButton)
+                        ? Theme.key_wegram_dialogSendButtonForeground : super.getFilledIconColorKey();
             }
         };
         writeButton.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
@@ -4479,7 +4486,7 @@ public class ChatAttachAlert extends AttachSheetDialog implements NotificationCe
             }
             openAudioLayout(true);
         } else if (layoutType == LAYOUT_TYPE_LOCATION) {
-            if (!AndroidUtilities.isMapsInstalled(baseFragment)) {
+            if (!org.telegram.messenger.WegramMaps.canPick(getContext()) || !AndroidUtilities.isMapsInstalled(baseFragment)) {
                 return;
             }
             if (locationLayout == null) {

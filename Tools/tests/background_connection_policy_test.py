@@ -303,9 +303,11 @@ class AndroidUtilities {
 class Utilities {
     static final Random random = new Random(2);
     static final Queue globalQueue = new Queue();
+    static final Queue stageQueue = new Queue();
     interface Callback<T> { void run(T value); }
     static final class Queue {
         final java.util.Queue<Runnable> held = new java.util.ArrayDeque<>();
+        final java.util.Queue<Runnable> delayed = new java.util.ArrayDeque<>();
         boolean hold;
         void postRunnable(Runnable work) {
             if (hold) held.add(work);
@@ -314,6 +316,8 @@ class Utilities {
         void drainHeld() {
             while (!held.isEmpty()) held.remove().run();
         }
+        void postRunnable(Runnable work, long delay) { delayed.add(work); }
+        void cancelRunnable(Runnable work) { delayed.remove(work); }
     }
     static int parseInt(CharSequence text) { return Integer.parseInt(text.toString().replaceAll("[^0-9]", "")); }
 }
@@ -756,6 +760,43 @@ public class BackgroundPolicyHarness {
         check(enabledAccountCount() == 10 && !isConnectionEnabled(29), "restored preferences cannot bypass the cap");
     }
 
+    private static void explicitLogoutFencesSlotReuse() {
+        reset(false);
+        activate(3, 0);
+        ConnectionsManager original = ConnectionsManager.getInstance(0);
+        LogoutLease logout = beginLogout(0, original);
+        check(logout != null && beginLogout(0, original) == null, "explicit logout is started once per account");
+        UserConfig.activate(0, false);
+        onAccountRetired(0);
+        UserConfig.selectedAccount = 1;
+        onSelectedAccountChanged();
+        check(allowsNetwork(0) && !allowsAutomaticNetwork(0) && acquireRequestLease(0) == null,
+                "only logout retains its connection after local retirement");
+        check(UserConfig.getFirstAvailableAccount() == 0, "logout does not change login slot order");
+        int[] sent = {0};
+        logout.runIfCurrent(() -> sent[0]++);
+        check(sent[0] == 1 && logout.finish(true) && original.cleanups == 1 && !original.resetKeys,
+                "the current callback completes one native cleanup after remote logout");
+        check(!allowsNetwork(0) && UserConfig.getFirstAvailableAccount() == 0, "confirmation releases the old slot");
+
+        UserConfig.activate(0, true);
+        LogoutLease stale = beginLogout(0, original);
+        UserConfig.activate(0, false);
+        onAccountRetired(0);
+        finishPendingLogout(0);
+        stale.runIfCurrent(() -> sent[0]++);
+        check(sent[0] == 1 && !stale.finish(true) && original.cleanups == 2 && original.resetKeys,
+                "slot reuse cancels deferred sends and stale cleanup");
+        UserConfig.activate(0, true);
+        LogoutLease offlineLogout = beginLogout(0, original);
+        UserConfig.activate(0, false);
+        onAccountRetired(0);
+        Utilities.stageQueue.delayed.remove().run();
+        check(!allowsNetwork(0) && !offlineLogout.finish(true) && original.cleanups == 3 && original.resetKeys,
+                "the bounded timeout drops keys and releases the old connection");
+        check(Utilities.stageQueue.delayed.isEmpty(), "completed attempts do not leave a logout timer behind");
+    }
+
     private static void reusedSlotsAndQueuedDownloads() {
         reset(false);
         activate((1 << 11) - 1, 0);
@@ -940,6 +981,7 @@ public class BackgroundPolicyHarness {
         fcmLifecycle();
         staleFirebase();
         expandedSlotsAndLeases();
+        explicitLogoutFencesSlotReuse();
         reusedSlotsAndQueuedDownloads();
         durableSettingsRunOffUiAndKeepSession();
         initializeOnlyNewlyEligibleAccounts();
@@ -1059,7 +1101,8 @@ public class ConnectionsManager {
     private volatile boolean backgroundConnectionAllowed;
     private final int currentAccount;
     private final Queue<Request> pending = new ArrayDeque<>();
-    public int calls, networkChecks;
+    public int calls, networkChecks, cleanups;
+    public boolean resetKeys;
     public boolean enabled;
     public String nativeRegId;
     public static int regDestinations, regUpdates, requests;
@@ -1075,6 +1118,7 @@ public class ConnectionsManager {
     }
     public int getCurrentTime() { return 7; }
     public void checkConnection() { networkChecks++; }
+    public void cleanup(boolean resetKeys) { cleanups++; this.resetKeys = resetKeys; }
     private static void native_setPushConnectionEnabled(int account, boolean enabled) {
         ConnectionsManager manager = Instance[account];
         manager.calls++;

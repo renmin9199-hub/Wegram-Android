@@ -15,8 +15,7 @@ import org.telegram.messenger.LocaleController;
 import org.telegram.messenger.NotificationCenter;
 import org.telegram.messenger.R;
 import org.telegram.messenger.UserConfig;
-import org.telegram.ui.ActionBar.Theme;
-import org.telegram.ui.ActionBar.ThemeBind;
+import org.telegram.ui.Components.RecyclerListView;
 import org.telegram.ui.Components.UItem;
 import org.telegram.ui.Components.UniversalAdapter;
 import org.telegram.ui.Components.UniversalFragment;
@@ -59,11 +58,27 @@ final class WegramBotBoxActivity extends UniversalFragment implements Notificati
     }
 
     @Override
+    protected boolean useSimpleActionBar() {
+        return true;
+    }
+
+    @Override
+    public boolean isSupportEdgeToEdge() {
+        return true;
+    }
+
+    @Override
+    protected RecyclerListView getListViewForSimpleGlass() {
+        return listView;
+    }
+
+    @Override
     public View createView(Context context) {
+        setHasOwnBackground(true);
         View view = super.createView(context);
-        ThemeBind.backgroundColor(view, Theme.key_windowBackgroundGray, getResourceProvider());
-        listView.setSections(true);
-        listView.setSectionOutlineColorKey(Theme.key_divider);
+        listView.adapter.setApplyBackground(false);
+        listView.setSections();
+        listView.setSectionsDrawBackground(true);
         return view;
     }
 
@@ -111,15 +126,16 @@ final class WegramBotBoxActivity extends UniversalFragment implements Notificati
     protected void fillItems(ArrayList<UItem> items, UniversalAdapter adapter) {
         if (!hasFreshDirectory()) {
             if (loadFailed || directory != null) {
-                items.add(WegramSettingsRows.hint(text(R.string.WgServiceDirectoryUnavailable)));
+                items.add(UItem.asShadow(text(R.string.WgServiceDirectoryUnavailable)));
                 items.add(UItem.asButton(RETRY, LocaleController.getString(R.string.Retry)).accent());
+                items.add(UItem.asShadow(null));
             } else {
-                items.add(WegramSettingsRows.hint(LocaleController.getString(R.string.Loading)));
+                items.add(UItem.asShadow(LocaleController.getString(R.string.Loading)));
             }
             return;
         }
         if (directory.enabledServices.isEmpty()) {
-            items.add(WegramSettingsRows.hint(text(R.string.WgServiceDirectoryEmpty)));
+            items.add(UItem.asShadow(text(R.string.WgServiceDirectoryEmpty)));
             return;
         }
         Locale locale = ConfigurationCompat.getLocales(WegramStrings.contextForLanguage(getContext())
@@ -131,6 +147,7 @@ final class WegramBotBoxActivity extends UniversalFragment implements Notificati
             row.object = service;
             items.add(row);
         }
+        items.add(UItem.asShadow(null));
     }
 
     @Override

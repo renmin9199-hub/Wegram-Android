@@ -985,8 +985,14 @@ def main():
             assert body.startswith("ChelpEntry.cancel(this);"), f"{name}.{signature} cancellation missing"
     profile = read_java("UserInfoActivity")
     row = profile.index("items.add(InfoCell.Factory.of(BUTTON_CLONE_SUPPORT")
-    assert profile.index("UItem.asShadow(-3, getString(R.string.EditProfileChatAutomationInfo)") < row < profile.index("final boolean hasAddAccount")
-    assert profile.index("items.add(UItem.asShadow(-6, null));", row) < profile.index("final boolean hasAddAccount")
+    automation = profile.index("UItem.asShadow(-3, getString(R.string.EditProfileChatAutomationInfo)")
+    active = profile.index("if (getUserConfig().isClientActivated())", automation)
+    separator = profile.index("items.add(UItem.asShadow(-6, null));", row)
+    accounts = profile.index("SleepingAccountsActivity.getAccounts(true, currentAccount)")
+    account_header = profile.index("items.add(UItem.asHeader(getString(R.string.SettingsAccounts)))")
+    add_account = profile.index("items.add(InfoCell.Factory.of(BUTTON_ADD_ACCOUNT")
+    assert automation < active < row < separator < accounts < account_header < add_account
+    assert "SleepingAccountsActivity.addAccount(this);" in profile.split("item.id == BUTTON_ADD_ACCOUNT", 1)[1].split("}", 1)[0]
     assert "listView.setSections();" in profile and "listView.setSectionsDrawBackground(true);" in profile
     assert "ChelpEntry.open(this, ChelpEntry.BotTarget.CLONE_SUPPORT)" in profile and "TypedValue.COMPLEX_UNIT_SP" in profile
     for signature in ("onPause()", "onBeginSlide()", "onFragmentDestroy()"):
@@ -996,7 +1002,7 @@ def main():
     assert "String botUserLast = takeBotStartValue();" in chat_source and "sendBotStart(currentUser, botUserLast)" in chat_source
     assert "(!hasSettingsBotStart() || !userBlocked && validSettingsBotStart())" in chat_source
     assert "getMessagesController().sendBotStart(currentUser, takeBotStartValue());" in chat_source
-    print("PASS account row before add-account limit, native Start and history/unblock wiring.")
+    print("PASS active account row before account controls, native Start and history/unblock wiring.")
     settings = read_java("SettingsActivity")
     assert "CHELP_ROW_ID" not in settings and "ChelpEntry" not in settings, "main settings still contains old bot entry"
     chat_edit = read_java("ChatEditActivity")

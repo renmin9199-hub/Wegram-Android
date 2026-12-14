@@ -13,6 +13,7 @@ FIXTURE = """
     static final List<Rpc> rpcs = new ArrayList<>();
     static final List<Integer> confirmed = new ArrayList<>();
     static final Set<Integer> canceled = new HashSet<>();
+    static final Set<Integer> finished = new HashSet<>();
 
     record Task(long time, Runnable run) {}
     static final class Stage {
@@ -36,10 +37,13 @@ FIXTURE = """
             return account == 0 && owner == 10 && stamp == session && version == 1;
         }
         static boolean isVisible(int account) { return account == 0; }
+        static void forgetExactOutgoing(int account, long owner, long stamp, long version, Set<Integer> ids) {
+            if (isTrackingVersion(account, owner, stamp, version)) finished.addAll(ids);
+        }
     }
     static class TLObject {}
     static final class TLRPC {
-        static class Message extends TLObject { int id; boolean out; Peer peer_id; }
+        static class Message extends TLObject { int id; boolean out, automated; Peer peer_id; }
         static final class TL_messageEmpty extends Message {}
         static final class TL_message extends Message {}
         static class Peer { long user_id; }
@@ -52,6 +56,13 @@ FIXTURE = """
     }
     static final class MessageObject {
         static long getDialogId(TLRPC.Message message) { return ((TLRPC.TL_peerUser) message.peer_id).user_id; }
+    }
+    static final class WegramPrivateChatSenderHistory {
+        enum Evidence { MANUAL, AUTOMATED }
+        static Evidence classify(TLRPC.Message message, boolean authoritative) {
+            require(authoritative, "the journal must only discard a definitive automatic reply");
+            return message.automated ? Evidence.AUTOMATED : Evidence.MANUAL;
+        }
     }
     interface Completion { void run(TLObject response, TLRPC.TL_error error); }
     record Rpc(int token, List<Integer> ids, Completion completion) {
@@ -104,6 +115,7 @@ FIXTURE = """
         rpcs.clear();
         confirmed.clear();
         canceled.clear();
+        finished.clear();
     }
     static TLRPC.messages_Messages response(int id, long peer) {
         TLRPC.messages_Messages response = new TLRPC.messages_Messages();
@@ -175,6 +187,20 @@ FIXTURE = """
         require(rpcs.getLast().ids().equals(List.of(20)), "reconnect must resume retained proof");
 
         reset();
+        offer(24); advance(OUTGOING_BATCH_DELAY_MS);
+        for(int i=0;i<=MAX_OUTGOING_RETRIES;i++) {
+            rpcs.getLast().complete(null,new TLRPC.TL_error(500,"INTERNAL"));
+            advance(i==MAX_OUTGOING_RETRIES ? 0 : OUTGOING_BATCH_DELAY_MS*(i+1));
+        }
+        int parkedCount=rpcs.size();
+        onConnectionStateChanged(0);onConnectionRestored(0);
+        advance(OUTGOING_PARK_MS-1);
+        require(rpcs.size()==parkedCount,"foreground/reconnect cannot shorten parked cooldown");
+        advance(1);
+        require(rpcs.size()==parkedCount+1 && rpcs.getLast().ids().equals(List.of(24)),
+                "one foreground signal re-arms a parked proof, without duplicate RPCs");
+
+        reset();
         OutgoingProof full = new OutgoingProof(10, session, 1);
         outgoingProofs[0] = full;
         for (int id = 1; id <= 2 * MAX_OUTGOING_PROOFS; id++) {
@@ -203,6 +229,40 @@ FIXTURE = """
         rpcs.getLast().complete(response(41, 141), null);
         advance(0);
         require(confirmed.equals(List.of(41)), "previous login callback must not affect the new session");
+
+        reset();
+        offer(50);
+        advance(0); // The selected account has scheduled the batch.
+        foreground = false;
+        advance(OUTGOING_BATCH_DELAY_MS);
+        require(rpcs.isEmpty(), "a selected account paused before the delay must not send");
+        foreground = true;
+        onConnectionStateChanged(0);
+        advance(OUTGOING_BATCH_DELAY_MS);
+        require(rpcs.getLast().ids().equals(List.of(50)), "resuming must pick up the proof queued before pausing");
+        TLRPC.messages_Messages automatic = response(50, 150);
+        automatic.messages.getFirst().automated = true;
+        rpcs.getLast().complete(automatic, null);
+        advance(0);
+        require(confirmed.isEmpty() && finished.equals(Set.of(50)), "verified automatic replies retire the proof without clearing pending chat");
+
+        reset();
+        Map<Integer, Long> restored = new LinkedHashMap<>();
+        for (int id = 1; id <= 2 * MAX_OUTGOING_PROOFS; id++) restored.put(id, 100L + id);
+        queueExactOutgoing(0, 10, session, 1, restored);
+        advance(OUTGOING_BATCH_DELAY_MS);
+        require(rpcs.size() == 1 && rpcs.getLast().ids().size() == MAX_OUTGOING_PROOFS, "restored proofs retain the request cap");
+        TLRPC.messages_Messages missing = new TLRPC.messages_Messages();
+        for (int id : rpcs.getLast().ids()) {
+            TLRPC.TL_messageEmpty message = new TLRPC.TL_messageEmpty();
+            message.id = id;
+            missing.messages.add(message);
+        }
+        rpcs.getLast().complete(missing, null);
+        advance(OUTGOING_BATCH_DELAY_MS);
+        require(rpcs.size() == 2 && rpcs.getLast().ids().getFirst() == MAX_OUTGOING_PROOFS + 1,
+                "the remaining durable IDs must continue after the first restored batch");
+        require(finished.size() == MAX_OUTGOING_PROOFS, "server-confirmed missing messages retire their durable IDs");
         System.out.println("PASS exact outgoing proof timeout, retries, flood delay, capped backlog and session isolation");
     }
 """

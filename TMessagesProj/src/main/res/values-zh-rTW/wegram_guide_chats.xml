@@ -1,0 +1,154 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="WgGuideManagedChatsPurpose">集中查找自己創建或參與管理的群組和頻道。</string>
+    <string name="WgGuideManagedChatsEntry">設定 → WE設定 → 聊天清單 → 顯示「我管理的」。</string>
+    <string name="WgGuideManagedChatsUsage">在聊天清單打開「我管理的」，按會話類型及創建者或管理員身份篩選。長按標籤可移動或隱藏。</string>
+    <string name="WgGuideManagedChatsRules">標籤和結果均以目前帳號為準。</string>
+    <string name="WgGuideManagedChatsAliases">我管理的 我創建的 我參與管理的 營運 管理員</string>
+
+    <string name="WgGuideUnrepliedPurpose">找出最新來信已經讀過、仍需要手動回覆的私聊。</string>
+    <string name="WgGuideUnrepliedEntry">設定 → WE設定 → 聊天清單 → 顯示「待回覆」。</string>
+    <string name="WgGuideUnrepliedUsage">打開「待回覆」處理會話。無需回覆時，長按會話，在更多選單選擇「無需回覆」。長按「待回覆」標籤可確認標記目前全部為無需回覆。</string>
+    <string name="WgGuideUnrepliedRules">有新未讀訊息時，會話先隱藏，讀過後再判斷是否待回覆。手動回覆後移出清單，自動回覆不算。僅統計目前帳號的普通私聊，排除機器人、收藏夾和已註銷帳號。</string>
+    <string name="WgGuideUnrepliedAliases">待回覆 未回覆 無需回覆 自動回覆 歡迎語 離開訊息</string>
+
+    <string name="WgGuideUnreadFirstPurpose">讓有通知的未讀會話和收到提及的會話在適用清單中靠前。</string>
+    <string name="WgGuideUnreadFirstEntry">設定 → WE設定 → 聊天清單 → 未讀通知訊息優先。</string>
+    <string name="WgGuideUnreadFirstUsage">開啟後返回聊天清單。提及優先於普通未靜音的未讀會話。</string>
+    <string name="WgGuideUnreadFirstRules">靜音會話的普通未讀訊息保持常規順序。此開關應用於本機各帳號。</string>
+    <string name="WgGuideUnreadFirstAliases">未讀優先 通知訊息 提及 排序 靜音</string>
+
+    <string name="WgGuideFreezeGroupPositionPurpose">收到新訊息時，讓資料夾裡的靜音群組保持原有位置。</string>
+    <string name="WgGuideFreezeGroupPositionEntry">聊天清單 → 長按「群組」或包含群組的資料夾 → 群組設定 → 位置靜止。</string>
+    <string name="WgGuideFreezeGroupPositionUsage">在需要的位置分別開啟「位置靜止」。</string>
+    <string name="WgGuideFreezeGroupPositionRules">僅讓該資料夾內的靜音群組保持位置。訊息和未讀計數照常更新，其他會話按原規則排序。開啟未讀優先時仍生效。</string>
+    <string name="WgGuideFreezeGroupPositionAliases">群組位置靜止 固定位置 靜音群 資料夾 排序</string>
+
+    <string name="WgGuideLocalDialogCategoriesTitle">本機群組及頻道分類</string>
+    <string name="WgGuideLocalDialogCategoriesPurpose">用本機資料夾分別查看群組和廣播頻道。</string>
+    <string name="WgGuideLocalDialogCategoriesEntry">聊天清單 → 「群組」或「頻道」標籤。長按標籤打開資料夾操作。</string>
+    <string name="WgGuideLocalDialogCategoriesUsage">可重命名或調整本機資料夾順序、將其中會話標為已讀，或移除標籤。群組資料夾選單還可打開「群組設定」。</string>
+    <string name="WgGuideLocalDialogCategoriesRules">本機資料夾按帳號儲存於本機。如果已有同類 Telegram 資料夾，Wegram 使用現有入口。移除本機資料夾後，會話仍可在聊天清單查看。</string>
+    <string name="WgGuideLocalDialogCategoriesAliases">本機分類 群組 頻道 資料夾 重命名 排序 全部已讀</string>
+
+    <string name="WgGuideDisableNextChannelPurpose">避免在頻道底部向上滑動時跳到下一個未讀頻道。</string>
+    <string name="WgGuideDisableNextChannelEntry">設定 → WE設定 → 聊天清單 → 禁用向上滑動切換未讀頻道。</string>
+    <string name="WgGuideDisableNextChannelUsage">打開後，在頻道底部繼續向上滑動會停留在目前頻道。</string>
+    <string name="WgGuideDisableNextChannelRules">應用於本機各帳號。話題之間的滑動按話題原有規則處理。</string>
+    <string name="WgGuideDisableNextChannelAliases">向上滑動 下一個未讀頻道 手勢</string>
+
+    <string name="WgGuideClearDeletedAccountsPurpose">清理已確認註銷帳號的私聊及記錄，包括封存會話。</string>
+    <string name="WgGuideClearDeletedAccountsEntry">聊天清單 → 長按「所有聊天」→ 清理已註銷帳號。聊天輸入框的長按編輯選單也可提供同一項操作。</string>
+    <string name="WgGuideClearDeletedAccountsUsage">等待掃描，核對會話數量，確認後再刪除。</string>
+    <string name="WgGuideClearDeletedAccountsRules">只清理目前帳號的會話，刪除會同步到該帳號的其他裝置且不可復原。無法核實的會話會被跳過。</string>
+    <string name="WgGuideClearDeletedAccountsAliases">已註銷使用者 清理 刪除聊天 封存 輸入框 長按</string>
+
+    <string name="WgGuideMessageActionsPurpose">調整訊息選單常用項目和更多項目的順序。</string>
+    <string name="WgGuideMessageActionsEntry">設定 → WE設定 → 訊息操作 → 調整訊息操作選單。</string>
+    <string name="WgGuideMessageActionsUsage">選擇原生預設布局、頻道營運預設或自定義常用項目。自定義時可點選切換常用和更多，或拖動排序。在聊天裡長按訊息查看結果。</string>
+    <string name="WgGuideMessageActionsRules">選單僅列出這條訊息允許且目前有權限執行的操作。無來源轉傳等操作只在符合條件的訊息中顯示。</string>
+    <string name="WgGuideMessageActionsAliases">訊息長按 頻道營運預設 自定義常用 更多選單</string>
+
+    <string name="WgGuideInputEditingPurpose">把常用編輯操作放在文字編輯選單的前面。</string>
+    <string name="WgGuideInputEditingEntry">設定 → WE設定 → 訊息操作 → 調整輸入框編輯選單。</string>
+    <string name="WgGuideInputEditingUsage">勾選優先顯示的操作並拖動排序。聊天裡長按輸入框或選中文字，其他操作位於「更多」。</string>
+    <string name="WgGuideInputEditingRules">應用於本機各帳號。剪貼簿和選取範圍操作需要相應的內容。</string>
+    <string name="WgGuideInputEditingAliases">輸入框 文本編輯 長按 剪貼簿 自定義選單</string>
+
+    <string name="WgGuideComposerUndoPurpose">誤刪文字或插入快捷回覆後，可復原本次編輯並還原之前的草稿。</string>
+    <string name="WgGuideComposerUndoEntry">在聊天裡長按輸入框，選擇「復原」，也可在「更多」裡查找。</string>
+    <string name="WgGuideComposerUndoUsage">每執行一次「復原」還原一個可復原的編輯。如果草稿刪空了，可長按空輸入框還原上一次編輯。</string>
+    <string name="WgGuideComposerUndoRules">只作用於目前草稿，需有可復原的編輯記錄。已發出的訊息需使用會話中的相應操作。</string>
+    <string name="WgGuideComposerUndoAliases">復原 回退 草稿 輸入框 刪空</string>
+
+    <string name="WgGuidePlainTextEditingPurpose">以純文本粘貼，或去掉選中文字的格式。</string>
+    <string name="WgGuidePlainTextEditingEntry">在聊天裡長按輸入框或選中文字，在編輯選單或「更多」中查找。</string>
+    <string name="WgGuidePlainTextEditingUsage">剪貼簿有文字時選擇「粘貼為純文本」。要去掉草稿中的已有格式，選中文字後點「清除格式」。</string>
+    <string name="WgGuidePlainTextEditingRules">純文本粘貼需要剪貼簿中有文字，清除格式需要選中帶格式的文字。</string>
+    <string name="WgGuidePlainTextEditingAliases">粘貼為純文本 清除格式 剪貼簿 去樣式</string>
+
+    <string name="WgGuideKeywordQuickRepliesPurpose">復用預先儲存的回覆文本，減少重復輸入。</string>
+    <string name="WgGuideKeywordQuickRepliesEntry">設定 → WE設定 → 訊息操作 → 設定關鍵字快捷回覆。</string>
+    <string name="WgGuideKeywordQuickRepliesUsage">儲存回覆，填寫命令並按需新增關鍵字。在輸入框鍵入 // 加命令，或輸入符合的關鍵字。點建議插入草稿，檢查後手動傳送。</string>
+    <string name="WgGuideKeywordQuickRepliesRules">快捷回覆按帳號儲存在本機，最多 1,000 條，庫容量上限為 2 MB。</string>
+    <string name="WgGuideKeywordQuickRepliesAliases">快捷回覆 常用話術 命令 關鍵字 模板</string>
+
+    <string name="WgGuideForwardTargetGroupsPurpose">儲存常用轉傳或分享目標，一次選擇多個聊天或話題。</string>
+    <string name="WgGuideForwardTargetGroupsEntry">設定 → WE設定 → 訊息操作 → 設定轉傳目標組。受支援的轉傳和分享面板裡也有「我的目標組」。</string>
+    <string name="WgGuideForwardTargetGroupsUsage">新建目標組，填寫名稱，選擇會話或論壇話題。轉傳時打開「我的目標組」選用，核對收件目標後再傳送。</string>
+    <string name="WgGuideForwardTargetGroupsRules">每個帳號在本機最多儲存 100 個目標組，每組最多 250 個目標。傳送時仍需目前權限。同一論壇可選擇整群或單獨的話題。需在轉傳或分享面板確認後才會傳送。</string>
+    <string name="WgGuideForwardTargetGroupsAliases">批量轉傳 轉傳目標組 分享面板 論壇話題 多目標</string>
+
+    <string name="WgGuideForwardWithoutSourcePurpose">轉傳符合條件的訊息時隱藏原傳送者來源。</string>
+    <string name="WgGuideForwardWithoutSourceEntry">長按訊息 → 無來源轉傳，也可在支援的轉傳選擇界面選擇「隱藏來源」。</string>
+    <string name="WgGuideForwardWithoutSourceUsage">選擇目標，傳送前檢查預覽。本次選擇的各個目標均使用同一隱藏來源設定。</string>
+    <string name="WgGuideForwardWithoutSourceRules">能否使用由訊息類型、目標和 Telegram 的轉傳權限決定。</string>
+    <string name="WgGuideForwardWithoutSourceAliases">無來源轉傳 隱藏來源 匿名轉傳 原作者</string>
+
+    <string name="WgGuideForwardReceiptPurpose">查看最近一次多目標轉傳中成功、失敗和待確認的項目。</string>
+    <string name="WgGuideForwardReceiptEntry">支援的轉傳選擇面板 → 我的目標組 → 最近一次多目標轉傳結果。有回執時會顯示此項。</string>
+    <string name="WgGuideForwardReceiptUsage">打開回執核對各目標。對待確認的項目可點「同步核對」。只對界面允許的失敗項點「重試訊息」。</string>
+    <string name="WgGuideForwardReceiptRules">「待確認」不代表傳送失敗。再次傳送前先核對，以免重復。</string>
+    <string name="WgGuideForwardReceiptAliases">轉傳回執 轉傳結果 失敗 待確認 同步核對 重試</string>
+
+    <string name="WgGuideLinkPreviewsPurpose">控制輸入或分享連結時是否預設生成預覽。</string>
+    <string name="WgGuideLinkPreviewsEntry">設定 → WE設定 → 訊息操作 → 顯示連結預覽。</string>
+    <string name="WgGuideLinkPreviewsUsage">開啟或關閉預設預覽。在輸入框提供單條訊息的預覽選項時，仍可單獨選擇。</string>
+    <string name="WgGuideLinkPreviewsRules">預設設定應用於本機各帳號。已經傳送的訊息保留原預覽。</string>
+    <string name="WgGuideLinkPreviewsAliases">連結預覽 網頁卡片 URL 分享</string>
+
+    <string name="WgGuideContactFoldersPurpose">用本機分類整理聯絡人和符合條件的私聊。</string>
+    <string name="WgGuideContactFoldersEntry">聯絡人 → 點選分類欄的「＋」，也可長按分類標籤。</string>
+    <string name="WgGuideContactFoldersUsage">創建分類並新增成員。在聯絡人清單長按一個聯絡人，點「分配到分類」可修改歸屬。在管理頁點選或長按分類可重命名、調整順序、管理成員或刪除。</string>
+    <string name="WgGuideContactFoldersRules">按帳號存於本機。同一聯絡人可以加入多個分類。每個帳號最多 250 個分類，單個分類最多 10,000 名成員，累計成員記錄最多 50,000 條。</string>
+    <string name="WgGuideContactFoldersAliases">聯絡人分類 聯絡人分組 私聊成員 分配到分類 管理成員</string>
+
+    <string name="WgGuideContactFolderBackupPurpose">透過備份文件遷移或還原本機聯絡人分類。</string>
+    <string name="WgGuideContactFolderBackupEntry">聯絡人 → 分類欄「＋」→ 聯絡人分類 → 備份與還原。</string>
+    <string name="WgGuideContactFolderBackupUsage">匯出聯絡人分類並妥善保管文件。還原時在同一區塊選擇備份文件。</string>
+    <string name="WgGuideContactFolderBackupRules">備份包含分類名稱和數字使用者 ID。還原會合併到同一帳號，仍受聯絡人分類及成員數量限制。</string>
+    <string name="WgGuideContactFolderBackupAliases">聯絡人備份 匯出 匯入 還原 遷移</string>
+
+    <string name="WgGuideContactHistorySearchTitle">聯絡人聊天記錄搜尋</string>
+    <string name="WgGuideContactHistorySearchPurpose">在聯絡人頁搜尋姓名、使用者名稱及符合的聊天記錄。</string>
+    <string name="WgGuideContactHistorySearchEntry">聯絡人 → 點選搜尋，輸入姓名、使用者名稱或私聊中的關鍵字。</string>
+    <string name="WgGuideContactHistorySearchUsage">點聯絡人結果進入會話，點訊息結果跳到對應訊息。先選聯絡人分類可縮小搜尋範圍。</string>
+    <string name="WgGuideContactHistorySearchRules">適用於主聯絡人頁。聊天記錄透過 Telegram 搜尋，結果限定為聯絡人或所選本機分類的有效成員。</string>
+    <string name="WgGuideContactHistorySearchAliases">聯絡人聊天記錄搜尋 搜訊息 按關鍵字查找 私聊 聯絡人搜尋</string>
+
+    <string name="WgGuideChannelNotePurpose">給頻道新增本機備注，便於在會話中辨認。</string>
+    <string name="WgGuideChannelNoteEntry">打開廣播頻道資料 → 右上角選單 → 設定備注。</string>
+    <string name="WgGuideChannelNoteUsage">填寫備注並儲存，可在分享面板用備注搜尋能夠傳送到的頻道。需要刪除時，從同一入口清空並儲存。</string>
+    <string name="WgGuideChannelNoteRules">按帳號儲存在本機。頻道的公開名稱保持原樣。</string>
+    <string name="WgGuideChannelNoteAliases">頻道備注 修改備注 本機別名 頻道資料</string>
+
+    <string name="WgGuideProfileUserIdPurpose">在支援的使用者資料頁顯示數字使用者 ID，並可按需複製。</string>
+    <string name="WgGuideProfileUserIdEntry">設定 → WE設定 → 顯示與提醒 → 顯示數字使用者 ID。</string>
+    <string name="WgGuideProfileUserIdUsage">開啟後打開使用者資料，點「使用者 ID」即可複製。</string>
+    <string name="WgGuideProfileUserIdRules">該項目顯示在支援的使用者資料中。已註銷使用者和頻道不顯示此行。</string>
+    <string name="WgGuideProfileUserIdAliases">數字ID 使用者ID UID 資料頁 複製</string>
+
+    <string name="WgGuideNewsFollowingPurpose">集中查看命中關注關鍵字的新頻道貼文。</string>
+    <string name="WgGuideNewsFollowingEntry">從「新聞」進入「關注」並點設定圖示。帳號沒有新聞頁時，可從聊天清單右上角選單打開「關注」。</string>
+    <string name="WgGuideNewsFollowingUsage">在「新聞關注」設定頁新增或編輯關注詞。返回「關注」後，可按關注詞篩選貼文。</string>
+    <string name="WgGuideNewsFollowingRules">關鍵字和結果按帳號儲存在本機。最多 100 個關鍵字，每個最多 256 個字元。沒有原生新聞時，只符合收到的已加入頻道貼文。Telegram 新聞需要 Premium，且由伺服器判定是否可用。Wegram 符合客戶端收到的合格貼文。</string>
+    <string name="WgGuideNewsFollowingAliases">新聞關注 關注關鍵字 新聞篩選 訂閱頻道 非會員 Premium 貼文</string>
+
+    <string name="WgGuideNewsFollowingNotificationsPurpose">收到符合關注關鍵字的新貼文時可獲得提醒。</string>
+    <string name="WgGuideNewsFollowingNotificationsEntry">關注 → 設定圖示 → 關注訊息提醒。</string>
+    <string name="WgGuideNewsFollowingNotificationsUsage">先儲存關注關鍵字，再開啟符合通知。收到提醒後點一下，可打開仍能訪問的貼文。</string>
+    <string name="WgGuideNewsFollowingNotificationsRules">僅對開關啟用後收到並命中的新貼文發出提醒。提醒受帳號及系統通知狀態影響，休眠帳號可能較晚同步。</string>
+    <string name="WgGuideNewsFollowingNotificationsAliases">關鍵字提醒 符合通知 新聞關注 推播</string>
+
+    <string name="WgGuideCloneStickersPurpose">把公開貼紙包連結交給獨立複製機器人。</string>
+    <string name="WgGuideCloneStickersEntry">在聊天中打開公開貼紙包預覽 → 右上角選單 → 複製貼紙包。</string>
+    <string name="WgGuideCloneStickersUsage">點「複製貼紙包」打開機器人並帶入貼紙包連結，再按機器人提示操作。</string>
+    <string name="WgGuideCloneStickersRules">需要公開貼紙包連結及目前帳號中的聊天。實際複製由獨立機器人提供，可用性和規則以機器人為準。</string>
+    <string name="WgGuideCloneStickersAliases">複製貼紙包 複製貼紙包 表情包 機器人</string>
+
+    <string name="WgGuideCloneEmojiPurpose">把公開自定義表情包連結交給獨立複製機器人。</string>
+    <string name="WgGuideCloneEmojiEntry">在聊天中打開自定義表情包預覽 → 右上角選單 → 複製表情包。</string>
+    <string name="WgGuideCloneEmojiUsage">點「複製表情包」打開機器人並帶入表情包連結，再按機器人提示操作。</string>
+    <string name="WgGuideCloneEmojiRules">需要公開表情包連結及目前帳號中的聊天。實際複製由獨立機器人提供，可用性和規則以機器人為準。</string>
+    <string name="WgGuideCloneEmojiAliases">複製表情包 自定義表情 動畫表情 複製 機器人</string>
+</resources>

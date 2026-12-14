@@ -474,7 +474,7 @@ public class ContactsAdapter extends RecyclerListView.SectionsAdapter {
                 break;
             }
             case USER_CELL: {
-                UserCell cell = new UserCell(mContext, 58, 1, false);
+                UserCell cell = createContactUserCell(mContext);
                 cell.setCallCellStyle(58);
                 view = cell;
                 break;
@@ -536,6 +536,10 @@ public class ContactsAdapter extends RecyclerListView.SectionsAdapter {
 
         }
         return new RecyclerListView.Holder(view);
+    }
+
+    protected UserCell createContactUserCell(Context context) {
+        return new UserCell(context, 58, 1, false);
     }
 
     @Override

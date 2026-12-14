@@ -1936,7 +1936,7 @@ public class RichEditor extends BaseFragment implements NotificationCenter.Notif
 
     private void openLocationPicker(BlockRow row) {
         if (row == null || !(row.block instanceof TL_iv.pageBlockMap)) return;
-        if (!AndroidUtilities.isMapsInstalled(this)) return;
+        if (!org.telegram.messenger.WegramMaps.canPick(getContext()) || !AndroidUtilities.isMapsInstalled(this)) return;
         final ChatAttachAlert pickerAlert = new ChatAttachAlert(getContext(), this, false, false, false, getResourceProvider());
         pickerAlert.setDelegate(new ChatAttachAlert.ChatAttachViewDelegate() {
             @Override

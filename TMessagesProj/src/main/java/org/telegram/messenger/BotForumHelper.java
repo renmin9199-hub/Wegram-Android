@@ -453,10 +453,11 @@ public class BotForumHelper extends BaseController {
         }
 
         performSendBotTopicCreate(inputPeer, topicName, randomId, topicId -> {
+            if (!login.isCurrent()) return;
             if (topicId <= 0) {
                 // topic creation failed: send as is instead of binding to an invalid topic
                 sendWithoutTopic.add(req);
-                AndroidUtilities.runOnUIThread(send);
+                AndroidUtilities.runOnUIThread(() -> { if (login.isCurrent()) send.run(); });
                 return;
             }
             if (req instanceof TLRPC.TL_messages_forwardMessages) {
@@ -470,10 +471,11 @@ public class BotForumHelper extends BaseController {
             }
 
             getMessagesStorage().getStorageQueue().postRunnable(() -> {
+                if (!login.isCurrent()) return;
                 for (long messageId : messageIds) {
                     getMessagesStorage().updateMessageTopicId(dialogId, messageId, topicId);
                 }
-                AndroidUtilities.runOnUIThread(send);
+                AndroidUtilities.runOnUIThread(() -> { if (login.isCurrent()) send.run(); });
             });
         });
 
@@ -639,6 +641,7 @@ public class BotForumHelper extends BaseController {
     private final SharedPreferences preferences;
 
     public void saveIsStreamingTopic(long dialogId, long topicId, boolean isStreaming) {
+        if (!login.isCurrent()) return;
         preferences.edit().putBoolean(dialogId + "_" + topicId, isStreaming).apply();
     }
 
@@ -651,16 +654,26 @@ public class BotForumHelper extends BaseController {
 
     private BotForumHelper(int currentAccount) {
         super(currentAccount);
-        preferences = ApplicationLoader.applicationContext.getSharedPreferences("bot_drafts" + currentAccount, Activity.MODE_PRIVATE);
+        login = LocalAccountSession.capture(currentAccount);
+        preferences = NativeAccountCache.get(currentAccount).preferences("bot_drafts");
     }
 
     private static volatile BotForumHelper[] Instance = new BotForumHelper[UserConfig.MAX_ACCOUNT_COUNT];
+    private final LocalAccountSession login;
+
+    public static void retire(int account) {
+        synchronized (BotForumHelper.class) {
+            Instance[account] = null;
+        }
+    }
+
     public static BotForumHelper getInstance(final int num) {
+        LocalAccountSession current = LocalAccountSession.capture(num);
         BotForumHelper localInstance = Instance[num];
-        if (localInstance == null) {
+        if (localInstance == null || !localInstance.login.equals(current)) {
             synchronized (BotForumHelper.class) {
                 localInstance = Instance[num];
-                if (localInstance == null) {
+                if (localInstance == null || !localInstance.login.equals(current)) {
                     Instance[num] = localInstance = new BotForumHelper(num);
                 }
             }

@@ -55,9 +55,27 @@ final class WegramInputEditMenuActivity extends UniversalFragment implements Not
     }
 
     @Override
+    protected boolean useSimpleActionBar() {
+        return true;
+    }
+
+    @Override
+    public boolean isSupportEdgeToEdge() {
+        return true;
+    }
+
+    @Override
+    protected RecyclerListView getListViewForSimpleGlass() {
+        return listView;
+    }
+
+    @Override
     public View createView(Context context) {
+        setHasOwnBackground(true);
         View view = super.createView(context);
-        ThemeBind.backgroundColor(view, Theme.key_windowBackgroundGray, getResourceProvider());
+        listView.adapter.setApplyBackground(false);
+        listView.setSections();
+        listView.setSectionsDrawBackground(true);
         listView.listenReorder((section, rows) -> {
             ArrayList<Action> order = new ArrayList<>(rows.size());
             for (UItem row : rows) {
@@ -141,11 +159,13 @@ final class WegramInputEditMenuActivity extends UniversalFragment implements Not
         private final CheckBoxSquare checkbox;
         private final TextView label;
         private final ImageView dragHandle;
+        private final Theme.ResourcesProvider theme;
         private Action boundAction;
         private boolean divider;
 
         ActionCell(Context context, Theme.ResourcesProvider theme) {
             super(context);
+            this.theme = theme;
             setLayoutParams(new RecyclerView.LayoutParams(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
             setOrientation(HORIZONTAL);
             setGravity(Gravity.CENTER_VERTICAL);
@@ -192,7 +212,7 @@ final class WegramInputEditMenuActivity extends UniversalFragment implements Not
                 boolean rtl = getLayoutDirection() == LAYOUT_DIRECTION_RTL;
                 int inset = dp(57);
                 canvas.drawLine(rtl ? 0 : inset, getHeight() - 1, getWidth() - (rtl ? inset : 0),
-                        getHeight() - 1, Theme.dividerPaint);
+                        getHeight() - 1, Theme.getThemePaint(Theme.key_paint_divider, theme));
             }
         }
 

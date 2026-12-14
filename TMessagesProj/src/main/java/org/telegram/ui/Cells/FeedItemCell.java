@@ -199,7 +199,7 @@ public class FeedItemCell extends FrameLayout implements ItemOptions.ScrimView {
         views.setSingleLine(true);
         views.setCompoundDrawablePadding(dp(3));
         viewsEye = ContextCompat.getDrawable(context, R.drawable.msg_views).mutate();
-        viewsEye.setColorFilter(new PorterDuffColorFilter(Theme.getColor(Theme.key_chats_date, resourcesProvider), PorterDuff.Mode.SRC_IN));
+        ThemeBind.drawableColorFilter(views, viewsEye, Theme.key_chats_date, resourcesProvider, PorterDuff.Mode.SRC_IN);
         viewsEye.setBounds(0, 0, viewsEye.getIntrinsicWidth(), viewsEye.getIntrinsicHeight());
         views.setCompoundDrawables(viewsEye, null, null, null);
         addView(views);
@@ -210,7 +210,7 @@ public class FeedItemCell extends FrameLayout implements ItemOptions.ScrimView {
         translateLine = new TranslateLabel(context, resourcesProvider, Theme.key_windowBackgroundWhiteGrayText);
         translateLine.setMaxLines(2);
         translateLine.setEllipsize(TextUtils.TruncateAt.END);
-        translateLine.setLinkTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteLinkText, resourcesProvider));
+        ThemeBind.linkTextColor(translateLine, Theme.key_windowBackgroundWhiteLinkText, resourcesProvider);
         addView(translateLine);
         // [NEWS-EMOJI] The preview draws the post's custom emoji as the chat does (TextViewEmojis), not their fallbacks.
         // Compact rows keep them still (their first frame); only the expanded post plays them.
@@ -246,7 +246,7 @@ public class FeedItemCell extends FrameLayout implements ItemOptions.ScrimView {
         });
         body.setTextSize(TypedValue.COMPLEX_UNIT_DIP, bodyTextSize());
         ThemeBind.textColor(body, Theme.key_windowBackgroundWhiteBlackText, resourcesProvider);
-        body.setLinkTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteLinkText, resourcesProvider));
+        ThemeBind.linkTextColor(body, Theme.key_windowBackgroundWhiteLinkText, resourcesProvider);
         body.setIncludeFontPadding(false);
         body.setGravity(Gravity.TOP | Gravity.START);
         NotificationCenter.listenEmojiLoading(body);

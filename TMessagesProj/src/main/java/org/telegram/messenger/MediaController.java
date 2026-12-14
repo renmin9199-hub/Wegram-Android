@@ -1134,12 +1134,14 @@ public class MediaController implements AudioManager.OnAudioFocusChangeListener,
         public MessageObject messageObject;
         public VideoEditedInfo videoEditedInfo;
         public int currentAccount;
+        public final LocalAccountSession login;
         public boolean foreground;
         public boolean foregroundConversion;
 
         public VideoConvertMessage(MessageObject object, VideoEditedInfo info, boolean foreground, boolean conversion) {
             messageObject = object;
             currentAccount = messageObject.currentAccount;
+            login = LocalAccountSession.capture(currentAccount);
             videoEditedInfo = info;
             this.foreground = foreground;
             this.foregroundConversion = conversion;
@@ -1164,6 +1166,7 @@ public class MediaController implements AudioManager.OnAudioFocusChangeListener,
     private boolean isStreamingCurrentAudio;
     private int playerNum;
     private String shouldSavePositionForCurrentAudio;
+    private NativeAccountCache audioPositionCache;
     private long lastSaveTime;
     private float currentPlaybackSpeed = 1.0f;
     private float currentMusicPlaybackSpeed = 1.0f;
@@ -1226,6 +1229,7 @@ public class MediaController implements AudioManager.OnAudioFocusChangeListener,
     public TLRPC.TL_document recordingAudio;
     private int recordingGuid = -1;
     private int recordingCurrentAccount;
+    volatile long recordingDataSession;
     private File recordingPrevAudioFile;
     private File recordingAudioFile;
     private long recordStartTime;
@@ -1675,10 +1679,8 @@ public class MediaController implements AudioManager.OnAudioFocusChangeListener,
                                     if (value >= 0 && shouldSavePositionForCurrentAudio != null && SystemClock.elapsedRealtime() - lastSaveTime >= 1000) {
                                         final String saveFor = shouldSavePositionForCurrentAudio;
                                         lastSaveTime = SystemClock.elapsedRealtime();
-                                        Utilities.globalQueue.postRunnable(() -> {
-                                            SharedPreferences.Editor editor = ApplicationLoader.applicationContext.getSharedPreferences("media_saved_pos", Activity.MODE_PRIVATE).edit();
-                                            editor.putFloat(saveFor, value).commit();
-                                        });
+                                        final NativeAccountCache cache = audioPositionCache;
+                                        if (cache != null) cache.savePosition(saveFor, value);
                                     }
                                     NotificationCenter.getInstance(currentPlayingMessageObject.currentAccount).postNotificationName(NotificationCenter.messagePlayingProgressDidChanged, currentPlayingMessageObject.getId(), value);
                                 } catch (Exception e) {
@@ -1703,6 +1705,50 @@ public class MediaController implements AudioManager.OnAudioFocusChangeListener,
                 }
             }
         }
+    }
+
+    /** Retire one login. The parameterless cleanup is also used outside the logout flow. */
+    public void cleanup(int account) {
+        if (recordingCurrentAccount == account && (audioRecorderV2Active || audioRecorder != null || recordingAudio != null)) {
+            stopRecording(0, false, 0, false, 0);
+        }
+        if (playingMessageObject != null && playingMessageObject.currentAccount == account) {
+            cleanupPlayer(true, true);
+            audioInfo = null;
+            playMusicAgain = false;
+            audioPositionCache = null;
+            shouldSavePositionForCurrentAudio = null;
+        }
+        DownloadController controller = DownloadController.getInstanceIfCreated(account);
+        if (controller != null) controller.cleanup();
+        for (int i = videoConvertQueue.size() - 1; i >= 0; --i) {
+            VideoConvertMessage conversion = videoConvertQueue.get(i);
+            if (conversion.currentAccount != account) continue;
+            if (i == 0) {
+                synchronized (videoConvertSync) {
+                    conversion.videoEditedInfo.canceled = true;
+                }
+            } else {
+                videoConvertQueue.remove(i);
+                if (foregroundConvertingMessages.remove(conversion)) checkForegroundConvertMessage(true);
+            }
+        }
+        java.util.Iterator<MessageObject> waves = generatingWaveform.values().iterator();
+        while (waves.hasNext()) if (waves.next().currentAccount == account) waves.remove();
+        if (savedMusicPlaylistState != null && savedMusicPlaylistState.playingMessage.currentAccount == account) {
+            savedMusicPlaylistState = null;
+        }
+        if (voiceMessagesPlaylist != null && !voiceMessagesPlaylist.isEmpty()
+                && voiceMessagesPlaylist.get(0).currentAccount == account) {
+            voiceMessagesPlaylist = null;
+            voiceMessagesPlaylistMap = null;
+        }
+        if (!playlist.isEmpty() && playlist.get(0).currentAccount == account) {
+            SavedMusicPlaylistState other = savedMusicPlaylistState;
+            clearPlaylist();
+            savedMusicPlaylistState = other;
+        }
+        org.telegram.ui.PhotoViewer.clearAccountVideoPositions(account);
     }
 
     public void cleanup() {
@@ -1875,7 +1921,7 @@ public class MediaController implements AudioManager.OnAudioFocusChangeListener,
                         playMessage(playingMessageObject);
                     } else if (audioInfo == null) {
                         try {
-                            File cacheFile = FileLoader.getInstance(UserConfig.selectedAccount).getPathToMessage(playingMessageObject.messageOwner);
+                            File cacheFile = FileLoader.getInstance(account).getPathToMessage(playingMessageObject.messageOwner);
                             audioInfo = AudioInfo.getAudioInfo(cacheFile);
                         } catch (Exception e) {
                             FileLog.e(e);
@@ -1890,7 +1936,7 @@ public class MediaController implements AudioManager.OnAudioFocusChangeListener,
             }
             long channelId = (Long) args[1];
             ArrayList<Integer> markAsDeletedMessages = (ArrayList<Integer>) args[0];
-            if (playingMessageObject != null) {
+            if (playingMessageObject != null && playingMessageObject.currentAccount == account) {
                 if (channelId == playingMessageObject.messageOwner.peer_id.channel_id) {
                     if (markAsDeletedMessages.contains(playingMessageObject.getId())) {
                         cleanupPlayer(true, true);
@@ -1899,7 +1945,7 @@ public class MediaController implements AudioManager.OnAudioFocusChangeListener,
             }
             if (voiceMessagesPlaylist != null && !voiceMessagesPlaylist.isEmpty()) {
                 MessageObject messageObject = voiceMessagesPlaylist.get(0);
-                if (channelId == messageObject.messageOwner.peer_id.channel_id) {
+                if (messageObject.currentAccount == account && channelId == messageObject.messageOwner.peer_id.channel_id) {
                     for (int a = 0; a < markAsDeletedMessages.size(); a++) {
                         Integer key = markAsDeletedMessages.get(a);
                         messageObject = voiceMessagesPlaylistMap.get(key);
@@ -1912,13 +1958,13 @@ public class MediaController implements AudioManager.OnAudioFocusChangeListener,
             }
         } else if (id == NotificationCenter.removeAllMessagesFromDialog) {
             long did = (Long) args[0];
-            if (playingMessageObject != null && playingMessageObject.getDialogId() == did) {
+            if (playingMessageObject != null && playingMessageObject.currentAccount == account && playingMessageObject.getDialogId() == did) {
                 cleanupPlayer(false, true);
             }
         } else if (id == NotificationCenter.musicDidLoad) {
             long did = (Long) args[0];
             long topicId = (Long) args[3];
-            if (playingMessageObject != null && playingMessageObject.isMusic() && playingMessageObject.getDialogId() == did && playlistTopicId == topicId && !playingMessageObject.scheduled) {
+            if (playingMessageObject != null && playingMessageObject.currentAccount == account && playingMessageObject.isMusic() && playingMessageObject.getDialogId() == did && playlistTopicId == topicId && !playingMessageObject.scheduled) {
                 ArrayList<MessageObject> arrayListBegin = (ArrayList<MessageObject>) args[1];
                 ArrayList<MessageObject> arrayListEnd = (ArrayList<MessageObject>) args[2];
                 playlist.addAll(0, arrayListBegin);
@@ -1941,7 +1987,7 @@ public class MediaController implements AudioManager.OnAudioFocusChangeListener,
             }
         } else if (id == NotificationCenter.mediaDidLoad) {
             int guid = (Integer) args[3];
-            if (guid == playlistClassGuid && playingMessageObject != null) {
+            if (guid == playlistClassGuid && playingMessageObject != null && playingMessageObject.currentAccount == account) {
                 long did = (Long) args[0];
                 int type = (Integer) args[4];
 
@@ -2647,7 +2693,7 @@ public class MediaController implements AudioManager.OnAudioFocusChangeListener,
     }
 
     private boolean isSamePlayingMessage(MessageObject messageObject) {
-        return playingMessageObject != null && playingMessageObject.getDialogId() == messageObject.getDialogId() && playingMessageObject.getId() == messageObject.getId() && ((playingMessageObject.eventId == 0) == (messageObject.eventId == 0));
+        return messageObject != null && playingMessageObject != null && playingMessageObject.currentAccount == messageObject.currentAccount && playingMessageObject.getDialogId() == messageObject.getDialogId() && playingMessageObject.getId() == messageObject.getId() && ((playingMessageObject.eventId == 0) == (messageObject.eventId == 0));
     }
 
     public boolean seekToProgress(MessageObject messageObject, float progress) {
@@ -3743,6 +3789,7 @@ public class MediaController implements AudioManager.OnAudioFocusChangeListener,
         }
         cleanupPlayer(notify, false);
         shouldSavePositionForCurrentAudio = null;
+        audioPositionCache = null;
         lastSaveTime = 0;
         playMusicAgain = false;
         seekToProgressPending = 0;
@@ -3918,6 +3965,9 @@ public class MediaController implements AudioManager.OnAudioFocusChangeListener,
                             return;
                         }
                         if (playbackState == ExoPlayer.STATE_ENDED || (playbackState == ExoPlayer.STATE_IDLE || playbackState == ExoPlayer.STATE_BUFFERING) && playWhenReady && messageObject.audioProgress >= 0.999f) {
+                            if (audioPositionCache != null && audioPositionCache.account() == messageObject.currentAccount) {
+                                audioPositionCache.savePosition(shouldSavePositionForCurrentAudio, 1f);
+                            }
                             messageObject.audioProgress = 1f;
                             NotificationCenter.getInstance(messageObject.currentAccount).postNotificationName(NotificationCenter.messagePlayingProgressDidChanged, messageObject.getId(), 0);
                             final boolean restored = restoreMusicPlaylistState();
@@ -3989,12 +4039,13 @@ public class MediaController implements AudioManager.OnAudioFocusChangeListener,
                 if (messageObject.isVoice()) {
                     String name = messageObject.getFileName();
                     if (name != null && messageObject.getDuration() >= 5 * 60) {
-                        SharedPreferences preferences = ApplicationLoader.applicationContext.getSharedPreferences("media_saved_pos", Activity.MODE_PRIVATE);
-                        float pos = preferences.getFloat(name, -1);
+                        audioPositionCache = NativeAccountCache.get(messageObject.currentAccount);
+                        String keyForAudio = audioPositionCache.positionKey(name);
+                        float pos = audioPositionCache.readPosition(keyForAudio);
                         if (pos > 0 && pos < 0.99f) {
                             messageObject.audioProgress = seekToProgressPending = pos;
                         }
-                        shouldSavePositionForCurrentAudio = name;
+                        shouldSavePositionForCurrentAudio = keyForAudio;
                     }
                     if (Math.abs(currentPlaybackSpeed - 1.0f) > 0.001f) {
                         audioPlayer.setPlaybackSpeed(Math.round(currentPlaybackSpeed * 10f) / 10f);
@@ -4011,12 +4062,13 @@ public class MediaController implements AudioManager.OnAudioFocusChangeListener,
                     }
                     String name = messageObject.getFileName();
                     if (!TextUtils.isEmpty(name) && messageObject.getDuration() >= 10 * 60) {
-                        SharedPreferences preferences = ApplicationLoader.applicationContext.getSharedPreferences("media_saved_pos", Activity.MODE_PRIVATE);
-                        float pos = preferences.getFloat(name, -1);
+                        audioPositionCache = NativeAccountCache.get(messageObject.currentAccount);
+                        String keyForAudio = audioPositionCache.positionKey(name);
+                        float pos = audioPositionCache.readPosition(keyForAudio);
                         if (pos > 0 && pos < 0.999f) {
                             messageObject.audioProgress = seekToProgressPending = pos;
                         }
-                        shouldSavePositionForCurrentAudio = name;
+                        shouldSavePositionForCurrentAudio = keyForAudio;
                         if (Math.abs(currentMusicPlaybackSpeed - 1.0f) > 0.001f) {
                             audioPlayer.setPlaybackSpeed(Math.round(currentMusicPlaybackSpeed * 10f) / 10f);
                         }
@@ -4525,6 +4577,11 @@ public class MediaController implements AudioManager.OnAudioFocusChangeListener,
             long monoForumPeerId,
             MessageSuggestionParams suggestionParams
     ) {
+        final UserConfig voiceConfig = UserConfig.getInstance(currentAccount);
+        final long voiceOwner = voiceConfig.getClientUserId();
+        final long voiceSession = voiceConfig.getLocalDataSession(voiceOwner);
+        if (voiceSession == 0) return;
+        recordingDataSession = voiceSession;
         audioRecorderV2Active = true;
         audioRecorderV2Stopping = false;
         audioRecorderV2VoiceOnce = false;
@@ -4550,13 +4607,17 @@ public class MediaController implements AudioManager.OnAudioFocusChangeListener,
         audioRecorderV2StartRunnable = () -> {
             audioRecorderV2StartRunnable = null;
             if (!audioRecorderV2Active) return;
+            if (voiceConfig.getLocalDataSession(voiceOwner) != voiceSession) {
+                finishAudioRecorderV2Lifecycle(false);
+                return;
+            }
             setBluetoothScoOn(true);
 
             recordingAudio = new TLRPC.TL_document();
             recordingAudio.file_reference = new byte[0];
             recordingAudio.dc_id = Integer.MIN_VALUE;
             recordingAudio.id = SharedConfig.getLastLocalId();
-            recordingAudio.user_id = UserConfig.getInstance(currentAccount).getClientUserId();
+            recordingAudio.user_id = voiceOwner;
             recordingAudio.mime_type = AudioRecordingSession.MIME_TYPE;
             SharedConfig.saveConfig();
 
@@ -4582,6 +4643,9 @@ public class MediaController implements AudioManager.OnAudioFocusChangeListener,
     }
 
     private AudioRecorderV2Controller.Listener createAudioRecorderV2Listener() {
+        final int sourceAccount = recordingCurrentAccount;
+        final long sourceOwner = recordingAudio.user_id;
+        final long sourceSession = recordingDataSession;
         return new AudioRecorderV2Controller.Listener() {
             @Override
             public void onOutputStarted(File file) {
@@ -4630,6 +4694,8 @@ public class MediaController implements AudioManager.OnAudioFocusChangeListener,
 
             @Override
             public void onPreviewReady(long durationMs, File file, byte[] waveform) {
+                if (sourceAccount != recordingCurrentAccount || sourceSession != recordingDataSession
+                        || UserConfig.getInstance(sourceAccount).getLocalDataSession(sourceOwner) != sourceSession) return;
                 recordingAudioFile = file;
                 recordTimeCount = durationMs;
                 updateAudioRecorderV2Document(file, durationMs, waveform);
@@ -4931,6 +4997,7 @@ public class MediaController implements AudioManager.OnAudioFocusChangeListener,
     }
 
     public void prepareResumedRecording(int currentAccount, MediaDataController.DraftVoice draft, long dialogId, MessageObject replyToMsg, MessageObject replyToTopMsg, TL_stories.StoryItem replyStory, int guid, SendMessageChatArguments sendMessageChatArguments, long monoForumPeerId, MessageSuggestionParams suggestionParams) {
+        if (!draft.isCurrent(currentAccount)) return;
         if (audioRecorderV2Active) {
             // A paused V2 recording outlives the chat pause; show it again instead of rebuilding it.
             if (showAudioRecorderV2Draft(draft, replyToMsg, replyToTopMsg, replyStory, guid, sendMessageChatArguments, monoForumPeerId, suggestionParams)
@@ -4942,13 +5009,15 @@ public class MediaController implements AudioManager.OnAudioFocusChangeListener,
         requestRecordAudioFocus(true);
         recordQueue.cancelRunnable(recordStartRunnable);
         recordQueue.postRunnable(() -> {
+            if (!draft.isCurrent(currentAccount)) return;
+            recordingDataSession = draft.session;
             setBluetoothScoOn(true);
             sendAfterDone = 0;
             recordingAudio = new TLRPC.TL_document();
             recordingGuid = guid;
             recordingAudio.dc_id = Integer.MIN_VALUE;
             recordingAudio.id = draft.id;
-            recordingAudio.user_id = UserConfig.getInstance(currentAccount).getClientUserId();
+            recordingAudio.user_id = draft.owner;
             recordingAudio.mime_type = "audio/ogg";
             recordingAudio.file_reference = new byte[0];
             SharedConfig.saveConfig();
@@ -5144,6 +5213,8 @@ public class MediaController implements AudioManager.OnAudioFocusChangeListener,
                         return;
                     }
                     AndroidUtilities.runOnUIThread(() -> {
+                        if (audioToSend != recordingAudio || UserConfig.getInstance(recordingCurrentAccount)
+                                .getLocalDataSession(audioToSend.user_id) != recordingDataSession) return;
                         boolean fileExist = recordingAudioFileToSend.exists();
                         if (!fileExist && BuildVars.DEBUG_VERSION) {
                             FileLog.e(new RuntimeException("file not found :( recordTimeCount " + recordTimeCount + " writedFrames" + writtenFrame));
@@ -5248,7 +5319,11 @@ public class MediaController implements AudioManager.OnAudioFocusChangeListener,
                     + ", guid=" + guid);
         }
 
+        final UserConfig voiceConfig = UserConfig.getInstance(currentAccount);
+        final long voiceOwner = voiceConfig.getClientUserId();
+        final long voiceSession = voiceConfig.getLocalDataSession(voiceOwner);
         recordQueue.postRunnable(recordStartRunnable = () -> {
+            if (voiceSession == 0 || voiceConfig.getLocalDataSession(voiceOwner) != voiceSession) return;
             if (audioRecorder != null) {
                 AndroidUtilities.runOnUIThread(() -> {
                     recordStartRunnable = null;
@@ -5266,7 +5341,8 @@ public class MediaController implements AudioManager.OnAudioFocusChangeListener,
             recordingAudio.file_reference = new byte[0];
             recordingAudio.dc_id = Integer.MIN_VALUE;
             recordingAudio.id = SharedConfig.getLastLocalId();
-            recordingAudio.user_id = UserConfig.getInstance(currentAccount).getClientUserId();
+            recordingAudio.user_id = voiceOwner;
+            recordingDataSession = voiceSession;
             recordingAudio.mime_type = "audio/ogg";
             recordingAudio.file_reference = new byte[0];
             SharedConfig.saveConfig();
@@ -5350,7 +5426,9 @@ public class MediaController implements AudioManager.OnAudioFocusChangeListener,
     }
 
     public void generateWaveform(MessageObject messageObject) {
-        final String id = messageObject.getId() + "_" + messageObject.getDialogId();
+        final LocalAccountSession waveLogin = LocalAccountSession.capture(messageObject.currentAccount);
+        if (!waveLogin.isCurrent()) return;
+        final String id = waveLogin.account() + "_" + waveLogin.generation() + "_" + messageObject.getId() + "_" + messageObject.getDialogId();
         final String path = FileLoader.getInstance(messageObject.currentAccount).getPathToMessage(messageObject.messageOwner).getAbsolutePath();
         if (generatingWaveform.containsKey(id)) {
             return;
@@ -5365,6 +5443,7 @@ public class MediaController implements AudioManager.OnAudioFocusChangeListener,
                 return;
             }
             AndroidUtilities.runOnUIThread(() -> {
+                if (!waveLogin.isCurrent() || generatingWaveform.get(id) != messageObject) return;
                 MessageObject messageObject1 = generatingWaveform.remove(id);
                 if (messageObject1 == null) {
                     return;
@@ -6860,6 +6939,7 @@ public class MediaController implements AudioManager.OnAudioFocusChangeListener,
                 }
                 startVideoConvertFromQueue();
             }
+            if (message.login.owner() != 0 && !message.login.isCurrent()) return;
             if (error) {
                 NotificationCenter.getInstance(message.currentAccount).postNotificationName(NotificationCenter.filePreparingFailed, message.messageObject, file.toString(), progress, lastFrameTimestamp);
             } else {

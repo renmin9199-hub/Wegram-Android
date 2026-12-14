@@ -1,0 +1,591 @@
+import java.io.*;
+import java.nio.charset.StandardCharsets;
+import java.util.*;
+import java.util.concurrent.Executor;
+import java.util.concurrent.atomic.AtomicLongArray;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BooleanSupplier;
+
+public final class UnrepliedLiveFixture {
+    static final long OWNER = 101, OTHER_OWNER = 202, PEER = 303;
+    static final ArrayDeque<Runnable> STORE = new ArrayDeque<>(), NATIVE = new ArrayDeque<>(),
+            UI = new ArrayDeque<>(), GLOBAL = new ArrayDeque<>();
+    static final Map<Long, Integer> badgeHistory = new HashMap<>();
+    static final Map<Integer, Long> queuedProofs = new HashMap<>();
+    static Process sqlite;
+    static BufferedReader sqliteOutput;
+    static PrintWriter sqliteInput;
+    static int seeded, pendingQueries;
+
+    static final class Context {
+        File getDatabasePath(String name) { return new File(name); }
+    }
+    static final class ApplicationLoader {
+        static final Context applicationContext = new Context();
+    }
+    static final class SharedPreferences {
+        final Map<String, Object> items = new HashMap<>();
+        boolean getBoolean(String key, boolean fallback) { return (boolean) items.getOrDefault(key, fallback); }
+        int getInt(String key, int fallback) { return (int) items.getOrDefault(key, fallback); }
+        Editor edit() { return new Editor(); }
+        final class Editor {
+            Editor putBoolean(String key, boolean value) { items.put(key, value); return this; }
+            Editor putInt(String key, int value) { items.put(key, value); return this; }
+            Editor remove(String key) { items.remove(key); return this; }
+            void apply() {}
+        }
+    }
+    static final class WegramLocal {
+        static final Map<Long, SharedPreferences> preferences = new HashMap<>();
+        static SharedPreferences settings(String namespace, long owner) {
+            return preferences.computeIfAbsent(owner, ignored -> new SharedPreferences());
+        }
+    }
+    static final class SQLiteDatabase {
+        private boolean success;
+
+        List<long[]> query(String query, Object... arguments) {
+            try {
+                sqliteInput.print(Base64.getEncoder().encodeToString(query.getBytes(StandardCharsets.UTF_8)));
+                for (Object argument : arguments) sqliteInput.print(" " + argument);
+                sqliteInput.println();
+                sqliteInput.flush();
+                int count = Integer.parseInt(sqliteOutput.readLine());
+                List<long[]> rows = new ArrayList<>(count);
+                for (int i = 0; i < count; i++) {
+                    rows.add(Arrays.stream(sqliteOutput.readLine().split(" ")).mapToLong(Long::parseLong).toArray());
+                }
+                return rows;
+            } catch (IOException error) {
+                throw new UncheckedIOException(error);
+            }
+        }
+        void beginTransaction() { query("BEGIN"); success = false; }
+        void setTransactionSuccessful() { success = true; }
+        void endTransaction() { query(success ? "COMMIT" : "ROLLBACK"); }
+        void execSQL(String query, Object... args) { query(query, args); }
+        Cursor rawQuery(String query, String[] args) {
+            if (query.startsWith(WegramUnrepliedStore.SELECT_PENDING)
+                    || query.equals(WegramUnrepliedStore.NEXT_PENDING_PAGE)) pendingQueries++;
+            return new Cursor(query(query, (Object[]) args));
+        }
+        SQLiteStatement compileStatement(String query) { return new SQLiteStatement(this, query); }
+        int delete(String table, String where, String[] args) {
+            query("DELETE FROM " + table + " WHERE " + where, (Object[]) args);
+            return 1;
+        }
+    }
+    static final class SQLiteStatement implements AutoCloseable {
+        private final Map<Integer, Long> bindings = new TreeMap<>();
+        private final SQLiteDatabase database;
+        private final String sql;
+        SQLiteStatement(SQLiteDatabase database, String sql) { this.database = database; this.sql = sql; }
+        void bindLong(int position, long value) { bindings.put(position, value); }
+        int executeUpdateDelete() { database.query(sql, bindings.values().toArray()); return 1; }
+        long executeInsert() { return executeUpdateDelete(); }
+        public void close() {}
+    }
+    static final class Cursor implements AutoCloseable {
+        private final List<long[]> rows;
+        private int index = -1;
+        Cursor(List<long[]> rows) { this.rows = rows; }
+        boolean moveToFirst() { index = 0; return index < rows.size(); }
+        boolean moveToNext() { return ++index < rows.size(); }
+        long getLong(int i) { return rows.get(index)[i]; }
+        int getInt(int i) { return Math.toIntExact(getLong(i)); }
+        public void close() {}
+    }
+    abstract static class SQLiteOpenHelper {
+        private SQLiteDatabase database;
+        SQLiteOpenHelper(Context context, String file, Object factory, int version) {}
+        abstract void onCreate(SQLiteDatabase db);
+        abstract void onUpgrade(SQLiteDatabase db, int oldVersion, int newVersion);
+        void setWriteAheadLoggingEnabled(boolean enabled) {}
+        SQLiteDatabase getWritableDatabase() {
+            if (database == null) {
+                database = new SQLiteDatabase();
+                onCreate(database);
+            }
+            return database;
+        }
+    }
+    static final class Utilities {
+        interface Callback<T> { void run(T value); }
+        static final class Queue {
+            final ArrayDeque<Runnable> tasks;
+            Queue(ArrayDeque<Runnable> tasks) { this.tasks = tasks; }
+            void postRunnable(Runnable work) { tasks.addLast(work); }
+        }
+        static final Queue globalQueue = new Queue(GLOBAL);
+    }
+    static final class FileLog {
+        static void e(Throwable error) { throw new AssertionError("platform stub failed", error); }
+    }
+    static final class AndroidUtilities {
+        static void runOnUIThread(Runnable work) { UI.addLast(work); }
+        static void runOnUIThread(Runnable work, long delay) { UI.addLast(work); }
+    }
+    static final class UserConfig {
+        static final int MAX_ACCOUNT_COUNT = 2;
+        static final UserConfig[] configs = {new UserConfig(OWNER, 1), new UserConfig(OTHER_OWNER, 2)};
+        static int selectedAccount;
+        final long owner, session;
+        UserConfig(long owner, long session) { this.owner = owner; this.session = session; }
+        static UserConfig getInstance(int account) { return configs[account]; }
+        static boolean isAccountActivated(int account) { return true; }
+        long getClientUserId() { return owner; }
+        long getLocalDataSession(long user) { return user == owner ? session : 0; }
+        boolean runForLocalDataSession(long user, long generation, BooleanSupplier check) {
+            return getLocalDataSession(user) == generation && check.getAsBoolean();
+        }
+    }
+    static final class TLRPC {
+        static class Peer { long user_id, chat_id, channel_id; }
+        static final class TL_peerUser extends Peer {
+            TL_peerUser(long id) { user_id = id; }
+        }
+        static class Message {
+            int id, date, send_state;
+            boolean out, offline, legacy, unread;
+            Object guestchat_via_from;
+            long via_business_bot_id, dialog_id;
+            Peer peer_id, from_id;
+        }
+        static final class TL_message extends Message {}
+        static final class TL_messageEmpty extends Message {}
+        static final class TL_messageService extends Message {}
+        static class User { long id; boolean min, bot, deleted; }
+        static final class TL_userEmpty extends User {}
+        static final class Dialog { long id; int top_message, unread_count; boolean unread_mark; Peer peer; }
+        static final class Chat { long id; }
+        static final class messages_Dialogs {
+            final List<User> users = new ArrayList<>();
+            final List<Dialog> dialogs = new ArrayList<>();
+            final List<Message> messages = new ArrayList<>();
+            final List<Chat> chats = new ArrayList<>();
+        }
+    }
+    static final class MessageObject {
+        MessageObject(int account, TLRPC.Message message, Map<Long, TLRPC.User> users,
+                      Map<Long, TLRPC.Chat> chats, boolean generateLayout, boolean checkMediaExists) {}
+        /* PRODUCTION_MESSAGE_ID */
+        static boolean isEphemeralMessageId(int id) { return false; }
+    }
+    static final class UserObject {
+        static boolean isUserSelf(TLRPC.User user) { return false; }
+        static boolean isDeleted(TLRPC.User user) { return user.deleted; }
+    }
+    static final class TL_update {
+        static final class TL_updateReadHistoryInbox {
+            TLRPC.Peer peer = new TLRPC.TL_peerUser(PEER);
+            int max_id, still_unread_count, pts, pts_count, top_msg_id;
+            TL_updateReadHistoryInbox(int id,int left,int pts) {
+                max_id=id; still_unread_count=left; this.pts=pts;
+            }
+        }
+    }
+    static final class LongSparseIntArray extends HashMap<Long,Integer> {
+        int get(long key,int fallback){return getOrDefault(key,fallback);}
+    }
+    static MessagesStorage getMessagesStorage(){return MessagesStorage.getInstance(0);}
+    static int remaining(TL_update.TL_updateReadHistoryInbox... updates){
+        LongSparseIntArray markAsReadMessagesInbox=null,stillUnreadMessagesCount=null;
+        Map<Long,Integer> dialogs_read_inbox_max=new HashMap<>();
+        for(Object baseUpdate:updates){
+            /* PRODUCTION_INBOX */
+        }
+        return stillUnreadMessagesCount==null?-2:stillUnreadMessagesCount.get(PEER,-2);
+    }
+    static final class MessagesController {
+        static final int UPDATE_MASK_READ_DIALOG_MESSAGE = 256, UPDATE_MASK_NEW_MESSAGE = 2048;
+        static final MessagesController[] controllers = { new MessagesController(), new MessagesController() };
+        final Map<Long, TLRPC.User> users = new HashMap<>();
+        final Map<Long, TLRPC.Dialog> dialogs_dict = new HashMap<>();
+        final Map<Long, List<MessageObject>> dialogMessage = new HashMap<>();
+        static MessagesController getInstance(int account) { return controllers[account]; }
+        static boolean isSupportUser(TLRPC.User user) { return false; }
+        TLRPC.User getUser(long id) { return users.get(id); }
+        void putUser(TLRPC.User user, boolean fromCache) { users.put(user.id, user); }
+    }
+    static final class MessagesStorage {
+        static final MessagesStorage[] adapters = { new MessagesStorage(0), new MessagesStorage(1) };
+        final int account;
+        final Map<Long, TLRPC.Dialog> cachedDialogs = new HashMap<>();
+        final Map<Long, TLRPC.User> storedUsers = new HashMap<>();
+        final Utilities.Queue storageQueue = new Utilities.Queue(NATIVE);
+        MessagesStorage(int account) { this.account = account; }
+        static MessagesStorage getInstance(int account) { return adapters[account]; }
+        Utilities.Queue getStorageQueue() { return storageQueue; }
+        int getDialogReadMax(boolean out,long peer){return 0;}
+        static boolean isOrdinaryPrivateDialog(long owner, long peer) { return peer > 0 && peer != owner; }
+        TLRPC.User getUserSync(long peer) { return storedUsers.getOrDefault(peer, MessagesController.getInstance(account).getUser(peer)); }
+        void loadWegramUnrepliedDetails(long owner, long session, long version, ArrayList<Long> peers,
+                                        Utilities.Callback<TLRPC.messages_Dialogs> callback) {
+            NATIVE.addLast(() -> {
+                var details = new TLRPC.messages_Dialogs();
+                var controller = MessagesController.getInstance(account);
+                for (long peer : peers) {
+                    var dialog = controller.dialogs_dict.get(peer);
+                    if (dialog == null) dialog = cachedDialogs.get(peer);
+                    if (dialog != null) {
+                        details.users.add(getUserSync(peer));
+                        details.dialogs.add(dialog);
+                    }
+                }
+                UI.addLast(() -> callback.run(details));
+            });
+        }
+        void seedWegramUnreplied(long owner, long session, long version,
+                                WegramUnrepliedStore.Snapshot snapshot, Runnable completion) {
+            seeded++;
+            completion.run();
+        }
+    }
+    static final class NotificationCenter {
+        static final int wegramUnrepliedChanged = 1;
+        final int account;
+        NotificationCenter(int account) { this.account = account; }
+        static NotificationCenter getInstance(int account) { return new NotificationCenter(account); }
+        void postNotificationName(int name, Object... args) {
+            DialogsActivity.activities[account].unrepliedChanged(args);
+        }
+    }
+    static class View {
+        static final int VISIBLE = 0, GONE = 8;
+        int visibility = VISIBLE;
+        int getVisibility() { return visibility; }
+    }
+    static final class DialogCell extends View {
+        long getDialogId() { return PEER; }
+        void update(int mask, boolean animation) {}
+    }
+    static final class ListView {
+        int getChildCount() { return 0; }
+        View getChildAt(int child) { throw new AssertionError("empty list"); }
+    }
+    static final class ViewPage extends View {
+        final ListView listView = new ListView();
+        final int dialogsType = DialogsActivity.DIALOGS_TYPE_WEGRAM_UNREPLIED;
+        final int account;
+        int displayed;
+        ViewPage(int account) { this.account = account; }
+        void updateList(boolean force) { displayed = WegramUnreplied.dialogs(account).size(); }
+    }
+    static final class DialogsActivity {
+        static final int DIALOGS_TYPE_WEGRAM_UNREPLIED = 17;
+        static final DialogsActivity[] activities = { new DialogsActivity(0), new DialogsActivity(1) };
+        final int currentAccount;
+        final ViewPage[] viewPages;
+        final FilterTabsView filterTabsView = new FilterTabsView();
+        boolean dialogsListFrozen, slowedReloadAfterDialogClick;
+        DialogsActivity(int account) {
+            currentAccount = account;
+            viewPages = new ViewPage[] { new ViewPage(account) };
+        }
+        final class FilterTabsView extends View {
+            void notifyTabCounterChanged(int id) {
+                if (id == WegramUnreplied.TAB_ID) {
+                    long owner = UserConfig.getInstance(currentAccount).getClientUserId();
+                    badgeHistory.put(owner, WegramUnreplied.visibleCount(currentAccount));
+                }
+            }
+            void checkTabsCounter() { notifyTabCounterChanged(WegramUnreplied.TAB_ID); }
+        }
+        boolean isMainAccountChatList() { return currentAccount == UserConfig.selectedAccount; }
+        boolean pageHidesRead(ViewPage page) { return false; }
+        void unreadStateChanged() {}
+        void updateVisibleRows(int mask) {}
+        void reloadViewPageDialogs(ViewPage page, boolean newMessage) { page.updateList(false); }
+        void updateUnreadOnlyBanner(boolean animated) {}
+        void resume() { /* PRODUCTION_RESUME */ }
+        void unrepliedChanged(Object... args) { /* PRODUCTION_CHANGED */ }
+        void nativeReload(Object... args) { /* PRODUCTION_NATIVE_RELOAD */ }
+        void nativeInterfaceUpdate(Object... args) { /* PRODUCTION_READ_UPDATE */ }
+        /* PRODUCTION_READ_REFRESH */
+    }
+    static final class WegramPrivateChatProtection {
+        static boolean isIncoming(TLRPC.Message message) { return !message.out; }
+        static void onNativeInboxUpdate(int account, long owner, long session, List<TLRPC.Message> messages, boolean captured) {}
+        /* PRODUCTION_OBSERVE */
+    }
+    static final class WegramPrivateChatSenderHistory {
+        /* PRODUCTION_CLASSIFIER */
+    }
+    /* PRODUCTION_STORE */
+    /* PRODUCTION_UNREPLIED */
+
+    static void require(boolean value, String failure) {
+        if (!value) throw new AssertionError(failure);
+    }
+    static void drain() {
+        for (int i = 0; i < 1000; i++) {
+            Runnable work = STORE.pollFirst();
+            if (work == null) work = GLOBAL.pollFirst();
+            if (work == null) work = NATIVE.pollFirst();
+            if (work == null) work = UI.pollFirst();
+            if (work == null) return;
+            work.run();
+        }
+        throw new AssertionError("live publication must eventually settle");
+    }
+    static void resume(int account) {
+        DialogsActivity.activities[account].resume();
+        drain();
+    }
+    static TLRPC.TL_message message(int id, boolean outgoing) {
+        var message = new TLRPC.TL_message();
+        message.id = id;
+        message.date = 1_700_000_000 + id;
+        message.out = outgoing;
+        message.unread = false;
+        message.peer_id = new TLRPC.TL_peerUser(PEER);
+        message.from_id = outgoing ? null : new TLRPC.TL_peerUser(PEER);
+        return message;
+    }
+    static void observe(int account, TLRPC.TL_message message) {
+        observe(account, message, true);
+    }
+    static void observe(int account, TLRPC.TL_message message, boolean authoritative) {
+        WegramPrivateChatProtection.observe(account, List.of(message), authoritative, true);
+        drain();
+    }
+    static void addNativeDialog(int account) {
+        var controller = MessagesController.getInstance(account);
+        var dialog = new TLRPC.Dialog();
+        dialog.id = PEER;
+        controller.dialogs_dict.put(PEER, dialog);
+        controller.dialogMessage.put(PEER, List.of());
+    }
+    static void initialize(int account, long owner, long session) {
+        UserConfig.selectedAccount = account;
+        require(WegramUnrepliedStore.setVisible(account, owner, session, true), "enable Unreplied");
+        var user = new TLRPC.User();
+        user.id = PEER;
+        MessagesController.getInstance(account).putUser(user, false);
+        WegramUnrepliedStore.completeInitialization(account, owner, session, 1, Map.of(), null);
+        drain();
+    }
+    static void checkBadge(int account, int expected, String context) {
+        long owner = UserConfig.getInstance(account).getClientUserId();
+        require(WegramUnreplied.visibleCount(account) == expected, context + " projection");
+        require(badgeHistory.getOrDefault(owner, -1) == expected, context + " off-tab badge");
+    }
+    static void compactRace(int incomingId, boolean cold) {
+        var controller = MessagesController.getInstance(1);
+        var storage = MessagesStorage.getInstance(1);
+        observe(1, message(incomingId - 1, true));
+        require(!WegramUnrepliedStore.snapshot(1).contains(PEER), "no preexisting pending peer");
+        if (cold) storage.storedUsers.put(PEER, controller.users.remove(PEER));
+        queuedProofs.clear();
+        // The stage queue sees a reply before the preceding inbound storage transaction finishes.
+        NATIVE.addLast(() -> WegramPrivateChatProtection.observe(1, List.of(message(incomingId, false)), false, true));
+        WegramUnreplied.manualOutgoing(1, List.of(message(incomingId + 1, true)), false);
+        // Drain native callbacks as a batch to leave any cold user lookup queued on GLOBAL.
+        while (!NATIVE.isEmpty()) NATIVE.removeFirst().run();
+        drain();
+        if (cold) controller.users.put(PEER, storage.storedUsers.remove(PEER));
+        require(queuedProofs.equals(Map.of(incomingId + 1, PEER)), "reply overtook incoming, cold=" + cold);
+        require(WegramUnrepliedStore.snapshot(1).contains(PEER), "proof required before resolving");
+    }
+
+    static void page(WegramUnreplied.DialogPage binding, TLRPC.TL_message message, int top) {
+        var d=new TLRPC.Dialog();d.id=PEER;d.peer=new TLRPC.TL_peerUser(PEER);d.top_message=top;
+        binding.accept(List.of(d),List.of(message),List.of(MessagesController.getInstance(0).getUser(PEER)));
+        drain();
+    }
+    static void resetAndPagination() {
+        UserConfig.selectedAccount=0;
+        resume(0);
+        var ordinary=WegramUnreplied.capturePage(0,0);
+        page(ordinary,message(18,true),18);
+        require(!WegramUnrepliedStore.snapshot(0).contains(PEER),"complete top resolves an older pending reply");
+        page(ordinary,message(19,false),19);
+        require(!WegramUnrepliedStore.snapshot(0).contains(PEER),"normal paging does not import old history");
+        var gap=WegramUnreplied.capturePage(0,1_700_000_021);
+        page(gap,message(20,false),20);
+        page(gap,message(21,false),22);
+        require(!WegramUnrepliedStore.snapshot(0).contains(PEER),"skip pre-gap history and non-top messages");
+        page(gap,message(22,false),22);
+        require(WegramUnrepliedStore.snapshot(0).contains(PEER),"gap reset accepts fresh complete incoming");
+        var auto=message(23,true);auto.offline=true;
+        page(gap,auto,23);
+        require(WegramUnrepliedStore.snapshot(0).contains(PEER),"automatic top cannot suppress the pending row");
+        page(gap,message(24,true),24);
+        page(gap,message(22,false),22);
+        require(!WegramUnrepliedStore.snapshot(0).contains(PEER),"a stale replay cannot revive a resolved row");
+        UserConfig.configs[0]=new UserConfig(OWNER,9);
+        page(gap,message(25,false),25);
+        resume(0);
+        require(!WegramUnrepliedStore.snapshot(0).contains(PEER),"previous login page ignored");
+    }
+    static void boundedDetails() {
+        var events=new ArrayList<WegramUnrepliedStore.Event>();
+        var controller=MessagesController.getInstance(0);
+        var storage=MessagesStorage.getInstance(0);
+        for (int i=0;i<521;i++){
+            long peer=1000+i;
+            var user=new TLRPC.User();user.id=peer;controller.putUser(user,false);
+            var d=new TLRPC.Dialog();d.id=peer;d.top_message=10000;
+            storage.cachedDialogs.put(peer,d);
+            events.add(WegramUnrepliedStore.Event.incoming(peer,10000,1700000000));
+        }
+        int before=pendingQueries;
+        WegramUnrepliedStore.recordEvents(0,OWNER,9,events);drain();
+        var data=WegramUnrepliedStore.snapshot(0);
+        require(pendingQueries-before>=2 && data.pending.size()==521 && data.get(1520)!=null,"page ties without losing peers");
+        require(WegramUnreplied.hydration.dialogs.size()==500 && WegramUnreplied.hydration.attempted.size()==500,"bounded local detail window");
+        require(WegramUnreplied.localDialog(0,1000)!=null,"first detail visible");
+        WegramUnrepliedStore.clearPeer(0,OWNER,9,data,1000,null);drain();
+        require(WegramUnreplied.localDialog(0,1500)!=null,"next peer enters when an older item is removed");
+        UserConfig.configs[0]=new UserConfig(OWNER,10);
+        require(WegramUnreplied.localDialog(0,1001)==null,"stale cached details do not cross logins");
+    }
+    static void fairBudget(){
+        var budget=new WegramUnreplied.ProofBudget();
+        for(int peer=1;peer<=120;peer++)for(int i=0;i<8;i++)budget.offer(peer,peer*100+i);
+        var batch=budget.batch();
+        require(batch.size()==192 && new HashSet<>(batch.values()).size()==120,"active peers cannot exhaust other peers' slots");
+        require(new HashSet<>(new ArrayList<>(batch.values()).subList(0,96)).size()==96,"first request spreads proof slots");
+    }
+    static void run() {
+        initialize(1, OTHER_OWNER, 2);
+        addNativeDialog(1);
+        observe(1, message(14, false));
+        checkBadge(1, 1, "second account starts with a pending peer");
+        initialize(0, OWNER, 1);
+
+        observe(0, message(10, false), false);
+        require(WegramUnrepliedStore.snapshot(0).contains(PEER), "read inbound recorded before native dialog publication");
+        checkBadge(0, 0, "before native row");
+        addNativeDialog(0);
+        var dialogs = DialogsActivity.activities[0];
+        dialogs.nativeReload();
+        drain();
+        require(dialogs.viewPages[0].displayed == 1, "late native insertion refreshes the visible Unreplied list");
+        checkBadge(0, 1, "late native insertion");
+        dialogs.viewPages[0].visibility = View.GONE;
+
+        var offline = message(11, true);
+        offline.offline = true;
+        observe(0, offline);
+        var business = message(12, true);
+        business.via_business_bot_id = 44;
+        observe(0, business);
+        checkBadge(0, 1, "automatic replies");
+
+        var pending = message(13, true);
+        pending.send_state = 1;
+        observe(0, pending);
+        checkBadge(0, 1, "unconfirmed reply");
+        observe(0, message(13, true));
+        checkBadge(0, 0, "confirmed reply");
+        observe(0, message(14, false));
+        checkBadge(0, 1, "next read inbound");
+
+        var nativeDialog = MessagesController.getInstance(0).dialogs_dict.get(PEER);
+        var newerUnread = message(15, false);
+        newerUnread.unread = true;
+        nativeDialog.top_message = 14;
+        observe(0, newerUnread);
+        checkBadge(0, 0, "pending arrives before native unread state");
+        nativeDialog.top_message = newerUnread.id;
+        nativeDialog.unread_count = 2;
+        dialogs.nativeReload();
+        checkBadge(0, 0, "unread inbound hides the peer even off-tab");
+        require(WegramUnrepliedStore.snapshot(0).contains(PEER), "unread remains tracked");
+        var seen = WegramUnrepliedStore.snapshot(0);
+        WegramUnrepliedStore.clear(0, OWNER, 1, seen, null);
+        drain();
+        require(WegramUnrepliedStore.snapshot(0).contains(PEER), "clear does not resolve hidden unread");
+        dialogs.viewPages[0].visibility = View.VISIBLE;
+        nativeDialog.unread_count = 1;
+        dialogs.nativeInterfaceUpdate(MessagesController.UPDATE_MASK_READ_DIALOG_MESSAGE);
+        require(dialogs.viewPages[0].displayed == 0, "partially read conversation stays hidden");
+        nativeDialog.unread_count = 0;
+        dialogs.nativeInterfaceUpdate(MessagesController.UPDATE_MASK_READ_DIALOG_MESSAGE | MessagesController.UPDATE_MASK_NEW_MESSAGE);
+        require(dialogs.viewPages[0].displayed == 1, "read updates membership without a native reload");
+        checkBadge(0, 1, "read joins the badge");
+        nativeDialog.unread_mark = true;
+        dialogs.nativeInterfaceUpdate(MessagesController.UPDATE_MASK_READ_DIALOG_MESSAGE);
+        require(dialogs.viewPages[0].displayed == 0, "manual unread hides the row");
+        checkBadge(0, 0, "manual unread stays off the badge");
+        nativeDialog.unread_mark = false;
+        dialogs.nativeInterfaceUpdate(MessagesController.UPDATE_MASK_READ_DIALOG_MESSAGE);
+        require(dialogs.viewPages[0].displayed == 1, "cleared manual unread restores the row");
+
+        UserConfig.selectedAccount = 1;
+        observe(0, message(16, true), false);
+        require(queuedProofs.equals(Map.of(16, PEER)), "compact outgoing still enters the proof queue for a non-selected account");
+        queuedProofs.clear();
+        UserConfig.selectedAccount = 0;
+        resume(0);
+        require(queuedProofs.equals(Map.of(16, PEER)), "the journal restores a deferred proof after its in-memory copy is lost");
+        UserConfig.selectedAccount = 1;
+        observe(0, message(16, true));
+        UserConfig.selectedAccount = 0;
+        require(WegramUnrepliedStore.snapshot(0).contains(PEER), "return starts with a stale cached pending snapshot");
+        int before = pendingQueries;
+        resume(0);
+        checkBadge(0, 0, "return to initialized account with newer persisted reply");
+        require(pendingQueries > before && seeded == 0, "resume reads pending index without history reseed");
+        nativeDialog.top_message = 17;
+        observe(0, message(17, false));
+        checkBadge(0, 1, "active account after resume");
+
+        // A pending peer can be loaded from disk without a native in-memory dialog.
+        WegramUnreplied.forgetHydration(0);
+        MessagesController.getInstance(0).dialogs_dict.remove(PEER);
+        nativeDialog.unread_count = 1;
+        MessagesStorage.getInstance(0).cachedDialogs.put(PEER, nativeDialog);
+        resume(0);
+        require(WegramUnreplied.localDialog(0, PEER) == nativeDialog, "disk preview was hydrated");
+        checkBadge(0, 0, "unloaded unread peer");
+        require(WegramUnreplied.updateLocalUnreadState(0, PEER, 0, null), "cold read changes membership");
+        dialogs.nativeInterfaceUpdate(MessagesController.UPDATE_MASK_READ_DIALOG_MESSAGE);
+        drain();
+        checkBadge(0, 1, "disk preview count refreshes without native dialog");
+        require(WegramUnreplied.updateLocalUnreadState(0, PEER, -1, true), "cold mark unread changes membership");
+        dialogs.nativeInterfaceUpdate(MessagesController.UPDATE_MASK_READ_DIALOG_MESSAGE);
+        drain();
+        checkBadge(0, 0, "disk preview tracks manual unread");
+        require(WegramUnreplied.updateLocalUnreadState(0, PEER, -1, false), "cold clear unread changes membership");
+        dialogs.nativeInterfaceUpdate(MessagesController.UPDATE_MASK_READ_DIALOG_MESSAGE);
+        drain();
+        checkBadge(0, 1, "disk preview clears manual unread");
+
+        UserConfig.selectedAccount = 1;
+        resume(1);
+        checkBadge(1, 1, "first account's reply does not clear second account's same peer");
+        require(seeded == 0, "initialized accounts must not trigger history reseeding");
+        compactRace(20, false);
+        compactRace(24, true);
+        queuedProofs.clear();
+        WegramUnreplied.manualOutgoing(1, List.of(message(26, false)), false);
+        require(NATIVE.isEmpty() && GLOBAL.isEmpty() && STORE.isEmpty(), "invalid candidates must enqueue nothing");
+        WegramUnreplied.manualOutgoing(1, List.of(message(27, true)), false);
+        NATIVE.removeFirst().run();
+        UserConfig.configs[1] = new UserConfig(OTHER_OWNER, 3);
+        drain();
+        require(queuedProofs.isEmpty(), "a new login must not inherit an outstanding compact check");
+        require(remaining(new TL_update.TL_updateReadHistoryInbox(22,5,100),
+                new TL_update.TL_updateReadHistoryInbox(20,0,90))==5,"partial unread count survives older read update");
+        require(remaining(new TL_update.TL_updateReadHistoryInbox(23,0,101))==0,"complete server count");
+        require(remaining(new TL_update.TL_updateReadHistoryInbox(23,-1,0))==-1,"push without count is inconclusive");
+        require(remaining(new TL_update.TL_updateReadHistoryInbox(23,0,0))==0,"getPeerDialogs reload count is authoritative");
+        resetAndPagination();
+        fairBudget();
+        boundedDetails();
+        System.out.println("PASS live observation, SQLite, initialized resume, badges, and account isolation");
+    }
+    public static void main(String[] args) throws IOException, InterruptedException {
+        sqlite = new ProcessBuilder(args[0], "-B", "-u", args[1]).redirectError(ProcessBuilder.Redirect.INHERIT).start();
+        sqliteOutput = sqlite.inputReader(StandardCharsets.UTF_8);
+        sqliteInput = new PrintWriter(sqlite.outputWriter(StandardCharsets.UTF_8));
+        try {
+            run();
+        } finally {
+            sqliteInput.close();
+            require(sqlite.waitFor() == 0, "host SQLite driver exited with an error");
+        }
+    }
+}

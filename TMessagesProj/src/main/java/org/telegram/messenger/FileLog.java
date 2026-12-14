@@ -343,12 +343,12 @@ public class FileLog {
         try {
             logQueue = new DispatchQueue2("logQueue");
             currentFile.createNewFile();
-            FileOutputStream stream = new FileOutputStream(currentFile);
+            FileOutputStream stream = new WegramDiagnosticRetention.CappedLogStream(currentFile);
             streamWriter = new OutputStreamWriter(stream);
             streamWriter.write("-----start log " + date + "-----\n");
             streamWriter.flush();
 
-            FileOutputStream tlStream = new FileOutputStream(tlRequestsFile);
+            FileOutputStream tlStream = new WegramDiagnosticRetention.CappedLogStream(tlRequestsFile);
             tlStreamWriter = new OutputStreamWriter(tlStream);
             tlStreamWriter.write("-----start log " + date + "-----\n");
             tlStreamWriter.flush();
@@ -455,7 +455,11 @@ public class FileLog {
             filesDir = new File(filesDir, "malformed_database/");
             filesDir.mkdirs();
             ArrayList<File> malformedFiles = MessagesStorage.getInstance(UserConfig.selectedAccount).getDatabaseFiles();
+            long remaining = 64L * 1024 * 1024;
             for (int i = 0; i < malformedFiles.size(); i++) {
+                long size = malformedFiles.get(i).length();
+                if (size > remaining) continue;
+                remaining -= size;
                 try {
                     AndroidUtilities.copyFile(malformedFiles.get(i), new File(filesDir, malformedFiles.get(i).getName()));
                 } catch (IOException ex) {
@@ -496,13 +500,27 @@ public class FileLog {
     }
 
     private static long dumpedHeap;
-    public void dumpMemory(boolean force) {
+    public synchronized void dumpMemory(boolean force) {
+        if (!BuildVars.LOGS_ENABLED || !BuildVars.DEBUG_VERSION) return;
         if (!force && System.currentTimeMillis() - dumpedHeap < 30_000) return;
         dumpedHeap = System.currentTimeMillis();
         try {
-            Debug.dumpHprofData(new File(AndroidUtilities.getLogsDir(), getInstance().dateFormat.format(System.currentTimeMillis()) + "_heap.hprof").getAbsolutePath());
-        } catch (Exception e2) {
-            FileLog.e(e2);
+            ensureInitied();
+            File dir = AndroidUtilities.getLogsDir();
+            if (dir == null || dateFormat == null) return;
+            Debug.dumpHprofData(new File(dir, dateFormat.format(System.currentTimeMillis()) + "_heap.hprof").getAbsolutePath());
+        } catch (Throwable e2) {
+            // Usually reached while the process is already short of memory: never let the dump kill it.
+            try {
+                FileLog.e(e2);
+            } catch (Throwable ignore) {
+            }
+        } finally {
+            // Directory scanning is disk work; keep it off the thread that hit the problem.
+            try {
+                Utilities.cacheClearQueue.postRunnable(FileLog::pruneLogs);
+            } catch (Throwable ignore) {
+            }
         }
     }
 
@@ -616,6 +634,15 @@ public class FileLog {
         }
     }
 
+    public static void pruneLogs() {
+        long now = System.currentTimeMillis();
+        FileLog logger = Instance;
+        File[] open = logger == null ? new File[0] : new File[]{
+                logger.currentFile, logger.tlRequestsFile, logger.networkFile, logger.tonlibFile};
+        WegramDiagnosticRetention.prune(AndroidUtilities.getLogsDir(), now, open);
+        WegramDiagnosticRetention.pruneDatabaseCopies(new File(ApplicationLoader.getFilesDirFixed(), "malformed_database"), now);
+    }
+
     public static void cleanupLogs() {
         ensureInitied();
         File dir = AndroidUtilities.getLogsDir();
@@ -626,6 +653,7 @@ public class FileLog {
         if (files != null) {
             for (int a = 0; a < files.length; a++) {
                 File file = files[a];
+                if (file.equals(getInstance().tlRequestsFile)) continue;
                 if (getInstance().currentFile != null && file.getAbsolutePath().equals(getInstance().currentFile.getAbsolutePath())) {
                     continue;
                 }

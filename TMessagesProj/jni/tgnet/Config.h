@@ -28,7 +28,7 @@ private:
     std::string backupPath;
     bool unverifiedAccountBackend = false;
     bool verifiedAccountConfig = false;
-    bool readAccountBackupInPlace = false;
+    bool readBackupInPlace = false;
     bool discardMalformedAccountBackupOnWrite = false;
     bool preserveOppositeAccountBackup = false;
 };

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="WgCloneEmojiPack">複製表情包</string>
+    <string name="WgCloneStickerPack">複製貼圖包</string>
+    <string name="WgPackCloneUnavailable">無法開啟表情包複製機器人。</string>
+</resources>

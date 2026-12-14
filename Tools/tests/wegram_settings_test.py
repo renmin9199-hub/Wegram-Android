@@ -53,6 +53,8 @@ public class Harness {
         check(WegramMenu.mode() == WegramMenu.DEFAULT);
         check(WegramMenu.order().contains(ChatActivity.OPTION_FORWARD_NO_SOURCE));
         menu.edit().putInt("mode", 2).putString("order", "1,3,1,6,invalid").putString("label_3","Legacy Copy").apply();
+        WegramMenu.scrubLegacyLabels();
+        check("".equals(menu.getString("label_3", null)) && WegramMenu.catalog().contains(3));
         check(WegramMenu.order().equals(Arrays.asList(1,3,6)));
         WegramMenu.setMode(WegramMenu.PRESET);
         check(WegramMenu.mode() == WegramMenu.PRESET);
@@ -68,6 +70,7 @@ public class Harness {
         WegramMenu.arrange(new ArrayList<CharSequence>(Arrays.asList("one","future","three")), actual,
             new ArrayList<>(Arrays.asList(111,222,333)), new ArrayList<>(Arrays.asList(3)));
         check(actual.equals(Arrays.asList(3,1,9876)) && WegramMenu.catalog().contains(9876));
+        check("".equals(menu.getString("label_9876", null)) && !"three".equals(menu.getString("label_3", null)));
         check(!WegramMenu.actionLabel(new android.content.Context(), 9876).contains("future"));
         android.content.SharedPreferences legacy = legacyNotifications();
         android.content.SharedPreferences scope = scopePreferences();
@@ -187,11 +190,12 @@ def main():
     parser.add_argument("--jdk", required=True, type=Path)
     args = parser.parse_args()
     menu = java_file("ui/WegramMenu.java")
+    chat = java_file("ui/ChatActivity.java")
     notifications = java_file("messenger/NotificationsController.java")
     methods = notifications[notifications.index("    public static void setAccountNotificationScope("):
                             notifications.index("    private String getPopupSession()")]
     labels = sorted(set(re.findall(r"R\.string\.(\w+)", menu)))
-    codes = re.findall(r"public (?:final static|static final) int (OPTION_\w+) = (\d+);", java_file("ui/ChatActivity.java"))
+    codes = re.findall(r"public (?:final static|static final) int (OPTION_\w+) = (\d+);", chat)
     stubs = {
         "android/content/SharedPreferences.java": PREFS,
         "android/content/Context.java": """package android.content;
@@ -244,6 +248,11 @@ def main():
                 public static NotificationsController getInstance(int i) { return accounts[i]; }
                 public static NotificationsController getInstanceIfCreated(int i) { return accounts[i]; }
                 final java.util.ArrayList<Object> popupMessages = new java.util.ArrayList<>();
+                static final class Queue { void postRunnable(Runnable task) { task.run(); } }
+                static final Queue notificationsQueue = new Queue();
+                static int badgeSlot = -1;
+                void updateBadge() { badgeSlot = java.util.Arrays.asList(accounts).indexOf(this); }
+                static void setBadge(int count) { if (count == 0) badgeSlot = -1; }
                 public boolean visible;
                 public void showNotifications() { visible = true; }
                 public void hideNotifications() { visible = false; }
@@ -266,6 +275,13 @@ def main():
     assert "getInstanceIfCreated(account)" in methods
     assert "AccountNotificationScope.allowsAccount(account)" in methods
     assert "showNotificationsForAllAccounts" not in notifications
+    popup_start = chat.index("final Runnable finishLangDetection")
+    popup = chat[popup_start:chat.index("chatListView.stopScroll();", popup_start)]
+    assert "onLangDetectionDone.getAndSet(null)" in popup, "Language timeout and completion should show the pending menu at most once"
+    assert "AndroidUtilities.runOnUIThread(finishLangDetection, 250)" in popup, "An unattached menu item cannot time out its popup"
+    assert "AndroidUtilities.cancelRunOnUIThread(finishLangDetection)" in popup, "Dismissing the popup should cancel its pending show"
+    assert "scrimPopupWindow != menuWindow || selectedObject != menuMessage" in popup, "A stale language callback must not show a newer message menu"
+    assert "menuAccount.getLocalDataSession(menuOwner) != menuSession" in popup, "Pending menu must stay within the original account session"
     with tempfile.TemporaryDirectory(prefix="wg-settings-") as tmp:
         root = Path(tmp)
         for relative, content in stubs.items():

@@ -5,6 +5,7 @@ import android.util.LongSparseArray;
 import android.util.SparseArray;
 
 import java.io.File;
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -14,6 +15,8 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 public class AutoDeleteMediaTask {
 
@@ -74,6 +77,7 @@ public class AutoDeleteMediaTask {
         long maxCacheSize = maxCacheGb == Integer.MAX_VALUE ? Long.MAX_VALUE
                 : maxCacheGb == 1 ? 300L * 1024 * 1024 : maxCacheGb * 1000L * 1024 * 1024;
         SparseArray<File> paths = ImageLoader.getInstance().createMediaPaths();
+        expireInterruptedDownloads(FileLoader.checkDirectory(FileLoader.MEDIA_DIR_CACHE), time);
         long totalSize = 0;
         if (maxCacheSize != Long.MAX_VALUE) {
             for (int i = 0; i < paths.size(); i++) {
@@ -163,10 +167,76 @@ public class AutoDeleteMediaTask {
         return duration != Long.MAX_VALUE && lastUsage < now - duration;
     }
 
-    private static boolean deleteIfUnused(File file) {
-        if (usingFilePaths.contains(file.getAbsolutePath()) || usingFilePaths.contains(file.getPath())) {
-            return false;
+    private static final long PARTIAL_DOWNLOAD_TTL_SECONDS = 7L * 24 * 60 * 60;
+
+    private static final String PARTIAL_INDEX = ".wegram-incomplete";
+    private static final Pattern PARTIAL_NAME = Pattern.compile(
+            "([a-fA-F0-9]{32}|-?[0-9]+_-?[0-9]+)(?:\\.temp(?:\\.enc|\\.gz)?|_64\\.(?:pt|preload|iv(?:\\.enc)?))");
+
+    // Only the downloader can establish ownership, before opening a new file. An existing
+    // unmarked .temp may have been delivered as a final file after a failed rename.
+    static synchronized void beginPartial(File file) {
+        if (file == null || !PARTIAL_NAME.matcher(file.getName()).matches()) return;
+        File cache = FileLoader.checkDirectory(FileLoader.MEDIA_DIR_CACHE);
+        if (cache == null || !cache.equals(file.getParentFile())) return;
+        try {
+            File index = new File(cache, PARTIAL_INDEX);
+            File marker = new File(index, file.getName());
+            if (file.exists()) {
+                if (marker.isFile()) marker.setLastModified(System.currentTimeMillis());
+                return;
+            }
+            if (!index.isDirectory() && !index.mkdir()) return;
+            if (!marker.createNewFile()) marker.setLastModified(System.currentTimeMillis());
+        } catch (IOException | SecurityException ignored) {
+            // No marker means ordinary retention. Downloading still works on a full disk.
         }
+    }
+
+    static synchronized void finishPartial(File file) {
+        if (file == null) return;
+        File cache = FileLoader.checkDirectory(FileLoader.MEDIA_DIR_CACHE);
+        if (cache == null || !cache.equals(file.getParentFile())) return;
+        try {
+            new File(new File(cache, PARTIAL_INDEX), file.getName()).delete();
+        } catch (SecurityException ignored) {}
+    }
+
+    private static void expireInterruptedDownloads(File cache, long now) {
+        if (cache == null) return;
+        File[] markers = new File(cache, PARTIAL_INDEX).listFiles();
+        if (markers == null) return;
+        Map<String, ArrayList<File>> groups = new LinkedHashMap<>();
+        for (File marker : markers) {
+            Matcher name = PARTIAL_NAME.matcher(marker.getName());
+            if (name.matches()) groups.computeIfAbsent(name.group(1), id -> new ArrayList<>()).add(marker);
+        }
+        for (ArrayList<File> group : groups.values()) {
+            expirePartialGroup(cache, group, now);
+        }
+    }
+
+    private static synchronized void expirePartialGroup(File cache, ArrayList<File> markers, long now) {
+        // Resume maps and IVs must survive as long as any sibling is still in use.
+        for (File marker : markers) {
+            if (!marker.isFile() || marker.length() != 0) return;
+            File file = new File(cache, marker.getName());
+            long touched = Math.max(marker.lastModified(), file.lastModified()) / 1000L;
+            if (!expired(touched, PARTIAL_DOWNLOAD_TTL_SECONDS, now) || inUse(file)) return;
+        }
+        for (File marker : markers) {
+            File file = new File(cache, marker.getName());
+            if (!file.exists() || file.isFile() && deleteIfUnused(file)) marker.delete();
+        }
+    }
+
+    private static boolean inUse(File file) {
+        return usingFilePaths.contains(file.getAbsolutePath()) || usingFilePaths.contains(file.getPath())
+                || FileLoader.isActiveDownload(file);
+    }
+
+    private static boolean deleteIfUnused(File file) {
+        if (inUse(file)) return false;
         try {
             return file.delete();
         } catch (SecurityException error) {
@@ -196,7 +266,7 @@ public class AutoDeleteMediaTask {
         }
         for (File entry : entries) {
             if (entry.isDirectory()) {
-                if (recursive) {
+                if (recursive && !PARTIAL_INDEX.equals(entry.getName())) {
                     collectFiles(entry, candidates, false, true);
                 }
             } else if (!".nomedia".equals(entry.getName()) && !usingFilePaths.contains(entry.getAbsolutePath())) {

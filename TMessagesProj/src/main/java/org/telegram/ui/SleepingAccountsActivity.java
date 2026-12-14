@@ -152,10 +152,27 @@ public final class SleepingAccountsActivity extends UniversalFragment implements
     }
 
     @Override
+    protected boolean useSimpleActionBar() {
+        return true;
+    }
+
+    @Override
+    public boolean isSupportEdgeToEdge() {
+        return true;
+    }
+
+    @Override
+    protected RecyclerListView getListViewForSimpleGlass() {
+        return listView;
+    }
+
+    @Override
     public View createView(Context context) {
+        setHasOwnBackground(true);
         final View view = super.createView(context);
-        listView.setSections(true);
-        listView.setSectionOutlineColorKey(Theme.key_divider);
+        listView.adapter.setApplyBackground(false);
+        listView.setSections();
+        listView.setSectionsDrawBackground(true);
         return view;
     }
 
@@ -200,11 +217,8 @@ public final class SleepingAccountsActivity extends UniversalFragment implements
         final Context localized = WegramStrings.contextForLanguage(getContext());
         final int limit = BackgroundConnectionPolicy.MAX_BACKGROUND_CONNECTIONS;
         items.add(UItem.asHeader(localized.getString(R.string.WgManageAccountsBackgroundCount, enabledCount, limit)));
-        items.add(UItem.asShadow(localized.getString(R.string.WgManageAccountsHint, limit)));
         items.addAll(accounts);
-        if (!accounts.isEmpty()) {
-            items.add(UItem.asShadow(null));
-        }
+        items.add(UItem.asShadow(localized.getString(R.string.WgManageAccountsHint, limit)));
         items.add(UItem.asButton(ADD_ACCOUNT, R.drawable.outline_add_account, getString(R.string.AddAccount)).accent());
         items.add(UItem.asShadow(null));
     }

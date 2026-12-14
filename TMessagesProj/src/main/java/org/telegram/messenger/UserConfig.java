@@ -48,7 +48,8 @@ public class UserConfig extends BaseController {
     public int lastHintsSyncTime;
     public boolean draftsLoaded;
     public boolean unreadDialogsLoaded = true;
-    public TL_account.tmpPassword tmpPassword;
+    public volatile TL_account.tmpPassword tmpPassword;
+    private boolean freshLogin;
     public int ratingLoadTime;
     public int botRatingLoadTime;
     public int botGuestRatingLoadTime;
@@ -280,17 +281,19 @@ public class UserConfig extends BaseController {
 
                     SharedConfig.saveConfig();
 
-                    if (tmpPassword != null) {
+                    if (tmpPassword != null && currentUser != null) {
+                        editor.putLong("paymentOwner", currentUser.id);
                         SerializedData data = new SerializedData();
                         tmpPassword.serializeToStream(data);
                         String string = Base64.encodeToString(data.toByteArray(), Base64.DEFAULT);
                         editor.putString("tmpPassword", string);
                         data.cleanup();
                     } else {
-                        editor.remove("tmpPassword");
+                        editor.remove("tmpPassword").remove("paymentOwner");
                     }
 
                     if (currentUser != null) {
+                        editor.putBoolean("freshLoginV1", freshLogin);
                         if (withFile) {
                             SerializedData data = new SerializedData();
                             currentUser.serializeToStream(data);
@@ -370,6 +373,11 @@ public class UserConfig extends BaseController {
                 replaced = oldUser != null && identityChanged;
                 if (identityChanged) {
                     localDataSession++;
+                    resetSessionState();
+                    if (replaced) {
+                        notificationSessionId = null;
+                        getPreferences().edit().remove("chelpNotificationSession").apply();
+                    }
                 }
                 currentUser = user;
                 clientUserId = user.id;
@@ -480,17 +488,7 @@ public class UserConfig extends BaseController {
                 migrateOffsetAccess = preferences.getLong("6migrateOffsetAccess", 0);
             }
 
-            String string = preferences.getString("tmpPassword", null);
-            if (string != null) {
-                byte[] bytes = Base64.decode(string, Base64.DEFAULT);
-                if (bytes != null) {
-                    SerializedData data = new SerializedData(bytes);
-                    tmpPassword = TL_account.tmpPassword.TLdeserialize(data, data.readInt32(false), false);
-                    data.cleanup();
-                }
-            }
-
-            string = preferences.getString("user", null);
+            String string = preferences.getString("user", null);
             if (string != null) {
                 byte[] bytes = Base64.decode(string, Base64.DEFAULT);
                 if (bytes != null) {
@@ -501,6 +499,18 @@ public class UserConfig extends BaseController {
             }
             if (currentUser != null) {
                 clientUserId = currentUser.id;
+                freshLogin = preferences.getBoolean("freshLoginV1", false);
+                // Unbound credentials from earlier releases may have survived a slot change.
+                if (preferences.getLong("paymentOwner", 0) == clientUserId) {
+                    String payment = preferences.getString("tmpPassword", null);
+                    if (payment != null) {
+                        SerializedData data = new SerializedData(Base64.decode(payment, Base64.DEFAULT));
+                        tmpPassword = TL_account.tmpPassword.TLdeserialize(data, data.readInt32(false), false);
+                        data.cleanup();
+                    }
+                } else if (preferences.contains("tmpPassword")) {
+                    preferences.edit().remove("tmpPassword").remove("paymentOwner").apply();
+                }
                 accountStartupPending = true;
             }
             markActivated(currentUser != null);
@@ -556,49 +566,96 @@ public class UserConfig extends BaseController {
                 account == 0 ? "userconfing" : "userconfig" + account, Context.MODE_PRIVATE);
     }
 
-    public LongSparseArray<SaveToGallerySettingsHelper.DialogException> getSaveGalleryExceptions(int type) {
-        if (type == SharedConfig.SAVE_TO_GALLERY_FLAG_PEER) {
-            if (userSaveGalleryExceptions == null) {
-                userSaveGalleryExceptions = SaveToGallerySettingsHelper.loadExceptions(ApplicationLoader.applicationContext.getSharedPreferences(SaveToGallerySettingsHelper.USERS_PREF_NAME + "_" + currentAccount, Context.MODE_PRIVATE));
-            }
-            return userSaveGalleryExceptions;
-        } else if (type == SharedConfig.SAVE_TO_GALLERY_FLAG_GROUP) {
-            if (groupsSaveGalleryExceptions == null) {
-                groupsSaveGalleryExceptions = SaveToGallerySettingsHelper.loadExceptions(ApplicationLoader.applicationContext.getSharedPreferences(SaveToGallerySettingsHelper.GROUPS_PREF_NAME + "_" + currentAccount, Context.MODE_PRIVATE));
-            }
-            return groupsSaveGalleryExceptions;
-        } else  if (type == SharedConfig.SAVE_TO_GALLERY_FLAG_CHANNELS) {
-            if (chanelSaveGalleryExceptions == null) {
-                chanelSaveGalleryExceptions = SaveToGallerySettingsHelper.loadExceptions(ApplicationLoader.applicationContext.getSharedPreferences(SaveToGallerySettingsHelper.CHANNELS_PREF_NAME + "_" + currentAccount, Context.MODE_PRIVATE));
-            }
-            return chanelSaveGalleryExceptions;
+    private void resetSessionState() {
+        tmpPassword = null;
+        autoDownloadConfigLoadTime = 0;
+        freshLogin = true;
+        userSaveGalleryExceptions = null;
+        groupsSaveGalleryExceptions = null;
+        chanelSaveGalleryExceptions = null;
+        resetSavedPassword();
+        globalTtl = 0;
+        ttlIsLoading = false;
+        lastLoadingTime = 0;
+    }
+
+    public boolean setTemporaryPaymentPassword(long owner, long session, TL_account.tmpPassword value) {
+        synchronized (sync) {
+            if (session == 0 || getLocalDataSession(owner) != session) return false;
+            tmpPassword = value;
+            return true;
         }
-        return null;
+    }
+
+    public int getSecretWebpagePreview() {
+        synchronized (sync) {
+            if (currentUser == null) return 2;
+            SharedPreferences settings = WegramLocal.settings("native_settings", currentUser.id);
+            if (!freshLogin && !settings.contains("secretWebpage2")) {
+                // Legacy opt-in may have been written by another account into slot zero.
+                SharedPreferences old = ApplicationLoader.applicationContext.getSharedPreferences(
+                        currentAccount == 0 ? "mainconfig" : "mainconfig" + currentAccount, Context.MODE_PRIVATE);
+                int value = old.getInt("secretWebpage2", 2) == 0 ? 0 : 2;
+                settings.edit().putInt("secretWebpage2", value).apply();
+            }
+            return settings.getInt("secretWebpage2", 2);
+        }
+    }
+
+    public boolean setSecretWebpagePreview(long owner, long session, int value) {
+        return runForLocalDataSession(owner, session, () -> {
+            WegramLocal.settings("native_settings", owner).edit().putInt("secretWebpage2", value).apply();
+            getMessagesController().secretWebpagePreview = value;
+            return true;
+        });
+    }
+
+    private LongSparseArray<SaveToGallerySettingsHelper.DialogException> loadGalleryExceptions(
+            String section, String legacy) {
+        SharedPreferences preferences = WegramLocal.settings(section, currentUser.id);
+        if (!freshLogin && !preferences.contains("count")) {
+            SharedPreferences old = ApplicationLoader.applicationContext.getSharedPreferences(
+                    legacy + "_" + currentAccount, Context.MODE_PRIVATE);
+            LongSparseArray<SaveToGallerySettingsHelper.DialogException> items =
+                    SaveToGallerySettingsHelper.loadExceptions(old);
+            SaveToGallerySettingsHelper.saveExceptions(preferences, items);
+            return items;
+        }
+        return SaveToGallerySettingsHelper.loadExceptions(preferences);
+    }
+
+    public LongSparseArray<SaveToGallerySettingsHelper.DialogException> getSaveGalleryExceptions(int type) {
+        synchronized (sync) {
+            if (currentUser == null) return new LongSparseArray<>();
+            if (type == SharedConfig.SAVE_TO_GALLERY_FLAG_PEER) {
+                if (userSaveGalleryExceptions == null) {
+                    userSaveGalleryExceptions = loadGalleryExceptions("gallery_users", SaveToGallerySettingsHelper.USERS_PREF_NAME);
+                }
+                return userSaveGalleryExceptions;
+            } else if (type == SharedConfig.SAVE_TO_GALLERY_FLAG_GROUP) {
+                if (groupsSaveGalleryExceptions == null) {
+                    groupsSaveGalleryExceptions = loadGalleryExceptions("gallery_groups", SaveToGallerySettingsHelper.GROUPS_PREF_NAME);
+                }
+                return groupsSaveGalleryExceptions;
+            } else if (type == SharedConfig.SAVE_TO_GALLERY_FLAG_CHANNELS) {
+                if (chanelSaveGalleryExceptions == null) {
+                    chanelSaveGalleryExceptions = loadGalleryExceptions("gallery_channels", SaveToGallerySettingsHelper.CHANNELS_PREF_NAME);
+                }
+                return chanelSaveGalleryExceptions;
+            }
+            return null;
+        }
     }
 
     public void updateSaveGalleryExceptions(int type, LongSparseArray<SaveToGallerySettingsHelper.DialogException> exceptions) {
-        if (type == SharedConfig.SAVE_TO_GALLERY_FLAG_PEER) {
-            userSaveGalleryExceptions = exceptions;
-            SaveToGallerySettingsHelper.saveExceptions(
-                    ApplicationLoader.applicationContext.getSharedPreferences(SaveToGallerySettingsHelper.USERS_PREF_NAME + "_" + currentAccount, Context.MODE_PRIVATE),
-                    userSaveGalleryExceptions
-            );
-        } else if (type == SharedConfig.SAVE_TO_GALLERY_FLAG_GROUP) {
-            groupsSaveGalleryExceptions = exceptions;
-            SaveToGallerySettingsHelper.saveExceptions(
-                    ApplicationLoader.applicationContext.getSharedPreferences(SaveToGallerySettingsHelper.GROUPS_PREF_NAME + "_" + currentAccount, Context.MODE_PRIVATE),
-                    groupsSaveGalleryExceptions
-            );
-        } else  if (type == SharedConfig.SAVE_TO_GALLERY_FLAG_CHANNELS) {
-            chanelSaveGalleryExceptions = exceptions;
-            SaveToGallerySettingsHelper.saveExceptions(
-                    ApplicationLoader.applicationContext.getSharedPreferences(SaveToGallerySettingsHelper.CHANNELS_PREF_NAME + "_" + currentAccount, Context.MODE_PRIVATE),
-                    chanelSaveGalleryExceptions
-            );
+        synchronized (sync) {
+            if (currentUser == null || exceptions == null || exceptions != getSaveGalleryExceptions(type)) return;
+            String section = type == SharedConfig.SAVE_TO_GALLERY_FLAG_PEER ? "gallery_users" :
+                    type == SharedConfig.SAVE_TO_GALLERY_FLAG_GROUP ? "gallery_groups" : "gallery_channels";
+            SaveToGallerySettingsHelper.saveExceptions(WegramLocal.settings(section, currentUser.id), exceptions);
         }
     }
 
-    /** Persists across process restarts and changes whenever this account slot is logged out. */
     public String getNotificationSessionId() {
         synchronized (sync) {
             if (notificationSessionId == null) {
@@ -620,16 +677,41 @@ public class UserConfig extends BaseController {
     }
 
     public void clearConfig() {
-        clearConfig(true);
+        clearConfig(true, 0, null);
     }
 
-    void clearConfig(boolean clearSharedConfigWhenLast) {
+    boolean clearConfigForConfirmedDeletion(long owner, String session) {
+        return clearConfig(false, owner, session);
+    }
+
+    private boolean persistDeletedSlotPreferences() {
+        try {
+            SharedPreferences preferences = getPreferences();
+            SharedPreferences.Editor editor = preferences.edit().clear();
+            if (currentAccount == 0) {
+                editor.putInt("selectedAccount", selectedAccount);
+            }
+            return WegramLocal.commitDeletion(preferences, editor);
+        } catch (RuntimeException e) {
+            FileLog.e("Wegram deleted account slot preferences could not be cleared");
+            return false;
+        }
+    }
+
+    private boolean clearConfig(boolean clearSharedConfigWhenLast, long deletionOwner, String deletionSession) {
         boolean wasActivated;
         synchronized (localSettingsLock) {
             synchronized (sync) {
                 wasActivated = currentUser != null || getPreferences().contains("user");
+                if (!clearSharedConfigWhenLast) {
+                    if (!matchesLoginSession(deletionOwner, deletionSession) || !persistDeletedSlotPreferences()) {
+                        return false;
+                    }
+                } else {
+                    getPreferences().edit().clear().apply();
+                }
                 notificationSessionId = null;
-                getPreferences().edit().clear().apply();
+                resetSessionState();
                 localDataSession++;
                 currentUser = null;
                 clientUserId = 0;
@@ -674,7 +756,6 @@ public class UserConfig extends BaseController {
         loginTime = (int) (System.currentTimeMillis() / 1000);
         lastContactsSyncTime = (int) (System.currentTimeMillis() / 1000) - 23 * 60 * 60;
         lastHintsSyncTime = (int) (System.currentTimeMillis() / 1000) - 25 * 60 * 60;
-        resetSavedPassword();
         if (clearSharedConfigWhenLast && getActivatedAccountsCount() == 0) {
             SharedConfig.clearConfig();
         }
@@ -682,6 +763,7 @@ public class UserConfig extends BaseController {
         if (wasActivated) {
             AndroidUtilities.runOnUIThread(BackgroundConnectionPolicy::onAccountStateChanged);
         }
+        return true;
     }
 
     public boolean isPinnedDialogsLoaded(int folderId) {
@@ -783,13 +865,17 @@ public class UserConfig extends BaseController {
         if (ttlIsLoading || System.currentTimeMillis() - lastLoadingTime < 60 * 1000) {
             return;
         }
+        final long owner = getClientUserId();
+        final long session = getLocalDataSession(owner);
+        if (session == 0) return;
         ttlIsLoading = true;
         TLRPC.TL_messages_getDefaultHistoryTTL getDefaultHistoryTTL = new TLRPC.TL_messages_getDefaultHistoryTTL();
         getConnectionsManager().sendRequest(getDefaultHistoryTTL, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
+            if (getLocalDataSession(owner) != session) return;
+            ttlIsLoading = false;
             if (response != null) {
                 globalTtl = ((TLRPC.TL_defaultHistoryTTL) response).period / 60;
                 getNotificationCenter().postNotificationName(NotificationCenter.didUpdateGlobalAutoDeleteTimer);
-                ttlIsLoading = false;
                 lastLoadingTime = System.currentTimeMillis();
             }
         }));

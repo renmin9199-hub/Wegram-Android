@@ -7,6 +7,7 @@ import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.content.pm.Signature;
 import android.content.res.AssetFileDescriptor;
+import android.net.Network;
 import android.net.Uri;
 import android.os.Build;
 import android.os.CancellationSignal;
@@ -96,21 +97,36 @@ public final class WegramTestUpdatePackage {
         public final File file;
         public final long versionCode;
         public final String versionName;
+        private final Release source;
 
-        private Verified(File file, long versionCode, String versionName) {
+        private Verified(File file, long versionCode, String versionName, Release source) {
             this.file = file;
             this.versionCode = versionCode;
             this.versionName = versionName;
+            this.source = source;
+        }
+
+        public boolean matchesPublicRelease(Release latest) {
+            return source != null && source.isPublicBeta() && latest != null
+                    && versionCode == latest.versionCode && source.versionName.equals(latest.versionName)
+                    && source.size == latest.size && source.sha256.equals(latest.sha256)
+                    && source.signerSha256.equals(latest.signerSha256);
         }
     }
 
     public static final class Operation {
         private final CancellationSignal fileCancellation = new CancellationSignal();
         private final long deadline;
+        private final Network network;
         private volatile boolean cancelled;
         private volatile HttpsURLConnection connection;
 
         public Operation(boolean apk) {
+            this(apk, null);
+        }
+
+        Operation(boolean apk, Network network) {
+            this.network = network;
             deadline = SystemClock.elapsedRealtime() + (apk ? APK_TIMEOUT : FEED_TIMEOUT);
         }
 
@@ -168,10 +184,14 @@ public final class WegramTestUpdatePackage {
         if (!isPublicBetaAvailable(context)) {
             throw new Failure(Problem.PACKAGE);
         }
-        if (!Arrays.asList(Build.SUPPORTED_ABIS).contains(ARM64_ABI)) {
+        if (!supportsPublicBetaAbi()) {
             throw new Failure(Problem.INCOMPATIBLE_DEVICE);
         }
         return checkFeed(context, PUBLIC_FEED, true, operation);
+    }
+
+    static boolean supportsPublicBetaAbi() {
+        return Arrays.asList(Build.SUPPORTED_ABIS).contains(ARM64_ABI);
     }
 
     private static Release checkFeed(Context context, String feed, boolean publicBeta, Operation operation) throws Failure {
@@ -310,7 +330,8 @@ public final class WegramTestUpdatePackage {
         URL url = start;
         for (int redirects = 0; redirects <= 4; redirects++) {
             operation.check();
-            HttpsURLConnection connection = (HttpsURLConnection) url.openConnection();
+            HttpsURLConnection connection = (HttpsURLConnection) (operation.network != null
+                    ? operation.network.openConnection(url) : url.openConnection());
             connection.setInstanceFollowRedirects(false);
             connection.setUseCaches(false);
             connection.setConnectTimeout(NETWORK_TIMEOUT);
@@ -417,7 +438,7 @@ public final class WegramTestUpdatePackage {
             if (!stage.renameTo(ready)) {
                 throw new Failure(Problem.IO);
             }
-            return new Verified(ready, checked.versionCode, checked.versionName);
+            return new Verified(ready, checked.versionCode, checked.versionName, release);
         } finally {
             stage.delete();
         }
@@ -542,7 +563,7 @@ public final class WegramTestUpdatePackage {
         if (release != null && release.isPublicBeta() && !isArm64Apk(file)) {
             throw new Failure(Problem.PACKAGE);
         }
-        return new Verified(file, version, archive.versionName);
+        return new Verified(file, version, archive.versionName, release);
     }
 
     private static String signerDigest(Signature signature) {

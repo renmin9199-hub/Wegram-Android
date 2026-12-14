@@ -84,14 +84,19 @@ public final class ManagedChatsActivity extends BaseFragment implements Notifica
         actionBar.setActionBarMenuOnItemClick(new ActionBar.ActionBarMenuOnItemClick() {
             @Override public void onItemClick(int id) { if (id == -1) finishFragment(); }
         });
+        Theme.ResourcesProvider resources = getResourceProvider();
         LinearLayout root = new LinearLayout(c);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackgroundColor(Theme.getColor(Theme.key_windowBackgroundWhite, getResourceProvider()));
+        ThemeBind.backgroundColor(root, Theme.key_wegram_dialogListBackground, resources);
         LinearLayout filters = new LinearLayout(c);
+        ThemeBind.backgroundColor(filters, Theme.key_wegram_dialogListBackground, resources);
         root.addView(filters);
         typeButton = WegramUi.button(this,R.string.WgManaged);
         roleButton = WegramUi.button(this,R.string.WgOwner);
         for (TextView b : new TextView[]{typeButton,roleButton}) filters.addView(b,new LinearLayout.LayoutParams(0,AndroidUtilities.dp(42),1));
+        View filterDivider = new View(c);
+        ThemeBind.backgroundColor(filterDivider, Theme.key_divider, resources);
+        root.addView(filterDivider, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 1));
         typeButton.setOnClickListener(v -> choose(true));
         roleButton.setOnClickListener(v -> choose(false));
         listView = new ListView(c) {

@@ -3,12 +3,8 @@ package org.telegram.ui;
 import static org.telegram.messenger.LocaleController.getString;
 
 import android.content.Context;
-import android.text.InputFilter;
-import android.text.InputType;
 import android.text.TextUtils;
-import android.view.Gravity;
 import android.view.View;
-import android.widget.FrameLayout;
 
 import androidx.recyclerview.widget.DefaultItemAnimator;
 import androidx.recyclerview.widget.RecyclerView;
@@ -24,14 +20,9 @@ import org.telegram.messenger.WegramNewsFollowing;
 import org.telegram.tgnet.ConnectionsManager;
 import org.telegram.tgnet.TLRPC;
 import org.telegram.tgnet.tl.TL_feed;
-import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.ActionBar.Theme;
-import org.telegram.ui.ActionBar.ThemeBind;
 import org.telegram.ui.Cells.FeedPromptCell;
-import org.telegram.ui.Components.BulletinFactory;
 import org.telegram.ui.Components.CubicBezierInterpolator;
-import org.telegram.ui.Components.EditTextBoldCursor;
-import org.telegram.ui.Components.LayoutHelper;
 import org.telegram.ui.Components.RecyclerListView;
 import org.telegram.ui.Components.TranslateAlert2;
 import org.telegram.ui.Components.UItem;
@@ -40,15 +31,13 @@ import org.telegram.ui.Components.UniversalFragment;
 
 import java.util.ArrayList;
 import java.util.HashSet;
-import java.util.List;
-import java.util.Locale;
 
 /**
  * [NEWS-SETTINGS] News Settings: interests, Added's sources, For you's translation and hidden channels, all on the server.
  * The page edits NewsSettings (the server's settings, in memory) and shows them loading until the server sends
  * them; as it closes, what changed is saved (interests with
  * feed.setInterestCategories, sources through feed.getFeed, translation with feed.setForYouSettings), and the feed's
- * "Settings saved" waits for all of them. Wegram's news following settings are saved on this device.
+ * "Settings saved" waits for all of them. The local Following settings open on their own page.
  */
 public class NewsSettingsActivity extends UniversalFragment implements NotificationCenter.NotificationCenterDelegate {
 
@@ -62,11 +51,7 @@ public class NewsSettingsActivity extends UniversalFragment implements Notificat
     private static final int ID_ARCHIVE = 1, ID_TRANSLATE = 2, ID_HIDDEN_PAGE = 3;
     /** every row needs its own id: the adapter's diff matches rows of a type by id (all spaces would be one row) */
     private static final int ID_TRANSLATE_HEADER = 10, ID_GAP_TRANSLATE = 11, ID_GAP_LANGUAGES = 12, ID_TOP = 13;
-    private static final int ID_FOLLOWING_HEADER = 14, ID_FOLLOWING_WORDS = 15, ID_FOLLOWING_ALERTS = 16,
-            ID_GAP_FOLLOWING = 17;
-    private static final int MAX_FOLLOW_EDITOR_LENGTH = WegramNewsFollowing.MAX_WORDS
-            * (WegramNewsFollowing.MAX_WORD_LENGTH + 2);
-
+    private static final int ID_FOLLOWING = 14, ID_GAP_FOLLOWING = 17;
     /** how long rows wait for the rows sliding through their place: a moving row isn't seen through a fading one */
     private static final long SLIDE_WAIT = 150;
 
@@ -78,7 +63,7 @@ public class NewsSettingsActivity extends UniversalFragment implements Notificat
     private boolean changed, sourcesChanged, forYouChanged;
     private boolean nativeSettingsShown;
     private boolean nativeSettingsLoaded;
-    private boolean followingSavePending;
+    private boolean followingSettingsOpen;
     private long settingsOwner;
     private long settingsSession;
 
@@ -100,6 +85,7 @@ public class NewsSettingsActivity extends UniversalFragment implements Notificat
     public boolean onFragmentCreate() {
         settingsOwner = getUserConfig().getClientUserId();
         settingsSession = getUserConfig().getLocalDataSession(settingsOwner);
+        if (settingsSession == 0) return false;
         getNotificationCenter().addObserver(this, NotificationCenter.appConfigUpdated);
         getNotificationCenter().addObserver(this, NotificationCenter.currentUserPremiumStatusChanged);
         getNotificationCenter().addObserver(this, NotificationCenter.newsSettingsUpdated);
@@ -182,7 +168,7 @@ public class NewsSettingsActivity extends UniversalFragment implements Notificat
         TL_feed.TL_feed_getHiddenChannels req = new TL_feed.TL_feed_getHiddenChannels();
         req.limit = 1;
         getConnectionsManager().sendRequest(req, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
-            if (!(response instanceof TL_feed.HiddenChannels)) return;
+            if (!sameLogin() || isFinished || !(response instanceof TL_feed.HiddenChannels)) return;
             int count = ((TL_feed.HiddenChannels) response).count;
             if (count == 0) NewsSettings.setHiddenChannels(currentAccount, new ArrayList<>());
             if (count == hiddenCount) return;
@@ -193,7 +179,7 @@ public class NewsSettingsActivity extends UniversalFragment implements Notificat
 
     private void loadCategories() {
         getConnectionsManager().sendRequest(new TL_feed.TL_feed_getInterestCategories(), (response, error) -> AndroidUtilities.runOnUIThread(() -> {
-            if (!(response instanceof TL_feed.TL_interestCategories)) return;
+            if (!sameLogin() || isFinished || !(response instanceof TL_feed.TL_interestCategories)) return;
             TL_feed.TL_interestCategories result = (TL_feed.TL_interestCategories) response;
             NewsSettings.setInterests(currentAccount, result);
             if (showInterests(result) && listView != null) listView.adapter.update(true);
@@ -326,11 +312,8 @@ public class NewsSettingsActivity extends UniversalFragment implements Notificat
             items.add(UItem.asShadow(getString(R.string.NewsSettingsInterestsInfo)));
         }
 
-        items.add(UItem.asHeader(ID_FOLLOWING_HEADER, WegramUi.text(getContext(), R.string.WgNewsFollowingTitle)));
-        items.add(UItem.asSettingsCell(ID_FOLLOWING_WORDS, WegramUi.text(getContext(), R.string.WgNewsFollowingWords),
+        items.add(UItem.asSettingsCell(ID_FOLLOWING, WegramUi.text(getContext(), R.string.WgNewsFollowingTitle),
                 String.valueOf(WegramNewsFollowing.getWords(currentAccount).size())));
-        items.add(UItem.asCheck(ID_FOLLOWING_ALERTS, WegramUi.text(getContext(), R.string.WgNewsFollowingAlerts))
-                .setChecked(WegramNewsFollowing.areAlertsEnabled(currentAccount)));
         if (!nativeSettingsShown) {
             return;
         }
@@ -346,11 +329,11 @@ public class NewsSettingsActivity extends UniversalFragment implements Notificat
             FeedPromptCell.Prompt block = chipBlock("languages");
             NewsActivity.addDontTranslateChips(block, currentAccount, skipped);
             block.onChip = code -> {
-                if (!nativeSettingsShown) return;
+                if (!isCurrentSettingsSession() || !nativeSettingsShown) return;
                 if (code.equals(NewsTranslator.target(currentAccount))) return;
                 if (NewsActivity.CHIP_MORE.equals(code)) {
                     NewsLanguageMenu.showMulti(this, FeedPromptCell.lastChip, NewsTranslator.target(currentAccount), skipped, set -> {
-                        if (!nativeSettingsShown) return;
+                        if (!isCurrentSettingsSession() || !nativeSettingsShown) return;
                         skipped.clear();
                         skipped.addAll(set);
                         NewsSettings.setSkippedLanguages(currentAccount, skipped);
@@ -428,13 +411,14 @@ public class NewsSettingsActivity extends UniversalFragment implements Notificat
     }
 
     private void setTarget(String code) {
-        if (!nativeSettingsShown) return;
+        if (!isCurrentSettingsSession() || !nativeSettingsShown) return;
         NewsSettings.setTranslateTarget(currentAccount, code);
         forYouChanged = true;
         changed();
     }
 
     private void saveFolders() {
+        if (!isCurrentSettingsSession()) return;
         HashSet<Integer> offered = new HashSet<>();
         for (MessagesController.DialogFilter folder : folders) offered.add(folder.id);
         NewsSettings.setFolders(currentAccount, offered, shownFolders);
@@ -453,124 +437,21 @@ public class NewsSettingsActivity extends UniversalFragment implements Notificat
         listView.adapter.update(true);
     }
 
+    private boolean sameLogin() {
+        return settingsSession != 0 && getUserConfig().getLocalDataSession(settingsOwner) == settingsSession;
+    }
+
     private boolean isCurrentSettingsSession() {
-        return !isFinished && currentAccount == UserConfig.selectedAccount && settingsSession != 0
-                && getUserConfig().getLocalDataSession(settingsOwner) == settingsSession;
-    }
-
-    private void editFollowingWords() {
-        Context context = getContext();
-        if (context == null || followingSavePending || !isCurrentSettingsSession()) {
-            return;
-        }
-        EditTextBoldCursor editor = new EditTextBoldCursor(context);
-        editor.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
-        editor.setTextSize(16);
-        editor.setGravity(Gravity.START | Gravity.TOP);
-        editor.setMinLines(4);
-        editor.setMaxLines(9);
-        editor.setHint(WegramUi.text(context, R.string.WgNewsFollowingWordsHint));
-        editor.setHintTextColor(getThemedColor(Theme.key_dialogTextHint));
-        ThemeBind.textColor(editor, Theme.key_dialogTextBlack, getResourceProvider());
-        editor.setFilters(new InputFilter[]{(source, start, end, dest, dstart, dend) -> {
-            if ((long) dest.length() - (dend - dstart) + (end - start) <= MAX_FOLLOW_EDITOR_LENGTH) {
-                return null;
-            }
-            editor.setError(WegramUi.text(context, R.string.WgNewsFollowingWordsLimit));
-            return dest.subSequence(dstart, dend);
-        }});
-        editor.setText(TextUtils.join("\n", WegramNewsFollowing.getWords(currentAccount)));
-        editor.setSelection(editor.length());
-        FrameLayout content = new FrameLayout(context);
-        content.addView(editor, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT,
-                Gravity.TOP | Gravity.LEFT, 24, 0, 24, 0));
-        AlertDialog dialog = new AlertDialog.Builder(context, getResourceProvider())
-                .setTitle(WegramUi.text(context, R.string.WgNewsFollowingWords))
-                .setView(content)
-                .setNeutralButton(getString(R.string.Clear), null)
-                .setNegativeButton(getString(R.string.Cancel), null)
-                .setPositiveButton(getString(R.string.Save), null)
-                .create();
-        if (showDialog(dialog) == null) {
-            return;
-        }
-        dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(view -> {
-            if (!followingSavePending) {
-                editor.setText("");
-                editor.setError(null);
-            }
-        });
-        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(view -> {
-            if (followingSavePending || !isCurrentSettingsSession() || isPaused()) {
-                return;
-            }
-            List<String> words = readFollowingWords(editor);
-            if (words != null) {
-                WegramNewsFollowing.setWords(currentAccount, settingsOwner, settingsSession, words,
-                        beginFollowingSettingsSave(dialog));
-            }
-        });
-        editor.requestFocus();
-        AndroidUtilities.runOnUIThread(() -> {
-            if (dialog.isShowing() && isCurrentSettingsSession()) {
-                AndroidUtilities.showKeyboard(editor);
-            }
-        }, 100);
-    }
-
-    private List<String> readFollowingWords(EditTextBoldCursor editor) {
-        HashSet<String> seen = new HashSet<>();
-        ArrayList<String> words = new ArrayList<>();
-        for (String line : editor.getText().toString().split("\\r\\n|[\\n\\r]")) {
-            String word = line.trim();
-            if (word.isEmpty() || !seen.add(word.toLowerCase(Locale.ROOT))) {
-                continue;
-            }
-            if (word.length() > WegramNewsFollowing.MAX_WORD_LENGTH) {
-                editor.setError(WegramUi.text(editor.getContext(), R.string.WgNewsFollowingWordTooLong));
-                return null;
-            }
-            if (words.size() == WegramNewsFollowing.MAX_WORDS) {
-                editor.setError(WegramUi.text(editor.getContext(), R.string.WgNewsFollowingWordsLimit));
-                return null;
-            }
-            words.add(word);
-        }
-        return words;
-    }
-
-    private Utilities.Callback<Boolean> beginFollowingSettingsSave(AlertDialog editor) {
-        followingSavePending = true;
-        return persisted -> {
-            followingSavePending = false;
-            if (!isCurrentSettingsSession()) {
-                return;
-            }
-            if (persisted) {
-                if (editor != null && editor.isShowing()) {
-                    editor.dismiss();
-                }
-                if (listView != null) {
-                    listView.adapter.update(true);
-                }
-            } else if (!isPaused()) {
-                BulletinFactory.of(this).createErrorBulletin(getString(R.string.ErrorOccurred)).show();
-            }
-        };
+        return !isFinished && currentAccount == UserConfig.selectedAccount && sameLogin();
     }
 
     @Override
     protected void onClick(UItem item, View view, int position, float x, float y) {
+        if (!isCurrentSettingsSession()) return;
         final int id = item.id;
-        if (id == ID_FOLLOWING_WORDS) {
-            editFollowingWords();
-            return;
-        }
-        if (id == ID_FOLLOWING_ALERTS) {
-            if (!followingSavePending && isCurrentSettingsSession()) {
-                boolean enabled = !WegramNewsFollowing.areAlertsEnabled(currentAccount);
-                WegramNewsFollowing.setAlertsEnabled(currentAccount, settingsOwner, settingsSession, enabled,
-                        beginFollowingSettingsSave(null));
+        if (id == ID_FOLLOWING) {
+            if (!followingSettingsOpen && isCurrentSettingsSession() && !isPaused()) {
+                followingSettingsOpen = presentFragment(WegramKeywordSettingsActivity.forNewsFollowing(currentAccount));
             }
             return;
         }
@@ -615,6 +496,12 @@ public class NewsSettingsActivity extends UniversalFragment implements Notificat
     @Override
     public void onResume() {
         super.onResume();
+        if (followingSettingsOpen) {
+            followingSettingsOpen = false;
+            if (isCurrentSettingsSession() && listView != null) {
+                listView.adapter.update(true);
+            }
+        }
         // back from Hidden Channels: the row follows once the page is in view
         final int now = pendingHiddenCount;
         pendingHiddenCount = -1;
@@ -654,6 +541,7 @@ public class NewsSettingsActivity extends UniversalFragment implements Notificat
             TL_feed.TL_feed_setInterestCategories req = new TL_feed.TL_feed_setInterestCategories();
             req.category_ids.addAll(interests);
             ConnectionsManager.getInstance(account).sendRequest(req, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
+                if (!sameLogin()) return;
                 final boolean ok = response instanceof TLRPC.TL_boolTrue;
                 if (ok) NewsSettings.setSelectedInterests(account, req.category_ids);
                 done.run(ok);

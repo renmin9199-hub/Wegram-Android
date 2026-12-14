@@ -174,6 +174,9 @@ class UserConfig {
 }
 class FileLoader {
     static final int MEDIA_DIR_CACHE = 4;
+    static boolean isActiveDownload(File file) {
+        return file.getName().equals("unmapped-running.temp") || file.getName().equals("1_50.temp");
+    }
     static File checkDirectory(int type) { return MediaRetentionHarness.root; }
 }
 class ImageLoader {
@@ -250,6 +253,15 @@ public class MediaRetentionHarness {
             SharedConfig.getPreferences().putInt("keep_media_type_" + type, CacheByChatsController.KEEP_MEDIA_ONE_DAY);
         }
     }
+    static File part(String name, int days) throws IOException {
+        File path = new File(root, name);
+        AutoDeleteMediaTask.beginPartial(path);
+        file(name, days * 86400);
+        long stamp = (NOW - days * 86400L) * 1000;
+        check(path.setLastModified(stamp) && new File(root, ".wegram-incomplete/" + name).setLastModified(stamp),
+                "expected a download marker for " + name);
+        return path;
+    }
     public static void main(String[] args) throws IOException {
         root = Files.createDirectory(Path.of(args[0], args[1])).toFile();
         Files.createDirectory(root.toPath().resolve("acache"));
@@ -262,13 +274,42 @@ public class MediaRetentionHarness {
             File finite = file("finite", 7200);
             File unknown = file("unmapped", 120_000);
             File ordinary = file("cap", 60);
+            File activeTemp = file("unmapped-running.temp", 200_000);
             run();
+            check(activeTemp.exists(), "active partial download survived cache quota eviction");
             check(!expired.exists() && !ordinary.exists(), "age and cap reclaim eligible media");
             check(!unknown.exists(), "complete lookup allows the size cap to reclaim an unindexed file");
             check(forever.exists() && finite.exists(), "overlap and current finite override remain protected");
             check(SharedConfig.lastKeepMediaCheckTime > 0, "successful scan records completion");
             run();
             check(Utilities.stickerScans == 1 && FilePathDatabase.lookups == 2, "daily success does not run again");
+        } else if ("partial-downloads".equals(args[1])) {
+            SharedConfig.getPreferences().putInt("cache_limit", Integer.MAX_VALUE);
+            File unknown = file("unmapped-complete.temp", 8 * 86400);
+            File existing = file("1_60.temp", 8 * 86400);
+            AutoDeleteMediaTask.beginPartial(existing);
+            File finished = part("1_40.temp", 8);
+            AutoDeleteMediaTask.finishPartial(finished);
+            File running = part("1_50.temp", 8);
+            File runningSidecar = part("1_50_64.pt", 8);
+            File locked = part("1_30.temp", 8);
+            AutoDeleteMediaTask.lockFile(locked);
+            File fresh = part("1_20.temp", 6);
+            File freshSidecar = part("1_20_64.preload", 8);
+            File body = part("1_10.temp", 8);
+            File sidecar = part("1_10_64.pt", 8);
+            File encrypted = part("1_11.temp.enc", 8);
+            File iv = part("1_11_64.iv.enc", 8);
+            File other = Files.createDirectory(root.toPath().resolve("documents")).resolve("1_10.temp").toFile();
+            check(other.createNewFile(), "create unrelated document with the same name");
+            AutoDeleteMediaTask.beginPartial(other);
+            run();
+            check(unknown.exists() && existing.exists() && finished.exists() && other.exists(),
+                    "unclassified, existing, failed-rename and unrelated files remain untouched");
+            check(running.exists() && locked.exists() && fresh.exists() && runningSidecar.exists() && freshSidecar.exists(),
+                    "active, locked and recent partials and their resume data survive");
+            check(!body.exists() && !sidecar.exists() && !encrypted.exists() && !iv.exists(),
+                    "interrupted private downloads expire together with their sidecars under forever retention");
         } else if ("unindexed-age".equals(args[1])) {
             overrideSlot = 29;
             expireUnmappedAfterOneDay();
@@ -333,7 +374,7 @@ public class MediaRetentionHarness {
              str(source / "AutoDeleteMediaTask.java"), *(str(folder / name) for name in stub_files)],
             check=True,
         )
-        for scenario in ("shared", "unindexed-age", "incomplete-allowed", "incomplete-unindexed",
+        for scenario in ("shared", "partial-downloads", "unindexed-age", "incomplete-allowed", "incomplete-unindexed",
                          "incomplete-protected", "reused-slot"):
             subprocess.run(
                 [args.java, "-cp", str(folder), "org.telegram.messenger.MediaRetentionHarness", str(folder), scenario],

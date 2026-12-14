@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="WgSyncTitle">Cross-device sync</string>
+    <string name="WgSyncChoose">Choose what to save or restore</string>
+    <string name="WgSyncContacts">Contact folders</string>
+    <string name="WgSyncNotes">Channel notes</string>
+    <string name="WgSyncTargets">Forwarding groups</string>
+    <string name="WgSyncReplies">Quick replies</string>
+    <string name="WgSyncProtection">Anti-spam keywords</string>
+    <string name="WgSyncNews">News keywords</string>
+    <string name="WgSyncDetails">Save on one device, then select items to restore on another device using the same account. Empty sections and forwarding groups containing secret chats are skipped.</string>
+    <string name="WgSyncSave">Save snapshot to Saved Messages</string>
+    <string name="WgSyncRestore">Restore from Saved Messages</string>
+    <string name="WgSyncVisibility">Each save adds a file to Saved Messages. The file has no separate encryption or password. Anyone signed in to this account can read or forward it. Delete old files in Saved Messages.</string>
+    <string name="WgSyncCloud">Synced by Telegram</string>
+    <string name="WgSyncCloudInfo">Telegram syncs cloud chats and drafts, chat folders and account privacy settings. Supported news preferences and download presets refresh from the server. Changes can take time.</string>
+    <string name="WgSyncDevice">On this device</string>
+    <string name="WgSyncDeviceInfo">Snapshots exclude pending replies, local folder order, permissions, language, local themes, app lock, device notifications, network switches, custom menus and cache.</string>
+    <string name="WgSyncNone">Select at least one item first.</string>
+    <string name="WgSyncWorking">Working…</string>
+    <string name="WgSyncVerifyFailed">Could not verify Two-Step Verification status. No transfer was started. Check your connection and try again.</string>
+    <string name="WgSyncVerify">Enter your Telegram Two-Step Verification password to authorize this action. It does not protect the file itself.</string>
+    <string name="WgSyncNoPassword">Two-Step Verification is off. Continue without a password?</string>
+    <string name="WgSyncContinue">Continue</string>
+    <string name="WgSyncTransferFailed">Transfer failed. Check your connection and try again.</string>
+    <string name="WgSyncDataError">Could not read this data. Check the account, file format and size.</string>
+    <string name="WgSyncMissing">No matching snapshots found in Saved Messages.</string>
+    <string name="WgSyncSelectFile">Choose a recent snapshot</string>
+    <string name="WgSyncEmpty">No data for the selected items.</string>
+    <string name="WgSyncSaved">Snapshot saved. Restore it manually on your other device.</string>
+    <string name="WgSyncApply">Restore selected items</string>
+    <string name="WgSyncMerge">Restore only trusted snapshots. Contact folders with the same name but different members are added separately. Conflicting notes, forwarding groups and replies keep local values. Nonempty keyword lists replace local lists. Protection switches stay unchanged.</string>
+    <string name="WgSyncDisable">To replace active anti-spam rules, turn off protection first. Review the restored rules before turning it back on.</string>
+    <string name="WgSyncPartial">Restore incomplete. Some changes may have been saved. Review your settings before retrying.</string>
+    <string name="WgSyncDone">Restore complete. Review the restored items on this device.</string>
+    <string name="WgSyncGuidePurpose">Move selected Wegram settings between your own devices.</string>
+    <string name="WgSyncGuideEntry">Open Settings → WE Settings → Cross-device sync.</string>
+    <string name="WgSyncGuideUsage">Select the items to save to Saved Messages. On the other device, sign in to the same account, select items and choose a snapshot to restore.</string>
+    <string name="WgSyncGuideRules">Manual only. Two-Step Verification protects the action when enabled. The file has no separate encryption. Anyone signed in can read it. Restoring nonempty keyword lists replaces those local lists.</string>
+    <string name="WgSyncGuideAliases">snapshot backup import export saved messages transfer</string>
+    <string name="WgSyncInterrupted">Sync was interrupted. Please try again when this screen is open.</string>
+</resources>

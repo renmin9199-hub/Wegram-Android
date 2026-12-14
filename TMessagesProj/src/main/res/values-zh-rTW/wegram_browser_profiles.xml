@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="WgWebClearAll">清除網站資料和快取</string>
+    <string name="WgWebClearStorage">清除網站資料</string>
+    <string name="WgWebClearAllInfo">將清除目前帳號的網頁和小程式網站資料，包括快取和 Cookie。部分網站可能需要重新登入，其他帳號不受影響。</string>
+    <string name="WgWebClearStorageInfo">將清除目前帳號的網站儲存空間。此 WebView 版本不支援依帳號清除網路快取。</string>
+    <string name="WgWebClearCookiesInfo">要清除目前帳號的網頁和小程式 Cookie 嗎？部分網站可能需要重新登入。</string>
+    <string name="WgWebSharedProfile">此版本的 WebView 可能在帳號之間共用網站登入。為避免影響其他帳號，已停用清理網站資料的操作。</string>
+    <string name="WgWebFailed">無法清理網站資料，請重試。</string>
+</resources>

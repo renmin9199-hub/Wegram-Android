@@ -124,14 +124,82 @@ def main():
     assert 'GroupCallMessagesController.getInstanceIfCreated(a)' in context_view
     with tempfile.TemporaryDirectory(prefix='dormant-entry-points-') as tmp:
         folder = Path(tmp)
-        sources = STUBS | {'org/telegram/messenger/ImportingService.java': importing_service}
+        sources = STUBS | {
+            'org/telegram/messenger/ImportingService.java': importing_service,
+            'WidgetSessionHarness.java': widget_session_harness(source / 'messenger'),
+        }
         for path, content in sources.items():
             java = folder / path
             java.parent.mkdir(parents=True, exist_ok=True)
             java.write_text(content, encoding='utf-8')
         subprocess.run([args.javac, '-encoding', 'UTF-8', '-d', str(folder / 'classes'), *map(str, folder.rglob('*.java'))], check=True, timeout=120)
         subprocess.run([args.java, '-cp', str(folder / 'classes'), 'org.telegram.messenger.ImportingHarness'], check=True, timeout=60)
+        subprocess.run([args.java, '-cp', str(folder / 'classes'), 'WidgetSessionHarness'], check=True, timeout=60)
     print('PASS: scoped Sessions refresh, wearable account/session binding, and non-creating group-call cleanup wiring.')
+
+
+def widget_session_harness(source):
+    guards = []
+    for kind in ('Chats', 'Contacts'):
+        widget = (source / f'{kind}WidgetService.java').read_text(encoding='utf-8')
+        refresh = widget.split('public void onDataSetChanged()', 1)[1]
+        render = widget.split('public RemoteViews getViewAt(int position)', 1)[1]
+        assert widget.index('ApplicationLoader.postInitApplication()') < widget.index('return new ')
+        assert 'UserConfig.isValidAccount(accountId)' in widget
+        assert refresh.index('isLoggedOff()') < refresh.index('getWidgetDialogs')
+        assert refresh.index('runForLocalDataSession(owner, session,') < refresh.index('putUsers')
+        assert 'return isLoggedOff() ? null : rv;' in render
+        assert 'FileLoader.getInstance(accountInstance.getCurrentAccount())' in render
+        start = widget.index('private boolean isLoggedOff()')
+        guard = widget[start:widget.index('\n    }', start) + len('\n    }')]
+        guards.append(f'static class {kind} extends Widget {{ boolean reject() {{ return isLoggedOff(); }} {guard} }}')
+    return '''
+public class WidgetSessionHarness {
+    static abstract class Widget {
+        final int appWidgetId = 31;
+        long owner = 15, session = 31, currentOwner = owner, currentSession = session;
+        int ownerSlot = 17, widgetSlot = ownerSlot;
+        boolean deleted;
+        Account accountInstance = new Account();
+        Preferences widgetPreferences = new Preferences();
+        abstract boolean reject();
+        class Account {
+            int getCurrentAccount() { return ownerSlot; }
+            Account getUserConfig() { return this; }
+            long getLocalDataSession(long id) { return id == currentOwner ? currentSession : 0; }
+        }
+        class Preferences {
+            boolean getBoolean(String key, boolean fallback) { return deleted; }
+            int getInt(String key, int fallback) { return widgetSlot; }
+        }
+    }
+    ''' + '\n'.join(guards) + '''
+    static void check(boolean condition, String reason) { if (!condition) throw new AssertionError(reason); }
+    static void verify(Widget widget) {
+        check(!widget.reject(), "valid dormant login");
+        widget.currentSession++;
+        check(widget.reject(), "same owner with a replaced login");
+        widget.currentSession--;
+        widget.currentOwner++;
+        check(widget.reject(), "slot reused by another owner");
+        widget.currentOwner--;
+        widget.widgetSlot++;
+        check(widget.reject(), "widget reassigned to another slot");
+        widget.widgetSlot--;
+        widget.deleted = true;
+        check(widget.reject(), "widget retired on logout");
+        widget.deleted = false;
+        check(!widget.reject(), "still-current account");
+        widget.session = 0;
+        widget.accountInstance = null;
+        check(widget.reject(), "no login bound to the factory");
+    }
+    public static void main(String[] args) {
+        verify(new Chats());
+        verify(new Contacts());
+        System.out.println("PASS: 14 widget login/session, slot reuse and rebind cases using both production guards.");
+    }
+}'''
 
 
 if __name__ == '__main__':

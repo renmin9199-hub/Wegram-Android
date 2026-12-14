@@ -93,6 +93,7 @@ public class QrEmojiPanel extends FrameLayout implements NotificationCenter.Noti
     private static final String PREF_APPLIED = "qrAppliedEmoji";
 
     private final int account;
+    private final org.telegram.messenger.NativeAccountCache session;
     private final Delegate delegate;
     private final Grid grid;
     private final GridLayoutManager layoutManager;
@@ -133,6 +134,7 @@ public class QrEmojiPanel extends FrameLayout implements NotificationCenter.Noti
     public QrEmojiPanel(Context context, int account, Delegate delegate) {
         super(context);
         this.account = account;
+        session = org.telegram.messenger.NativeAccountCache.get(account);
         this.delegate = delegate;
         premium = org.telegram.messenger.UserConfig.getInstance(account).isPremium();
 
@@ -265,6 +267,7 @@ public class QrEmojiPanel extends FrameLayout implements NotificationCenter.Noti
 
     /** An emoji has been applied to the QR: it goes to the start of Recent, shown from the next time the panel shows. */
     public void addRecent(long documentId) {
+        if (!session.current()) return;
         final ArrayList<Long> l = applied();
         l.remove(documentId);
         l.add(0, documentId);
@@ -274,7 +277,7 @@ public class QrEmojiPanel extends FrameLayout implements NotificationCenter.Noti
             if (i > 0) sb.append(',');
             sb.append(l.get(i));
         }
-        org.telegram.messenger.MessagesController.getMainSettings(account).edit().putString(PREF_APPLIED, sb.toString()).apply();
+        session.preferences("qr_emoji").edit().putString(PREF_APPLIED, sb.toString()).apply();
         recentDirty = true;
     }
 
@@ -299,7 +302,7 @@ public class QrEmojiPanel extends FrameLayout implements NotificationCenter.Noti
     private ArrayList<Long> applied() {
         if (applied == null) {
             applied = new ArrayList<>();
-            final String saved = org.telegram.messenger.MessagesController.getMainSettings(account).getString(PREF_APPLIED, "");
+            final String saved = session.preferences("qr_emoji").getString(PREF_APPLIED, "");
             for (String t : saved.split(",")) {
                 try {
                     if (!t.isEmpty()) applied.add(Long.parseLong(t));

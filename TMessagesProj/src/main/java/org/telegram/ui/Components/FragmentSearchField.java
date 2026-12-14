@@ -8,6 +8,7 @@ import android.animation.ObjectAnimator;
 import android.annotation.SuppressLint;
 import android.content.Context;
 import android.graphics.Canvas;
+import android.graphics.Color;
 import android.graphics.PorterDuff;
 import android.graphics.drawable.Drawable;
 import android.os.Build;
@@ -32,6 +33,7 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 
 import androidx.annotation.NonNull;
+import androidx.core.graphics.ColorUtils;
 
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.AnimationNotificationsLocker;
@@ -54,6 +56,7 @@ public class FragmentSearchField extends FrameLayout implements FactorAnimator.T
     private static final int ANIMATOR_ID_CLOSE_BUTTON_VISIBLE = 0;
     private static final int ANIMATOR_ID_SEARCH_ICON_VISIBLE = 1;
     private static final int ANIMATOR_ID_SEARCH_FILTERS_WIDTH = 2;
+    private static final float ARTWORK_SEARCH_HINT_BLEND = .60f;
 
     private final BoolAnimator animatorCloseIconVisible = new BoolAnimator(ANIMATOR_ID_CLOSE_BUTTON_VISIBLE, this, CubicBezierInterpolator.EASE_OUT_QUINT, 380, false);
     private final BoolAnimator animatorSearchIconVisible = new BoolAnimator(ANIMATOR_ID_SEARCH_ICON_VISIBLE, this, CubicBezierInterpolator.EASE_OUT_QUINT, 380, true);
@@ -215,8 +218,13 @@ public class FragmentSearchField extends FrameLayout implements FactorAnimator.T
         blurredBackgroundDrawable = drawable;
     }
 
+    private float blurredBackgroundVisibility;
+
     public void setBlurredBackgroundVisibility(float visibility) {
-        final int alpha = (int) (255 * visibility);
+        blurredBackgroundVisibility = visibility;
+        final boolean suppressBlur = !isWhiteBackground && !isSectionBackground
+                && Theme.hasThemeKey(Theme.key_wegram_searchFieldBackground, resourcesProvider);
+        final int alpha = suppressBlur || blurredBackgroundDrawable == null ? 0 : (int) (255 * visibility);
         boolean changed = false;
         if (blurredBackgroundDrawable != null) {
             if (blurredBackgroundDrawable.getAlpha() != alpha) {
@@ -272,20 +280,67 @@ public class FragmentSearchField extends FrameLayout implements FactorAnimator.T
         updateColors();
     }
 
+    private boolean overThemePageArtwork;
+
+    public void setOverThemePageArtwork() {
+        overThemePageArtwork = true;
+        updateColors();
+    }
+
+    private boolean hasThemedSearchBackground() {
+        return !isWhiteBackground && !isSectionBackground && (Theme.hasThemeKey(Theme.key_wegram_searchFieldBackground, resourcesProvider)
+                || getSearchArtwork() != null);
+    }
+
+    private Theme.WegramPageBackground getSearchArtwork() {
+        return overThemePageArtwork ? Theme.getWegramPageBackground(resourcesProvider) : null;
+    }
+
+    private static int getArtworkSearchFillAlpha(Theme.WegramPageBackground artwork) {
+        return switch (artwork.asset()) {
+            case "wegram_root_bg_amber_sky.jpg" -> 51;
+            case "wegram_root_bg_book_pavilion.jpg" -> 115;
+            case "wegram_root_bg_pistachio_cherry.jpg" -> 179;
+            case "wegram_root_bg_apricot_rose.jpg" -> 128;
+            case "wegram_root_bg_obsidian_gold.jpg", "wegram_root_bg_misty_celadon.jpg" -> 204;
+            default -> 255;
+        };
+    }
+
     @Override
     public void updateColors() {
         final boolean isDark = resourcesProvider != null ? resourcesProvider.isDark() : Theme.isCurrentThemeDark();
-        bg = isSectionBackground ?
-            Theme.createRoundRectDrawableShadowed(dp(20), getThemedColor(Theme.key_windowBackgroundWhite)) :
-            Theme.createRoundRectDrawable(dp(20), isWhiteBackground ? getThemedColor(Theme.key_windowBackgroundWhite) : getThemedColor(Theme.key_windowBackgroundWhiteBlackText, isDark ? 0.07f : 0.05f));
-        searchIcon.setColorFilter(getThemedColor(Theme.key_windowBackgroundWhiteBlackText, 0.6f), PorterDuff.Mode.MULTIPLY);
-        closeIcon.setColorFilter(getThemedColor(Theme.key_windowBackgroundWhiteBlackText, 0.6f), PorterDuff.Mode.MULTIPLY);
+        final boolean themedSearch = hasThemedSearchBackground();
+        final int textColor = getThemedColor(Theme.key_windowBackgroundWhiteBlackText);
+        int searchForeground = Theme.multAlpha(textColor, 0.6f);
+        int searchBackground = getThemedColor(Theme.key_windowBackgroundWhite);
+        if (themedSearch) {
+            if (Theme.hasThemeKey(Theme.key_wegram_searchFieldBackground, resourcesProvider)) {
+                searchBackground = getThemedColor(Theme.key_wegram_searchFieldBackground);
+            }
+            searchForeground = getThemedColor(Theme.key_actionBarDefaultSearchPlaceholder);
+            final Theme.WegramPageBackground artwork = getSearchArtwork();
+            if (artwork != null) {
+                // Strengthen the hint first so the search field needs less tint over the image.
+                searchForeground = ColorUtils.blendARGB(searchForeground, textColor, ARTWORK_SEARCH_HINT_BLEND);
+                searchBackground = ColorUtils.setAlphaComponent(searchBackground,
+                        Math.min(Color.alpha(searchBackground), getArtworkSearchFillAlpha(artwork)));
+            }
+        } else if (!isSectionBackground && !isWhiteBackground) {
+            searchBackground = Theme.multAlpha(textColor, isDark ? 0.07f : 0.05f);
+        }
+        bg = isSectionBackground
+                ? Theme.createRoundRectDrawableShadowed(dp(20), searchBackground)
+                : Theme.createRoundRectDrawable(dp(20), searchBackground);
+        searchIcon.setColorFilter(searchForeground, PorterDuff.Mode.MULTIPLY);
+        closeIcon.setColorFilter(searchForeground, PorterDuff.Mode.MULTIPLY);
         closeIcon.setBackground(Theme.createSelectorDrawable(getThemedColor(Theme.key_listSelector), 1, dp(17)));
-        editText.setHintTextColor(getThemedColor(Theme.key_windowBackgroundWhiteBlackText, 0.5f));
-        editText.setTextColor(getThemedColor(Theme.key_windowBackgroundWhiteBlackText));
+        editText.setHintTextColor(themedSearch ? searchForeground : Theme.multAlpha(textColor, 0.5f));
+        editText.setTextColor(textColor);
         editText.setCursorColor(getThemedColor(Theme.key_groupcreate_cursor));
         if (blurredBackgroundDrawable != null) {
             blurredBackgroundDrawable.updateColors();
+            setBlurredBackgroundVisibility(blurredBackgroundVisibility);
         }
 
         for (int i = 0, N = additionalIconsLayout.getChildCount(); i < N; i++) {
@@ -293,7 +348,7 @@ public class FragmentSearchField extends FrameLayout implements FactorAnimator.T
             if (view instanceof ActionBarMenuItem) {
                 final ActionBarMenuItem item = (ActionBarMenuItem) view;
                 if (item.getIconView() != null) {
-                    item.getIconView().setColorFilter(getThemedColor(Theme.key_windowBackgroundWhiteBlackText, 0.6f), PorterDuff.Mode.MULTIPLY);
+                    item.getIconView().setColorFilter(searchForeground, PorterDuff.Mode.MULTIPLY);
                 }
                 view.setBackground(Theme.createSelectorDrawable(getThemedColor(Theme.key_listSelector), 1, dp(17)));
             }
@@ -311,16 +366,14 @@ public class FragmentSearchField extends FrameLayout implements FactorAnimator.T
     public void addColorKeys(HashSet<Integer> colors) {
         colors.add(Theme.key_windowBackgroundWhite);
         colors.add(Theme.key_windowBackgroundWhiteBlackText);
+        colors.add(Theme.key_wegram_searchFieldBackground);
+        colors.add(Theme.key_actionBarDefaultSearchPlaceholder);
         colors.add(Theme.key_listSelector);
         colors.add(Theme.key_groupcreate_cursor);
     }
 
     private int getThemedColor(int key) {
         return Theme.getColor(key, resourcesProvider);
-    }
-
-    private int getThemedColor(int key, float alpha) {
-        return Theme.multAlpha(getThemedColor(key), alpha);
     }
 
     private Runnable onCloseSearch;

@@ -57,10 +57,8 @@ public class URLSpanMono extends MetricAffectingSpan {
         p.setTextSize(AndroidUtilities.dp(SharedConfig.fontSize - 1));
         if (currentType == 2) {
             p.setColor(0xffffffff);
-        } else if (currentType == 1) {
-            p.setColor(Theme.getColor(Theme.key_chat_messageTextOut));
-        } else {
-            p.setColor(Theme.getColor(Theme.key_chat_messageTextIn));
+        } else if (p.linkColor == 0) {
+            p.setColor(Theme.getColor(currentType == 1 ? Theme.key_chat_messageTextOut : Theme.key_chat_messageTextIn));
         }
         if (style != null) {
             style.applyStyle(p);

@@ -41,7 +41,7 @@ public class UnreadCounterTextView extends View {
     float replaceProgress = 1f;
     boolean animatedFromBottom;
     int textColor;
-    int panelBackgroundColor;
+    int counterTextColor;
     int counterColor;
     CharSequence lastText;
 
@@ -233,11 +233,12 @@ public class UnreadCounterTextView extends View {
         if (textColor != color) {
             layoutPaint.setColor(textColor = color);
         }
-        color = Theme.getColor(Theme.key_chat_messagePanelBackground, getResourceProvider());
-        if (panelBackgroundColor != color) {
-            textPaint.setColor(panelBackgroundColor = color);
+        final boolean usePreset = currentCounterString != null && Theme.usesStandardInChatUnreadBadge(getResourceProvider());
+        color = Theme.getColor(usePreset ? WegramUnreadBadgeColors.textKey(false) : Theme.key_chat_messagePanelBackground, getResourceProvider());
+        if (counterTextColor != color) {
+            textPaint.setColor(counterTextColor = color);
         }
-        color = Theme.getColor(Theme.key_chat_goDownButtonCounterBackground, getResourceProvider());
+        color = Theme.getColor(usePreset ? WegramUnreadBadgeColors.backgroundKey(false) : Theme.key_chat_goDownButtonCounterBackground, getResourceProvider());
         if (counterColor != color) {
             paint.setColor(counterColor = color);
         }

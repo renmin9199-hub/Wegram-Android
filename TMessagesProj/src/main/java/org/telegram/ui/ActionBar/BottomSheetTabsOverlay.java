@@ -534,6 +534,12 @@ public class BottomSheetTabsOverlay extends View {
         }
 
         BottomSheetTabs.WebTabData tab = sheet.saveState();
+        if (tab == null || !tab.belongsTo(tabsView.currentAccount)) {
+            dismissingSheet = null;
+            if (tab != null) tab.destroy();
+            sheet.release();
+            return false;
+        }
         dismissingTab = tabsView.pushTab(tab);
         post(() -> {
             if (sheet != null && sheet.getWindowView() != null) {
@@ -552,14 +558,15 @@ public class BottomSheetTabsOverlay extends View {
             @Override
             public void onAnimationEnd(Animator animation) {
                 View view = tab.webView != null ? tab.webView : tab.view2;
-                if (view != null && tab.previewBitmap == null && tab.viewWidth > 0 && tab.viewHeight > 0) {
+                if (!tab.destroyed && view != null && tab.previewBitmap == null && tab.viewWidth > 0 && tab.viewHeight > 0) {
                     if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
                         renderHardwareViewToBitmap(view, -tab.viewScroll, b -> {
-                            tab.previewBitmap = b;
+                            if (!tab.destroyed) tab.previewBitmap = b;
                             sheet.getWindowView().setDrawingFromOverlay(false);
                             sheet.release();
                         });
                         dismissingSheet = null;
+                        dismissingTab = null;
                         invalidate();
                         return;
                     } else {
@@ -572,6 +579,7 @@ public class BottomSheetTabsOverlay extends View {
                 sheet.getWindowView().setDrawingFromOverlay(false);
                 sheet.release();
                 dismissingSheet = null;
+                dismissingTab = null;
                 invalidate();
             }
         });

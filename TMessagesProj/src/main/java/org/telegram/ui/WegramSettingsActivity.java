@@ -5,8 +5,6 @@ import android.os.Bundle;
 import android.text.TextUtils;
 import android.view.View;
 
-import androidx.core.graphics.ColorUtils;
-
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.BuildConfig;
 import org.telegram.messenger.ChatObject;
@@ -17,6 +15,7 @@ import org.telegram.messenger.UnreadFirstSettings;
 import org.telegram.messenger.UserConfig;
 import org.telegram.messenger.WegramChatPreferences;
 import org.telegram.messenger.WegramDeveloperTools;
+import org.telegram.messenger.WegramPublicUpdateCheck;
 import org.telegram.messenger.WegramTestUpdatePackage;
 import org.telegram.messenger.WegramDisplayPreferences;
 import org.telegram.messenger.WegramLinks;
@@ -25,11 +24,11 @@ import org.telegram.messenger.browser.Browser;
 import org.telegram.tgnet.ConnectionsManager;
 import org.telegram.tgnet.TLRPC;
 import org.telegram.ui.ActionBar.ActionBar;
-import org.telegram.ui.ActionBar.Theme;
-import org.telegram.ui.ActionBar.ThemeBind;
+import org.telegram.ui.ActionBar.ActionBarMenuItem;
 import org.telegram.ui.Cells.TextCheckCell;
 import org.telegram.ui.Components.BulletinFactory;
 import org.telegram.ui.Components.IconBackgroundColors;
+import org.telegram.ui.Components.RecyclerListView;
 import org.telegram.ui.Components.UItem;
 import org.telegram.ui.Components.UniversalAdapter;
 import org.telegram.ui.Components.UniversalFragment;
@@ -58,12 +57,15 @@ public final class WegramSettingsActivity extends UniversalFragment implements N
     private static final int BOT_BOX = 23;
     private static final int PUBLIC_UPDATES = 24;
     private static final int UNREPLIED = 25;
-    private static final int SECTION_GAP = 8;
+    private static final int FEATURE_GUIDE = 26;
+    private static final int SYNC = 27;
     private static final long CHANNEL_RESOLVE_TIMEOUT_MS = 20_000L;
 
     private long owner;
     private long session;
     private ChannelOpen pendingChannel;
+    private boolean publicUpdateAvailable;
+    private ActionBarMenuItem featureGuideHelp;
 
     public WegramSettingsActivity(int account) {
         setCurrentAccount(account);
@@ -94,6 +96,14 @@ public final class WegramSettingsActivity extends UniversalFragment implements N
     }
 
     @Override
+    public void onBecomeFullyVisible() {
+        super.onBecomeFullyVisible();
+        if (publicUpdateAvailable != WegramPublicUpdateCheck.hasAvailableUpdate(getContext())) {
+            refreshSettings(false);
+        }
+    }
+
+    @Override
     public void onPause() {
         cancelChannelOpen();
         super.onPause();
@@ -109,36 +119,40 @@ public final class WegramSettingsActivity extends UniversalFragment implements N
     }
 
     @Override
+    protected boolean useSimpleActionBar() {
+        return true;
+    }
+
+    @Override
+    public boolean isSupportEdgeToEdge() {
+        return true;
+    }
+
+    @Override
+    protected RecyclerListView getListViewForSimpleGlass() {
+        return listView;
+    }
+
+    @Override
     public View createView(Context context) {
         setHasOwnBackground(true);
         View view = super.createView(context);
-        ThemeBind.backgroundColor(view, Theme.key_windowBackgroundWhite, getResourceProvider());
-        listView.setBackground(null);
+        featureGuideHelp = simpleActionBar.createMenu().addItem(FEATURE_GUIDE, R.drawable.msg_help);
+        featureGuideHelp.setContentDescription(text(R.string.WgFeatureGuide));
+        simpleActionBar.setActionBarMenuOnItemClick(new ActionBar.ActionBarMenuOnItemClick() {
+            @Override
+            public void onItemClick(int id) {
+                if (id == -1) {
+                    finishFragment();
+                } else if (id == FEATURE_GUIDE) {
+                    openFeatureGuide();
+                }
+            }
+        });
         listView.adapter.setApplyBackground(false);
-        listView.setSections(true);
-        listView.setSectionOutlineColorKey(Theme.key_divider);
+        listView.setSections();
+        listView.setSectionsDrawBackground(true);
         return view;
-    }
-
-    @Override
-    public ActionBar createActionBar(Context context) {
-        ActionBar bar = super.createActionBar(context);
-        ThemeBind.backgroundColor(bar, Theme.key_windowBackgroundWhite, getResourceProvider());
-        ThemeBind.actionBarTitleColor(bar, Theme.key_windowBackgroundWhiteBlackText, getResourceProvider());
-        ThemeBind.actionBarItemsColor(bar, Theme.key_windowBackgroundWhiteBlackText, getResourceProvider(), false);
-        ThemeBind.actionBarItemsBackgroundColor(bar, Theme.key_actionBarWhiteSelector, getResourceProvider(), false);
-        bar.setCastShadows(false);
-        return bar;
-    }
-
-    @Override
-    public boolean isLightStatusBar() {
-        return ColorUtils.calculateLuminance(getThemedColor(Theme.key_windowBackgroundWhite)) > 0.7f;
-    }
-
-    @Override
-    public int getNavigationBarColor() {
-        return getThemedColor(Theme.key_windowBackgroundWhite);
     }
 
     private String text(int resource) {
@@ -149,6 +163,7 @@ public final class WegramSettingsActivity extends UniversalFragment implements N
         if (listView == null || getContext() == null) return;
         if (simpleActionBar != null) simpleActionBar.setTitle(getTitle());
         else if (actionBar != null) actionBar.setTitle(getTitle());
+        if (featureGuideHelp != null) featureGuideHelp.setContentDescription(text(R.string.WgFeatureGuide));
         listView.adapter.update(animated);
     }
 
@@ -168,22 +183,20 @@ public final class WegramSettingsActivity extends UniversalFragment implements N
                 IconBackgroundColors.PURPLE, R.drawable.wg_settings_disable_next_channel));
         items.add(WegramSettingsRows.toggle(UNREAD_FIRST, text(R.string.WgUnreadFirst), UnreadFirstSettings.isEnabled(),
                 IconBackgroundColors.BLUE_LIGHT, R.drawable.wg_settings_unread_first));
-        items.add(WegramSettingsRows.hint(text(R.string.WgUnrepliedDescription)));
-
-        items.add(UItem.asSpace(SECTION_GAP));
+        items.add(UItem.asShadow(null));
 
         items.add(WegramSettingsRows.header(text(R.string.WgMessageActionsSection)));
-        items.add(WegramSettingsRows.action(MESSAGE_MENU, text(R.string.WgSettingsAdjustMessageMenu),
-                IconBackgroundColors.PURPLE, R.drawable.wg_settings_message_menu));
-        items.add(WegramSettingsRows.action(INPUT_EDIT_MENU, text(R.string.WgSettingsAdjustInputEditMenu),
-                IconBackgroundColors.PURPLE, R.drawable.wg_settings_input_edit));
-        items.add(WegramSettingsRows.action(QUICK_REPLIES, text(R.string.WgSettingsConfigureQuickReplies),
-                IconBackgroundColors.CYAN, R.drawable.wg_settings_quick_replies));
-        items.add(WegramSettingsRows.action(FORWARD_GROUPS, text(R.string.WgSettingsConfigureForwardGroups),
-                IconBackgroundColors.CYAN, R.drawable.wg_settings_forward_groups));
+        items.add(WegramAboutActivity.infoLink(MESSAGE_MENU, IconBackgroundColors.PURPLE,
+                R.drawable.wg_settings_message_menu, text(R.string.WgSettingsAdjustMessageMenu), null));
+        items.add(WegramAboutActivity.infoLink(INPUT_EDIT_MENU, IconBackgroundColors.PURPLE,
+                R.drawable.wg_settings_input_edit, text(R.string.WgSettingsAdjustInputEditMenu), null));
+        items.add(WegramAboutActivity.infoLink(QUICK_REPLIES, IconBackgroundColors.CYAN,
+                R.drawable.wg_settings_quick_replies, text(R.string.WgSettingsConfigureQuickReplies), null));
+        items.add(WegramAboutActivity.infoLink(FORWARD_GROUPS, IconBackgroundColors.CYAN,
+                R.drawable.wg_settings_forward_groups, text(R.string.WgSettingsConfigureForwardGroups), null));
         items.add(WegramSettingsRows.toggle(TEXT_LINK_PREVIEW, text(R.string.WgTextLinkPreview), WegramChatPreferences.isLinkPreviewEnabled(),
                 IconBackgroundColors.BLUE, R.drawable.wg_settings_link_preview));
-        items.add(UItem.asSpace(20, SECTION_GAP));
+        items.add(UItem.asShadow(null));
 
         items.add(WegramSettingsRows.header(text(R.string.WgDisplayRemindersSection)));
         items.add(WegramSettingsRows.toggle(SHOW_USER_ID, text(R.string.WgShowUserId), WegramDisplayPreferences.showUserId(),
@@ -193,10 +206,13 @@ public final class WegramSettingsActivity extends UniversalFragment implements N
         items.add(WegramSettingsRows.toggle(HIDE_OTHER_BIRTHDAYS, text(R.string.WgHideOtherBirthdays), WegramDisplayPreferences.hideOthersBirthdayReminder(),
                 IconBackgroundColors.ORANGE_DEEP, R.drawable.wg_settings_hide_birthday_alerts));
 
-        items.add(UItem.asSpace(SECTION_GAP));
+        items.add(UItem.asShadow(null));
+        items.add(WegramAboutActivity.infoLink(SYNC, IconBackgroundColors.BLUE, R.drawable.msg_saved,
+                text(R.string.WgSyncTitle), null));
+        items.add(UItem.asShadow(null));
         items.add(WegramSettingsRows.header(text(R.string.WgAboutAndSupport)));
-        items.add(WegramSettingsRows.action(BOT_BOX, text(R.string.WgBotBox),
-                IconBackgroundColors.BLUE, R.drawable.msg_bots));
+        items.add(WegramAboutActivity.infoLink(BOT_BOX, IconBackgroundColors.BLUE, R.drawable.msg_bots,
+                text(R.string.WgBotBox), null));
         items.add(WegramAboutActivity.infoLink(WEBSITE, IconBackgroundColors.BLUE, R.drawable.msg_openin,
                 text(R.string.WgSupportWebsite), WegramLinks.SITE));
         items.add(WegramAboutActivity.infoLink(OFFICIAL_CHANNEL, IconBackgroundColors.BLUE_DEEP, R.drawable.msg_channel,
@@ -212,11 +228,24 @@ public final class WegramSettingsActivity extends UniversalFragment implements N
         items.add(WegramAboutActivity.infoLink(ABOUT, IconBackgroundColors.CYAN, R.drawable.msg_info,
                 text(R.string.WgAboutWegram), null));
         if (WegramTestUpdatePackage.isPublicBetaAvailable(getContext())) {
-            items.add(WegramSettingsRows.action(PUBLIC_UPDATES, text(R.string.WgPublicUpdatesCheck),
-                    IconBackgroundColors.BLUE, R.drawable.msg_download));
+            publicUpdateAvailable = WegramPublicUpdateCheck.hasAvailableUpdate(getContext());
+            items.add(WegramAboutActivity.infoLink(PUBLIC_UPDATES, IconBackgroundColors.BLUE, R.drawable.msg_download,
+                    text(publicUpdateAvailable ? R.string.WgPublicUpdatesAvailable : R.string.WgPublicUpdatesCheck), null));
         }
         if (BuildConfig.WEGRAM_DEVELOPER_FEATURES && WegramDeveloperTools.isEnabled(getContext())) {
-            items.add(WegramSettingsRows.action(TEST_UPDATES, text(R.string.WgTestUpdatesTitle), text(R.string.WgTestUpdatesSummary)));
+            items.add(WegramAboutActivity.infoLink(TEST_UPDATES, IconBackgroundColors.ORANGE, R.drawable.msg_download,
+                    text(R.string.WgTestUpdatesTitle), text(R.string.WgTestUpdatesSummary)));
+        }
+        items.add(UItem.asShadow(null));
+        items.add(WegramAboutActivity.infoLink(FEATURE_GUIDE, IconBackgroundColors.BLUE, R.drawable.msg_help,
+                text(R.string.WgFeatureGuide), null));
+        items.add(UItem.asShadow(null));
+    }
+
+    private void openFeatureGuide() {
+        if (owner != 0 && currentAccount == UserConfig.selectedAccount && owner == getUserConfig().getClientUserId()
+                && session != 0 && session == getUserConfig().getLocalDataSession(owner)) {
+            presentFragment(new WegramFeatureGuideActivity(currentAccount));
         }
     }
 
@@ -227,6 +256,15 @@ public final class WegramSettingsActivity extends UniversalFragment implements N
             return;
         }
         switch (item.id) {
+            case SYNC:
+                if (currentAccount == UserConfig.selectedAccount && session != 0
+                        && session == getUserConfig().getLocalDataSession(owner)) {
+                    presentFragment(new WegramSyncActivity(currentAccount));
+                }
+                return;
+            case FEATURE_GUIDE:
+                openFeatureGuide();
+                return;
             case MANAGED:
                 if (item.checked == ManagedFolderPrefs.isVisible(currentAccount)) {
                     ((TextCheckCell) view).setChecked(!item.checked);

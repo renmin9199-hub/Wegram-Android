@@ -442,7 +442,7 @@ public class StoryPrivacySelector extends View {
 
     public static void save(int currentAccount, StoryPrivacyBottomSheet.StoryPrivacy privacy) {
         if (privacy == null) {
-            MessagesController.getInstance(currentAccount).getMainSettings().edit().remove("story_privacy2").apply();
+            org.telegram.messenger.NativeAccountCache.ownerSettings(currentAccount).edit().remove("story_privacy2").apply();
             return;
         }
         SerializedData calc = new SerializedData(true);
@@ -450,14 +450,14 @@ public class StoryPrivacySelector extends View {
         SerializedData data = new SerializedData(calc.length());
         calc.cleanup();
         write(data, privacy);
-        SharedPreferences prefs = MessagesController.getInstance(currentAccount).getMainSettings();
+        SharedPreferences prefs = org.telegram.messenger.NativeAccountCache.ownerSettings(currentAccount);
         prefs.edit().putString("story_privacy2", Utilities.bytesToHex(data.toByteArray())).apply();
         data.cleanup();
     }
 
     private static StoryPrivacyBottomSheet.StoryPrivacy getSaved(int currentAccount) {
         try {
-            SharedPreferences prefs = MessagesController.getInstance(currentAccount).getMainSettings();
+            SharedPreferences prefs = org.telegram.messenger.NativeAccountCache.ownerSettings(currentAccount);
             String hex = prefs.getString("story_privacy2", null);
             if (hex == null) {
                 return new StoryPrivacyBottomSheet.StoryPrivacy();
@@ -497,7 +497,7 @@ public class StoryPrivacySelector extends View {
         entry.privacyRules.clear();
         entry.privacyRules.addAll(entry.privacy.rules);
         if (UserConfig.getInstance(currentAccount).isPremium()) {
-            entry.period = MessagesController.getInstance(currentAccount).getMainSettings().getInt("story_period", 86400);
+            entry.period = org.telegram.messenger.NativeAccountCache.ownerSettings(currentAccount).getInt("story_period", 86400);
         } else {
             entry.period = 86400;
         }

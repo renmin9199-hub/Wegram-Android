@@ -57,7 +57,7 @@ def check_source():
     require(not re.search(r"(?i)Tools[/\\]+tests|project\(['\"]:TMessagesProj_AppTests", app_gradle + library_gradle),
             "Product Gradle refers to a host fixture directory or test app module")
     require("if (wegramDev || hasDevelopmentConfig || injectedTestOnly)" in app_gradle
-            and "if (wegramOfficialRelease || wegramPlayRelease)" in app_gradle,
+            and "if (wegramOfficialRelease || wegramPlayRelease || wegramWebsiteApkMatrix)" in app_gradle,
             "Explicit official/Play developer-input guard changed; review release build flags")
     require(re.search(r"WEGRAM_PUBLIC_BETA['\"].*?wegramPublicBeta.*?wegramOfficialRelease.*?wegramPlayRelease",
                       library_gradle, re.S),
@@ -73,6 +73,20 @@ def check_source():
             and 'applicationIdSuffix ".beta"' in developer[1]
             and "signingConfig signingConfigs.release" in developer[1],
             "Developer variant channel gating changed; re-audit package identity before installing")
+
+    website_manifest = (ROOT / "TMessagesProj_App/src/websiteRelease/AndroidManifest.xml").read_text(encoding="utf-8")
+    play_manifest = (ROOT / "TMessagesProj_App/src/playRelease/AndroidManifest.xml").read_text(encoding="utf-8")
+    require('src/websiteRelease/AndroidManifest.xml' in app_gradle
+            and 'android.intent.action.INSTALL_PACKAGE' in website_manifest
+            and 'application/vnd.android.package-archive' in website_manifest
+            and 'android.intent.action.INSTALL_PACKAGE' not in play_manifest,
+            "Installer discovery must be scoped to website builds")
+    for config in (ROOT / "TMessagesProj/config/release").glob("AndroidManifest*.xml"):
+        manifest = config.read_text(encoding="utf-8")
+        require('android:name="com.google.android.maps.v2.API_KEY" android:value="${wegramMapsKey}"' in manifest,
+                f"Missing channel-configured Maps key in {config.name}")
+        require(re.search(r'android:name="org\.telegram\.messenger\.GcmPushListenerService"\s+android:exported="false"', manifest),
+                f"Push service export changed in {config.name}")
 
     # Test sources should stay under Tools/tests or the separately built test app.
     for app in ("TMessagesProj", "TMessagesProj_App"):

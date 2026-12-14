@@ -11,7 +11,7 @@ from zipfile import BadZipFile, ZipFile
 
 from apk_release import inspect_apk, inspect_archive
 from generate_release import evidence_manifest
-from release_common import ABI, PACKAGE, SIGNER, git, sha256, write_json
+from release_common import ABI, APK_ABIS, PACKAGE, SIGNER, architecture_apk_name, git, sha256, write_json
 from source_release import committed_source, prepare_source, snapshot
 
 
@@ -92,6 +92,33 @@ defaultConfig.versionCode * 10 + variant.productFlavors.get(0).abiVersionCode
             check_release(args, report)
         self.assertEqual(report['checks']['buildEvidence'], 'PASS')
 
+    def test_matrix_manifest_exposes_only_runtime_verified_alternates(self):
+        evidence = copy.deepcopy(self.evidence)
+        evidence['gradleArguments'].remove(f'-Pandroid.injected.build.abi={ABI}')
+        evidence['gradleArguments'] += ['-PwegramOfficialRelease=true', '-PwegramWebsiteApkMatrix=true']
+        libraries = {abi: {'libtmessages.49.so': {'size': 100}} for abi in APK_ABIS['universal']}
+        artifacts = [
+            dict(self.facts, abi=abi, abis=list(abis), payloadSha256='0' * 64,
+                 apkFileName=architecture_apk_name('13.2.2', 73909, abi),
+                 apkSha256=self.facts['apkSha256'] if abi == ABI else str(index) * 64,
+                 nativeLibraries={key: libraries[key] for key in abis})
+            for index, (abi, abis) in enumerate(APK_ABIS.items())
+        ]
+        report_path = self.root / 'architecture-report.json'
+        write_json(report_path, dict(schemaVersion=1, staticStatus='PASS', gitCommit=self.commit, artifacts=artifacts))
+        evidence['architectureReportSha256'] = sha256(report_path)
+        write_json(self.receipt, evidence)
+        runtime_path = self.root / 'abi-runtime.json'
+        write_json(runtime_path, dict(schemaVersion=1, runs=[
+            dict(apkSha256=artifacts[1]['apkSha256'], processAbi='armeabi-v7a', evidence='QA run',
+                 checks=dict(installAndLaunch='PASS', upgradePreservesAccountData='PASS',
+                             networkAndDatabase='PASS', mediaAndCalls='PASS', lowMemoryMultiAccount='PASS')),
+        ]))
+        manifest = evidence_manifest(self.repo, self.git, self.receipt, self.facts, 'public-beta', abi_runtime=runtime_path)
+        self.assertEqual([item['abi'] for item in manifest['architectureDownloads']], ['armeabi-v7a'])
+        self.assertEqual(manifest['abi'], ABI)
+        self.assertEqual(manifest['architectureRuntimeSha256'], sha256(runtime_path))
+
     def test_preflight_requires_forwarding_regression_on_locked_checkout(self):
         from verify_release import CONFIG, check_release
         from argparse import Namespace
@@ -101,6 +128,7 @@ defaultConfig.versionCode * 10 + variant.productFlavors.get(0).abiVersionCode
         args = Namespace(mode='preflight', apk=self.apk, manifest=path, evidence=self.receipt, repo=self.repo,
                          git=self.git, build_tools=self.root, java=None, public_config=CONFIG)
         with (patch('verify_release.inspect_apk', return_value=self.facts),
+              patch('verify_release.apk_xml'), patch('verify_release.check_website_manifest'),
               patch('verify_release.verify_preflight', return_value={'githubMainCommit': self.commit}),
               patch('verify_release.run_forwarding_regression') as regression):
             report = {'checks': {}}
@@ -119,6 +147,33 @@ defaultConfig.versionCode * 10 + variant.productFlavors.get(0).abiVersionCode
                     check_release(args, {'checks': {}})
             finally:
                 dirty.unlink()
+
+    def test_signed_website_manifest_requires_installer_private_push_and_maps(self):
+        from xml.etree import ElementTree as ET
+        from verify_release import check_website_manifest
+
+        template = '''<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+          <queries><intent><action android:name="android.intent.action.INSTALL_PACKAGE" />
+          <data android:scheme="content" android:mimeType="application/vnd.android.package-archive" /></intent></queries>
+          <application>
+            <service android:name="org.telegram.messenger.GcmPushListenerService" android:exported="false" />
+            <meta-data android:name="com.google.android.maps.v2.API_KEY" android:value="fixture-key" />
+            <meta-data android:name="app.wegram.maps.MODE" android:value="embedded" />
+          </application>
+        </manifest>'''
+        check_website_manifest(ET.fromstring(template))
+        external = template.replace('embedded', 'external')
+        check_website_manifest(ET.fromstring(external.replace('fixture-key', '')))
+        for invalid in (external, template.replace('fixture-key', ''), template.replace('embedded', 'unknown')):
+            with self.assertRaisesRegex(ValueError, 'Maps'):
+                check_website_manifest(ET.fromstring(invalid))
+        for field, current, replacement in (
+            ('installer', 'android.intent.action.INSTALL_PACKAGE', 'android.intent.action.VIEW'),
+            ('push', 'android:exported="false"', 'android:exported="true"'),
+            ('Maps', 'fixture-key', '${wegramMapsKey}'),
+        ):
+            with self.subTest(field=field), self.assertRaisesRegex(ValueError, field):
+                check_website_manifest(ET.fromstring(template.replace(current, replacement)))
 
     def test_stale_source_manifest_version(self):
         path = self.repo / 'WEGRAM_SOURCE_MANIFEST.json'

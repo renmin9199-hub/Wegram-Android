@@ -70,6 +70,8 @@ public class WebInstantView {
     public final HashMap<String, Bitmap> loadedPhotos = new HashMap<>();
     public static final HashMap<TLRPC.WebPage, WebInstantView> instants = new HashMap<>();
 
+    private org.telegram.messenger.LocalAccountSession sourceLogin;
+
     public static Runnable generate(WebView webView, boolean unsafe, Utilities.Callback<WebInstantView> whenDone) {
         if (whenDone == null) return null;
         if (webView == null) {
@@ -80,6 +82,7 @@ public class WebInstantView {
         final boolean[] cancelled = new boolean[] { false };
 
         final WebInstantView instant = new WebInstantView();
+        if (webView instanceof BotWebViewContainer.MyWebView source) instant.sourceLogin = source.webLogin;
         instant.url = webView.getUrl();
 
         final Timer t = Timer.create("WebInstantView");
@@ -322,7 +325,7 @@ public class WebInstantView {
 
     public void readHTML(String url, InputStream stream, Utilities.Callback<JSONObject> whenDone) {
         if (whenDone == null) return;
-        if (stream == null) {
+        if (stream == null || sourceLogin != null && !sourceLogin.isCurrent()) {
             whenDone.run(null);
             return;
         }
@@ -362,6 +365,16 @@ public class WebInstantView {
         container.addView(webViewContainer);
 
         final WebView webView = new WebView(context);
+        if (sourceLogin != null && !AccountWebViewProfile.attach(webView, sourceLogin)) {
+            container.removeView(webViewContainer);
+            webView.destroy();
+            try {
+                stream.close();
+            } catch (IOException ignored) {
+            }
+            whenDone.run(null);
+            return;
+        }
         final WebSettings settings = webView.getSettings();
         settings.setAllowContentAccess(false);
         settings.setDatabaseEnabled(false);

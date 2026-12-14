@@ -230,7 +230,8 @@ public class ThemesHorizontalListCell extends RecyclerListView implements Notifi
                         if (bytes[a] == '\n') {
                             linesRead++;
                             int len = a - start + 1;
-                            String line = new String(bytes, start, len - 1, "UTF-8");
+                            int lineEnd = a > start && bytes[a - 1] == '\r' ? a - 1 : a;
+                            String line = new String(bytes, start, lineEnd - start, "UTF-8");
                             if (line.startsWith("WLS=")) {
                                 String wallpaperLink = line.substring(4);
                                 Uri uri = Uri.parse(wallpaperLink);

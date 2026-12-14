@@ -118,6 +118,12 @@ public class ChannelMonetizationLayout extends SiblingRecyclerPagerLayout implem
     private final BaseFragment fragment;
     private final Theme.ResourcesProvider resourcesProvider;
     private final int currentAccount;
+    private final org.telegram.messenger.LocalAccountSession accountLogin;
+
+    public boolean belongsTo(int account) {
+        return account == currentAccount && accountLogin.isCurrent();
+    }
+
     public final long dialogId;
     private TL_stories.TL_premium_boostsStatus boostsStatus;
     private int currentBoostLevel;
@@ -223,6 +229,7 @@ public class ChannelMonetizationLayout extends SiblingRecyclerPagerLayout implem
         this.resourcesProvider = resourcesProvider;
 
         this.currentAccount = currentAccount;
+        accountLogin = org.telegram.messenger.LocalAccountSession.capture(currentAccount);
         this.dialogId = dialogId;
         initLevel();
 
@@ -943,7 +950,7 @@ public class ChannelMonetizationLayout extends SiblingRecyclerPagerLayout implem
 
     @Override
     protected void onDetachedFromWindow() {
-        instance = null;
+        if (instance == this) instance = null;
         super.onDetachedFromWindow();
         if (actionBar != null) {
             actionBar.setCastShadows(true);

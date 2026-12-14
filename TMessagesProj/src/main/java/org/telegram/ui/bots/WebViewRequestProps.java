@@ -1,5 +1,7 @@
 package org.telegram.ui.bots;
 
+import org.telegram.messenger.LocalAccountSession;
+
 
 import android.net.Uri;
 import android.text.TextUtils;
@@ -13,6 +15,11 @@ import org.telegram.tgnet.TLRPC;
 public class WebViewRequestProps {
 
     public int currentAccount;
+    LocalAccountSession login;
+
+    public boolean isCurrentLogin() {
+        return login != null && login.account() == currentAccount && login.isCurrent();
+    }
     public long peerId;
     public long botId;
     public long queryId;
@@ -54,6 +61,7 @@ public class WebViewRequestProps {
     ) {
         WebViewRequestProps p = new WebViewRequestProps();
         p.currentAccount = currentAccount;
+        p.login = LocalAccountSession.capture(currentAccount);
         p.peerId = peerId;
         p.botId = botId;
         p.buttonText = buttonText;
@@ -92,7 +100,7 @@ public class WebViewRequestProps {
             return false;
         final WebViewRequestProps p = (WebViewRequestProps) obj;
         return (
-            currentAccount == p.currentAccount &&
+            currentAccount == p.currentAccount && java.util.Objects.equals(login, p.login) &&
             peerId == p.peerId &&
             botId == p.botId &&
             TextUtils.equals(buttonUrl, p.buttonUrl) &&

@@ -12,9 +12,8 @@ import org.telegram.messenger.FileLog;
 import org.telegram.messenger.R;
 import org.telegram.messenger.WegramLinks;
 import org.telegram.messenger.browser.Browser;
-import org.telegram.ui.ActionBar.Theme;
-import org.telegram.ui.ActionBar.ThemeBind;
 import org.telegram.ui.Components.IconBackgroundColors;
+import org.telegram.ui.Components.RecyclerListView;
 import org.telegram.ui.Components.UItem;
 import org.telegram.ui.Components.UniversalAdapter;
 import org.telegram.ui.Components.UniversalFragment;
@@ -33,16 +32,32 @@ final class WegramAboutActivity extends UniversalFragment {
     }
 
     @Override
+    protected boolean useSimpleActionBar() {
+        return true;
+    }
+
+    @Override
+    public boolean isSupportEdgeToEdge() {
+        return true;
+    }
+
+    @Override
+    protected RecyclerListView getListViewForSimpleGlass() {
+        return listView;
+    }
+
+    @Override
     public View createView(Context context) {
         try {
             installedPackage = context.getPackageManager().getPackageInfo(context.getPackageName(), 0);
         } catch (PackageManager.NameNotFoundException e) {
             FileLog.e(e);
         }
+        setHasOwnBackground(true);
         View view = super.createView(context);
-        listView.setSections(true);
-        ThemeBind.backgroundColor(view, Theme.key_windowBackgroundGray, getResourceProvider());
-        listView.setSectionOutlineColorKey(Theme.key_divider);
+        listView.adapter.setApplyBackground(false);
+        listView.setSections();
+        listView.setSectionsDrawBackground(true);
         return view;
     }
 
@@ -55,17 +70,17 @@ final class WegramAboutActivity extends UniversalFragment {
     protected void fillItems(ArrayList<UItem> items, UniversalAdapter adapter) {
         items.add(WegramSettingsRows.header("Wegram"));
         items.add(WegramSettingsRows.hint(installedVersionText()));
+        items.add(UItem.asShadow(null));
         items.add(WegramSettingsRows.header(text(R.string.WgAboutDeveloper)));
         items.add(WegramSettingsRows.hint(WegramLinks.DEVELOPER));
         items.add(infoLink(WEBSITE, IconBackgroundColors.BLUE, R.drawable.msg_openin,
                 text(R.string.WgSupportWebsite), WegramLinks.SITE));
-        items.add(UItem.asSpace(8));
+        items.add(UItem.asShadow(null));
         items.add(WegramSettingsRows.header(text(R.string.WgAboutLicense)));
         items.add(WegramSettingsRows.hint(text(R.string.WgAboutGplNotice)));
         items.add(infoLink(OPEN_SOURCE, IconBackgroundColors.GREEN, R.drawable.msg_link,
                 text(R.string.WgOpenSource), null));
-        items.add(UItem.asSpace(8));
-        items.add(WegramSettingsRows.hint(text(R.string.WgAboutTelegramDisclaimer)));
+        items.add(UItem.asShadow(text(R.string.WgAboutTelegramDisclaimer)));
     }
 
     private String installedVersionText() {

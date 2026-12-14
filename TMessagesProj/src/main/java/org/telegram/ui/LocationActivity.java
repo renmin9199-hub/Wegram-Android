@@ -326,6 +326,10 @@ public class LocationActivity extends BaseFragment implements NotificationCenter
 
     @Override
     public boolean onFragmentCreate() {
+        if (org.telegram.messenger.WegramMaps.handleExternally(chatLocation != null ? chatLocation.geo_point
+                : messageObject != null && messageObject.messageOwner.media != null ? messageObject.messageOwner.media.geo : null)) {
+            return false;
+        }
         super.onFragmentCreate();
         getNotificationCenter().addWeakObserver(this, NotificationCenter.closeChats);
         NotificationCenter.getGlobalInstance().addWeakObserver(this, NotificationCenter.locationPermissionGranted);

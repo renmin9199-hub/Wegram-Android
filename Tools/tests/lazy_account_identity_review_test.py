@@ -46,8 +46,10 @@ class ApplicationLoader {
 class ConnectionsManager {
     static final ConnectionsManager[] Instance = new ConnectionsManager[30];
     static ConnectionsManager getInstanceIfCreated(int account) { return Instance[account]; }
-    boolean mode;
-    boolean isTestBackend() { return mode; }
+    // Supply the native getter directly, including for dormant slots. Different fixture values
+    // exercise both builds and mixed-account selection without starting any connection.
+    static final boolean[] testBuild = new boolean[30];
+    static int native_isTestBackend(int account) { return testBuild[account] ? 1 : 0; }
 """
             + body(connections, "private enum StoredBackend")
             + "\n"
@@ -129,9 +131,17 @@ public class BackendHeaderHarness {
         header(root.resolve("tgnet.dat"), 8, 5, FALSE);
         header(primary, 8, 5, TRUE);
         check(ConnectionsManager.getAccountTestBackend(0), false, "primary production");
+        check(ConnectionsManager.getAccountTestBackend(29), null, "opposite primary must not be adopted");
+        ConnectionsManager.testBuild[29] = true;
         check(ConnectionsManager.getAccountTestBackend(29), true, "dormant high-slot test");
         header(backup, 8, 5, FALSE);
-        check(ConnectionsManager.getAccountTestBackend(29), false, "backup takes precedence");
+        check(ConnectionsManager.getAccountTestBackend(29), true, "opposite backup cannot change the fixed build");
+        ConnectionsManager.testBuild[29] = false;
+        check(ConnectionsManager.getAccountTestBackend(29), null, "matching backup cannot excuse an opposite primary");
+        Files.delete(primary);
+        check(ConnectionsManager.getAccountTestBackend(29), false, "matching backup recovers an absent primary");
+        header(primary, 8, 5, TRUE);
+        ConnectionsManager.testBuild[29] = true;
         Files.write(backup, new byte[8]);
         check(ConnectionsManager.getAccountTestBackend(29), true, "malformed backup falls back to valid primary");
         header(backup, 8, 6, FALSE);
@@ -150,7 +160,6 @@ public class BackendHeaderHarness {
         check(ConnectionsManager.getAccountTestBackend(-1), null, "negative slot");
         if (ConnectionsManager.Instance[29] != null) throw new AssertionError("metadata started connection");
         ConnectionsManager.Instance[29] = new ConnectionsManager();
-        ConnectionsManager.Instance[29].mode = true;
         check(ConnectionsManager.getAccountTestBackend(29), null, "unsupported stored mode is unknown even with a live manager");
         header(primary, 8, 5, TRUE);
         check(ConnectionsManager.getAccountTestBackend(29), true, "matched live mode is confirmed");
@@ -179,6 +188,8 @@ public class BackendHeaderHarness {
         check(LoginActivity.duplicate("123", 0, false), -1, "known test matching phone permits a production login");
         check(LoginActivity.duplicate(null, 123, true), 29, "known test matching identity is a duplicate");
         header(primary, 8, 5, FALSE);
+        check(UserConfig.findProductionAccount(29), -1, "opposite build remains unverified");
+        ConnectionsManager.testBuild[29] = false;
         check(UserConfig.findProductionAccount(29), 29, "prefer freshly confirmed production on the last slot");
         if (ConnectionsManager.Instance[29] != null || ConnectionsManager.Instance[0] != null) {
             throw new AssertionError("production or duplicate lookup started a connection");

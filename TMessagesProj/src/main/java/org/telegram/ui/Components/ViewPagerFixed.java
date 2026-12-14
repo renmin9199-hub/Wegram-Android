@@ -1473,7 +1473,7 @@ public class ViewPagerFixed extends FrameLayout {
 
                 if (counterText != null || currentTab.id != Integer.MAX_VALUE && (isEditing || editingStartAnimationProgress != 0)) {
                     textCounterPaint.setColor(Theme.getColor(backgroundColorKey, resourcesProvider));
-                    if (Theme.hasThemeKey(unreadKey) && Theme.hasThemeKey(unreadOtherKey)) {
+                    if (Theme.hasThemeKey(unreadKey, resourcesProvider) && Theme.hasThemeKey(unreadOtherKey, resourcesProvider)) {
                         int color1 = Theme.getColor(unreadKey, resourcesProvider);
                         if ((animatingIndicator || manualScrollingToPosition != -1) && (currentTab.id == id1 || currentTab.id == id2)) {
                             int color3 = Theme.getColor(unreadOtherKey, resourcesProvider);

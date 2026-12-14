@@ -118,6 +118,11 @@ public class DataSettingsActivity extends BaseFragment {
     private int rowCount;
 
     private boolean updateVoipUseLessData;
+    private long downloadOwner, downloadSession;
+
+    private boolean currentDownloadSession() {
+        return downloadSession != 0 && getUserConfig().getLocalDataSession(downloadOwner) == downloadSession;
+    }
 
     private boolean updateStorageUsageAnimated;
     private boolean storageUsageLoading;
@@ -127,6 +132,8 @@ public class DataSettingsActivity extends BaseFragment {
     public boolean onFragmentCreate() {
         super.onFragmentCreate();
 
+        downloadOwner = getUserConfig().getClientUserId();
+        downloadSession = getUserConfig().getLocalDataSession(downloadOwner);
         DownloadController.getInstance(currentAccount).loadAutoDownloadConfig(true);
         updateRows(true);
 
@@ -324,6 +331,7 @@ public class DataSettingsActivity extends BaseFragment {
                 }
 
             } else if (position == mobileRow || position == roamingRow || position == wifiRow) {
+                if (!currentDownloadSession()) return;
                 if (LocaleController.isRTL && x <= AndroidUtilities.dp(76) || !LocaleController.isRTL && x >= view.getMeasuredWidth() - AndroidUtilities.dp(76)) {
                     boolean wasEnabled = listAdapter.isRowEnabled(resetDownloadRow);
 
@@ -332,26 +340,18 @@ public class DataSettingsActivity extends BaseFragment {
 
                     DownloadController.Preset preset;
                     DownloadController.Preset defaultPreset;
-                    String key;
-                    String key2;
                     int num;
                     if (position == mobileRow) {
                         preset = DownloadController.getInstance(currentAccount).mobilePreset;
                         defaultPreset = DownloadController.getInstance(currentAccount).mediumPreset;
-                        key = "mobilePreset";
-                        key2 = "currentMobilePreset";
                         num = 0;
                     } else if (position == wifiRow) {
                         preset = DownloadController.getInstance(currentAccount).wifiPreset;
                         defaultPreset = DownloadController.getInstance(currentAccount).highPreset;
-                        key = "wifiPreset";
-                        key2 = "currentWifiPreset";
                         num = 1;
                     } else {
                         preset = DownloadController.getInstance(currentAccount).roamingPreset;
                         defaultPreset = DownloadController.getInstance(currentAccount).lowPreset;
-                        key = "roamingPreset";
-                        key2 = "currentRoamingPreset";
                         num = 2;
                     }
                     if (!checked && preset.enabled) {
@@ -359,12 +359,7 @@ public class DataSettingsActivity extends BaseFragment {
                     } else {
                         preset.enabled = !preset.enabled;
                     }
-                    SharedPreferences.Editor editor = MessagesController.getMainSettings(currentAccount).edit();
-                    editor.putString(key, preset.toString());
-                    editor.putInt(key2, 3);
-                    if (editor.commit()) {
-                        DownloadController.getInstance(currentAccount).rememberNetworkSwitches();
-                    }
+                    DownloadController.getInstance(currentAccount).rememberNetworkSwitches();
 
                     cell.setChecked(!checked);
                     RecyclerView.ViewHolder holder = listView.findContainingViewHolder(view);
@@ -393,35 +388,16 @@ public class DataSettingsActivity extends BaseFragment {
                 builder.setTitle(LocaleController.getString(R.string.ResetAutomaticMediaDownloadAlertTitle));
                 builder.setMessage(LocaleController.getString(R.string.ResetAutomaticMediaDownloadAlert));
                 builder.setPositiveButton(LocaleController.getString(R.string.Reset), (dialogInterface, i) -> {
-                    DownloadController.Preset preset;
-                    DownloadController.Preset defaultPreset;
-                    String key;
-
-                    SharedPreferences.Editor editor = MessagesController.getMainSettings(currentAccount).edit();
-                    for (int a = 0; a < 3; a++) {
-                        if (a == 0) {
-                            preset = DownloadController.getInstance(currentAccount).mobilePreset;
-                            defaultPreset = DownloadController.getInstance(currentAccount).mediumPreset;
-                            key = "mobilePreset";
-                        } else if (a == 1) {
-                            preset = DownloadController.getInstance(currentAccount).wifiPreset;
-                            defaultPreset = DownloadController.getInstance(currentAccount).highPreset;
-                            key = "wifiPreset";
-                        } else {
-                            preset = DownloadController.getInstance(currentAccount).roamingPreset;
-                            defaultPreset = DownloadController.getInstance(currentAccount).lowPreset;
-                            key = "roamingPreset";
-                        }
-                        preset.set(defaultPreset);
-                        preset.enabled = defaultPreset.isEnabled();
-                        editor.putInt("currentMobilePreset", DownloadController.getInstance(currentAccount).currentMobilePreset = 3);
-                        editor.putInt("currentWifiPreset", DownloadController.getInstance(currentAccount).currentWifiPreset = 3);
-                        editor.putInt("currentRoamingPreset", DownloadController.getInstance(currentAccount).currentRoamingPreset = 3);
-                        editor.putString(key, preset.toString());
-                    }
-                    if (editor.commit()) {
-                        DownloadController.getInstance(currentAccount).rememberNetworkSwitches();
-                    }
+                    if (!currentDownloadSession()) return;
+                    DownloadController downloads = DownloadController.getInstance(currentAccount);
+                    downloads.mobilePreset.set(downloads.mediumPreset);
+                    downloads.wifiPreset.set(downloads.highPreset);
+                    downloads.roamingPreset.set(downloads.lowPreset);
+                    downloads.mobilePreset.enabled = downloads.mediumPreset.isEnabled();
+                    downloads.wifiPreset.enabled = downloads.highPreset.isEnabled();
+                    downloads.roamingPreset.enabled = downloads.lowPreset.isEnabled();
+                    downloads.currentMobilePreset = downloads.currentWifiPreset = downloads.currentRoamingPreset = 3;
+                    downloads.rememberNetworkSwitches();
                     DownloadController.getInstance(currentAccount).checkAutodownloadSettings();
                     for (int a = 0; a < 3; a++) {
                         DownloadController.getInstance(currentAccount).savePresetToServer(a);

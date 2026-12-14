@@ -24,7 +24,7 @@ ADB_ENV = {key: value for key, value in os.environ.items() if key.upper() not in
     "ADB_SERVER_SOCKET", "ADB_SERVER_HOST", "ADB_SERVER_PORT", "ANDROID_ADB_SERVER_PORT",
     "ANDROID_ADB_SERVER_ADDRESS", "ANDROID_SERIAL",
 }}
-NATIVE_ARCH = {"arm64-v8a": "aarch64", "x86_64": "x86_64"}
+NATIVE_ARCH = {"arm64-v8a": "aarch64", "armeabi-v7a": "armv7l", "x86_64": "x86_64", "x86": "i686"}
 TEST_DC_PACKAGE = "app.wegram.android.testdc.beta"
 
 

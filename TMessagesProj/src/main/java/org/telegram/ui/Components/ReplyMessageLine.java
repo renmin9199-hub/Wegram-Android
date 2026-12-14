@@ -256,12 +256,54 @@ public class ReplyMessageLine {
         }
     }
 
+    public static boolean hasCustomIncomingQuoteColor(MessageObject messageObject, TLRPC.User currentUser, TLRPC.Chat currentChat) {
+        if (messageObject.overrideLinkColor >= 0 || messageObject.overrideLinkPeerColor != null) {
+            return true;
+        }
+        if (messageObject.isSponsored() && messageObject.sponsoredColor != null && messageObject.sponsoredColor.color != -1) {
+            return true;
+        }
+        if (messageObject.messageOwner != null && messageObject.messageOwner.fwd_from != null
+                && messageObject.messageOwner.fwd_from.from_id != null) {
+            final long dialogId = DialogObject.getPeerDialogId(messageObject.messageOwner.fwd_from.from_id);
+            return hasCustomQuoteSenderColor(messageObject.currentAccount, dialogId);
+        }
+        if (DialogObject.isEncryptedDialog(messageObject.getDialogId()) || messageObject.isFromUser()) {
+            return currentUser != null && hasCustomPeerColor(currentUser.color);
+        }
+        if (messageObject.isFromChannel() && currentChat != null) {
+            return currentChat.signature_profiles
+                    ? hasCustomQuoteSenderColor(messageObject.currentAccount, messageObject.getFromChatId())
+                    : hasCustomPeerColor(currentChat.color);
+        }
+        return false;
+    }
+
+    private static boolean hasCustomQuoteSenderColor(int account, long dialogId) {
+        final MessagesController controller = MessagesController.getInstance(account);
+        if (dialogId < 0) {
+            final TLRPC.Chat chat = controller.getChat(-dialogId);
+            return chat != null && hasCustomPeerColor(chat.color);
+        }
+        final TLRPC.User user = controller.getUser(dialogId);
+        return user != null && hasCustomPeerColor(user.color);
+    }
+
+    private static boolean hasCustomPeerColor(TLRPC.PeerColor color) {
+        return color instanceof TLRPC.TL_peerColorCollectible
+                || color instanceof TLRPC.TL_peerColor && (color.flags & 1) != 0;
+    }
+
     public int check(MessageObject messageObject, TLRPC.User currentUser, TLRPC.Chat currentChat, Theme.ResourcesProvider resourcesProvider, final int type) {
         themedDefault = false;
         final boolean dark = resourcesProvider != null ? resourcesProvider.isDark() : Theme.isCurrentThemeDark();
         if (messageObject != null && !(messageObject.isOutOwner() || type == TYPE_CODE) && messageObject.overrideLinkPeerColor != null) {
             return resolveCollectionColor(messageObject, messageObject.overrideLinkPeerColor, resourcesProvider);
         }
+        // Use the theme's warm line and faint tint only for quotes with no explicit sender style.
+        final boolean useCeladonIncomingQuote = type == TYPE_QUOTE && Theme.isWegramMistyCeladon(resourcesProvider)
+                && messageObject != null && !messageObject.isOutOwner() && !messageObject.shouldDrawWithoutBackground()
+                && !hasCustomIncomingQuoteColor(messageObject, currentUser, currentChat);
 
         reversedOut = false;
         emojiDocumentId = 0;
@@ -298,7 +340,7 @@ public class ReplyMessageLine {
             resolveColor(messageObject, colorId, resourcesProvider);
             backgroundColor = Theme.multAlpha(color1, 0.10f);
             nameColor = color1;
-        } else if (type != TYPE_REPLY && (
+        } else if (type != TYPE_REPLY && !useCeladonIncomingQuote && (
             messageObject.overrideLinkColor >= 0 ||
             messageObject.messageOwner != null && (
                 (messageObject.isFromUser() || DialogObject.isEncryptedDialog(messageObject.getDialogId())) && currentUser != null ||
@@ -443,7 +485,7 @@ public class ReplyMessageLine {
             hasColor2 = false;
             hasColor3 = false;
             color1 = color2 = color3 = Theme.getColor(Theme.key_chat_inReplyLine, resourcesProvider);
-            backgroundColor = Theme.multAlpha(color1, 0.10f);
+            backgroundColor = Theme.multAlpha(color1, useCeladonIncomingQuote ? 0.015f : 0.10f);
             nameColor = Theme.getColor(Theme.key_chat_inReplyNameText, resourcesProvider);
         }
         if (messageObject.shouldDrawWithoutBackground()) {
@@ -467,12 +509,12 @@ public class ReplyMessageLine {
                 reversedOut = true;
                 color1 = Theme.multAlpha(color1, .35f);
             }
-            backgroundColor = Theme.multAlpha(color3, dark ? 0.12f : 0.10f);
+            final boolean useCeladonQuoteTint = type == TYPE_QUOTE && !hasColor2 && !hasColor3 && Theme.isWegramMistyCeladon(resourcesProvider);
+            backgroundColor = Theme.multAlpha(color3, useCeladonQuoteTint ? 0.04f : dark ? 0.12f : 0.10f);
             nameColor = Theme.getColor(Theme.key_chat_outReplyNameText, resourcesProvider);
             if (messageObject.isCompactMode() && messageObject.isOutOwner()) {
                 // drawn over the solid compact bubble, so blending makes it opaque without changing how it looks
                 backgroundColor = ColorUtils.compositeColors(Theme.getColor(Theme.key_chat_compact_outReplyBackground, resourcesProvider), Theme.getCompactOutBubbleColor(resourcesProvider));
-                nameColor = Theme.getCompactColor(Theme.key_chat_outReplyNameText, resourcesProvider);
             }
         }
         if ((type == TYPE_REPLY || type == TYPE_LINK || type == TYPE_CONTACT) && messageObject != null && messageObject.overrideLinkEmoji != -1) {

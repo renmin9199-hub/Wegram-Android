@@ -11,7 +11,6 @@ package org.telegram.ui.Cells;
 import static org.telegram.messenger.AndroidUtilities.dp;
 import static org.telegram.messenger.AndroidUtilities.dpf2;
 import static org.telegram.messenger.AndroidUtilities.lerp;
-import static org.telegram.messenger.MessageObject.getMedia;
 
 import android.graphics.Canvas;
 import android.graphics.LinearGradient;
@@ -50,7 +49,6 @@ import org.telegram.ui.ChatActivity;
 import org.telegram.ui.Components.AnimatedEmojiSpan;
 import org.telegram.ui.Components.BackgroundGradientDrawable;
 import org.telegram.ui.Components.ButtonBounce;
-import org.telegram.ui.Components.ColoredImageSpan;
 import org.telegram.ui.Components.LinkPath;
 import org.telegram.ui.Components.LinkSpanDrawable;
 import org.telegram.ui.Components.LoadingDrawable;
@@ -149,10 +147,6 @@ class ChatMessageLinkPreview {
             cell.linkLine = new ReplyMessageLine(cell);
         }
         Theme.chat_replyNamePaint.setColor(cell.linkLine.check(cell.currentMessageObject, cell.currentUser, cell.currentChat, cell.resourcesProvider, ReplyMessageLine.TYPE_LINK));
-        final TLRPC.MessageMedia media = getMedia(cell.currentMessageObject.messageOwner);
-        final int linkTextColor = cell.hasLinkPreview && !cell.currentMessageObject.isSponsored()
-                && media instanceof TLRPC.TL_messageMediaWebPage && media.webpage instanceof TLRPC.TL_webPage
-                ? Theme.getWegramMessageLinkColor(0, cell.resourcesProvider) : 0;
         cell.linkLine.setEmojiAlpha(cell.drawInstantViewType == 23 || cell.drawInstantViewType == 24 || cell.drawInstantViewType == 28 ? 0.5f : 1f);
 
         final boolean drawPhotoImageBeforeBefore = cell.currentMessageObject.isSponsored() && !cell.isSmallImage;
@@ -269,7 +263,7 @@ class ChatMessageLinkPreview {
             canvas.save();
             float x = (Math.abs(cell.siteNameLeft) > 1 ? width - dp(cell.hasInvoicePreview ? 0 : 20) - cell.siteNameWidth - cell.siteNameLeft : 0) + (cell.hasInvoicePreview ? 0 : dp(10));
             canvas.translate(linkX + x, linkPreviewY - dp(1));
-            drawLinkText(canvas, cell.siteNameLayout, linkTextColor, alpha);
+            cell.siteNameLayout.draw(canvas);
             canvas.restore();
 
             if (cell.titleLabelLayout != null) {
@@ -742,7 +736,7 @@ class ChatMessageLinkPreview {
                 if (cell.instantViewLayout != null) {
                     canvas.save();
                     canvas.translate(l - cell.instantViewLayoutLeft, instantY);
-                    drawActionText(canvas, linkTextColor);
+                    cell.instantViewLayout.draw(canvas);
                     canvas.restore();
                 }
             } else {
@@ -804,7 +798,7 @@ class ChatMessageLinkPreview {
                 if (cell.instantViewLayout != null) {
                     canvas.save();
                     canvas.translate(linkX + cell.instantTextX, instantY + dp(10.5f));
-                    drawActionText(canvas, linkTextColor);
+                    cell.instantViewLayout.draw(canvas);
                     canvas.restore();
                 }
                 if (scaleRestore) {
@@ -814,35 +808,6 @@ class ChatMessageLinkPreview {
         }
 
         canvas.restoreToCount(restoreCount);
-    }
-
-    private static void drawLinkText(Canvas canvas, StaticLayout layout, int linkTextColor, float alpha) {
-        if (linkTextColor == 0) {
-            layout.draw(canvas);
-            return;
-        }
-        final TextPaint paint = layout.getPaint();
-        final int originalColor = paint.getColor();
-        paint.setColor(Theme.multAlpha(linkTextColor, alpha));
-        try {
-            layout.draw(canvas);
-        } finally {
-            paint.setColor(originalColor);
-        }
-    }
-
-    private void drawActionText(Canvas canvas, int linkTextColor) {
-        final ColoredImageSpan inlineIcon = cell.instantViewInlineIcon;
-        if (inlineIcon == null || linkTextColor == 0) {
-            drawLinkText(canvas, cell.instantViewLayout, linkTextColor, 1f);
-            return;
-        }
-        inlineIcon.setOverrideColor(cell.instantViewLayout.getPaint().getColor());
-        try {
-            drawLinkText(canvas, cell.instantViewLayout, linkTextColor, 1f);
-        } finally {
-            inlineIcon.setOverrideColor(0);
-        }
     }
 
     boolean checkMotionEvent(MotionEvent event) {

@@ -12,24 +12,24 @@ public final class NotificationAccountIdentity {
     }
 
     public static void attach(Intent intent, int account) {
-        UserConfig config = UserConfig.getInstance(account);
+        UserConfig config = UserConfig.getAccountForDisplay(account);
         intent.putExtra("currentAccount", account);
         intent.putExtra(OWNER_ID, config.getClientUserId());
         intent.putExtra(SESSION_ID, config.getNotificationSessionId());
     }
 
     public static String sessionKey(int account) {
-        UserConfig config = UserConfig.getInstance(account);
+        UserConfig config = UserConfig.getAccountForDisplay(account);
         return config.getClientUserId() + "_" + config.getNotificationSessionId();
     }
 
     public static boolean isCurrent(Intent intent, int account) {
-        if (intent == null || !UserConfig.isValidAccount(account)
+        if (intent == null || !intent.hasExtra(OWNER_ID) || !intent.hasExtra(SESSION_ID)
                 || intent.getIntExtra("currentAccount", -1) != account
-                || !intent.hasExtra(OWNER_ID) || !intent.hasExtra(SESSION_ID)) {
+                || !UserConfig.isValidAccount(account)) {
             return false;
         }
-        UserConfig config = UserConfig.getInstance(account);
+        UserConfig config = UserConfig.getAccountForDisplay(account);
         return intent.getLongExtra(OWNER_ID, 0) == config.getClientUserId()
                 && config.getNotificationSessionId().equals(intent.getStringExtra(SESSION_ID));
     }

@@ -89,8 +89,7 @@ public class SaveToGallerySettingsHelper {
     }
 
     public static void saveExceptions(SharedPreferences sharedPreferences, LongSparseArray<DialogException> exceptions) {
-        sharedPreferences.edit().clear().apply();
-        SharedPreferences.Editor editor = sharedPreferences.edit();
+        SharedPreferences.Editor editor = sharedPreferences.edit().clear();
         editor.putInt("count", exceptions.size());
         for (int i = 0; i < exceptions.size(); i++) {
             DialogException dialogException = exceptions.valueAt(i);

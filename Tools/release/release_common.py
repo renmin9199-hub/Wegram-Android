@@ -15,6 +15,13 @@ PACKAGE = "app.wegram.android.beta"
 # Independently confirmed on the signed, publicly released 73209 APK.
 SIGNER = "6f8b2ec945507213ceb07e5f1adef81c53ed7cbe430f3fb4113e823a22ff86d3"
 ABI = "arm64-v8a"
+APK_ABIS = {
+    ABI: (ABI,),
+    "armeabi-v7a": ("armeabi-v7a",),
+    "x86_64": ("x86_64",),
+    "x86": ("x86",),
+    "universal": (ABI, "armeabi-v7a", "x86_64", "x86"),
+}
 SOURCE_MANIFEST = "WEGRAM_SOURCE_MANIFEST.json"
 SHA256 = re.compile(r"[0-9a-f]{64}\Z")
 GIT_ID = re.compile(r"[0-9a-f]{40}\Z")
@@ -78,6 +85,33 @@ def package_name(version, code, build_type='release', diagnostic=False):
     return f"Wegram-{version}-{code}-arm64{suffix}.apk"
 
 
+def architecture_apk_name(version, code, abi):
+    if abi == ABI:
+        return package_name(version, code)
+    suffix = {'armeabi-v7a': 'arm32', 'x86_64': 'x86_64', 'x86': 'x86', 'universal': 'universal'}[abi]
+    return f"Wegram-{version}-{code}-{suffix}.apk"
+
+
+def check_architecture_downloads(manifest):
+    downloads = manifest.get('architectureDownloads', [])
+    require(isinstance(downloads, list), "Invalid architecture download list.")
+    if not downloads:
+        return
+    require(manifest['releaseChannel'] == 'public-beta', "Only public releases may declare architecture download URLs.")
+    seen = set()
+    for artifact in downloads:
+        require(isinstance(artifact, dict) and set(artifact) == {'abi', 'apkFileName', 'apkSize', 'apkSha256', 'downloadUrl'},
+                "Invalid architecture download entry.")
+        abi = artifact['abi']
+        require(abi in APK_ABIS and abi != ABI and abi not in seen, "Unknown or duplicate alternate ABI.")
+        seen.add(abi)
+        basename = architecture_apk_name(manifest['versionName'], manifest['versionCode'], abi)
+        require(artifact['apkFileName'] == basename and
+                artifact['downloadUrl'] == f"{GITHUB}/releases/download/{manifest['releaseTag']}/{basename}" and
+                type(artifact['apkSize']) is int and artifact['apkSize'] > 0 and
+                SHA256.fullmatch(artifact['apkSha256']), "Alternate APK identity, digest or URL differs from the release.")
+
+
 def release_identity(channel, version, code, commit):
     public = channel == "public-beta"
     tag = f"v{version}-beta.{code}" if public else None
@@ -97,9 +131,14 @@ def check_notes(notes):
 
 def format_release_notes(manifest):
     m = manifest
+    alternate_assets = ''.join(
+        f"{item['abi']}: {item['apkFileName']} ({item['apkSize']} bytes)\nSHA-256: {item['apkSha256']}\n"
+        for item in m.get('architectureDownloads', [])
+    )
     return (f"Version: {m['versionName']} ({m['versionCode']})\n"
             f"APK: {m['apkFileName']} ({m['apkSize']} bytes)\n"
             f"SHA-256: {m['apkSha256']}\n"
+            f"{alternate_assets}"
             f"Signing certificate SHA-256: {m['signingCertificateSha256']}\n"
             f"Source: {m['sourceUrl']}\n\n"
             f"## English\n{m['releaseNotes']['en']}\n\n## 中文\n{m['releaseNotes']['zh']}\n")
@@ -110,6 +149,12 @@ def check_manifest(m):
     require(GIT_ID.fullmatch(m['gitCommit']) and GIT_ID.fullmatch(m['gitTree']), "Invalid locked Git identity.")
     for key in ('sourceManifestSha256', 'buildEvidenceSha256', 'apkSha256', 'signingCertificateSha256'):
         require(SHA256.fullmatch(m[key]), f"Invalid {key}.")
+    for key in ('architectureReportSha256', 'architectureRuntimeSha256'):
+        if key in m:
+            require(SHA256.fullmatch(m[key]), f"Invalid {key}.")
+    if 'architectureDownloads' in m:
+        require('architectureReportSha256' in m and 'architectureRuntimeSha256' in m,
+                "Architecture downloads require signed build and runtime evidence.")
     require(re.fullmatch(r"\d+\.\d+\.\d+", m['versionName']) and type(m['versionCode']) is int
             and 0 < m['versionCode'] <= 2100000000, "Invalid Android version.")
     require(type(m['apkSize']) is int and m['apkSize'] > 0, "Invalid APK size.")
@@ -121,6 +166,7 @@ def check_manifest(m):
             "APK filename differs from Android version or variant.")
     require(all(m[key] == value for key, value in release_identity(m['releaseChannel'], m['versionName'],
             m['versionCode'], m['gitCommit']).items()), "Release title, tag or source/download URL differs from the canonical identity.")
+    check_architecture_downloads(m)
     check_notes(m['releaseNotes'])
     build_time = read_time(m['buildTime'])
     if m['releaseChannel'] == 'public-beta':

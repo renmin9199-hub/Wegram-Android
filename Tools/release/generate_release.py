@@ -10,11 +10,12 @@ if __name__ == '__main__':
     sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from apk_release import inspect_apk
+from architecture_release import check_matrix, downloads_for_release, runtime_acceptance
 from release_common import ABI, check_manifest, format_release_notes, git, read_json, read_time, release_identity, require, sha256, write_json
 from source_release import committed_source, prepare_source, snapshot
 
 
-def evidence_manifest(repo, git_tool, evidence_path, facts, channel):
+def evidence_manifest(repo, git_tool, evidence_path, facts, channel, *, architecture_report=None, abi_runtime=None):
     evidence = read_json(evidence_path)
     require(evidence['schemaVersion'] == 1, "Unsupported build evidence schema.")
     commit = evidence['gitCommit']
@@ -41,15 +42,20 @@ def evidence_manifest(repo, git_tool, evidence_path, facts, channel):
     task = ':TMessagesProj_App:assembleAfatRelease' if facts['buildType'] == 'release' else ':TMessagesProj_App:assembleAfatWegramDev'
     require(isinstance(args, list) and all(isinstance(arg, str) for arg in args) and args[0] == task,
             "Build evidence does not contain the complete Gradle invocation.")
+    matrix = 'architectureReportSha256' in evidence
     for property_name, expected_value, allow_absent in (
-        ('wegramPublicBeta', 'true', False), ('android.injected.build.abi', ABI, False),
+        ('wegramPublicBeta', 'true', False),
+        ('wegramWebsiteApkMatrix', 'true' if matrix else None, not matrix),
+        ('wegramOfficialRelease', 'true', not matrix),
+        ('android.injected.build.abi', None if matrix else ABI, matrix),
         ('android.injected.testOnly', 'false', False),
         ('wegramGlassDiagnostics', str(facts['diagnosticEnabled']).lower(), not facts['diagnosticEnabled']),
         ('wegramDev', str(facts['buildType'] == 'wegramDev').lower(), facts['buildType'] != 'wegramDev'),
     ):
         prefix = f'-P{property_name}='
         values = [arg[len(prefix):] for arg in args if arg.startswith(prefix)]
-        require(values == [expected_value] or (allow_absent and not values), f"Incorrect Gradle release property {property_name}.")
+        require((expected_value is not None and values == [expected_value]) or (allow_absent and not values),
+                f"Incorrect Gradle release property {property_name}.")
     tools = evidence['toolchain']
     tool_fields = ('jdk', 'gradle', 'androidBuildTools', 'compileSdk', 'ndk', 'cmake')
     require(all(isinstance(tools[key], (str, int)) and str(tools[key]).strip() for key in tool_fields), "Incomplete build toolchain evidence.")
@@ -80,6 +86,26 @@ def evidence_manifest(repo, git_tool, evidence_path, facts, channel):
                     sourceManifestSha256=catalog_sha, buildEvidenceSha256=sha256(evidence_path),
                     buildTime=evidence['completedAt'], releaseTime=None, releaseNotes=source['releaseNotes'], **facts)
     manifest.update(release_identity(channel, facts['versionName'], facts['versionCode'], commit))
+    if matrix:
+        require(facts['buildType'] == 'release' and not facts['diagnosticEnabled'],
+                "Architecture APKs require the standard website release variant.")
+        matrix_path = architecture_report or evidence_path.with_name('architecture-report.json')
+        matrix_sha = sha256(matrix_path)
+        require(matrix_sha == evidence['architectureReportSha256'], "Architecture report differs from build evidence.")
+        report = read_json(matrix_path)
+        require(report['schemaVersion'] == 1 and report['staticStatus'] == 'PASS' and report['gitCommit'] == commit,
+                "Architecture report does not verify the locked commit.")
+        artifacts = report['artifacts']
+        check_matrix(artifacts, facts['versionName'], facts['versionCode'])
+        require(all(artifacts[0].get(key) == value for key, value in facts.items()),
+                "ARM64 APK differs from the architecture report.")
+        manifest['architectureReportSha256'] = matrix_sha
+        if abi_runtime is not None:
+            require(channel == 'public-beta', "Architecture download approval is only needed for public releases.")
+            manifest['architectureRuntimeSha256'] = sha256(abi_runtime)
+            manifest['architectureDownloads'] = downloads_for_release(manifest, artifacts, read_json(abi_runtime))
+    else:
+        require(architecture_report is None and abi_runtime is None, "Architecture reports require a signed matrix build.")
     check_manifest(manifest)
     return manifest
 
@@ -102,6 +128,8 @@ def main():
     final.add_argument('--java')
     final.add_argument('--channel', choices=('test', 'public-beta'), required=True)
     final.add_argument('--release-notes-out', type=Path)
+    final.add_argument('--abi-runtime', type=Path, help="Runtime evidence for the signed architecture APKs")
+    final.add_argument('--github-assets-out', type=Path, help="Write the exact APK attachment inventory for this public release")
     public = modes.add_parser('record-publication', help="Record GitHub's observed publication time after remote binary verification")
     for key in ('manifest', 'receipt', 'out'):
         public.add_argument('--' + key, type=Path, required=True)
@@ -126,11 +154,22 @@ def main():
             write_json(args.out, snapshot(repo, args.git, commit))
         else:
             facts = inspect_apk(args.apk, args.build_tools, args.java)
-            manifest = evidence_manifest(repo, args.git, args.evidence, facts, args.channel)
+            manifest = evidence_manifest(repo, args.git, args.evidence, facts, args.channel, abi_runtime=args.abi_runtime)
+            if args.release_notes_out or args.github_assets_out:
+                require(args.channel == 'public-beta', "GitHub output requires the public-beta channel.")
+            if args.github_assets_out and 'architectureReportSha256' in manifest:
+                matrix = read_json(args.evidence.with_name('architecture-report.json'))
+                require(args.abi_runtime and ABI in runtime_acceptance(matrix['artifacts'], read_json(args.abi_runtime)),
+                        "GitHub assets require ARM64 runtime evidence for a website architecture matrix.")
             write_json(args.out, manifest)
             if args.release_notes_out:
-                require(args.channel == 'public-beta', "Only public release notes can be exported to GitHub.")
                 args.release_notes_out.write_text(format_release_notes(manifest), encoding='utf-8', newline='\n')
+            if args.github_assets_out:
+                assets = [manifest, *manifest.get('architectureDownloads', [])]
+                write_json(args.github_assets_out, {'releaseTag': manifest['releaseTag'], 'assets': [
+                    {'fileName': item['apkFileName'], 'size': item['apkSize'], 'sha256': item['apkSha256']}
+                    for item in assets
+                ]})
     except (ValueError, OSError, KeyError, TypeError, IndexError, BadZipFile) as error:
         print(f"FAIL: {error}", file=sys.stderr)
         return 1

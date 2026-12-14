@@ -1,0 +1,185 @@
+<?xml version="1.0" encoding="utf-8"?>
+<guide>
+    <feature
+        id="cross_device_sync"
+        category="accounts"
+        title="@string/WgSyncTitle"
+        purpose="@string/WgSyncGuidePurpose"
+        entry="@string/WgSyncGuideEntry"
+        usage="@string/WgSyncGuideUsage"
+        rules="@string/WgSyncGuideRules"
+        aliases="@string/WgSyncGuideAliases"
+        action="cross_device_sync" />
+
+    <feature
+        id="multi_account_login"
+        category="accounts"
+        title="@string/WgGuideAddAccountTitle"
+        purpose="@string/WgGuideMultiAccountLoginPurpose"
+        entry="@string/WgGuideMultiAccountLoginEntry"
+        usage="@string/WgGuideMultiAccountLoginUsage"
+        rules="@string/WgGuideMultiAccountLoginRules"
+        aliases="@string/WgGuideMultiAccountLoginAliases"
+        action="manage_accounts" />
+
+    <feature
+        id="manage_accounts"
+        category="accounts"
+        title="@string/WgManageAccounts"
+        purpose="@string/WgGuideManageAccountsPurpose"
+        entry="@string/WgGuideManageAccountsEntry"
+        usage="@string/WgGuideManageAccountsUsage"
+        rules="@string/WgGuideManageAccountsRules"
+        aliases="@string/WgGuideManageAccountsAliases"
+        action="manage_accounts" />
+
+    <feature
+        id="account_switcher"
+        category="accounts"
+        title="@string/WgGuideAccountSwitcherTitle"
+        purpose="@string/WgGuideAccountSwitcherPurpose"
+        entry="@string/WgGuideAccountSwitcherEntry"
+        usage="@string/WgGuideAccountSwitcherUsage"
+        rules="@string/WgGuideAccountSwitcherRules"
+        aliases="@string/WgGuideAccountSwitcherAliases" />
+
+    <feature
+        id="sleeping_accounts"
+        category="accounts"
+        title="@string/WgMoveAccountToSleep"
+        purpose="@string/WgGuideSleepingAccountsPurpose"
+        entry="@string/WgGuideSleepingAccountsEntry"
+        usage="@string/WgGuideSleepingAccountsUsage"
+        rules="@string/WgGuideSleepingAccountsRules"
+        aliases="@string/WgGuideSleepingAccountsAliases"
+        action="manage_accounts" />
+
+    <feature
+        id="account_notification_scope"
+        category="accounts"
+        title="@string/WgGuideNotificationScopeTitle"
+        purpose="@string/WgGuideAccountNotificationScopePurpose"
+        entry="@string/WgGuideAccountNotificationScopeEntry"
+        usage="@string/WgGuideAccountNotificationScopeUsage"
+        rules="@string/WgGuideAccountNotificationScopeRules"
+        aliases="@string/WgGuideAccountNotificationScopeAliases"
+        action="notifications"
+        audience="multiple_accounts" />
+
+    <feature
+        id="website_background_connection"
+        category="accounts"
+        title="@string/WgGuideBackgroundConnectionTitle"
+        purpose="@string/WgGuideWebsiteBackgroundConnectionPurpose"
+        entry="@string/WgGuideWebsiteBackgroundConnectionEntry"
+        usage="@string/WgGuideWebsiteBackgroundConnectionUsage"
+        rules="@string/WgGuideWebsiteBackgroundConnectionRules"
+        aliases="@string/WgGuideWebsiteBackgroundConnectionAliases"
+        action="notifications"
+        audience="non_play" />
+
+    <feature
+        id="play_background_notifications"
+        category="accounts"
+        title="@string/WgPlayBackgroundNotifications"
+        purpose="@string/WgGuidePlayBackgroundNotificationsPurpose"
+        entry="@string/WgGuidePlayBackgroundNotificationsEntry"
+        usage="@string/WgGuidePlayBackgroundNotificationsUsage"
+        rules="@string/WgGuidePlayBackgroundNotificationsRules"
+        aliases="@string/WgGuidePlayBackgroundNotificationsAliases"
+        action="notifications"
+        audience="play" />
+
+    <feature
+        id="website_keep_alive_service"
+        category="accounts"
+        title="@string/WgGuideBackgroundNotificationsTitle"
+        purpose="@string/WgGuideWebsiteKeepAliveServicePurpose"
+        entry="@string/WgGuideWebsiteKeepAliveServiceEntry"
+        usage="@string/WgGuideWebsiteKeepAliveServiceUsage"
+        rules="@string/WgGuideWebsiteKeepAliveServiceRules"
+        aliases="@string/WgGuideWebsiteKeepAliveServiceAliases"
+        action="notifications"
+        audience="non_play" />
+
+    <feature
+        id="permanent_account_deletion"
+        category="accounts"
+        title="@string/WgDeleteAccount"
+        purpose="@string/WgGuidePermanentAccountDeletionPurpose"
+        entry="@string/WgGuidePermanentAccountDeletionEntry"
+        usage="@string/WgGuidePermanentAccountDeletionUsage"
+        rules="@string/WgGuidePermanentAccountDeletionRules"
+        aliases="@string/WgGuidePermanentAccountDeletionAliases" />
+
+    <feature
+        id="private_chat_protection"
+        category="safety"
+        title="@string/WgProtectionTitle"
+        purpose="@string/WgGuidePrivateChatProtectionPurpose"
+        entry="@string/WgGuidePrivateChatProtectionEntry"
+        usage="@string/WgGuidePrivateChatProtectionUsage"
+        rules="@string/WgGuidePrivateChatProtectionRules"
+        aliases="@string/WgGuidePrivateChatProtectionAliases"
+        action="protection" />
+
+    <feature
+        id="antispam_username_rules"
+        category="safety"
+        title="@string/WgProtectionNameRules"
+        purpose="@string/WgGuideAntispamUsernameRulesPurpose"
+        entry="@string/WgGuideAntispamUsernameRulesEntry"
+        usage="@string/WgGuideAntispamUsernameRulesUsage"
+        rules="@string/WgGuideAntispamUsernameRulesRules"
+        aliases="@string/WgGuideAntispamUsernameRulesAliases" />
+
+    <feature
+        id="antispam_message_rules"
+        category="safety"
+        title="@string/WgProtectionMessageRules"
+        purpose="@string/WgGuideAntispamMessageRulesPurpose"
+        entry="@string/WgGuideAntispamMessageRulesEntry"
+        usage="@string/WgGuideAntispamMessageRulesUsage"
+        rules="@string/WgGuideAntispamMessageRulesRules"
+        aliases="@string/WgGuideAntispamMessageRulesAliases" />
+
+    <feature
+        id="antispam_filter_action"
+        category="safety"
+        title="@string/WgProtectionAction"
+        purpose="@string/WgGuideAntispamFilterActionPurpose"
+        entry="@string/WgGuideAntispamFilterActionEntry"
+        usage="@string/WgGuideAntispamFilterActionUsage"
+        rules="@string/WgGuideAntispamFilterActionRules"
+        aliases="@string/WgGuideAntispamFilterActionAliases" />
+
+    <feature
+        id="antispam_manual_reply_safety"
+        category="safety"
+        title="@string/WgGuideAntispamManualReplySafetyTitle"
+        purpose="@string/WgGuideAntispamManualReplySafetyPurpose"
+        entry="@string/WgGuidePrivateChatProtectionEntry"
+        usage="@string/WgGuideAntispamManualReplySafetyUsage"
+        rules="@string/WgGuideAntispamManualReplySafetyRules"
+        aliases="@string/WgGuideAntispamManualReplySafetyAliases" />
+
+    <feature
+        id="antispam_allowlist"
+        category="safety"
+        title="@string/WgProtectionAllowlist"
+        purpose="@string/WgGuideAntispamAllowlistPurpose"
+        entry="@string/WgGuideAntispamAllowlistEntry"
+        usage="@string/WgGuideAntispamAllowlistUsage"
+        rules="@string/WgGuideAntispamAllowlistRules"
+        aliases="@string/WgGuideAntispamAllowlistAliases" />
+
+    <feature
+        id="antispam_filter_history"
+        category="safety"
+        title="@string/WgProtectionHistory"
+        purpose="@string/WgGuideAntispamFilterHistoryPurpose"
+        entry="@string/WgGuideAntispamFilterHistoryEntry"
+        usage="@string/WgGuideAntispamFilterHistoryUsage"
+        rules="@string/WgGuideAntispamFilterHistoryRules"
+        aliases="@string/WgGuideAntispamFilterHistoryAliases" />
+</guide>

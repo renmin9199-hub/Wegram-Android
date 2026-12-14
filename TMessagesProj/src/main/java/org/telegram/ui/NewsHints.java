@@ -3,7 +3,6 @@ package org.telegram.ui;
 import android.content.SharedPreferences;
 
 import org.telegram.messenger.AndroidUtilities;
-import org.telegram.messenger.MessagesController;
 import org.telegram.messenger.NotificationCenter;
 import org.telegram.messenger.UserConfig;
 
@@ -18,7 +17,7 @@ public class NewsHints {
         TRANSLATE = "news_tr_answered", PINCH = "news_pinch_done";
 
     private static SharedPreferences prefs(int account) {
-        return MessagesController.getMainSettings(account);
+        return NewsSettings.preferences(account);
     }
 
     public static boolean isArchiveAnswered(int account) {
@@ -55,7 +54,7 @@ public class NewsHints {
 
     /** Every account's hints and cards show again; an open News rebuilds its feeds to show them now. */
     public static void resetAll() {
-        for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
+        for (int a : UserConfig.getActivatedAccounts()) {
             prefs(a).edit().remove(ARCHIVE).remove(FOLDERS).remove(TRANSLATE).remove(PINCH).apply();
             final int account = a;
             AndroidUtilities.runOnUIThread(() -> NotificationCenter.getInstance(account).postNotificationName(NotificationCenter.newsSettingsUpdated));

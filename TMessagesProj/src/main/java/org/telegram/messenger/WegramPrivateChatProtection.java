@@ -61,6 +61,13 @@ public final class WegramPrivateChatProtection {
     }
 
     static void onPolicyChanged(int account) {
+        Snapshot snapshot = cached(account);
+        if (snapshot != null && !snapshot.settings.enabled) {
+            MessagesStorage storage = MessagesStorage.getInstanceIfCreated(account);
+            if (storage != null) {
+                storage.discardPrivateChatProtectionInboxWhenDisabled(snapshot.owner, snapshot.session);
+            }
+        }
         if (isForeground(account)) {
             if (scan != null && scan.account == account) scan = null;
             drain();

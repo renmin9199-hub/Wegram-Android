@@ -2,6 +2,7 @@ package org.telegram.ui;
 
 import android.content.Context;
 import android.text.TextUtils;
+import android.view.Gravity;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -15,6 +16,8 @@ import org.telegram.messenger.R;
 import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.ActionBar.BottomSheet;
 import org.telegram.ui.ActionBar.Theme;
+import org.telegram.ui.ActionBar.ThemeBind;
+import org.telegram.ui.Cells.CheckBoxCell;
 import org.telegram.ui.Cells.HeaderCell;
 import org.telegram.ui.Components.AlertsCreator;
 import org.telegram.ui.Components.BottomSheetLayouted;
@@ -80,7 +83,7 @@ public final class ForwardGroups {
                 }
             }
         };
-        sheet.actionBar.setBackgroundColor(Theme.getColor(Theme.key_dialogBackground, resourcesProvider));
+        ThemeBind.backgroundColor(sheet.actionBar, Theme.key_dialogBackground, resourcesProvider);
         sheet.setTitle(title);
         HeaderCell header = new HeaderCell(context, resourcesProvider);
         header.setText(title);
@@ -167,6 +170,8 @@ public final class ForwardGroups {
 
     private void fillReceiptRows(ForwardReceipt receipt, LinearLayout rows, AlertDialog dialog) {
         rows.removeAllViews();
+        Context context = picker.getContext();
+        Theme.ResourcesProvider resources = picker.getResourceProvider();
         for (Map.Entry<TopicKey,List<ForwardReceipt.Entry>> result : receipt.targets.entrySet()) {
             int sent = 0, failed = 0;
             for (ForwardReceipt.Entry e : result.getValue()) {
@@ -174,18 +179,28 @@ public final class ForwardGroups {
                 else if (e.rejection() != null) failed++;
             }
             failed += receipt.localRejectionCount(result.getKey());
-            TextView label = WegramUi.button(picker, R.string.WgReceipt);
+            TextView label = new TextView(context);
             int pending = Math.max(receipt.expected, result.getValue().size()) - sent - failed;
             label.setText(title(result.getKey()) + "\n" + str(R.string.WgSentCount) + " " + sent + "   " +
                 str(R.string.WgRejected) + " " + failed + "   " + str(R.string.WgPending) + " " + pending);
-            rows.addView(label,-1,AndroidUtilities.dp(64));
+            label.setTextSize(14);
+            label.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+            label.setPadding(AndroidUtilities.dp(24), AndroidUtilities.dp(10), AndroidUtilities.dp(24), AndroidUtilities.dp(10));
+            ThemeBind.textColor(label, Theme.key_dialogTextBlack, resources);
+            rows.addView(label, LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
             int index = 0;
             for (ForwardReceipt.Entry e : result.getValue()) {
                 index++;
                 if (!e.canRetry()) continue;
-                TextView retry = WegramUi.button(picker, R.string.WgRetry);
+                TextView retry = new TextView(context);
                 retry.setText(str(R.string.WgRetry) + " #" + index + " · " + e.rejection());
-                rows.addView(retry,-1,AndroidUtilities.dp(48));
+                retry.setTextSize(14);
+                retry.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+                retry.setPadding(AndroidUtilities.dp(24), AndroidUtilities.dp(10), AndroidUtilities.dp(24), AndroidUtilities.dp(10));
+                ThemeBind.textColor(retry, Theme.key_dialogButton, resources);
+                ThemeBind.selectorBackground(retry, Theme.createSelectorDrawable(Theme.getColor(Theme.key_dialogButtonSelector, resources), 2),
+                        null, ThemeBind.of(Theme.key_dialogButtonSelector), resources);
+                rows.addView(retry, LinearLayout.LayoutParams.MATCH_PARENT, AndroidUtilities.dp(48));
                 retry.setOnClickListener(v -> {
                     if (!active() || !dialog.isShowing() || !e.canRetry()) return;
                     AlertsCreator.ensurePaidMessageConfirmation(account, result.getKey().dialogId, 1, payStars -> {
@@ -197,23 +212,35 @@ public final class ForwardGroups {
     }
     void editorTargets() {
         if (!active()) return;
-        ScrollView scroll = new ScrollView(picker.getContext());
-        LinearLayout rows = new LinearLayout(picker.getContext());
+        Context context = picker.getContext();
+        Theme.ResourcesProvider resources = picker.getResourceProvider();
+        ScrollView scroll = new ScrollView(context);
+        LinearLayout rows = new LinearLayout(context);
         rows.setOrientation(LinearLayout.VERTICAL);
         scroll.addView(rows);
-        for (TopicKey t : picker.groupSelection()) {
-            TextView row = WegramUi.button(picker,R.string.WgSavedTargets);
-            row.setText("☑  " + title(t));
-            rows.addView(row,-1,AndroidUtilities.dp(48));
+        List<TopicKey> selected = picker.groupSelection();
+        for (int i = 0; i < selected.size(); i++) {
+            TopicKey t = selected.get(i);
+            CheckBoxCell row = new CheckBoxCell(context, CheckBoxCell.TYPE_CHECK_BOX_DEFAULT, 21, resources);
+            ThemeBind.selectorBackground(row, Theme.createSelectorDrawable(Theme.getColor(Theme.key_dialogButtonSelector, resources), 2),
+                    null, ThemeBind.of(Theme.key_dialogButtonSelector), resources);
+            row.setText(title(t), "", true, i + 1 < selected.size());
+            rows.addView(row, LinearLayout.LayoutParams.MATCH_PARENT, AndroidUtilities.dp(48));
             row.setOnClickListener(v -> {
                 if (!active()) return;
                 manualChange(t);
-                if (picker.groupSelection().contains(t)) { picker.removeGroupTarget(t); row.setText("☐  " + title(t)); }
-                else { picker.addGroupTarget(t); picker.refreshGroupSelection(); row.setText("☑  " + title(t)); }
+                if (picker.groupSelection().contains(t)) {
+                    picker.removeGroupTarget(t);
+                    row.setChecked(false, true);
+                } else {
+                    picker.addGroupTarget(t);
+                    picker.refreshGroupSelection();
+                    row.setChecked(true, true);
+                }
             });
         }
-        picker.showDialog(new AlertDialog.Builder(picker.getContext(),picker.getResourceProvider())
-            .setTitle(str(R.string.WgSavedTargets)).setView(scroll).setPositiveButton(s(R.string.OK),null).create());
+        picker.showDialog(new AlertDialog.Builder(context, resources)
+            .setTitle(str(R.string.WgSavedTargets)).setView(scroll).setPositiveButton(s(R.string.OK), null).create());
     }
     private String title(TopicKey target) {
         return ForwardGroupStore.title(account, target);

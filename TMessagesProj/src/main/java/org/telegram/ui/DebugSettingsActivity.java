@@ -14,9 +14,6 @@ import android.media.MediaCodecList;
 import android.os.Build;
 import android.text.TextUtils;
 import android.view.View;
-import android.webkit.CookieManager;
-import android.webkit.WebStorage;
-import android.webkit.WebView;
 import android.widget.Toast;
 
 import androidx.collection.LongSparseArray;
@@ -110,8 +107,11 @@ public class DebugSettingsActivity extends UniversalFragment {
     private static final int ID_AUDIO_RECORDER_SETTINGS = 52;
     private static final int ID_HEADER_SETTINGS = 53;
 
+    private org.telegram.messenger.LocalAccountSession webSettingsLogin;
+
     @Override
     public boolean onFragmentCreate() {
+        webSettingsLogin = org.telegram.messenger.LocalAccountSession.capture(currentAccount);
         org.telegram.ui.Dictation.DictationLid.forgetLanguage(); // [DICTATION] the last sure language of a dictation
         return super.onFragmentCreate();
     }
@@ -354,20 +354,16 @@ public class DebugSettingsActivity extends UniversalFragment {
                 break;
             }
             case ID_CLEAR_WEBVIEW_CACHE:
-                ApplicationLoader.applicationContext.deleteDatabase("webview.db");
-                ApplicationLoader.applicationContext.deleteDatabase("webviewCache.db");
-                WebStorage.getInstance().deleteAllData();
-                try {
-                    WebView webView = new WebView(ApplicationLoader.applicationContext);
-                    webView.clearHistory();
-                    webView.destroy();
-                } catch (Exception e) {
-                }
-                break;
             case ID_CLEAR_WEBVIEW_COOKIES: {
-                CookieManager cookieManager = CookieManager.getInstance();
-                cookieManager.removeAllCookies(null);
-                cookieManager.flush();
+                if (!org.telegram.ui.web.AccountWebViewProfile.clear(
+                        webSettingsLogin,
+                        item.id == ID_CLEAR_WEBVIEW_COOKIES ? org.telegram.ui.web.AccountWebViewProfile.Clear.COOKIES
+                                : org.telegram.ui.web.AccountWebViewProfile.canClearNetworkCache()
+                                        ? org.telegram.ui.web.AccountWebViewProfile.Clear.SITE_DATA
+                                        : org.telegram.ui.web.AccountWebViewProfile.Clear.STORAGE)
+                        && getParentActivity() != null) {
+                    Toast.makeText(getParentActivity(), getString(R.string.WgWebFailed), Toast.LENGTH_SHORT).show();
+                }
                 break;
             }
             case ID_WEBVIEW_DEBUG:

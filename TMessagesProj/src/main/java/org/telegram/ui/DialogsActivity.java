@@ -40,6 +40,8 @@ import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.ColorFilter;
+import android.graphics.LinearGradient;
+import android.graphics.Matrix;
 import android.graphics.Paint;
 import android.graphics.PixelFormat;
 import android.graphics.PointF;
@@ -47,6 +49,7 @@ import android.graphics.PorterDuff;
 import android.graphics.PorterDuffColorFilter;
 import android.graphics.Rect;
 import android.graphics.RectF;
+import android.graphics.Shader;
 import android.graphics.drawable.AnimatedVectorDrawable;
 import android.graphics.drawable.BitmapDrawable;
 import android.graphics.drawable.ColorDrawable;
@@ -182,6 +185,7 @@ import org.telegram.ui.Cells.ActiveGiftAuctionsHintCell;
 import org.telegram.ui.Cells.AnimatedStatusView;
 import org.telegram.ui.Cells.ArchiveHintInnerCell;
 import org.telegram.ui.Cells.DialogCell;
+import org.telegram.ui.Cells.DialogMeUrlCell;
 import org.telegram.ui.Cells.DialogsEmptyCell;
 import org.telegram.ui.Cells.DialogsHintCell;
 import org.telegram.ui.Cells.GraySectionCell;
@@ -932,12 +936,150 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
         }
     };
 
+    static final class ThemedPageReadability {
+        private static final String PISTACHIO_CHERRY_ASSET = "wegram_root_bg_pistachio_cherry.jpg";
+        static final int PISTACHIO_CHERRY_SECONDARY_TEXT = 0xff52614f;
+        private static final float SOURCE_WIDTH = 1080f;
+        private static final float TOOLBAR_FADE_END = 300f;
+        private static final float LIST_FADE_END = 990f;
+        private static final float[] TOOLBAR_STOPS = {0f, .49f, .67f, 1f};
+        private static final float[] LIST_STOPS = {0f, .15f, .29f, .45f, .60f, .77f, 1f};
+        private static final float[] ROW_SHADE_STOPS = {0f, .24f, .26f, .305f, .36f, .45f, .60f, .77f, 1f};
+        private static final Paint paint = new Paint();
+        private static final Matrix matrix = new Matrix();
+        private static LinearGradient activeShader;
+        private static int activeWidth;
+
+        private enum Palette {
+            BOOK_PAVILION(0xFCF6E8, ROW_SHADE_STOPS, 0, 0, 26, 119, 147, 142, 55, 0, 0),
+            PISTACHIO_CHERRY(0xFFFFFF, 120, 145, 204, 198, 110, 69, 0),
+            LAVENDER_ROSE(0xF2EDFA, 0, 38, 188, 137, 26, 0, 0),
+            OBSIDIAN_GOLD(0x18171C, 140, 170, 195, 182, 38, 0, 0),
+            MISTY_CELADON(0x34484B, ROW_SHADE_STOPS, 0, 0, 26, 128, 129, 88, 66, 0, 0),
+            MISTY_CELADON_CENTERED_TITLE(0x34484B, 0, 100, 129, 88, 66, 0, 0);
+
+            final LinearGradient toolbar;
+            final LinearGradient list;
+
+            Palette(int rgb, int... opacity) {
+                this(rgb, LIST_STOPS, opacity);
+            }
+
+            Palette(int rgb, float[] listStops, int... opacity) {
+                toolbar = opacity[0] == 0 && opacity[1] == 0 ? null
+                        : gradient(rgb, TOOLBAR_FADE_END, TOOLBAR_STOPS, opacity[0], opacity[1], opacity[1], 0);
+                list = gradient(rgb, LIST_FADE_END, listStops, opacity);
+            }
+        }
+
+        private static LinearGradient gradient(int rgb, float end, float[] stops, int... opacity) {
+            final int[] colors = new int[opacity.length];
+            for (int i = 0; i < colors.length; i++) {
+                colors[i] = rgb | (opacity[i] << 24);
+            }
+            return new LinearGradient(0, 0, 0, end, colors, stops, Shader.TileMode.CLAMP);
+        }
+
+        static boolean hasPistachioCherryArtwork() {
+            return PISTACHIO_CHERRY_ASSET.equals(Theme.getWegramDialogsHeaderAsset());
+        }
+
+        static boolean hasVisibleContentRows(RecyclerView list) {
+            for (int i = 0, count = list.getChildCount(); i < count; ++i) {
+                final View child = list.getChildAt(i);
+                if ((child instanceof DialogCell || child instanceof UserCell || child instanceof DialogMeUrlCell)
+                        && child.getY() < list.getHeight() && child.getY() + child.getHeight() > 0) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        static void draw(Canvas canvas, View root, boolean hasRows, boolean centeredTitle, float alpha) {
+            final String asset = Theme.getWegramDialogsHeaderAsset();
+            if (asset == null) return;
+            final Palette palette = switch (asset) {
+                case "wegram_root_bg_book_pavilion.jpg" -> Palette.BOOK_PAVILION;
+                case PISTACHIO_CHERRY_ASSET -> Palette.PISTACHIO_CHERRY;
+                case "wegram_root_bg_apricot_rose.jpg" -> Palette.LAVENDER_ROSE;
+                case "wegram_root_bg_obsidian_gold.jpg" -> Palette.OBSIDIAN_GOLD;
+                case "wegram_root_bg_misty_celadon.jpg" -> centeredTitle
+                        ? Palette.MISTY_CELADON_CENTERED_TITLE : Palette.MISTY_CELADON;
+                default -> null;
+            };
+            if (palette == null) return;
+            // Scale with the artwork so the shade follows its detail rather than the scrolled rows.
+            final int width = root.getWidth();
+            final float scale = width / SOURCE_WIDTH;
+            final LinearGradient shader = hasRows ? palette.list : palette.toolbar;
+            if (shader == null) return;
+            if (shader != activeShader || width != activeWidth) {
+                activeShader = shader;
+                activeWidth = width;
+                matrix.setScale(1f, scale);
+                shader.setLocalMatrix(matrix);
+                paint.setShader(shader);
+            }
+            paint.setAlpha(Math.round(alpha * 255));
+            final float bottom = Math.min(root.getHeight(), scale * (hasRows ? LIST_FADE_END : TOOLBAR_FADE_END));
+            canvas.drawRect(0, 0, width, bottom, paint);
+        }
+    }
+
+    private boolean isThemedHeaderPage() {
+        return isMainDialogList() && !onlySelect && initialDialogsType == DIALOGS_TYPE_DEFAULT
+                && folderId == 0 && communityId == 0 && !inPreviewMode && !inBubbleMode
+                && WegramDialogsHeader.usesAppTheme(getResourceProvider());
+    }
+
+    public int getWallpaperSecondaryTextColor(int originalColor) {
+        if (isThemedHeaderPage() && fragmentView instanceof ContentView content && content.themedBackgroundAlpha > 0f
+                && ThemedPageReadability.hasPistachioCherryArtwork()) {
+            return ColorUtils.blendARGB(originalColor, ThemedPageReadability.PISTACHIO_CHERRY_SECONDARY_TEXT,
+                    content.themedBackgroundAlpha);
+        }
+        return originalColor;
+    }
+
     private class ContentView extends SizeNotifierFrameLayout {
 
         private Paint actionBarSearchPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private boolean themedBackgroundDrawn;
+        private float themedToolbarClipBottom;
+        private float themedBackgroundAlpha;
 
         public ContentView(Context context) {
             super(context);
+        }
+
+        private void prepareThemedHeader(int width) {
+            if (isThemedHeaderPage()) {
+                WegramDialogsHeader.prepare(this, width);
+            }
+        }
+
+        @Override
+        protected void onSizeChanged(int width, int height, int oldWidth, int oldHeight) {
+            super.onSizeChanged(width, height, oldWidth, oldHeight);
+            if (width != oldWidth) {
+                prepareThemedHeader(width);
+            }
+        }
+
+        private float getThemedToolbarClipBottom(int top, int actionBarHeight) {
+            float bottom = top + actionBarHeight;
+            if (filterTabsView != null && filterTabsView.getVisibility() == View.VISIBLE) {
+                bottom += filterTabsView.getMeasuredHeight() * getFilterTabsVisibilityFactor(false);
+            }
+            // When the toolbar is transparent, keep scrolled rows below its controls.
+            final int listPadding = viewPages[0].listView.getPaddingTop();
+            if (listPadding > 0) {
+                bottom = Math.min(bottom, top + listPadding);
+            }
+            if (actionBar != null) {
+                bottom = Math.max(bottom, actionBar.getBottom());
+            }
+            return Math.min(bottom, getHeight());
         }
 
         private int startedTrackingPointerId;
@@ -1038,7 +1180,9 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
 
                 final boolean doNotClip = child == topPanelLayout || child == filterTabsView;
                 if (!doNotClip) {
-                    canvas.clipRect(0, -getY() + getActionBarTop() + getActionBarFullHeight(), getMeasuredWidth(), getMeasuredHeight());
+                    final float nativeTop = -getY() + getActionBarTop() + getActionBarFullHeight();
+                    final float clipTop = lerp(nativeTop, Math.max(nativeTop, themedToolbarClipBottom), themedBackgroundAlpha);
+                    canvas.clipRect(0, clipTop, getMeasuredWidth(), getMeasuredHeight());
                 }
                 if (slideFragmentProgress != 1f) {
                     if (slideFragmentLite) {
@@ -1085,6 +1229,12 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
             blurScrimPaint.setAlpha(blurAlpha);
             canvas.drawRect(rectTmp, blurScrimPaint);
             blurScrimPaint.setAlpha(oldScrimAlpha);
+        }
+
+        private void drawActionBarBackground(Canvas canvas, float y, Rect rect, Paint paint) {
+            if (!themedBackgroundDrawn) {
+                drawBlurRect(canvas, y, rect, paint);
+            }
         }
 
         @Override
@@ -1146,6 +1296,10 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
                 top = getActionBarTop();
             }
             rightSlidingDialogContainer.setCurrentTop(top + actionBarHeight);
+            final float modeBackgroundAlpha = isThemedHeaderPage() && Theme.getWegramDialogsHeaderAsset() != null
+                    ? 1f - Math.max(searchAnimationProgress, Math.max(progressToActionMode, getRightSlidingProgress()))
+                    : 0f;
+            final boolean fullBackground = modeBackgroundAlpha == 1f && getWidth() > 0 && getHeight() > 0;
             float storiesAlpha = 1f;
             if (whiteActionBar) {
                 if (searchAnimationProgress == 1f) {
@@ -1170,7 +1324,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
                         fragmentSearchField.setTranslationY(top + actionBarHeight - (actionBar.getHeight() + (filterTabsView != null ? filterTabsView.getMeasuredHeight() : 0)) + getSearchFieldAdditionOffset());
                     }
                 }
-            } else if (!inPreviewMode) {
+            } else if (!inPreviewMode && !fullBackground) {
                 if (progressToActionMode > 0) {
                     actionBarSearchPaint.setColor(getThemedColor(Theme.key_windowBackgroundWhite));
                     blurBounds.set(0, Math.max(0, top), getMeasuredWidth(), top + actionBarHeight - dp(2 * searchAnimationProgress));
@@ -1179,6 +1333,20 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
                     blurBounds.set(0, Math.max(0, top), getMeasuredWidth(), top + actionBarHeight - dp(2 * searchAnimationProgress));
                     drawBlurRect(canvas, 0, blurBounds, actionBarDefaultPaint);
                 }
+            }
+            final boolean backgroundDrawn = WegramDialogsHeader.draw(canvas, this, 0, getHeight(), modeBackgroundAlpha);
+            if (backgroundDrawn != themedBackgroundDrawn) {
+                themedBackgroundDrawn = backgroundDrawn;
+                actionBar.invalidate();
+            }
+            themedToolbarClipBottom = backgroundDrawn ? getThemedToolbarClipBottom(top, actionBarHeight) : 0f;
+            themedBackgroundAlpha = backgroundDrawn ? modeBackgroundAlpha : 0f;
+            if (backgroundDrawn) {
+                ThemedPageReadability.draw(canvas, this,
+                        ThemedPageReadability.hasVisibleContentRows(viewPages[0].listView)
+                                || viewPages.length > 1 && viewPages[1].getVisibility() == VISIBLE
+                                && ThemedPageReadability.hasVisibleContentRows(viewPages[1].listView),
+                        false, themedBackgroundAlpha);
             }
             tabsYOffset = 0;
             storiesYOffset = 0;
@@ -2854,7 +3022,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
     public DialogsActivity(Bundle args) {
         super(args);
 
-        iBlur3SourceColor = glassEngine.createThemedColorSource(() -> getThemedColor(Theme.key_windowBackgroundWhite));
+        iBlur3SourceColor = glassEngine.createThemedColorSource(() -> getThemedColor(Theme.key_wegram_dialogListBackground));
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             scrollableViewNoiseSuppressor = new DownscaleScrollableNoiseSuppressor();
 
@@ -3395,6 +3563,9 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
                 return super.dispatchTouchEvent(ev);
             }
         };
+        if (isThemedHeaderPage()) {
+            fragmentSearchField.setOverThemePageArtwork();
+        }
         fragmentSearchField.setPadding(dp(4), dp(4), dp(4), dp(4));
         fragmentSearchField.setPivotX(0);
         fragmentSearchField.setPivotY(0);
@@ -4219,6 +4390,9 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
 
         ContentView contentView = new ContentView(context);
         fragmentView = contentView;
+        if (!onlySelect && initialDialogsType == DIALOGS_TYPE_DEFAULT && communityId == 0) {
+            ThemeBind.backgroundColor(contentView, Theme.key_wegram_dialogListBackground, getResourceProvider());
+        }
 
         final PointF tmpPoint = new PointF();
         iBlur3Capture = (canvas, position) -> {
@@ -4904,8 +5078,13 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
             }
         }
 
-        topBubblesFadeView = new DialogsActivityTopBubblesFadeView(context);
-        topBubblesFadeView.setColor(Theme.getColor(Theme.key_windowBackgroundWhite));
+        topBubblesFadeView = new DialogsActivityTopBubblesFadeView(context) {
+            @Override
+            public boolean hasOverlappingRendering() {
+                return false;
+            }
+        };
+        topBubblesFadeView.setColor(getThemedColor(Theme.key_windowBackgroundWhite));
         contentView.addView(topBubblesFadeView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 100, Gravity.TOP));
 
         searchViewPagerIndex = contentView.getChildCount();
@@ -5585,7 +5764,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
             contentView.addView(blurredView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
         }
 
-        actionBarDefaultPaint.setColor(getThemedColor(Theme.key_windowBackgroundWhite));
+        actionBarDefaultPaint.setColor(getThemedColor(Theme.key_wegram_dialogListBackground));
         /*
         if (inPreviewMode) {
             final TLRPC.User currentUser = getUserConfig().getCurrentUser();
@@ -5630,7 +5809,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             FilesMigrationService.checkBottomSheet(this);
         }
-        actionBar.setDrawBlurBackground(((ContentView) fragmentView)::drawBlurRect);
+        actionBar.setDrawBlurBackground(contentView::drawActionBarBackground);
 
         rightSlidingDialogContainer = new RightSlidingDialogContainer(context) {
 
@@ -6847,7 +7026,9 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
             topBubblesFadeView.setTranslationY(fadeViewT - searchOffset);
             final float s = lerp(dp(7), dp(50), Math.min(topPanelsVisibility, filtersTabVisibility));
             topBubblesFadeView.setPosition(s, Math.min(dp(40), topPanelsHeight + filtersTabHeight - s));
-            topBubblesFadeView.setAlpha(Math.max(filtersTabVisibility, topPanelsVisibility));
+            final float artworkAlpha = fragmentView instanceof ContentView
+                    ? ((ContentView) fragmentView).themedBackgroundAlpha : 0f;
+            topBubblesFadeView.setAlpha(Math.max(filtersTabVisibility, topPanelsVisibility) * (1f - artworkAlpha));
         }
     }
 
@@ -7284,6 +7465,15 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
                 && viewPages[0].dialogsType == DIALOGS_TYPE_WEGRAM_UNREPLIED;
     }
 
+    private void updateUnrepliedAfterRead() {
+        if (!isMainAccountChatList() || viewPages == null || dialogsListFrozen) return;
+        for (ViewPage page : viewPages) {
+            if (page.dialogsType == DIALOGS_TYPE_WEGRAM_UNREPLIED && page.getVisibility() == View.VISIBLE) {
+                page.updateList(false);
+            }
+        }
+    }
+
     private void clearNoReplyNeeded(long peer) {
         if (currentAccount != UserConfig.selectedAccount || !WegramUnrepliedStore.isVisible(currentAccount)) {
             return;
@@ -7552,6 +7742,9 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
     @Override
     public void onResume() {
         super.onResume();
+        if (fragmentView instanceof ContentView content && isThemedHeaderPage()) {
+            WegramDialogsHeader.onResume(content);
+        }
         if (viewPages != null) {
             for (ViewPage page : viewPages) page.listView.clearUnreadFirstTouch();
         }
@@ -7571,6 +7764,12 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
         if (viewPages != null) {
             for (int a = 0; a < viewPages.length; a++) {
                 viewPages[a].dialogsAdapter.notifyDataSetChanged();
+            }
+        }
+        if (isMainAccountChatList()) {
+            WegramUnreplied.onDialogsResumed(currentAccount);
+            if (filterTabsView != null) {
+                filterTabsView.notifyTabCounterChanged(WegramUnreplied.TAB_ID);
             }
         }
         if (filterTabsView != null && (filterTabsView.getVisibility() == View.VISIBLE
@@ -11301,6 +11500,10 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
             for (int a = 0; a < viewPages.length; a++) {
                 final ViewPage viewPage = viewPages[a];
                 if (viewPage.dialogsType == DIALOGS_TYPE_WEGRAM_UNREPLIED) {
+                    if (viewPage.getVisibility() == View.VISIBLE) {
+                        // Native dialog details may arrive after the pending snapshot was published.
+                        viewPage.updateList(false);
+                    }
                     continue;
                 }
                 final boolean isUnread = pageHidesRead(viewPage);
@@ -11380,6 +11583,9 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
             updateProxyButton(false, false);
         } else if (id == NotificationCenter.updateInterfaces) {
             Integer mask = (Integer) args[0];
+            if ((mask & MessagesController.UPDATE_MASK_READ_DIALOG_MESSAGE) != 0) {
+                updateUnrepliedAfterRead();
+            }
             if ((mask & MessagesController.UPDATE_MASK_READ_DIALOG_MESSAGE) != 0 && (mask & MessagesController.UPDATE_MASK_NEW_MESSAGE) == 0) {
                 unreadStateChanged();
             }
@@ -12601,7 +12807,9 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
     void removeGroupTargets(List<MessagesStorage.TopicKey> keys) {
         HashSet<Long> affected = new HashSet<>();
         for (MessagesStorage.TopicKey key : keys) {
-            if (forwardTopics.remove(key)) affected.add(key.dialogId);
+            if (key.topicId == 0 ? selectedDialogs.contains(key.dialogId) : forwardTopics.remove(key)) {
+                affected.add(key.dialogId);
+            }
         }
         HashSet<Long> remaining = new HashSet<>();
         for (MessagesStorage.TopicKey key : forwardTopics) {
@@ -13100,12 +13308,15 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
         arrayList.add(new ThemeDescription(selectedDialogsCountTextView, ThemeDescription.FLAG_TEXTCOLOR, null, null, null, null, Theme.key_actionBarActionModeDefaultIcon));
 
         if (filterTabsView != null) {
-            if (actionBar != null && actionBar.isActionModeShowed()) {
-                arrayList.add(new ThemeDescription(filterTabsView, 0, new Class[]{FilterTabsView.class}, new String[]{"selectorDrawable"}, null, null, null, Theme.key_profile_tabSelectedLine));
+            final FilterTabsView tabs = filterTabsView;
+            final boolean actionMode = actionBar != null && actionBar.isActionModeShowed();
+            final int selectorKey = actionMode ? Theme.key_profile_tabSelectedLine : Theme.key_actionBarTabLine;
+            arrayList.add(new ThemeDescription(tabs, 0, null, null, null,
+                    () -> tabs.updateSelectorColor(selectorKey), selectorKey));
+            if (actionMode) {
                 arrayList.add(new ThemeDescription(filterTabsView.getTabsContainer(), ThemeDescription.FLAG_TEXTCOLOR | ThemeDescription.FLAG_CHECKTAG, new Class[]{FilterTabsView.TabView.class}, null, null, null, Theme.key_profile_tabSelectedText));
                 arrayList.add(new ThemeDescription(filterTabsView.getTabsContainer(), ThemeDescription.FLAG_TEXTCOLOR | ThemeDescription.FLAG_CHECKTAG, new Class[]{FilterTabsView.TabView.class}, null, null, null, Theme.key_profile_tabText));
             } else {
-                arrayList.add(new ThemeDescription(filterTabsView, 0, new Class[]{FilterTabsView.class}, new String[]{"selectorDrawable"}, null, null, null, Theme.key_actionBarTabLine));
                 arrayList.add(new ThemeDescription(filterTabsView.getTabsContainer(), ThemeDescription.FLAG_TEXTCOLOR | ThemeDescription.FLAG_CHECKTAG, new Class[]{FilterTabsView.TabView.class}, null, null, null, Theme.key_actionBarTabActiveText));
                 arrayList.add(new ThemeDescription(filterTabsView.getTabsContainer(), ThemeDescription.FLAG_TEXTCOLOR | ThemeDescription.FLAG_CHECKTAG, new Class[]{FilterTabsView.TabView.class}, null, null, null, Theme.key_actionBarTabUnactiveText));
                 arrayList.add(new ThemeDescription(filterTabsView.getTabsContainer(), ThemeDescription.FLAG_SELECTOR, null, null, null, null, Theme.key_actionBarTabSelector));
@@ -14470,29 +14681,10 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
             }
             switchingTheme = true;
             SharedPreferences preferences = ApplicationLoader.applicationContext.getSharedPreferences("themeconfig", Activity.MODE_PRIVATE);
-            String dayThemeName = preferences.getString("lastDayTheme", "Blue");
-            if (Theme.getTheme(dayThemeName) == null || Theme.getTheme(dayThemeName).isDark()) {
-                dayThemeName = "Blue";
-            }
-            String nightThemeName = preferences.getString("lastDarkTheme", "Dark Blue");
-            if (Theme.getTheme(nightThemeName) == null || !Theme.getTheme(nightThemeName).isDark()) {
-                nightThemeName = "Dark Blue";
-            }
-            Theme.ThemeInfo themeInfo = Theme.getActiveTheme();
-            if (dayThemeName.equals(nightThemeName)) {
-                if (themeInfo.isDark() || dayThemeName.equals("Dark Blue") || dayThemeName.equals("Night")) {
-                    dayThemeName = "Blue";
-                } else {
-                    nightThemeName = "Dark Blue";
-                }
-            }
-
-            boolean toDark;
-            if (toDark = dayThemeName.equals(themeInfo.getKey())) {
-                themeInfo = Theme.getTheme(nightThemeName);
-            } else {
-                themeInfo = Theme.getTheme(dayThemeName);
-            }
+            Theme.ThemeInfo currentTheme = Theme.getActiveTheme();
+            boolean toDark = !currentTheme.isDark();
+            preferences.edit().putString(toDark ? "lastDayTheme" : "lastDarkTheme", currentTheme.getKey()).apply();
+            Theme.ThemeInfo themeInfo = Theme.getWegramThemeForMode(toDark);
             switchTheme(themeInfo, toDark);
             Theme.turnOffAutoNight(BulletinFactory.of(this), () -> {
                 presentFragment(new ThemeActivity(ThemeActivity.THEME_TYPE_NIGHT));
@@ -14522,8 +14714,6 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
             }
             io.add(R.drawable.outline_shield_plain_24, WegramUi.text(getContext(), R.string.WgProtectionTitle),
                     () -> presentFragment(new WegramPrivateChatProtectionActivity(currentAccount)));
-            io.add(R.drawable.msg_settings_old, WegramUi.text(getContext(), R.string.WgEnhanced),
-                    () -> presentFragment(new WegramSettingsActivity(currentAccount)));
         }
         if (ApplicationLoader.applicationLoaderInstance != null) {
             ApplicationLoader.applicationLoaderInstance.addItemOptions(io);
@@ -15242,7 +15432,14 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
     public void onThemeColorsChanged() {
         try {
             super.onThemeColorsChanged();
-            actionBarDefaultPaint.setColor(getThemedColor(Theme.key_windowBackgroundWhite));
+            if (fragmentView instanceof ContentView) {
+                ((ContentView) fragmentView).prepareThemedHeader(fragmentView.getWidth());
+                fragmentView.invalidate();
+            }
+            if (actionBar != null) {
+                actionBar.invalidate();
+            }
+            actionBarDefaultPaint.setColor(getThemedColor(Theme.key_wegram_dialogListBackground));
             cellDelegateThemeColors();
             updateExtraThemeColors();
             checkUi_searchFieldStyle();
@@ -15259,10 +15456,9 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
             if (selectedDialogsCountTextView != null) {
                 selectedDialogsCountTextView.setTextColor(getThemedColor(Theme.key_actionBarActionModeDefaultIcon));
             }
-            if (filterTabsView != null && filterTabsView.getSelectorDrawable() instanceof GradientDrawable) {
+            if (filterTabsView != null) {
                 final boolean actionMode = actionBar != null && actionBar.isActionModeShowed();
-                ((GradientDrawable) filterTabsView.getSelectorDrawable()).setColor(getThemedColor(actionMode ? Theme.key_profile_tabSelectedLine : Theme.key_actionBarTabLine));
-                filterTabsView.invalidate();
+                filterTabsView.updateSelectorColor(actionMode ? Theme.key_profile_tabSelectedLine : Theme.key_actionBarTabLine);
             }
             if (actionBar != null) {
                 if (folderId != 0 || communityId != 0) {
@@ -15401,12 +15597,12 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
                         floatingButtonStories.updateColors();
                     }
 
-                    iBlur3SourceColor.setColor(getThemedColor(Theme.key_windowBackgroundWhite));
+                    iBlur3SourceColor.setColor(getThemedColor(Theme.key_wegram_dialogListBackground));
                     if (topPanelLayout != null) {
                         topPanelLayout.updateColors();
                     }
                     if (topBubblesFadeView != null) {
-                        topBubblesFadeView.setColor(Theme.getColor(Theme.key_windowBackgroundWhite));
+                        topBubblesFadeView.setColor(getThemedColor(Theme.key_windowBackgroundWhite));
                     }
                     if (fragmentContextView != null) {
                         fragmentContextView.updateColors();

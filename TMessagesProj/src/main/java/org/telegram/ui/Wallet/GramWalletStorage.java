@@ -17,6 +17,7 @@ import org.telegram.messenger.SharedConfig;
 import org.telegram.ui.Wallet.GramWallet.SecretPhrase;
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.FileLog;
+import org.telegram.messenger.LocalAccountSession;
 import org.telegram.messenger.Utilities;
 import org.telegram.tgnet.ConnectionsManager;
 
@@ -121,6 +122,7 @@ public class GramWalletStorage {
 
     private final Context context;
     private final int currentAccount;
+    private final LocalAccountSession login;
     private final String address;
     private final File file;
     private final String aliasPrefix;
@@ -131,6 +133,7 @@ public class GramWalletStorage {
         Context app = context.getApplicationContext();
         this.context = app == null ? context : app;
         this.currentAccount = currentAccount;
+        login = LocalAccountSession.capture(currentAccount);
         this.address = address;
         String id = digest(address);
         file = new File(directory(this.context), id + ".json");
@@ -176,7 +179,12 @@ public class GramWalletStorage {
      * byte-for-byte correctly. Crypto, serialization and IO failures return STORAGE_BROKEN.
      * Invalid input, a different owner, cancellation and unavailable auth have distinct errors.
      */
-    public void init(long userId, byte[] publicKey, SecretPhrase input, Utilities.Callback<String> whenDone) {
+    public void init(LocalAccountSession requester, byte[] publicKey, SecretPhrase input, Utilities.Callback<String> whenDone) {
+        if (!login.equals(requester) || !login.isCurrent()) {
+            if (whenDone != null) whenDone.run("STORAGE_CANCELED");
+            return;
+        }
+        final long userId = login.owner();
         final SecretPhrase secretPhrase = input == null ? null : input.copy();
         final String key = publicKey == null ? "" : hex(publicKey);
         final long epoch = epoch();
@@ -188,7 +196,7 @@ public class GramWalletStorage {
                 lastError = null;
                 if (key.isEmpty() || secretPhrase == null || secretPhrase.isEmpty()) throw new StorageException("INVALID_ARGUMENT");
                 Wallet next;
-                synchronized (LOCK) { checkEpoch(epoch); next = load(); }
+                synchronized (LOCK) { checkLoginEpoch(epoch); next = load(); }
                 if (!next.records.isEmpty() && next.userId != userId) throw new StorageException("USER_MISMATCH");
                 next.userId = userId;
                 // Migrating the legacy record is part of the same transaction as the new pair.
@@ -197,7 +205,7 @@ public class GramWalletStorage {
                 verify.put(key, secretPhrase);
                 next.lastUsage = now();
                 synchronized (LOCK) {
-                    checkEpoch(epoch);
+                    checkLoginEpoch(epoch);
                     persist(next, verify);
                     cleanup(next);
                 }
@@ -227,11 +235,12 @@ public class GramWalletStorage {
             try {
                 lastError = null;
                 Wallet wallet;
-                synchronized (LOCK) { checkEpoch(epoch); wallet = load(); }
+                synchronized (LOCK) { checkLoginEpoch(epoch); wallet = load(); }
                 if (wallet.records.containsKey(key)) {
+                    if (wallet.userId != login.owner()) throw new StorageException("USER_MISMATCH");
                     phrase = decryptAuthenticated(wallet, key, epoch);
                     synchronized (LOCK) {
-                        checkEpoch(epoch);
+                        checkLoginEpoch(epoch);
                         if (markUsage) {
                             // A usage-write failure must not discard an otherwise readable phrase.
                             try {
@@ -252,7 +261,7 @@ public class GramWalletStorage {
             final SecretPhrase result = phrase;
             AndroidUtilities.runOnUIThread(() -> {
                 SecretPhrase.deliver(result, value -> {
-                    if (whenDone != null) whenDone.run(epoch == epoch() ? value : null);
+                    if (whenDone != null && login.isCurrent()) whenDone.run(epoch == epoch() ? value : null);
                 });
             });
         });
@@ -674,9 +683,13 @@ public class GramWalletStorage {
         EPOCHS.put(file.getAbsolutePath(), epoch() + 1);
         GramWalletStorageAuth.cancel(file.getAbsolutePath());
     }
+    private void checkLoginEpoch(long value) throws StorageException {
+        if (!login.isCurrent()) throw new StorageException("STORAGE_CANCELED");
+        checkEpoch(value);
+    }
     private void checkEpoch(long value) throws StorageException { if (value != epoch()) throw new StorageException("STORAGE_CANCELED"); }
     private void deliver(long epoch, Utilities.Callback<String> callback, String error) {
-        AndroidUtilities.runOnUIThread(() -> { if (callback != null) callback.run(epoch == epoch() ? error : "STORAGE_CANCELED"); });
+        AndroidUtilities.runOnUIThread(() -> { if (callback != null) callback.run(login.isCurrent() && epoch == epoch() ? error : "STORAGE_CANCELED"); });
     }
     private static class StorageException extends Exception { StorageException(String error) { super(error); } }
     private static String encode(byte[] bytes) { return Base64.encodeToString(bytes, Base64.NO_WRAP); }

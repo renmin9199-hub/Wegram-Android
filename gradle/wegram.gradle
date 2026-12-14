@@ -17,6 +17,8 @@ if (!(apiId ==~ /\d+/) || (apiId != '0' && !(apiHash ==~ /[a-fA-F0-9]{32}/))) {
 ext.wegramApiId = Integer.parseInt(apiId)
 ext.wegramApiHash = apiHash
 def wegramPlayRelease = providers.gradleProperty('wegramPlayRelease').orNull == 'true'
+def wegramWebsiteRelease = providers.gradleProperty('wegramPublicBeta').orNull == 'true' ||
+        providers.gradleProperty('wegramOfficialRelease').orNull == 'true'
 ext.wegramFirebase = read('WEGRAM_FIREBASE_ENABLED', wegramPlayRelease ? 'true' : 'false').toBoolean()
 def configuredStore = new File(read('WEGRAM_STORE_FILE', 'private/wegram-test.jks'))
 ext.wegramStoreFile = explicitDevConfig && !configuredStore.isAbsolute() ?
@@ -24,7 +26,8 @@ ext.wegramStoreFile = explicitDevConfig && !configuredStore.isAbsolute() ?
 ext.wegramStorePassword = read('WEGRAM_STORE_PASSWORD', '')
 ext.wegramKeyAlias = read('WEGRAM_KEY_ALIAS', 'wegram-test')
 ext.wegramKeyPassword = read('WEGRAM_KEY_PASSWORD', wegramStorePassword)
-ext.wegramMapsKey = read('WEGRAM_MAPS_KEY', '')
+ext.wegramMapsKey = read('WEGRAM_MAPS_KEY', '').trim()
+ext.wegramExternalMaps = wegramWebsiteRelease && !wegramPlayRelease && !wegramMapsKey
 def playUploadStore = read('WEGRAM_PLAY_UPLOAD_STORE_FILE', '')
 ext.wegramPlayUploadStoreFile = playUploadStore ? rootProject.file(playUploadStore) : null
 ext.wegramPlayUploadStorePassword = read('WEGRAM_PLAY_UPLOAD_STORE_PASSWORD', '')
@@ -36,11 +39,14 @@ ext.wegramPlayMapsKey = read('WEGRAM_PLAY_MAPS_KEY', '')
 gradle.taskGraph.whenReady { graph ->
     def distribution = graph.allTasks.any { task ->
         task.project.path == ':TMessagesProj_App' &&
-                task.name ==~ /(?:package|sign|bundle|assemble)(?:Afat|BundleAfat)(?:Release|Standalone)(?:Bundle)?/
+                task.name ==~ /(?:package|sign|bundle|assemble)(?:Afat|BundleAfat)(?:Release|Standalone)(?:Bundle|UniversalApk)?/
     }
     def developmentApk = graph.hasTask(':TMessagesProj_App:packageAfatWegramDev')
     if (distribution && providers.gradleProperty('wegramDev').orNull == 'true') {
         throw new GradleException('Run the dedicated development variant separately from distribution builds.')
+    }
+    if (distribution && !wegramWebsiteRelease && !wegramPlayRelease) {
+        throw new GradleException('Choose a Wegram website or Google Play release channel explicitly.')
     }
     if (distribution && wegramPlayRelease &&
             (wegramApiId == 0 || !wegramPlayUploadStoreFile?.isFile() || !wegramPlayUploadStorePassword ||

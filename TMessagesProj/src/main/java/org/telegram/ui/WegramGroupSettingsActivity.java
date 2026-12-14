@@ -7,9 +7,8 @@ import org.telegram.messenger.NotificationCenter;
 import org.telegram.messenger.R;
 import org.telegram.messenger.UserConfig;
 import org.telegram.messenger.WegramGroupPositionFreeze;
-import org.telegram.ui.ActionBar.Theme;
-import org.telegram.ui.ActionBar.ThemeBind;
 import org.telegram.ui.Components.BulletinFactory;
+import org.telegram.ui.Components.RecyclerListView;
 import org.telegram.ui.Components.UItem;
 import org.telegram.ui.Components.UniversalAdapter;
 import org.telegram.ui.Components.UniversalFragment;
@@ -35,12 +34,27 @@ final class WegramGroupSettingsActivity extends UniversalFragment {
     }
 
     @Override
+    protected boolean useSimpleActionBar() {
+        return true;
+    }
+
+    @Override
+    public boolean isSupportEdgeToEdge() {
+        return true;
+    }
+
+    @Override
+    protected RecyclerListView getListViewForSimpleGlass() {
+        return listView;
+    }
+
+    @Override
     public View createView(Context context) {
+        setHasOwnBackground(true);
         View view = super.createView(context);
-        ThemeBind.backgroundColor(view, Theme.key_windowBackgroundGray, getResourceProvider());
-        listView.setSections(true);
-        listView.setSectionOutlineColorKey(Theme.key_divider);
         listView.adapter.setApplyBackground(false);
+        listView.setSections();
+        listView.setSectionsDrawBackground(true);
         return view;
     }
 
@@ -53,7 +67,7 @@ final class WegramGroupSettingsActivity extends UniversalFragment {
     protected void fillItems(ArrayList<UItem> items, UniversalAdapter adapter) {
         items.add(WegramSettingsRows.toggle(FREEZE_POSITION, WegramUi.text(getContext(), R.string.WgFreezeGroupPosition),
                 WegramGroupPositionFreeze.isEnabled(currentAccount, filterId)).setEnabled(isCurrentSession()));
-        items.add(WegramSettingsRows.hint(WegramUi.text(getContext(), R.string.WgFreezeGroupPositionHint)));
+        items.add(UItem.asShadow(WegramUi.text(getContext(), R.string.WgFreezeGroupPositionHint)));
     }
 
     @Override

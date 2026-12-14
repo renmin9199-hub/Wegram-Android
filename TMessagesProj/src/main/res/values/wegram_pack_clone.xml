@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="WgCloneEmojiPack">Clone Emoji Pack</string>
+    <string name="WgCloneStickerPack">Clone Sticker Pack</string>
+    <string name="WgPackCloneUnavailable">Could not open the pack clone bot.</string>
+</resources>

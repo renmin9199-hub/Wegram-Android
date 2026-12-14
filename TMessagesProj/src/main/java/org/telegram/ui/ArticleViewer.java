@@ -84,7 +84,6 @@ import android.view.WindowInsets;
 import android.view.WindowManager;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.view.animation.DecelerateInterpolator;
-import android.webkit.CookieManager;
 import android.webkit.JavascriptInterface;
 import android.webkit.RenderProcessGoneDetail;
 import android.webkit.WebBackForwardList;
@@ -140,6 +139,7 @@ import org.telegram.messenger.MessagesController;
 import org.telegram.messenger.MessagesStorage;
 import org.telegram.messenger.NotificationCenter;
 import org.telegram.messenger.R;
+import org.telegram.ui.web.AccountWebView;
 import org.telegram.messenger.SendMessagesHelper;
 import org.telegram.messenger.SharedConfig;
 import org.telegram.messenger.UserConfig;
@@ -277,6 +277,7 @@ public class ArticleViewer extends IArticleViewer implements NotificationCenter.
     private boolean attachedToWindow;
 
     private int currentAccount;
+    private BrowserHistory browserHistory;
     public int getCurrentAccount() {
         return currentAccount;
     }
@@ -2023,11 +2024,11 @@ public class ArticleViewer extends IArticleViewer implements NotificationCenter.
             adapter.notifyDataSetChanged();
 
             if (pagesStack.size() == 1 || order == -1) {
-                SharedPreferences preferences = ApplicationLoader.applicationContext.getSharedPreferences("articles", Activity.MODE_PRIVATE);
+            SharedPreferences preferences = articlePositions();
                 String key = "article" + webPage.id;
-                int position = preferences.getInt(key, -1);
+            int position = preferences == null ? -1 : preferences.getInt(key, -1);
                 int offset;
-                if (preferences.getBoolean(key + "r", true) == AndroidUtilities.displaySize.x > AndroidUtilities.displaySize.y) {
+            if (preferences != null && preferences.getBoolean(key + "r", true) == AndroidUtilities.displaySize.x > AndroidUtilities.displaySize.y) {
                     offset = preferences.getInt(key + "o", 0) - pages[index].listView.getPaddingTop();
                 } else {
                     offset = dp(10);
@@ -4148,11 +4149,21 @@ public class ArticleViewer extends IArticleViewer implements NotificationCenter.
         NotificationCenter.getInstance(currentAccount).addWeakObserver(this, NotificationCenter.messagePlayingPlayStateChanged);
         NotificationCenter.getInstance(currentAccount).addWeakObserver(this, NotificationCenter.messagePlayingDidStart);
         NotificationCenter.getInstance(currentAccount).addWeakObserver(this, NotificationCenter.emojiLoaded);
-        if (parentActivity == activity || parentActivity != null && isSheet && sheet != null && sheet.dialog != null) {
+        BrowserHistory requestedHistory = BrowserHistory.forAccount(currentAccount);
+        if (browserHistory == requestedHistory && (parentActivity == activity || parentActivity != null && isSheet && sheet != null && sheet.dialog != null)) {
             updatePaintColors(this);
             refreshThemeColors();
             return;
         }
+        if (browserHistory != null && browserHistory != requestedHistory) {
+            // The pages are rebuilt for another login: do not keep the previous account's embedded
+            // WebViews (and their per-account WebView profile) alive in the detached hierarchy.
+            for (int a = 0; a < createdWebViews.size(); a++) {
+                createdWebViews.get(a).destroyWebView(true);
+            }
+            createdWebViews.clear();
+        }
+        browserHistory = requestedHistory;
         parentActivity = activity;
 
         SharedPreferences sharedPreferences = ApplicationLoader.applicationContext.getSharedPreferences("articles", Activity.MODE_PRIVATE);
@@ -4351,7 +4362,7 @@ public class ArticleViewer extends IArticleViewer implements NotificationCenter.
         statusBarPaint.setColor(0xff000000);
         headerProgressPaint.setColor(0xff242426);
         navigationBarPaint.setColor(Color.BLACK);
-        actionBar = new WebActionBar(activity, getResourcesProvider()) {
+        actionBar = new WebActionBar(activity, getResourcesProvider(), browserHistory) {
             @Override
             protected void onOpenedMenu() {
                 pages[0].listView.stopScroll();
@@ -4453,7 +4464,7 @@ public class ArticleViewer extends IArticleViewer implements NotificationCenter.
                                     }
                                     page.getWebView().loadUrl(query);
                                 } else {
-                                    AddressBarList.pushRecentSearch(activity, query);
+                                    addressBarList.pushRecentSearch(query);
                                     page.getWebView().loadUrl(SearchEngine.getCurrent().getSearchURL(query));
                                 }
                             },
@@ -4496,7 +4507,7 @@ public class ArticleViewer extends IArticleViewer implements NotificationCenter.
                             }
                             page.getWebView().loadUrl(url);
                         } else {
-                            AddressBarList.pushRecentSearch(activity, url);
+                            addressBarList.pushRecentSearch(url);
                             page.getWebView().loadUrl(SearchEngine.getCurrent().getSearchURL(url));
                         }
                     });
@@ -4527,7 +4538,7 @@ public class ArticleViewer extends IArticleViewer implements NotificationCenter.
             }
         });
 
-        addressBarList = new AddressBarList(activity);
+        addressBarList = new AddressBarList(activity, browserHistory);
         addressBarList.setOpenProgress(0f);
         addressBarList.listView.addOnScrollListener(new RecyclerView.OnScrollListener() {
             @Override
@@ -4842,7 +4853,7 @@ public class ArticleViewer extends IArticleViewer implements NotificationCenter.
                 params.transitionFromLeft = true;
                 BaseFragment lastFragment = LaunchActivity.getSafeLastFragment();
                 if (lastFragment != null) {
-                    lastFragment.showAsSheet(new HistoryFragment(sheet == null ? null : () -> sheet.dismiss(true), ArticleViewer.this::openHistoryEntry), params);
+                    lastFragment.showAsSheet(new HistoryFragment(browserHistory, sheet == null ? null : () -> sheet.dismiss(true), ArticleViewer.this::openHistoryEntry), params);
                 }
             } else if (id == WebActionBar.forward_item) {
                 if (pages[0].getWebView() != null) {
@@ -5192,7 +5203,7 @@ public class ArticleViewer extends IArticleViewer implements NotificationCenter.
         if (lastFragment != null) {
             BaseFragment.BottomSheetParams params = new BaseFragment.BottomSheetParams();
             params.transitionFromLeft = true;
-            lastFragment.showAsSheet(new WebBrowserSettings(this::openHistoryEntry), params);
+            lastFragment.showAsSheet(new WebBrowserSettings(browserHistory, this::openHistoryEntry), params);
         }
     }
 
@@ -5675,7 +5686,9 @@ public class ArticleViewer extends IArticleViewer implements NotificationCenter.
                                 pagesStack.set(0, webPage);
                             }
                             if (pagesStack.size() == 1) {
-                                ApplicationLoader.applicationContext.getSharedPreferences("articles", Activity.MODE_PRIVATE).edit().remove("article" + webPage.id).commit();
+                            SharedPreferences positions = articlePositions();
+                            String key = "article" + webPage.id;
+                            if (positions != null) positions.edit().remove(key).remove(key + "o").remove(key + "r").remove(key + "t").apply();
                                 updateInterfaceForCurrentPage(webPage, false, openingAbove ? 1 : 0);
                                 if (anchorFinal != null) {
                                     scrollToAnchor(anchorFinal, false);
@@ -5912,10 +5925,28 @@ public class ArticleViewer extends IArticleViewer implements NotificationCenter.
             } else {
                 offset = 0;
             }
-            SharedPreferences.Editor editor = ApplicationLoader.applicationContext.getSharedPreferences("articles", Activity.MODE_PRIVATE).edit();
+            SharedPreferences positions = articlePositions();
+            if (positions == null) return;
+            SharedPreferences.Editor editor = positions.edit();
             String key = "article" + pages[0].adapter.currentPage.id;
-            editor.putInt(key, position).putInt(key + "o", offset).putBoolean(key + "r", AndroidUtilities.displaySize.x > AndroidUtilities.displaySize.y).commit();
+            if (!positions.contains(key)) {
+                java.util.List<String> keys = new ArrayList<>();
+                for (String id : positions.getAll().keySet()) if (id.endsWith("t")) keys.add(id);
+                if (keys.size() >= 256) {
+                    String oldest = java.util.Collections.min(keys, (a, b) -> Long.compare(positions.getLong(a, 0), positions.getLong(b, 0)));
+                    String id = oldest.substring(0, oldest.length() - 1);
+                    editor.remove(id).remove(id + "o").remove(id + "r").remove(oldest);
+                }
+            }
+            editor.putInt(key, position).putInt(key + "o", offset).putLong(key + "t", System.currentTimeMillis())
+                    .putBoolean(key + "r", AndroidUtilities.displaySize.x > AndroidUtilities.displaySize.y).apply();
         }
+    }
+
+    private SharedPreferences articlePositions() {
+        if (browserHistory == null || !browserHistory.isCurrent() || browserHistory.account() != currentAccount) return null;
+        long owner = UserConfig.getInstance(currentAccount).getClientUserId();
+        return owner > 0 ? org.telegram.messenger.WegramLocal.settings("article_positions", owner) : null;
     }
 
     private void applyThemeColorsHook() {
@@ -9154,10 +9185,10 @@ public class ArticleViewer extends IArticleViewer implements NotificationCenter.
 
         private WebpageAdapter parentAdapter;
 
-        public class TouchyWebView extends WebView {
+        public class TouchyWebView extends AccountWebView {
 
             public TouchyWebView(Context context) {
-                super(context);
+                super(context, ArticleViewer.this.getCurrentAccount());
                 setFocusable(false);
             }
 
@@ -9182,7 +9213,7 @@ public class ArticleViewer extends IArticleViewer implements NotificationCenter.
             setWillNotDraw(false);
 
             if (Looper.myLooper() == Looper.getMainLooper()) {
-                videoView = new WebPlayerView(context, false, false, new WebPlayerView.WebPlayerViewDelegate() {
+                videoView = new WebPlayerView(context, ArticleViewer.this.getCurrentAccount(), false, false, new WebPlayerView.WebPlayerViewDelegate() {
                     @Override
                     public void onInitFailed() {
                         webView.setVisibility(VISIBLE);
@@ -9285,8 +9316,7 @@ public class ArticleViewer extends IArticleViewer implements NotificationCenter.
                 webView.addJavascriptInterface(new TelegramWebviewProxy(), "TelegramWebviewProxy");
 
                 webView.getSettings().setMixedContentMode(WebSettings.MIXED_CONTENT_ALWAYS_ALLOW);
-                CookieManager cookieManager = CookieManager.getInstance();
-                cookieManager.setAcceptThirdPartyCookies(webView, true);
+                webView.enableThirdPartyCookies(false);
 
                 webView.setWebChromeClient(new WebChromeClient() {
 
@@ -15770,11 +15800,11 @@ public class ArticleViewer extends IArticleViewer implements NotificationCenter.
 
             if (webView != null) {
                 webView.onResume();
-                pageLayout.webViewContainer.replaceWebView(UserConfig.selectedAccount, webView, proxy, lastUrl, false);
+                pageLayout.webViewContainer.replaceWebView(ArticleViewer.this.currentAccount, webView, proxy, lastUrl, false);
                 pageLayout.setWebBgColor(true, actionBarColor);
                 pageLayout.setWebBgColor(false, backgroundColor);
             } else if (lastUrl != null) {
-                pageLayout.webViewContainer.loadUrl(UserConfig.selectedAccount, lastUrl, false);
+                pageLayout.webViewContainer.loadUrl(ArticleViewer.this.currentAccount, lastUrl, false);
             }
         }
         

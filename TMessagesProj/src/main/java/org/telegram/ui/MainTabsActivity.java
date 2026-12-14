@@ -70,6 +70,7 @@ import org.telegram.ui.Components.FolderDrawable;
 import org.telegram.ui.Components.HintsController;
 import org.telegram.ui.Components.ItemOptions;
 import org.telegram.ui.Components.LayoutHelper;
+import org.telegram.ui.Components.WegramUnreadBadgeColors;
 import org.telegram.ui.Components.blur3.BlurredBackgroundDrawableViewFactory;
 import org.telegram.ui.Components.blur3.BlurredBackgroundWithFadeDrawable;
 import org.telegram.ui.Components.blur3.RenderNodeWithHash;
@@ -473,9 +474,9 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
         final int unreadCount = MessagesStorage.getInstance(currentAccount).getMainUnreadCount();
         if (unreadCount > 0) {
             final String unreadCountFmt = LocaleController.formatNumber(unreadCount, ',');
-            tabs[INDEX_CHATS].setCounter(unreadCountFmt, false, animated);
+            tabs[INDEX_CHATS].setUnreadCounter(unreadCountFmt, animated);
         } else {
-            tabs[INDEX_CHATS].setCounter(null, false, animated);
+            tabs[INDEX_CHATS].setUnreadCounter(null, animated);
         }
     }
 
@@ -648,12 +649,15 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
             final float left = x + dp(5);
             final float centerY = (top + bottom) / 2f + dp(1);
             final float halfHeight = dp(HEIGHT_DP) / 2f;
-            backgroundPaint.setColor(getThemedColor(
-                hasUnmutedUnreadDialogs ?
-                    Theme.key_featuredStickers_addButton :
-                    Theme.key_chats_tabUnreadUnactiveBackground
-            ));
-            textPaint.setColor(getThemedColor(Theme.key_actionBarDefault));
+            if (WegramUnreadBadgeColors.usesPreset(getResourceProvider())) {
+                final boolean muted = !hasUnmutedUnreadDialogs;
+                backgroundPaint.setColor(getThemedColor(WegramUnreadBadgeColors.backgroundKey(muted)));
+                textPaint.setColor(getThemedColor(WegramUnreadBadgeColors.textKey(muted)));
+            } else {
+                backgroundPaint.setColor(getThemedColor(hasUnmutedUnreadDialogs
+                        ? Theme.key_featuredStickers_addButton : Theme.key_chats_tabUnreadUnactiveBackground));
+                textPaint.setColor(getThemedColor(Theme.key_actionBarDefault));
+            }
             AndroidUtilities.rectTmp.set(left, centerY - halfHeight, left + counterWidth, centerY + halfHeight);
             canvas.drawRoundRect(AndroidUtilities.rectTmp, halfHeight, halfHeight, backgroundPaint);
             final Paint.FontMetrics fontMetrics = textPaint.getFontMetrics();

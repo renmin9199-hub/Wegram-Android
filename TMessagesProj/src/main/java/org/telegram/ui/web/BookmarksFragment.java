@@ -335,7 +335,7 @@ public class BookmarksFragment extends UniversalFragment {
 //                if (addedUrls.contains(url)) continue;
                 addedUrls.add(url);
                 final String domain = AndroidUtilities.getHostAuthority(url, true);
-                final WebMetadataCache.WebMetadata meta = WebMetadataCache.getInstance().get(domain);
+                final WebMetadataCache.WebMetadata meta = BrowserHistory.forAccount(msg.currentAccount).metadataFor(domain);
                 final TLRPC.WebPage webpage = msg != null && msg.messageOwner != null && msg.messageOwner.media != null ? msg.messageOwner.media.webpage : null;
                 final String sitename = webpage != null && !TextUtils.isEmpty(webpage.site_name) ? webpage.site_name : (meta == null || TextUtils.isEmpty(meta.sitename) ? null : meta.sitename);
                 final String title = webpage != null && !TextUtils.isEmpty(webpage.title) ? webpage.title : null;

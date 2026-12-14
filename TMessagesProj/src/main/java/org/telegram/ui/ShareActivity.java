@@ -58,7 +58,15 @@ public class ShareActivity extends Activity {
             return;
         }
 
-        SharedPreferences sharedPreferences = ApplicationLoader.applicationContext.getSharedPreferences("botshare", Activity.MODE_PRIVATE);
+            int account = UserConfig.selectedAccount;
+            SharedPreferences sharedPreferences = ApplicationLoader.applicationContext.getSharedPreferences("botshare_" + account, Activity.MODE_PRIVATE);
+            long age = System.currentTimeMillis() / 1000L - sharedPreferences.getInt(hash + "_date", 0);
+            if (!UserConfig.isValidAccount(account) || age < 0 || age >= 86400
+                    || !org.telegram.messenger.NotificationAccountIdentity.sessionKey(account)
+                        .equals(sharedPreferences.getString(hash + "_session", null))) {
+                finish();
+                return;
+            }
         String message = sharedPreferences.getString(hash + "_m", null);
         if (TextUtils.isEmpty(message)) {
             finish();
@@ -73,7 +81,7 @@ public class ShareActivity extends Activity {
         mess.readAttachPath(serializedData, 0);
         serializedData.cleanup();
         String link = sharedPreferences.getString(hash + "_link", null);
-        MessageObject messageObject = new MessageObject(UserConfig.selectedAccount, mess, false, true);
+            MessageObject messageObject = new MessageObject(account, mess, false, true);
         messageObject.messageOwner.with_my_score = true;
 
         try {

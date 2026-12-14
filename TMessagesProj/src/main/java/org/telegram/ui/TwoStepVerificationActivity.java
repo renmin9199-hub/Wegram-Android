@@ -137,6 +137,8 @@ public class TwoStepVerificationActivity extends BaseFragment implements Notific
     private RadialProgressView radialProgressView;
 
     private int delegateType;
+    private Runnable syncVerification;
+    private long syncOwner, syncSession;
     private String delegateTypeString;
     private TwoStepVerificationActivityDelegate delegate;
 
@@ -157,6 +159,26 @@ public class TwoStepVerificationActivity extends BaseFragment implements Notific
     public void setPassword(TL_account.Password password) {
         currentPassword = password;
         passwordEntered = false;
+    }
+
+    // The caller has just fetched this account's SRP challenge. Return only success,
+    // without exposing a reusable proof or accessing Telegram Passport's secure secret.
+    void verifyForSync(TL_account.Password password, long owner, long session, Runnable verified) {
+        setPassword(password);
+        preloaded = true;
+        syncOwner = owner;
+        syncSession = session;
+        syncVerification = verified;
+    }
+
+    private boolean currentSyncSession() {
+        return syncSession != 0 && currentAccount == UserConfig.selectedAccount
+                && getUserConfig().getLocalDataSession(syncOwner) == syncSession;
+    }
+
+    private boolean syncPageVisible() {
+        return !destroyed && !isFinished && !isFinishing() && !isPaused() && getParentLayout() != null
+                && getParentLayout().getLastFragment() == this && currentSyncSession();
     }
 
     public void setCurrentPasswordParams(TL_account.Password password, byte[] passwordHash, long secretId, byte[] secret) {
@@ -426,9 +448,11 @@ public class TwoStepVerificationActivity extends BaseFragment implements Notific
         } else {
             actionBar.setTitle(null);
         }
-        if (delegate != null) {
+        if (delegate != null || syncVerification != null) {
             titleTextView.setText(getString(R.string.YourPassword));
-            if (delegateType == 1) {
+            if (syncVerification != null) {
+                subtitleTextView.setText(WegramUi.text(context, R.string.WgSyncVerify));
+            } else if (delegateType == 1) {
                 subtitleTextView.setText(getString(R.string.PleaseEnterCurrentPasswordWithdraw));
             } else if (delegateType == 2) {
                 subtitleTextView.setText(AndroidUtilities.replaceTags(formatString(R.string.PleaseEnterCurrentPasswordGiftTransfer, delegateTypeString)));
@@ -638,6 +662,10 @@ public class TwoStepVerificationActivity extends BaseFragment implements Notific
     @Override
     public void didReceivedNotification(int id, int account, Object... args) {
         if (id == NotificationCenter.twoStepPasswordChanged) {
+            if (syncVerification != null) {
+                if (syncPageVisible()) finishFragment();
+                return;
+            }
             if (args != null && args.length > 0 && args[0] != null) {
                 currentPasswordHash = (byte[]) args[0];
             }
@@ -837,7 +865,8 @@ public class TwoStepVerificationActivity extends BaseFragment implements Notific
                         passwordEditText.setHint(null);
                     }
                     AndroidUtilities.runOnUIThread(() -> {
-                        if (!isFinishing() && !destroyed && passwordEditText != null) {
+                        if (!isFinishing() && !destroyed && passwordEditText != null
+                                && (syncVerification == null || syncPageVisible())) {
                             passwordEditText.requestFocus();
                             AndroidUtilities.showKeyboard(passwordEditText);
                         }
@@ -1035,6 +1064,8 @@ public class TwoStepVerificationActivity extends BaseFragment implements Notific
     }
 
     private void processDone() {
+        final boolean sync = syncVerification != null;
+        if (sync && !syncPageVisible()) return;
         if (!passwordEntered) {
             String oldPassword = passwordEditText.getText().toString();
             if (oldPassword.length() == 0) {
@@ -1056,6 +1087,20 @@ public class TwoStepVerificationActivity extends BaseFragment implements Notific
 
                 RequestDelegate requestDelegate = (response, error) -> {
                     if (error == null) {
+                        if (sync) {
+                            AndroidUtilities.runOnUIThread(() -> {
+                                if (destroyed || isFinished) return;
+                                needHideProgress();
+                                if (!syncPageVisible()) return;
+                                if (response instanceof TL_account.passwordSettings) {
+                                    AndroidUtilities.hideKeyboard(passwordEditText);
+                                    passwordEditText.setText("");
+                                    syncVerification.run();
+                                }
+                                finishFragment();
+                            });
+                            return;
+                        }
                         Utilities.globalQueue.postRunnable(() -> {
                             boolean secretOk = checkSecretValues(oldPasswordBytes, (TL_account.passwordSettings) response);
                             AndroidUtilities.runOnUIThread(() -> {
@@ -1091,9 +1136,20 @@ public class TwoStepVerificationActivity extends BaseFragment implements Notific
                         });
                     } else {
                         AndroidUtilities.runOnUIThread(() -> {
+                            if (sync && !syncPageVisible()) {
+                                if (!destroyed) needHideProgress();
+                                return;
+                            }
                             if ("SRP_ID_INVALID".equals(error.text)) {
                                 TL_account.getPassword getPasswordReq = new TL_account.getPassword();
                                 ConnectionsManager.getInstance(currentAccount).sendRequest(getPasswordReq, (response2, error2) -> AndroidUtilities.runOnUIThread(() -> {
+                                    if (sync && (!syncPageVisible() || error2 != null
+                                            || !(response2 instanceof TL_account.Password p) || !p.has_password
+                                            || !canHandleCurrentPassword(p, false))) {
+                                        if (!destroyed) needHideProgress();
+                                        if (syncPageVisible()) finishFragment();
+                                        return;
+                                    }
                                     if (error2 == null) {
                                         currentPassword = (TL_account.Password) response2;
                                         initPasswordNewAlgo(currentPassword);
@@ -1131,7 +1187,10 @@ public class TwoStepVerificationActivity extends BaseFragment implements Notific
                         requestDelegate.run(null, error);
                         return;
                     }
-                    ConnectionsManager.getInstance(currentAccount).sendRequest(req, requestDelegate, ConnectionsManager.RequestFlagFailOnServerErrors | ConnectionsManager.RequestFlagWithoutLogin);
+                    if (sync && !currentSyncSession()) return;
+                    int requestId = ConnectionsManager.getInstance(currentAccount).sendRequest(req, requestDelegate,
+                            ConnectionsManager.RequestFlagFailOnServerErrors | (sync ? 0 : ConnectionsManager.RequestFlagWithoutLogin));
+                    if (sync) ConnectionsManager.getInstance(currentAccount).bindRequestToGuid(requestId, classGuid);
                 } else {
                     TLRPC.TL_error error = new TLRPC.TL_error();
                     error.text = "PASSWORD_HASH_INVALID";

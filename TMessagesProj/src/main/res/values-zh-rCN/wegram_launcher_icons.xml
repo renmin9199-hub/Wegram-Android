@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="WgLauncherIconClassic">经典</string>
+    <string name="WgLauncherIconChineseRed">中国红</string>
     <string name="WgLauncherIconWater">水色</string>
     <string name="WgLauncherIconLuxury">奢华</string>
     <string name="WgLauncherIconViolet">幽紫</string>

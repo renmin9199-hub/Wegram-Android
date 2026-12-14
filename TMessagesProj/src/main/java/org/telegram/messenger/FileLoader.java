@@ -226,8 +226,19 @@ public class FileLoader extends BaseController {
     private static SparseArray<File> mediaDirs = null;
     private volatile FileLoaderDelegate delegate;
 
-    private int lastReferenceId;
-    private final ConcurrentHashMap<Integer, Object> parentObjectReferences = new ConcurrentHashMap<>();
+    private int lastReferenceId = 1;
+    // A streaming URI may be reopened for seek/preview, so a reference is not single-use.
+    private final android.util.LruCache<Integer, Object> parentObjectReferences = new android.util.LruCache<>(512);
+    // Objects still alive elsewhere (an open story, a paused player) stay resolvable after LRU eviction,
+    // so FILE_REFERENCE_EXPIRED can still be refreshed. Dead objects are dropped by the GC.
+    private final java.util.LinkedHashMap<Integer, java.lang.ref.WeakReference<Object>> weakParentReferences =
+            new java.util.LinkedHashMap<Integer, java.lang.ref.WeakReference<Object>>() {
+                @Override
+                protected boolean removeEldestEntry(java.util.Map.Entry<Integer, java.lang.ref.WeakReference<Object>> eldest) {
+                    return size() > 8192;
+                }
+            };
+    private volatile int uploadGeneration;
 
     private static final FileLoader[] Instance = new FileLoader[UserConfig.MAX_ACCOUNT_COUNT];
 
@@ -263,7 +274,7 @@ public class FileLoader extends BaseController {
     }
 
     public static File checkDirectory(int type) {
-        return mediaDirs.get(type);
+        return mediaDirs == null ? null : mediaDirs.get(type);
     }
 
     public static File getDirectory(int type) {
@@ -283,14 +294,26 @@ public class FileLoader extends BaseController {
         return dir;
     }
 
-    public int getFileReference(Object parentObject) {
+    public synchronized int getFileReference(Object parentObject) {
         int reference = lastReferenceId++;
-        parentObjectReferences.put(reference, parentObject);
+        if (lastReferenceId <= 0) lastReferenceId = 1;
+        if (parentObject != null) {
+            parentObjectReferences.put(reference, parentObject);
+            weakParentReferences.put(reference, new java.lang.ref.WeakReference<>(parentObject));
+            if ((reference & 255) == 0) weakParentReferences.values().removeIf(ref -> ref.get() == null);
+        }
         return reference;
     }
 
     public Object getParentObject(int reference) {
-        return parentObjectReferences.get(reference);
+        Object parent = parentObjectReferences.get(reference);
+        if (parent != null) return parent;
+        synchronized (this) {
+            java.lang.ref.WeakReference<Object> weak = weakParentReferences.get(reference);
+            parent = weak == null ? null : weak.get();
+            if (weak != null && parent == null) weakParentReferences.remove(reference);
+        }
+        return parent;
     }
 
     public void setLoadingVideoInternal(TLRPC.Document document, boolean player) {
@@ -362,9 +385,7 @@ public class FileLoader extends BaseController {
             }
             uploadSizes.remove(location);
             if (operation != null) {
-                uploadOperationPathsEnc.remove(location);
-                uploadOperationQueue.remove(operation);
-                uploadSmallOperationQueue.remove(operation);
+                // The delegate removes the exact operation and balances only a running transfer.
                 operation.cancel();
             }
         });
@@ -409,7 +430,9 @@ public class FileLoader extends BaseController {
         if (location == null) {
             return;
         }
+        final int generation = uploadGeneration;
         fileLoaderQueue.postRunnable(() -> {
+            if (generation != uploadGeneration) return;
             if (encrypted) {
                 if (uploadOperationPathsEnc.containsKey(location)) {
                     return;
@@ -445,10 +468,10 @@ public class FileLoader extends BaseController {
                 public void didFinishUploadingFile(final FileUploadOperation operation, final TLRPC.InputFile inputFile, final TLRPC.InputEncryptedFile inputEncryptedFile, final byte[] key, final byte[] iv) {
                     final BackgroundConnectionPolicy.WorkLease networkWorkLease = operation.takeNetworkWorkLease();
                     fileLoaderQueue.postRunnable(() -> {
-                        if (encrypted) {
-                            uploadOperationPathsEnc.remove(location);
-                        } else {
-                            uploadOperationPaths.remove(location);
+                        if (generation != uploadGeneration
+                                || !(encrypted ? uploadOperationPathsEnc : uploadOperationPaths).remove(location, operation)) {
+                            if (networkWorkLease != null) networkWorkLease.close();
+                            return;
                         }
                         if (small) {
                             currentUploadSmallOperationsCount--;
@@ -480,14 +503,12 @@ public class FileLoader extends BaseController {
                 @Override
                 public void didFailedUploadingFile(final FileUploadOperation operation) {
                     fileLoaderQueue.postRunnable(() -> {
-                        if (encrypted) {
-                            uploadOperationPathsEnc.remove(location);
-                        } else {
-                            uploadOperationPaths.remove(location);
-                        }
+                        if (generation != uploadGeneration
+                                || !(encrypted ? uploadOperationPathsEnc : uploadOperationPaths).remove(location, operation)) return;
                         if (delegate != null) {
                             delegate.fileDidFailedUpload(location, encrypted);
                         }
+                        if ((small ? uploadSmallOperationQueue : uploadOperationQueue).remove(operation)) return;
                         if (small) {
                             currentUploadSmallOperationsCount--;
                             if (currentUploadSmallOperationsCount < 1) {
@@ -512,6 +533,7 @@ public class FileLoader extends BaseController {
 
                 @Override
                 public void didChangedUploadProgress(FileUploadOperation operation, long uploadedSize, long totalSize) {
+                    if (generation != uploadGeneration) return;
                     if (delegate != null) {
                         delegate.fileUploadProgressChanged(operation, location, uploadedSize, totalSize, encrypted);
                     }
@@ -750,6 +772,82 @@ public class FileLoader extends BaseController {
         return false;
     }
 
+    static boolean isActiveDownload(File file) {
+        for (int account = 0; account < Instance.length; account++) {
+            FileLoader loader = getInstanceIfCreated(account);
+            if (loader == null) continue;
+            for (FileLoadOperation op : loader.loadOperationPaths.values()) {
+                if (op.usesFile(file)) return true;
+            }
+        }
+        return false;
+    }
+
+    /** A restore owns only its private staging directory. Close the returned handle after reading. */
+    public Runnable loadSnapshot(TLRPC.Message message, Utilities.Callback<File> callback) {
+        SnapshotDownload restore = new SnapshotDownload(callback);
+        fileLoaderQueue.postRunnable(() -> {
+            if (restore.closed) return;
+            if (!restore.login.isCurrent()) {
+                restore.complete(null);
+                return;
+            }
+            try {
+                restore.directory = WegramSnapshotFile.createDownloadDirectory(getInternalCacheDir());
+                restore.operation = loadFileInternal(message.media.document, null, null, null, null, message,
+                        null, 0, PRIORITY_HIGH, null, 0, false, 1, restore);
+                if (restore.operation == null) restore.complete(null);
+            } catch (IOException | RuntimeException error) {
+                restore.complete(null);
+            }
+        });
+        return restore;
+    }
+
+    private final class SnapshotDownload implements Runnable {
+        final LocalAccountSession login = LocalAccountSession.capture(currentAccount);
+        final Utilities.Callback<File> callback;
+        volatile boolean closed;
+        boolean delivered;
+        File directory;
+        FileLoadOperation operation;
+
+        SnapshotDownload(Utilities.Callback<File> callback) {
+            this.callback = callback;
+        }
+
+        void complete(File file) {
+            AndroidUtilities.runOnUIThread(() -> {
+                if (delivered) return;
+                delivered = true;
+                if (closed) discard();
+                else callback.run(login.isCurrent() ? file : null);
+            });
+        }
+
+        @Override public void run() {
+            if (closed) return;
+            closed = true;
+            if (delivered) {
+                discard();
+                return;
+            }
+            fileLoaderQueue.postRunnable(() -> {
+                if (operation == null) return;
+                FileLoaderPriorityQueue queue = operation.getQueue();
+                queue.remove(operation);
+                operation.cancelPrivateDownload();
+                queue.checkLoadingOperations();
+            });
+        }
+
+        private void discard() {
+            // The parts writer and the snapshot reader run on different serial queues.
+            FileLoadOperation.filesQueue.postRunnable(() -> Utilities.globalQueue.postRunnable(
+                    () -> WegramSnapshotFile.discardDownload(directory)));
+        }
+    }
+
     public boolean isLoadingFile(final String fileName) {
         return fileName != null && loadOperationPathsUI.containsKey(fileName);
     }
@@ -829,8 +927,15 @@ public class FileLoader extends BaseController {
 
 
     private FileLoadOperation loadFileInternal(final TLRPC.Document document, final SecureDocument secureDocument, final WebFile webDocument, TLRPC.TL_fileLocationToBeDeprecated location, final ImageLocation imageLocation, Object parentObject, final String locationExt, final long locationSize, int priority, FileLoadOperationStream stream, final long streamOffset, boolean streamPriority, final int cacheType) {
+        return loadFileInternal(document, secureDocument, webDocument, location, imageLocation, parentObject,
+                locationExt, locationSize, priority, stream, streamOffset, streamPriority, cacheType, null);
+    }
+
+    private FileLoadOperation loadFileInternal(final TLRPC.Document document, final SecureDocument secureDocument, final WebFile webDocument, TLRPC.TL_fileLocationToBeDeprecated location, final ImageLocation imageLocation, Object parentObject, final String locationExt, final long locationSize, int priority, FileLoadOperationStream stream, final long streamOffset, boolean streamPriority, final int cacheType, SnapshotDownload restore) {
         String fileName;
-        if (location != null) {
+        if (restore != null) {
+            fileName = restore.directory.getName() + ".wgsnap";
+        } else if (location != null) {
             fileName = getAttachFileName(location, locationExt);
         } else if (secureDocument != null) {
             fileName = getAttachFileName(secureDocument);
@@ -849,8 +954,8 @@ public class FileLoader extends BaseController {
             return null;
         }
         ensureDelegate();
-        if (cacheType != 10 && !TextUtils.isEmpty(fileName) && !fileName.contains("" + Integer.MIN_VALUE)) {
-            loadOperationPathsUI.put(fileName, new LoadOperationUIObject());
+        if (restore == null && cacheType != 10 && !TextUtils.isEmpty(fileName) && !fileName.contains("" + Integer.MIN_VALUE)) {
+            loadOperationPathsUI.putIfAbsent(fileName, new LoadOperationUIObject());
         }
 
         if (document != null && parentObject instanceof MessageObject && ((MessageObject) parentObject).putInDownloadsStore && !((MessageObject) parentObject).isAnyKindOfSticker()) {
@@ -858,7 +963,7 @@ public class FileLoader extends BaseController {
         }
 
         final String finalFileName = fileName;
-        FileLoadOperation operation = loadOperationPaths.get(finalFileName);
+        FileLoadOperation operation = restore == null ? loadOperationPaths.get(finalFileName) : null;
         boolean userTransfer = cacheType != 10 && (stream != null || parentObject instanceof MessageObject
                 && ((MessageObject) parentObject).putInDownloadsStore);
 
@@ -887,7 +992,7 @@ public class FileLoader extends BaseController {
             return operation;
         }
 
-        File tempDir = getDirectory(MEDIA_DIR_CACHE);
+        File tempDir = restore != null ? restore.directory : getDirectory(MEDIA_DIR_CACHE);
         File storeDir = tempDir;
         int type = MEDIA_DIR_CACHE;
         long documentId = 0;
@@ -1018,6 +1123,11 @@ public class FileLoader extends BaseController {
             @Override
             public void didFinishLoadingFile(FileLoadOperation operation, File finalFile) {
                 operation.releaseNetworkWorkLease();
+                if (restore != null) {
+                    checkDownloadQueue(operation, operation.getQueue());
+                    restore.complete(finalFile);
+                    return;
+                }
                 if (!operation.isPreloadVideoOperation() && operation.isPreloadFinished()) {
                     checkDownloadQueue(operation, operation.getQueue(), 0);
                     return;
@@ -1046,6 +1156,11 @@ public class FileLoader extends BaseController {
             @Override
             public void didFailedLoadingFile(FileLoadOperation operation, int reason) {
                 operation.releaseNetworkWorkLease();
+                if (restore != null) {
+                    checkDownloadQueue(operation, operation.getQueue());
+                    restore.complete(null);
+                    return;
+                }
                 loadOperationPathsUI.remove(fileName);
                 checkDownloadQueue(operation, operation.getQueue());
                 if (delegate != null) {
@@ -1061,7 +1176,7 @@ public class FileLoader extends BaseController {
 
             @Override
             public void didChangedLoadProgress(FileLoadOperation operation, long uploadedSize, long totalSize) {
-                if (delegate != null) {
+                if (restore == null && delegate != null) {
                     delegate.fileLoadProgressChanged(operation, fileName, uploadedSize, totalSize);
                 }
             }
@@ -1083,9 +1198,9 @@ public class FileLoader extends BaseController {
         };
         operation.setDelegate(fileLoadOperationDelegate);
 
-        loadOperationPaths.put(finalFileName, operation);
+        if (restore == null) loadOperationPaths.put(finalFileName, operation);
         operation.setPriority(priority);
-        if (stream == null) {
+        if (restore == null && stream == null) {
             stream = FileStreamLoadOperation.allStreams.get(documentId);
         }
         if (stream != null) {
@@ -1236,7 +1351,7 @@ public class FileLoader extends BaseController {
     private void checkDownloadQueue(FileLoadOperation operation, FileLoaderPriorityQueue queue, long delay) {
         fileLoaderQueue.postRunnable(() -> {
             if (queue.remove(operation)) {
-                loadOperationPaths.remove(operation.getFileName());
+                loadOperationPaths.remove(operation.getFileName(), operation);
                 queue.checkLoadingOperations(operation.isStory);
             }
         }, delay);
@@ -1921,6 +2036,26 @@ public class FileLoader extends BaseController {
 
     public void clearFilePaths() {
         filePathDatabase.clear();
+    }
+
+    public void onAccountLogout() {
+        uploadGeneration++;
+        parentObjectReferences.evictAll();
+        synchronized (this) {
+            weakParentReferences.clear();
+        }
+        clearFilePaths();
+        fileLoaderQueue.postRunnable(() -> {
+            ArrayList<FileUploadOperation> retired = new ArrayList<>(uploadOperationPaths.values());
+            retired.addAll(uploadOperationPathsEnc.values());
+            uploadOperationPaths.clear();
+            uploadOperationPathsEnc.clear();
+            uploadSmallOperationQueue.clear();
+            uploadOperationQueue.clear();
+            uploadSizes.clear();
+            currentUploadSmallOperationsCount = currentUploadOperationsCount = 0;
+            for (FileUploadOperation op : retired) op.cancel();
+        });
     }
 
     public static boolean checkUploadFileSize(int currentAccount, long length) {

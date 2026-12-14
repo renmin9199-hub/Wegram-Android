@@ -77,6 +77,11 @@ public class DownloadController extends BaseController implements NotificationCe
     private int lastTag = 0;
 
     private boolean loadingAutoDownloadConfig;
+    private long presetRevision;
+    private long presetOwner;
+    private static final String DEFAULT_LOW = "1_1_1_1_1048576_512000_512000_524288_0_0_1_1_50_0";
+    private static final String DEFAULT_MEDIUM = "13_13_13_13_1048576_10485760_1048576_524288_1_1_1_0_100_1";
+    private static final String DEFAULT_HIGH = "13_13_13_13_1048576_15728640_3145728_524288_1_1_1_0_100_1";
 
     private LongSparseArray<Long> typingTimes = new LongSparseArray<>();
 
@@ -93,6 +98,7 @@ public class DownloadController extends BaseController implements NotificationCe
         public boolean lessCallData;
         public boolean enabled;
         public int maxVideoBitrate;
+        int smallQueueMax, largeQueueMax;
 
         public Preset(int[] m, long p, long v, long f, boolean pv, boolean pm, boolean e, boolean l, int bitrate, boolean preloadStories) {
             System.arraycopy(m, 0, mask, 0, Math.max(m.length, mask.length));
@@ -116,10 +122,10 @@ public class DownloadController extends BaseController implements NotificationCe
                 mask[1] = Utilities.parseInt(args[1]);
                 mask[2] = Utilities.parseInt(args[2]);
                 mask[3] = Utilities.parseInt(args[3]);
-                sizes[PRESET_SIZE_NUM_PHOTO] = Utilities.parseInt(args[4]);
-                sizes[PRESET_SIZE_NUM_VIDEO] = Utilities.parseInt(args[5]);
-                sizes[PRESET_SIZE_NUM_DOCUMENT] = Utilities.parseInt(args[6]);
-                sizes[PRESET_SIZE_NUM_AUDIO] = Utilities.parseInt(args[7]);
+                sizes[PRESET_SIZE_NUM_PHOTO] = Utilities.parseLong(args[4]);
+                sizes[PRESET_SIZE_NUM_VIDEO] = Utilities.parseLong(args[5]);
+                sizes[PRESET_SIZE_NUM_DOCUMENT] = Utilities.parseLong(args[6]);
+                sizes[PRESET_SIZE_NUM_AUDIO] = Utilities.parseLong(args[7]);
                 preloadVideo = Utilities.parseInt(args[8]) == 1;
                 preloadMusic = Utilities.parseInt(args[9]) == 1;
                 enabled = Utilities.parseInt(args[10]) == 1;
@@ -139,6 +145,10 @@ public class DownloadController extends BaseController implements NotificationCe
                     maxVideoBitrate = Utilities.parseInt(defaultArgs[12]);
                 }
 
+                if (args.length >= 16) {
+                    smallQueueMax = Utilities.parseInt(args[14]);
+                    largeQueueMax = Utilities.parseInt(args[15]);
+                }
                 if (args.length >= 14) {
                     preloadStories = Utilities.parseInt(args[13]) == 1;
                 } else {
@@ -158,9 +168,14 @@ public class DownloadController extends BaseController implements NotificationCe
             lessCallData = preset.lessCallData;
             maxVideoBitrate = preset.maxVideoBitrate;
             preloadStories = preset.preloadStories;
+            smallQueueMax = preset.smallQueueMax;
+            largeQueueMax = preset.largeQueueMax;
         }
 
         public void set(TLRPC.TL_autoDownloadSettings settings) {
+            enabled = !settings.disabled;
+            smallQueueMax = settings.small_queue_active_operations_max;
+            largeQueueMax = settings.large_queue_active_operations_max;
             preloadMusic = settings.audio_preload_next;
             preloadVideo = settings.video_preload_large;
             lessCallData = settings.phonecalls_less_data;
@@ -169,25 +184,23 @@ public class DownloadController extends BaseController implements NotificationCe
             sizes[PRESET_SIZE_NUM_VIDEO] = Math.max(500 * 1024, settings.video_size_max);
             sizes[PRESET_SIZE_NUM_DOCUMENT] = Math.max(500 * 1024, settings.file_size_max);
             for (int a = 0; a < mask.length; a++) {
-                if (settings.photo_size_max != 0 && !settings.disabled) {
+                if (settings.photo_size_max != 0) {
                     mask[a] |= AUTODOWNLOAD_TYPE_PHOTO;
                 } else {
                     mask[a] &=~ AUTODOWNLOAD_TYPE_PHOTO;
                 }
-                if (settings.video_size_max != 0 && !settings.disabled) {
+                if (settings.video_size_max != 0) {
                     mask[a] |= AUTODOWNLOAD_TYPE_VIDEO;
                 } else {
                     mask[a] &=~ AUTODOWNLOAD_TYPE_VIDEO;
                 }
-                if (settings.file_size_max != 0 && !settings.disabled) {
+                if (settings.file_size_max != 0) {
                     mask[a] |= AUTODOWNLOAD_TYPE_DOCUMENT;
                 } else {
                     mask[a] &=~ AUTODOWNLOAD_TYPE_DOCUMENT;
                 }
             }
-            //TODO stories
-            // fill flag from server
-            preloadStories = true;
+            // Story preloading and per-peer masks have no matching fields in this RPC.
         }
 
         @Override
@@ -202,7 +215,8 @@ public class DownloadController extends BaseController implements NotificationCe
                     "_" + (enabled ? 1 : 0) +
                     "_" + (lessCallData ? 1 : 0) +
                     "_" + maxVideoBitrate +
-                    "_" + (preloadStories ? 1 : 0);
+                    "_" + (preloadStories ? 1 : 0) +
+                    "_" + smallQueueMax + "_" + largeQueueMax;
         }
 
         public boolean equals(Preset obj) {
@@ -263,25 +277,57 @@ public class DownloadController extends BaseController implements NotificationCe
 
     public DownloadController(int instance) {
         super(instance);
-        SharedPreferences preferences = MessagesController.getMainSettings(currentAccount);
-        String defaultLow = "1_1_1_1_1048576_512000_512000_524288_0_0_1_1_50_0";
-        String defaultMedium = "13_13_13_13_1048576_10485760_1048576_524288_1_1_1_0_100_1";
-        String defaultHigh = "13_13_13_13_1048576_15728640_3145728_524288_1_1_1_0_100_1";
-        lowPreset = new Preset(preferences.getString("preset0", defaultLow), defaultLow);
+        presetOwner = getUserConfig().getClientUserId();
+        SharedPreferences stored = presetOwner > 0 ? WegramLocal.settings("download_presets", presetOwner) : null;
+        boolean migrate = stored != null && !stored.contains("newConfig")
+                && !getUserConfig().getPreferences().getBoolean("freshLoginV1", false);
+        if (migrate) {
+            readLegacyPresets(MessagesController.getMainSettings(currentAccount));
+            writePresets(stored);
+        } else {
+            restorePresets(stored);
+        }
+
+        AndroidUtilities.runOnUIThread(() -> {
+            getNotificationCenter().addObserver(DownloadController.this, NotificationCenter.fileLoadFailed);
+            getNotificationCenter().addObserver(DownloadController.this, NotificationCenter.fileLoaded);
+            getNotificationCenter().addObserver(DownloadController.this, NotificationCenter.fileLoadProgressChanged);
+            getNotificationCenter().addObserver(DownloadController.this, NotificationCenter.fileUploadProgressChanged);
+            getNotificationCenter().addObserver(DownloadController.this, NotificationCenter.httpFileDidLoad);
+            getNotificationCenter().addObserver(DownloadController.this, NotificationCenter.httpFileDidFailedLoad);
+            loadAutoDownloadConfig(false);
+        });
+
+        BroadcastReceiver networkStateReceiver = new BroadcastReceiver() {
+            @Override
+            public void onReceive(Context context, Intent intent) {
+                checkAutodownloadSettings();
+            }
+        };
+        IntentFilter filter = new IntentFilter(ConnectivityManager.CONNECTIVITY_ACTION);
+        if (Build.VERSION.SDK_INT >= 33) {
+            ApplicationLoader.applicationContext.registerReceiver(networkStateReceiver, filter, Context.RECEIVER_NOT_EXPORTED);
+        } else {
+            ApplicationLoader.applicationContext.registerReceiver(networkStateReceiver, filter);
+        }
+
+        if (getUserConfig().isClientActivated()) {
+            checkAutodownloadSettings();
+        }
+    }
+
+    private void readLegacyPresets(SharedPreferences preferences) {
+        lowPreset = new Preset(preferences.getString("preset0", DEFAULT_LOW), DEFAULT_LOW);
         lowPreset.preloadStories = false;
-        mediumPreset = new Preset(preferences.getString("preset1", defaultMedium), defaultMedium);
-        highPreset = new Preset(preferences.getString("preset2", defaultHigh), defaultHigh);
-        boolean newConfig;
-        if ((newConfig = preferences.contains("newConfig")) || !getUserConfig().isClientActivated()) {
-            mobilePreset = new Preset(preferences.getString("mobilePreset", defaultMedium), defaultMedium);
-            wifiPreset = new Preset(preferences.getString("wifiPreset", defaultHigh), defaultHigh);
-            roamingPreset = new Preset(preferences.getString("roamingPreset", defaultLow), defaultLow);
+        mediumPreset = new Preset(preferences.getString("preset1", DEFAULT_MEDIUM), DEFAULT_MEDIUM);
+        highPreset = new Preset(preferences.getString("preset2", DEFAULT_HIGH), DEFAULT_HIGH);
+        if (preferences.contains("newConfig")) {
+            mobilePreset = new Preset(preferences.getString("mobilePreset", DEFAULT_MEDIUM), DEFAULT_MEDIUM);
+            wifiPreset = new Preset(preferences.getString("wifiPreset", DEFAULT_HIGH), DEFAULT_HIGH);
+            roamingPreset = new Preset(preferences.getString("roamingPreset", DEFAULT_LOW), DEFAULT_LOW);
             currentMobilePreset = preferences.getInt("currentMobilePreset", 3);
             currentWifiPreset = preferences.getInt("currentWifiPreset", 3);
             currentRoamingPreset = preferences.getInt("currentRoamingPreset", 3);
-            if (!newConfig) {
-                preferences.edit().putBoolean("newConfig", true).commit();
-            }
         } else {
             int[] mobileDataDownloadMask = new int[4];
             int[] wifiDownloadMask = new int[4];
@@ -315,43 +361,32 @@ public class DownloadController extends BaseController implements NotificationCe
             wifiPreset = new Preset(wifiDownloadMask, highPreset.sizes[PRESET_SIZE_NUM_PHOTO], wifiMaxFileSize[2], wifiMaxFileSize[3], true, true, globalAutodownloadEnabled, false, 100, true);
             roamingPreset = new Preset(roamingDownloadMask, lowPreset.sizes[PRESET_SIZE_NUM_PHOTO], roamingMaxFileSize[2], roamingMaxFileSize[3], false, false, globalAutodownloadEnabled, true, 50, true);
 
-            SharedPreferences.Editor editor = preferences.edit();
-            editor.putBoolean("newConfig", true);
-            editor.putString("mobilePreset", mobilePreset.toString());
-            editor.putString("wifiPreset", wifiPreset.toString());
-            editor.putString("roamingPreset", roamingPreset.toString());
-            editor.putInt("currentMobilePreset", currentMobilePreset = 3);
-            editor.putInt("currentWifiPreset", currentWifiPreset = 3);
-            editor.putInt("currentRoamingPreset", currentRoamingPreset = 3);
-            editor.commit();
+            currentMobilePreset = currentWifiPreset = currentRoamingPreset = 3;
         }
+    }
 
-        AndroidUtilities.runOnUIThread(() -> {
-            getNotificationCenter().addObserver(DownloadController.this, NotificationCenter.fileLoadFailed);
-            getNotificationCenter().addObserver(DownloadController.this, NotificationCenter.fileLoaded);
-            getNotificationCenter().addObserver(DownloadController.this, NotificationCenter.fileLoadProgressChanged);
-            getNotificationCenter().addObserver(DownloadController.this, NotificationCenter.fileUploadProgressChanged);
-            getNotificationCenter().addObserver(DownloadController.this, NotificationCenter.httpFileDidLoad);
-            getNotificationCenter().addObserver(DownloadController.this, NotificationCenter.httpFileDidFailedLoad);
-            loadAutoDownloadConfig(false);
-        });
-
-        BroadcastReceiver networkStateReceiver = new BroadcastReceiver() {
-            @Override
-            public void onReceive(Context context, Intent intent) {
-                checkAutodownloadSettings();
-            }
-        };
-        IntentFilter filter = new IntentFilter(ConnectivityManager.CONNECTIVITY_ACTION);
-        if (Build.VERSION.SDK_INT >= 33) {
-            ApplicationLoader.applicationContext.registerReceiver(networkStateReceiver, filter, Context.RECEIVER_NOT_EXPORTED);
-        } else {
-            ApplicationLoader.applicationContext.registerReceiver(networkStateReceiver, filter);
+    private void restorePresets(SharedPreferences stored) {
+        lowPreset = new Preset(stored == null ? DEFAULT_LOW : stored.getString("preset0", DEFAULT_LOW), DEFAULT_LOW);
+        mediumPreset = new Preset(stored == null ? DEFAULT_MEDIUM : stored.getString("preset1", DEFAULT_MEDIUM), DEFAULT_MEDIUM);
+        highPreset = new Preset(stored == null ? DEFAULT_HIGH : stored.getString("preset2", DEFAULT_HIGH), DEFAULT_HIGH);
+        mobilePreset = new Preset(stored == null ? DEFAULT_MEDIUM : stored.getString("mobilePreset", DEFAULT_MEDIUM), DEFAULT_MEDIUM);
+        wifiPreset = new Preset(stored == null ? DEFAULT_HIGH : stored.getString("wifiPreset", DEFAULT_HIGH), DEFAULT_HIGH);
+        roamingPreset = new Preset(stored == null ? DEFAULT_LOW : stored.getString("roamingPreset", DEFAULT_LOW), DEFAULT_LOW);
+        currentMobilePreset = stored == null ? 3 : stored.getInt("currentMobilePreset", 3);
+        currentWifiPreset = stored == null ? 3 : stored.getInt("currentWifiPreset", 3);
+        currentRoamingPreset = stored == null ? 3 : stored.getInt("currentRoamingPreset", 3);
+        if (stored == null || !stored.contains("newConfig")) {
+            mobilePreset.enabled = wifiPreset.enabled = roamingPreset.enabled = false;
         }
+    }
 
-        if (getUserConfig().isClientActivated()) {
-            checkAutodownloadSettings();
-        }
+    private void writePresets(SharedPreferences preferences) {
+        preferences.edit()
+                .putString("preset0", lowPreset.toString()).putString("preset1", mediumPreset.toString())
+                .putString("preset2", highPreset.toString()).putString("mobilePreset", mobilePreset.toString())
+                .putString("wifiPreset", wifiPreset.toString()).putString("roamingPreset", roamingPreset.toString())
+                .putInt("currentMobilePreset", currentMobilePreset).putInt("currentWifiPreset", currentWifiPreset)
+                .putInt("currentRoamingPreset", currentRoamingPreset).putBoolean("newConfig", true).apply();
     }
 
     private int networkSwitches() {
@@ -379,69 +414,60 @@ public class DownloadController extends BaseController implements NotificationCe
     }
 
     public void prepareLogin(long userId) {
-        if (userId == 0) return;
+        if (userId <= 0) return;
         lastCheckMask = -1;
+        loadingAutoDownloadConfig = false;
+        presetRevision++;
+        presetOwner = userId;
+        downloadingFiles.clear();
+        recentDownloadingFiles.clear();
+        unviewedDownloads.clear();
+        SharedPreferences stored = WegramLocal.settings("download_presets", userId);
+        restorePresets(stored);
         SharedPreferences history = WegramLocal.settings("download", 0);
         String key = "user_" + userId;
-        int flags = history.getInt(key, 0);
-        mobilePreset.enabled = (flags & 1) != 0;
-        wifiPreset.enabled = (flags & 2) != 0;
-        roamingPreset.enabled = (flags & 4) != 0;
-        if (MessagesController.getMainSettings(currentAccount).edit()
-            .putString("mobilePreset", mobilePreset.toString()).putString("wifiPreset", wifiPreset.toString())
-            .putString("roamingPreset", roamingPreset.toString()).putBoolean("newConfig", true).commit()) {
-            history.edit().putInt(key, flags).commit();
+        if (!stored.contains("newConfig")) {
+            int flags = history.getInt(key, 0);
+            mobilePreset.enabled = (flags & 1) != 0;
+            wifiPreset.enabled = (flags & 2) != 0;
+            roamingPreset.enabled = (flags & 4) != 0;
+            writePresets(stored);
         }
+        history.edit().putInt(key, networkSwitches()).apply();
+    }
+
+    // Low/medium/high are shared Telegram profiles. Preserve locally customized masks and
+    // switches when a profile is refreshed, including the all-off default for new logins.
+    private static void refreshProfile(Preset profile, Preset local, TLRPC.TL_autoDownloadSettings remote) {
+        boolean follow = local.equals(profile) && local.lessCallData == profile.lessCallData;
+        profile.set(remote);
+        if (follow) local.set(profile);
     }
 
     public void loadAutoDownloadConfig(boolean force) {
-        if (loadingAutoDownloadConfig || !force && Math.abs(System.currentTimeMillis() - getUserConfig().autoDownloadConfigLoadTime) < 24 * 60 * 60 * 1000) {
+        UserConfig config = getUserConfig();
+        long owner = config.getClientUserId();
+        long session = config.getLocalDataSession(owner);
+        if (session == 0 || presetOwner != owner || loadingAutoDownloadConfig
+                || !force && Math.abs(System.currentTimeMillis() - config.autoDownloadConfigLoadTime) < 24 * 60 * 60 * 1000) {
             return;
         }
         loadingAutoDownloadConfig = true;
+        long requestedRevision = presetRevision;
         TL_account.getAutoDownloadSettings req = new TL_account.getAutoDownloadSettings();
         getConnectionsManager().sendRequest(req, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
+            if (config.getLocalDataSession(owner) != session || owner != presetOwner) return;
             loadingAutoDownloadConfig = false;
-            getUserConfig().autoDownloadConfigLoadTime = System.currentTimeMillis();
-            getUserConfig().saveConfig(false);
-            if (response != null) {
-                TL_account.autoDownloadSettings res = (TL_account.autoDownloadSettings) response;
-                lowPreset.set(res.low);
-                lowPreset.preloadStories = false;
-                mediumPreset.set(res.medium);
-                highPreset.set(res.high);
-                for (int a = 0; a < 3; a++) {
-                    Preset preset;
-                    if (a == 0) {
-                        preset = mobilePreset;
-                    } else if (a == 1) {
-                        preset = wifiPreset;
-                    } else {
-                        preset = roamingPreset;
-                    }
-                    if (preset.equals(lowPreset)) {
-                        preset.set(res.low);
-                        preset.preloadStories = false;
-                    } else if (preset.equals(mediumPreset)) {
-                        preset.set(res.medium);
-                    } else if (preset.equals(highPreset)) {
-                        preset.set(res.high);
-                    }
-                }
-
-                SharedPreferences.Editor editor = MessagesController.getMainSettings(currentAccount).edit();
-                editor.putString("mobilePreset", mobilePreset.toString());
-                editor.putString("wifiPreset", wifiPreset.toString());
-                editor.putString("roamingPreset", roamingPreset.toString());
-                editor.putString("preset0", lowPreset.toString());
-                editor.putString("preset1", mediumPreset.toString());
-                editor.putString("preset2", highPreset.toString());
-                editor.commit();
-                String str1 = lowPreset.toString();
-                String str2 = mediumPreset.toString();
-                String str3 = highPreset.toString();
-                checkAutodownloadSettings();
-            }
+            if (requestedRevision != presetRevision || !(response instanceof TL_account.autoDownloadSettings)) return;
+            TL_account.autoDownloadSettings res = (TL_account.autoDownloadSettings) response;
+            if (res.low == null || res.medium == null || res.high == null) return;
+            refreshProfile(lowPreset, roamingPreset, res.low);
+            refreshProfile(mediumPreset, mobilePreset, res.medium);
+            refreshProfile(highPreset, wifiPreset, res.high);
+            writePresets(WegramLocal.settings("download_presets", owner));
+            config.autoDownloadConfigLoadTime = System.currentTimeMillis();
+            config.saveConfig(false);
+            checkAutodownloadSettings();
         }));
     }
 
@@ -578,9 +604,11 @@ public class DownloadController extends BaseController implements NotificationCe
 
     public void rememberNetworkSwitches() {
         long owner = WegramLocal.owner(currentAccount);
-        if (owner <= 0) {
+        if (owner <= 0 || owner != presetOwner) {
             return;
         }
+        presetRevision++;
+        writePresets(WegramLocal.settings("download_presets", owner));
         SharedPreferences history = WegramLocal.settings("download", 0);
         String key = "user_" + owner;
         synchronized (history) {
@@ -1130,7 +1158,10 @@ public class DownloadController extends BaseController implements NotificationCe
     }
 
     public void savePresetToServer(int type) {
+        if (presetOwner <= 0 || getUserConfig().getClientUserId() != presetOwner || type < 0 || type > 2) return;
         TL_account.saveAutoDownloadSettings req = new TL_account.saveAutoDownloadSettings();
+        req.low = type == 2;  // roaming
+        req.high = type == 1; // Wi-Fi, mobile uses the unflagged medium profile
         Preset preset;
         boolean enabled;
         if (type == 0) {
@@ -1144,6 +1175,9 @@ public class DownloadController extends BaseController implements NotificationCe
             enabled = roamingPreset.enabled;
         }
         req.settings = new TLRPC.TL_autoDownloadSettings();
+        Preset target = req.low ? lowPreset : req.high ? highPreset : mediumPreset;
+        req.settings.small_queue_active_operations_max = target.smallQueueMax;
+        req.settings.large_queue_active_operations_max = target.largeQueueMax;
         req.settings.audio_preload_next = preset.preloadMusic;
         req.settings.video_preload_large = preset.preloadVideo;
         req.settings.phonecalls_less_data = preset.lessCallData;
@@ -1166,7 +1200,7 @@ public class DownloadController extends BaseController implements NotificationCe
                 break;
             }
         }
-        req.settings.photo_size_max = photo ? (int) preset.sizes[PRESET_SIZE_NUM_PHOTO] : 0;
+        req.settings.photo_size_max = photo ? (int) Math.min(Integer.MAX_VALUE, preset.sizes[PRESET_SIZE_NUM_PHOTO]) : 0;
         req.settings.video_size_max = video ? preset.sizes[PRESET_SIZE_NUM_VIDEO] : 0;
         req.settings.file_size_max = document ? preset.sizes[PRESET_SIZE_NUM_DOCUMENT] : 0;
         getConnectionsManager().sendRequest(req, (response, error) -> {

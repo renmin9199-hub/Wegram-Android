@@ -193,7 +193,7 @@ public class MessagesController extends BaseController implements NotificationCe
     private LongSparseIntArray pendingUnreadCounter = new LongSparseIntArray();
     private int lastPrintingStringCount;
     private SparseArray<ChatlistUpdatesStat> chatlistFoldersUpdates = new SparseArray<>();
-    public StoriesController storiesController;
+    public volatile StoriesController storiesController;
     public SavedMessagesController savedMessagesController;
     public UnconfirmedAuthController unconfirmedAuthController;
     private boolean hasArchivedChats;
@@ -603,7 +603,7 @@ public class MessagesController extends BaseController implements NotificationCe
     private TopicsController topicsController;
     private CacheByChatsController cacheByChatsController;
     private TranslateController translateController;
-    private AiTonesController tonesController;
+    private volatile AiTonesController tonesController;
 
     public boolean isTranslationsManualEnabled() {
         return !"disabled".equals(config.translationsManualEnabled.get());
@@ -860,10 +860,24 @@ public class MessagesController extends BaseController implements NotificationCe
     }
 
     public AiTonesController getTonesController() {
-        if (tonesController == null) {
-            tonesController = new AiTonesController(currentAccount);
+        final LocalAccountSession login = LocalAccountSession.capture(currentAccount);
+        AiTonesController controller = tonesController;
+        if (controller != null && controller.belongsTo(login)) {
+            return controller;
         }
-        return tonesController;
+        AiTonesController stale;
+        synchronized (lockObjects[currentAccount]) {
+            controller = tonesController;
+            if (controller != null && controller.belongsTo(login)) {
+                return controller;
+            }
+            stale = controller;
+            tonesController = controller = new AiTonesController(currentAccount);
+        }
+        if (stale != null) {
+            AndroidUtilities.runOnUIThread(stale::retire);
+        }
+        return controller;
     }
 
     public boolean isCommunity(long dialogId) {
@@ -1265,9 +1279,12 @@ public class MessagesController extends BaseController implements NotificationCe
     // All chats (folder 0) in the "Show Unread" mode, built in sortDialogs
     public final ArrayList<TLRPC.Dialog> dialogsUnreadOnly = new ArrayList<>();
 
-    private void loadUnreadOnlyFilters() {
+    public void loadUnreadOnlyFilters() {
         unreadOnlyFilterIds.clear();
-        final String ids = mainPreferences.getString("unreadOnlyFilters", null);
+        final long owner = getUserConfig().getClientUserId();
+        if (owner == 0) return;
+        // Legacy slot-only entries cannot be attributed to the current login.
+        final String ids = WegramLocal.settings("chat_behavior", owner).getString("unreadOnlyFilters", null);
         if (TextUtils.isEmpty(ids)) {
             return;
         }
@@ -1286,7 +1303,10 @@ public class MessagesController extends BaseController implements NotificationCe
             }
             sb.append(id);
         }
-        mainPreferences.edit().putString("unreadOnlyFilters", sb.toString()).apply();
+        long owner = getUserConfig().getClientUserId();
+        if (owner != 0) {
+            WegramLocal.settings("chat_behavior", owner).edit().putString("unreadOnlyFilters", sb.toString()).apply();
+        }
     }
 
     private void pruneUnreadOnlyFilters() {
@@ -1639,7 +1659,7 @@ public class MessagesController extends BaseController implements NotificationCe
 
         remoteConfigLoaded = mainPreferences.getBoolean("remoteConfigLoaded", false);
         fpnvAllowed = mainPreferences.getBoolean("fpnvAllowed", false);
-        secretWebpagePreview = mainPreferences.getInt("secretWebpage2", 2);
+        secretWebpagePreview = getUserConfig().getSecretWebpagePreview();
         maxGroupCount = mainPreferences.getInt("maxGroupCount", 200);
         maxMegagroupCount = mainPreferences.getInt("maxMegagroupCount", 10000);
         maxRecentGifsCount = mainPreferences.getInt("maxRecentGifsCount", 200);
@@ -4408,20 +4428,58 @@ public class MessagesController extends BaseController implements NotificationCe
     }
 
     public void cleanup() {
+        secretWebpagePreview = 2;
+        final AiTonesController retiredTones;
+        final StoriesController retiredStories;
+        synchronized (lockObjects[currentAccount]) {
+            retiredTones = tonesController;
+            tonesController = null;
+            retiredStories = storiesController;
+            storiesController = null;
+        }
+        if (retiredTones != null) {
+            retiredTones.retire();
+        }
+        AndroidUtilities.cancelRunOnUIThread(loadWebConfigRunnable);
+        webBrowserSettings = null;
+        requestingContactToken = false;
+        cachedContactToken = null;
+        paidReactionsPrivacy = null;
+        paidReactionsPrivacyTime = 0;
+        loadingArePaidReactionsAnonymous = false;
+        autologinToken = null;
+        mainPreferences.edit().remove("qrNoPaidPermanent").remove("qrNoPaidToken").remove("qrNoPaidUrl")
+                .remove("qrAppliedEmoji").remove("qrBackdrops").remove("autologinToken").remove("paidReactionsAnonymousTime")
+                .remove("paidReactionsDialogId").remove("paidReactionsAnonymous")
+                .remove("bday_contacts").remove("bday_check").remove("bday_hidden")
+                .remove("ai_styles").remove("translating_dialog_languages2").remove("hidden_translation_at")
+                .remove("story_privacy2").remove("story_period").apply();
+        unreadOnlyFilterIds.clear();
+        keptReadDialogs.clear();
+        mainPreferences.edit().remove("unreadOnlyFilters").remove("secretWebpage2").apply();
+        // Birthday gift hints are keyed by peer (optionally prefixed by year) and belong to this login.
+        SharedPreferences.Editor giftHints = null;
+        for (String key : new ArrayList<>(mainPreferences.getAll().keySet())) {
+            if (key.contains("bdayhint_") || key.contains("show_gift_for_")) {
+                if (giftHints == null) giftHints = mainPreferences.edit();
+                giftHints.remove(key);
+            }
+        }
+        if (giftHints != null) giftHints.apply();
         getContactsController().cleanup();
-        MediaController.getInstance().cleanup();
+        MediaController.getInstance().cleanup(currentAccount);
         getNotificationsController().cleanup();
         getSendMessagesHelper().cleanup();
         getSecretChatHelper().cleanup();
         getLocationController().cleanup();
-        getMediaDataController().cleanup();
+        MediaDataController.cleanupAccount(currentAccount);
         getColorPalette().cleanup();
         getTranslateController().cleanup();
         getSavedMessagesController().cleanup();
         GramWallet.cleanup(currentAccount);
         org.telegram.ui.Wallet.GramWalletStaking.cleanup(currentAccount);
-        if (storiesController != null) {
-            storiesController.cleanup();
+        if (retiredStories != null) {
+            retiredStories.retire();
         }
         if (unconfirmedAuthController != null) {
             unconfirmedAuthController.cleanup();
@@ -4524,6 +4582,8 @@ public class MessagesController extends BaseController implements NotificationCe
         dialogsForward.clear();
         dialogsUnreadOnly.clear();
         keptReadDialogs.clear();
+        unrepliedGap = null;
+        WegramUnreplied.forgetHydration(currentAccount);
         allDialogs.clear();
         dialogsLoadedTillDate = Integer.MAX_VALUE;
         filterCachePreloaded = false;
@@ -5432,6 +5492,7 @@ public class MessagesController extends BaseController implements NotificationCe
                             TL_update.TL_updateReadHistoryInbox update = new TL_update.TL_updateReadHistoryInbox();
                             update.peer = dialog.peer;
                             update.max_id = dialog.read_inbox_max_id;
+                            update.still_unread_count = dialog.unread_count;
                             arrayList.add(update);
                         }
                     }
@@ -10779,9 +10840,11 @@ public class MessagesController extends BaseController implements NotificationCe
                     req.offset_peer = new TLRPC.TL_inputPeerEmpty();
                 }
             }
+            final WegramUnreplied.DialogPage unrepliedPage = captureUnrepliedPage();
             getConnectionsManager().sendRequest(req, (response, error) -> {
                 if (error == null) {
                     TLRPC.messages_Dialogs dialogsRes = (TLRPC.messages_Dialogs) response;
+                    if (unrepliedPage != null) unrepliedPage.accept(dialogsRes.dialogs, dialogsRes.messages, dialogsRes.users);
                     processLoadedDialogs(dialogsRes, null, null, folderId, 0, count, 0, false, false, false);
                     if (onEmptyCallback != null && dialogsRes.dialogs.isEmpty()) {
                         AndroidUtilities.runOnUIThread(onEmptyCallback);
@@ -11004,9 +11067,11 @@ public class MessagesController extends BaseController implements NotificationCe
             newTaskId = taskId;
         }
 
+        final WegramUnreplied.DialogPage unrepliedPage = captureUnrepliedPage();
         getConnectionsManager().sendRequest(req, (response, error) -> {
             if (response != null) {
                 TLRPC.TL_messages_peerDialogs res = (TLRPC.TL_messages_peerDialogs) response;
+                if (unrepliedPage != null) unrepliedPage.accept(res.dialogs, res.messages, res.users);
                 if (!res.dialogs.isEmpty()) {
                     TLRPC.TL_dialog dialog = (TLRPC.TL_dialog) res.dialogs.get(0);
                     TLRPC.TL_messages_dialogs dialogs = new TLRPC.TL_messages_dialogs();
@@ -11079,6 +11144,15 @@ public class MessagesController extends BaseController implements NotificationCe
         }
     }
 
+    // Only genuine differenceTooLong responses open a catch-up window. Keep its original
+    // login and tracking generation for later native pages, never for cache/history reads.
+    private volatile WegramUnreplied.DialogPage unrepliedGap;
+
+    private WegramUnreplied.DialogPage captureUnrepliedPage() {
+        WegramUnreplied.DialogPage gap = unrepliedGap;
+        return gap != null && gap.current() ? gap : WegramUnreplied.capturePage(currentAccount, 0);
+    }
+
     private void resetDialogs(boolean query, int seq, int newPts, int date, int qts) {
         if (query) {
             if (resetingDialogs) {
@@ -11086,10 +11160,12 @@ public class MessagesController extends BaseController implements NotificationCe
             }
             getUserConfig().setPinnedDialogsLoaded(1, false);
             resetingDialogs = true;
+            final WegramUnreplied.DialogPage unrepliedPage = captureUnrepliedPage();
             TLRPC.TL_messages_getPinnedDialogs req = new TLRPC.TL_messages_getPinnedDialogs();
             getConnectionsManager().sendRequest(req, (response, error) -> {
                 if (response != null) {
                     resetDialogsPinned = (TLRPC.TL_messages_peerDialogs) response;
+                    if (unrepliedPage != null) unrepliedPage.accept(resetDialogsPinned.dialogs, resetDialogsPinned.messages, resetDialogsPinned.users);
                     for (int a = 0; a < resetDialogsPinned.dialogs.size(); a++) {
                         TLRPC.Dialog d = resetDialogsPinned.dialogs.get(a);
                         d.pinned = true;
@@ -11104,6 +11180,7 @@ public class MessagesController extends BaseController implements NotificationCe
             getConnectionsManager().sendRequest(req2, (response, error) -> {
                 if (error == null) {
                     resetDialogsAll = (TLRPC.messages_Dialogs) response;
+                    if (unrepliedPage != null) unrepliedPage.accept(resetDialogsAll.dialogs, resetDialogsAll.messages, resetDialogsAll.users);
                     resetDialogs(false, seq, newPts, date, qts);
                 }
             });
@@ -11324,6 +11401,10 @@ public class MessagesController extends BaseController implements NotificationCe
                 if (totalDialogsLoadCount < 400 && dialogsLoadOffset[UserConfig.i_dialogsLoadOffsetId] != -1 && dialogsLoadOffset[UserConfig.i_dialogsLoadOffsetId] != Integer.MAX_VALUE) {
                     loadDialogs(0, 0, 100, false);
                 }
+                // The reset replaced the stored dialogs: cached cold pending rows may describe chats
+                // that were deleted or read elsewhere during the gap. Rebuild them from the new state.
+                WegramUnreplied.forgetHydration(currentAccount);
+                WegramUnreplied.loadIfNeeded(currentAccount);
                 getNotificationCenter().postNotificationName(NotificationCenter.dialogsNeedReload);
             });
         });
@@ -12124,6 +12205,7 @@ public class MessagesController extends BaseController implements NotificationCe
                             FileLog.d("can't update dialog " + dialogId + " with new unread " + dialogsToUpdate.valueAt(a));
                         }
                         pendingUnreadCounter.put(dialogId, dialogsToUpdate.valueAt(a));
+                        WegramUnreplied.updateLocalUnreadState(currentAccount, dialogId, dialogsToUpdate.valueAt(a), null);
                     }
                     if (currentDialog != null) {
                         int prevCount = currentDialog.unread_count;
@@ -12967,6 +13049,11 @@ public class MessagesController extends BaseController implements NotificationCe
                             }
                         }
                         getNotificationCenter().postNotificationName(NotificationCenter.updateInterfaces, UPDATE_MASK_READ_DIALOG_MESSAGE);
+                    } else {
+                        TLRPC.Dialog localDialog = WegramUnreplied.localDialog(currentAccount, dialogId);
+                        if (localDialog != null && localDialog.unread_mark) {
+                            getMessagesStorage().setDialogUnread(dialogId, false);
+                        }
                     }
                     if (!popup) {
                         getNotificationsController().processReadMessages(null, dialogId, 0, maxPositiveId, false);
@@ -14375,16 +14462,15 @@ public class MessagesController extends BaseController implements NotificationCe
         }, ConnectionsManager.RequestFlagInvokeAfter);
     }
 
-    public void unregistedPush() {
+    private TL_account.unregisterDevice getPushUnregisterRequest() {
         if (getUserConfig().registeredForPush && !TextUtils.isEmpty(SharedConfig.pushString)) {
             TL_account.unregisterDevice req = new TL_account.unregisterDevice();
             req.token = SharedConfig.pushString;
             req.token_type = SharedConfig.pushType;
             addOtherPushAccounts(req.other_uids);
-            getConnectionsManager().sendRequest(req, (response, error) -> {
-
-            });
+            return req;
         }
+        return null;
     }
 
     public void performConfirmedAccountDeletion(long userId, String sessionId, Utilities.Callback<Boolean> completion) {
@@ -14397,46 +14483,71 @@ public class MessagesController extends BaseController implements NotificationCe
             WegramLocal.retryConfirmedDeletion(userId, currentAccount, sessionId);
             return;
         }
-        logoutDeletedAccountIfCurrent(userId, sessionId);
-        WegramLocal.clearDeletedAccountData(userId, completion);
+        WegramLocal.finishConfirmedDeletion(userId, currentAccount, sessionId, completion);
     }
 
-    void logoutDeletedAccountIfCurrent(long userId, String sessionId) {
-        UserConfig config = getUserConfig();
-        if (config.isClientActivated() && config.getClientUserId() == userId
-                && sessionId.equals(config.getNotificationSessionId())) {
-            performLogout(0, false);
+    boolean logoutDeletedAccountIfCurrent(long userId, String sessionId) {
+        UserConfig config = UserConfig.getAccountForDisplay(currentAccount);
+        if (!config.matchesLoginSession(userId, sessionId)) {
+            return true;
         }
+        final ConnectionsManager connections = getConnectionsManager();
+        if (!config.clearConfigForConfirmedDeletion(userId, sessionId)) {
+            return !config.matchesLoginSession(userId, sessionId);
+        }
+        connections.cleanup(false);
+        finishLogout();
+        return true;
     }
 
     public void performLogout(int type) {
-        performLogout(type, true);
-    }
-
-    private void performLogout(int type, boolean clearSharedConfigWhenLast) {
         if (type == 1) {
-            GramWalletStorage.wipeForUser(ApplicationLoader.applicationContext, currentAccount, getUserConfig().getClientUserId());
-            unregistedPush();
-            TLRPC.TL_auth_logOut req = new TLRPC.TL_auth_logOut();
             final ConnectionsManager connectionsManager = getConnectionsManager();
-            // the SIM binding diagnostics get one bounded upload while the session is still valid
-            SimBindController.getInstance(currentAccount).beforeLogout(() -> connectionsManager.sendRequest(req, (response, error) -> {
-                connectionsManager.cleanup(false);
-                AndroidUtilities.runOnUIThread(() -> {
-                    if (response instanceof TLRPC.TL_auth_loggedOut) {
-                        if (((TLRPC.TL_auth_loggedOut) response).future_auth_token != null) {
-                            AuthTokensHelper.addLogOutToken((TLRPC.TL_auth_loggedOut) response);
+            final BackgroundConnectionPolicy.LogoutLease logout = BackgroundConnectionPolicy.beginLogout(currentAccount, connectionsManager);
+            if (logout == null) {
+                return;
+            }
+            GramWalletStorage.wipeForUser(ApplicationLoader.applicationContext, currentAccount, getUserConfig().getClientUserId());
+            final TL_account.unregisterDevice unregister = getPushUnregisterRequest();
+            if (unregister != null) {
+                Utilities.stageQueue.postRunnable(() -> logout.runIfCurrent(() ->
+                        connectionsManager.sendRequestSync(unregister, (response, error) -> {}, null, null, 0,
+                                ConnectionsManager.DEFAULT_DATACENTER_ID, ConnectionsManager.ConnectionTypeGeneric, true)));
+            }
+            SimBindController.getInstance(currentAccount).beforeLogout(logout::runIfCurrent, () ->
+                    logout.runIfCurrent(() -> connectionsManager.sendRequestSync(new TLRPC.TL_auth_logOut(), (response, error) -> {
+                        boolean confirmed = response instanceof TLRPC.TL_auth_loggedOut;
+                        if (logout.finish(confirmed) && confirmed && ((TLRPC.TL_auth_loggedOut) response).future_auth_token != null) {
+                            AndroidUtilities.runOnUIThread(() -> AuthTokensHelper.addLogOutToken((TLRPC.TL_auth_loggedOut) response));
                         }
-                    }
-                });
-            }));
+                    }, null, null, 0, ConnectionsManager.DEFAULT_DATACENTER_ID, ConnectionsManager.ConnectionTypeGeneric, true)));
         } else {
+            BackgroundConnectionPolicy.finishPendingLogout(currentAccount);
             getConnectionsManager().cleanup(type == 2);
         }
-        getUserConfig().clearConfig(clearSharedConfigWhenLast);
+        getUserConfig().clearConfig();
+        finishLogout();
+    }
+
+    private void finishLogout() {
         PushListenerController.onAccountLoggedOut(currentAccount);
         FeedReports.loggedOut(currentAccount);
         SharedPrefsHelper.cleanupAccount(currentAccount);
+        org.telegram.ui.bots.BotAccountState.onLogout(currentAccount);
+        org.telegram.ui.web.BrowserHistory.retire(currentAccount);
+        ApplicationLoader.applicationContext.getSharedPreferences("botshare_" + currentAccount, Context.MODE_PRIVATE).edit().clear().apply();
+        BirthdayController.retire(currentAccount);
+        StatsController.retire(currentAccount);
+        BotForumHelper.retire(currentAccount);
+        org.telegram.ui.QrShare.QrBackdrops.retire(currentAccount);
+        NativeAccountCache.retire(currentAccount);
+        org.telegram.ui.Business.QuickRepliesController.retire(currentAccount);
+        org.telegram.ui.Business.BusinessLinksController.retire(currentAccount);
+        org.telegram.ui.Business.BusinessChatbotController.retire(currentAccount);
+        org.telegram.ui.Stars.StarsController.retire(currentAccount);
+        org.telegram.ui.Stars.BotStarsController.retire(currentAccount);
+        getFileLoader().onAccountLogout();
+        org.telegram.ui.NewsSettings.onLogout(currentAccount);
 
         boolean shouldHandle = true;
         ArrayList<NotificationCenter.NotificationCenterDelegate> observers = getNotificationCenter().getObservers(NotificationCenter.appDidLogout);
@@ -15268,11 +15379,14 @@ public class MessagesController extends BaseController implements NotificationCe
         getConnectionsManager().setIsUpdating(true);
         final long followingOwner = getUserConfig().getClientUserId();
         final long followingSession = getUserConfig().getLocalDataSession(followingOwner);
+        final WegramUnreplied.DialogPage gapPage = WegramUnreplied.capturePage(currentAccount, date);
         getConnectionsManager().sendRequest(req, (response, error) -> {
             if (error == null) {
                 TLRPC.updates_Difference res = (TLRPC.updates_Difference) response;
                 if (res instanceof TLRPC.TL_updates_differenceTooLong) {
                     AndroidUtilities.runOnUIThread(() -> {
+                        if (followingSession == 0 || getUserConfig().getLocalDataSession(followingOwner) != followingSession) return;
+                        if (gapPage != null && gapPage.current() && gapPage.since > 0) unrepliedGap = gapPage;
                         loadedFullUsers.clear();
                         loadedFullChats.clear();
                         resetDialogs(true, getMessagesStorage().getLastSeqValue(), res.pts, date, qts);
@@ -15506,6 +15620,8 @@ public class MessagesController extends BaseController implements NotificationCe
                 sortDialogs(null);
                 getNotificationCenter().postNotificationName(NotificationCenter.dialogsNeedReload);
             }
+        } else if (WegramUnreplied.localDialog(currentAccount, dialogId) != null) {
+            getMessagesStorage().setDialogUnread(dialogId, true);
         }
         if (!DialogObject.isEncryptedDialog(dialogId)) {
             TLRPC.TL_messages_markDialogUnread req = new TLRPC.TL_messages_markDialogUnread();
@@ -15733,11 +15849,14 @@ public class MessagesController extends BaseController implements NotificationCe
             return;
         }
         loadingPinnedDialogs.put(folderId, 1);
+        final WegramUnreplied.DialogPage unrepliedPage = captureUnrepliedPage();
         TLRPC.TL_messages_getPinnedDialogs req = new TLRPC.TL_messages_getPinnedDialogs();
         req.folder_id = folderId;
         getConnectionsManager().sendRequest(req, (response, error) -> {
             if (response != null) {
                 TLRPC.TL_messages_peerDialogs res = (TLRPC.TL_messages_peerDialogs) response;
+                // Pinned (including archived pinned) chats are excluded from getDialogs pages.
+                if (unrepliedPage != null) unrepliedPage.accept(res.dialogs, res.messages, res.users);
                 ArrayList<TLRPC.Dialog> newPinnedDialogs = new ArrayList<>(res.dialogs);
                 applyDialogsSpam(res.dialogs);
                 fetchFolderInLoadedPinnedDialogs(res);
@@ -17217,20 +17336,21 @@ public class MessagesController extends BaseController implements NotificationCe
                 updatesOnMainThread.add(baseUpdate);
             } else if (baseUpdate instanceof TL_update.TL_updateReadHistoryInbox) {
                 TL_update.TL_updateReadHistoryInbox update = (TL_update.TL_updateReadHistoryInbox) baseUpdate;
-                long dialogId;
+                long dialogId = update.peer.chat_id != 0 ? -update.peer.chat_id : update.peer.user_id;
                 if (markAsReadMessagesInbox == null) {
                     markAsReadMessagesInbox = new LongSparseIntArray();
-                }
-                if (update.peer.chat_id != 0) {
-                    markAsReadMessagesInbox.put(-update.peer.chat_id, update.max_id);
-                    dialogId = -update.peer.chat_id;
-                } else {
-                    markAsReadMessagesInbox.put(update.peer.user_id, update.max_id);
-                    dialogId = update.peer.user_id;
                 }
                 Integer value = dialogs_read_inbox_max.get(dialogId);
                 if (value == null) {
                     value = getMessagesStorage().getDialogReadMax(false, dialogId);
+                }
+                if (update.max_id < markAsReadMessagesInbox.get(dialogId, 0)) continue;
+                markAsReadMessagesInbox.put(dialogId, update.max_id);
+                // A synthesized push read carries no remaining count and marks it as -1. Server updates
+                // and getPeerDialogs reloads carry an authoritative count, including zero.
+                if (dialogId > 0 && update.top_msg_id == 0 && update.max_id >= value) {
+                    if (stillUnreadMessagesCount == null) stillUnreadMessagesCount = new LongSparseIntArray();
+                    stillUnreadMessagesCount.put(dialogId, update.still_unread_count >= 0 ? update.still_unread_count : -1);
                 }
                 dialogs_read_inbox_max.put(dialogId, Math.max(value, update.max_id));
             } else if (baseUpdate instanceof TL_update.TL_updateReadHistoryOutbox) {
@@ -19254,7 +19374,7 @@ public class MessagesController extends BaseController implements NotificationCe
                         // [NEWS] Added was read up to here (in another session, or this one's feed.readFeed)
                         getNotificationCenter().postNotificationName(NotificationCenter.newsFeedRead, baseUpdate);
                     } else if (baseUpdate instanceof TL_update.TL_updateForYouSettings) {
-                        org.telegram.ui.NewsSettings.apply(currentAccount, ((TL_update.TL_updateForYouSettings) baseUpdate).settings);
+                        org.telegram.ui.NewsSettings.apply(currentAccount, followingOwner, followingSession, ((TL_update.TL_updateForYouSettings) baseUpdate).settings);
                     } else if (baseUpdate instanceof TL_update.TL_updateGroupCallChainBlocks) {
                         final VoIPService service = VoIPService.getSharedInstance();
                         if (service != null && service.conference != null) {
@@ -22098,7 +22218,8 @@ public class MessagesController extends BaseController implements NotificationCe
         requestContactToken(0, callback);
     }
     public void requestContactToken(long minDuration, Utilities.Callback<TLRPC.TL_exportedContactToken> callback) {
-        if (callback == null || requestingContactToken) {
+        final LocalAccountSession contactLogin = LocalAccountSession.capture(currentAccount);
+        if (callback == null || requestingContactToken || !contactLogin.isCurrent()) {
             return;
         }
         if (cachedContactToken != null && cachedContactToken.expires > System.currentTimeMillis() / 1000) {
@@ -22108,15 +22229,15 @@ public class MessagesController extends BaseController implements NotificationCe
         requestingContactToken = true;
         final long start = System.currentTimeMillis();
         getConnectionsManager().sendRequest(new TLRPC.TL_contacts_exportContactToken(), (res, err) -> {
-            if (res instanceof TLRPC.TL_exportedContactToken) {
-                cachedContactToken = (TLRPC.TL_exportedContactToken) res;
-                AndroidUtilities.runOnUIThread(() -> {
-                    callback.run(cachedContactToken);
-                    requestingContactToken = false;
-                }, Math.max(0, minDuration - (System.currentTimeMillis() - start)));
-            } else {
+            if (!contactLogin.isCurrent()) return;
+            AndroidUtilities.runOnUIThread(() -> {
+                if (!contactLogin.isCurrent()) return;
                 requestingContactToken = false;
-            }
+                if (res instanceof TLRPC.TL_exportedContactToken) {
+                    cachedContactToken = (TLRPC.TL_exportedContactToken) res;
+                    callback.run(cachedContactToken);
+                }
+            }, Math.max(0, minDuration - (System.currentTimeMillis() - start)));
         });
     }
 
@@ -22262,16 +22383,25 @@ public class MessagesController extends BaseController implements NotificationCe
     }
 
     public StoriesController getStoriesController() {
-        if (storiesController != null) {
-            return storiesController;
+        final LocalAccountSession login = LocalAccountSession.capture(currentAccount);
+        StoriesController controller = storiesController;
+        if (controller != null && controller.belongsTo(login)) {
+            return controller;
         }
+        StoriesController stale;
         synchronized (lockObjects[currentAccount]) {
-            if (storiesController != null) {
-                return storiesController;
+            controller = storiesController;
+            if (controller != null && controller.belongsTo(login)) {
+                return controller;
             }
-            storiesController = new StoriesController(currentAccount);
+            // An instance created before sign-in (or for a retired login) must not serve the new login.
+            stale = controller;
+            storiesController = controller = new StoriesController(currentAccount);
         }
-        return storiesController;
+        if (stale != null) {
+            AndroidUtilities.runOnUIThread(stale::retire);
+        }
+        return controller;
     }
 
     public SavedMessagesController getSavedMessagesController() {

@@ -34,7 +34,8 @@ public class FilePathDatabase {
     private File shmCacheFile;
 
     private final String NULL_PATH = "~null~";
-    private final ConcurrentHashMap<String, String> cache = new ConcurrentHashMap<>();
+    // Both hits and misses are reconstructible from SQLite. Bound retained paths per account.
+    private final android.util.LruCache<String, String> cache = new android.util.LruCache<>(2048);
 
     private final static int LAST_DB_VERSION = 7;
 
@@ -434,15 +435,22 @@ public class FilePathDatabase {
     }
 
     public void clear() {
-        cache.clear();
+        cache.evictAll();
         dirListingCache.clear();
         postRunnable(() -> {
             ensureDatabaseCreated();
             try {
+                if (cacheFile != null) {
+                    // A subsequent database recovery must not bring back a previous login's paths.
+                    new File(cacheFile.getParentFile(), DATABASE_BACKUP_NAME + ".db").delete();
+                }
+                if (database == null) return;
                 database.executeFast("DELETE FROM paths WHERE 1").stepThis().dispose();
                 database.executeFast("DELETE FROM paths_by_dialog_id WHERE 1").stepThis().dispose();
             } catch (Exception e) {
                 FileLog.e(e);
+            } finally {
+                cache.evictAll();
             }
         });
     }
@@ -544,14 +552,24 @@ public class FilePathDatabase {
     public void removeFiles(List<CacheModel.FileInfo> filesToRemove) {
         postRunnable(() -> {
             SQLitePreparedStatement state = null;
+            SQLitePreparedStatement paths = null;
+            boolean started = false;
             try {
                 ensureDatabaseCreated();
+                if (database == null) return;
                 database.beginTransaction();
+                started = true;
                 state = database.executeFast("DELETE FROM paths_by_dialog_id WHERE path = ?");
+                paths = database.executeFast("DELETE FROM paths WHERE path = ?");
                 for (int i = 0; i < filesToRemove.size(); i++) {
+                    String path = filesToRemove.get(i).file.getPath();
                     state.requery();
-                    state.bindString(1, shield(filesToRemove.get(i).file.getPath()));
+                    state.bindString(1, shield(path));
                     state.step();
+                    paths.requery();
+                    paths.bindString(1, path);
+                    paths.step();
+                    invalidateDirCache(path);
                 }
             } catch (Throwable e) {
                 FileLog.e(e);
@@ -559,7 +577,11 @@ public class FilePathDatabase {
                 if (state != null) {
                     state.dispose();
                 }
-                database.commitTransaction();
+                if (paths != null) paths.dispose();
+                if (started) {
+                    database.commitTransaction();
+                    cache.evictAll();
+                }
             }
         });
     }

@@ -16,7 +16,7 @@ import java.util.LinkedHashSet;
 
 import static org.telegram.ui.ChatActivity.*;
 
-final class WegramMenu {
+public final class WegramMenu {
     static final int DEFAULT = 0;
     static final int PRESET = 1;
     static final int CUSTOM = 2;
@@ -25,6 +25,19 @@ final class WegramMenu {
 
     private static SharedPreferences prefs() {
         return WegramLocal.settings("message_menu", 0);
+    }
+
+    /** Older builds persisted menu text, including names. The catalog needs only action IDs. */
+    public static void scrubLegacyLabels() {
+        SharedPreferences.Editor editor = null;
+        SharedPreferences settings = prefs();
+        for (java.util.Map.Entry<String, ?> item : settings.getAll().entrySet()) {
+            if (item.getKey().startsWith("label_") && !"".equals(item.getValue())) {
+                if (editor == null) editor = settings.edit();
+                editor.putString(item.getKey(), "");
+            }
+        }
+        if (editor != null) editor.apply();
     }
 
     static int mode() {
@@ -141,6 +154,9 @@ final class WegramMenu {
             case OPTION_SUGGESTION_ADD_OFFER: return R.string.EditOfferAdd;
             case OPTION_VIEW_STATISTICS: return R.string.PollV2MenuViewStats;
             case OPTION_WELCOME_REVERT: return R.string.WelcomeMessageRevert;
+            case OPTION_EDIT_PRICE: return R.string.EditOfferPrice;
+            case OPTION_SEND_MONEY: return R.string.WalletSendMoney;
+            case OPTION_GIFT_ONCHAIN_OFFER_DECLINE: return R.string.GiftOnchainOfferDeclineTitle;
             case OPTION_STOP_LIVE_LOCATION: return R.string.StopLiveLocation;
             default: return 0;
         }
@@ -162,7 +178,7 @@ final class WegramMenu {
             items.set(i, names.get(previous));
             options.set(i, ids.get(previous));
             icons.set(i, images.get(previous));
-            editor.putString("label_" + ids.get(previous), names.get(previous).toString());
+            editor.putString("label_" + ids.get(previous), "");
         }
         editor.apply();
     }

@@ -22,6 +22,16 @@ public class WrappedResourceProvider implements Theme.ResourcesProvider {
     }
 
     @Override
+    public Theme.ThemeInfo getEffectiveTheme() {
+        return Theme.getEffectiveTheme(resourcesProvider);
+    }
+
+    @Override
+    public boolean hasThemeKey(int key) {
+        return sparseIntArray.indexOfKey(key) >= 0 || Theme.hasThemeKey(key, resourcesProvider);
+    }
+
+    @Override
     public int getColor(int key) {
         int index = sparseIntArray.indexOfKey(key);
         if (index >= 0) {

@@ -29,12 +29,23 @@ public final class QrBackdrops {
     private static final QrBackdrops[] instances = new QrBackdrops[UserConfig.MAX_ACCOUNT_COUNT];
 
     private final int account;
+    private final org.telegram.messenger.NativeAccountCache session;
+
+    public static void retire(int account) {
+        QrBackdrops old = instances[account];
+        instances[account] = null;
+        if (old != null) {
+            old.callbacks.clear();
+            old.backdrops = null;
+        }
+        QrShareServer.retire(account);
+    }
     private @Nullable TLRPC.TL_shareThemeBackdrops backdrops;
     private boolean loading, refreshed;
     private final ArrayList<Runnable> callbacks = new ArrayList<>();
 
     public static QrBackdrops get(int account) {
-        if (instances[account] == null) {
+        if (instances[account] == null || !instances[account].session.current()) {
             instances[account] = new QrBackdrops(account);
         }
         return instances[account];
@@ -42,6 +53,7 @@ public final class QrBackdrops {
 
     private QrBackdrops(int account) {
         this.account = account;
+        session = org.telegram.messenger.NativeAccountCache.get(account);
         final String saved = getPrefs().getString(KEY, null);
         if (!TextUtils.isEmpty(saved)) {
             try {
@@ -58,7 +70,7 @@ public final class QrBackdrops {
     }
 
     private SharedPreferences getPrefs() {
-        return MessagesController.getMainSettings(account);
+        return session.preferences("qr_backdrops");
     }
 
     /** The cached palette, possibly stale; null before the first load. */
@@ -82,6 +94,7 @@ public final class QrBackdrops {
 
     /** Checks the palette against the server once per launch; {@code onDone} runs on the UI thread either way. */
     public void load(@Nullable Runnable onDone) {
+        if (!session.current()) return;
         if (refreshed) {
             if (onDone != null) {
                 onDone.run();
@@ -98,6 +111,7 @@ public final class QrBackdrops {
         final TLRPC.TL_messages_getShareThemeBackdrops req = new TLRPC.TL_messages_getShareThemeBackdrops();
         req.hash = backdrops != null ? backdrops.hash : 0;
         ConnectionsManager.getInstance(account).sendRequestTyped(req, AndroidUtilities::runOnUIThread, (res, err) -> {
+            if (!session.current()) return;
             loading = false;
             if (res instanceof TLRPC.TL_shareThemeBackdrops) {
                 backdrops = (TLRPC.TL_shareThemeBackdrops) res;

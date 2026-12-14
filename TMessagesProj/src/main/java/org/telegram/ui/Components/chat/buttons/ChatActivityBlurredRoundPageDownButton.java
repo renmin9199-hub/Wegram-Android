@@ -22,13 +22,15 @@ import org.telegram.ui.Components.blur3.drawable.color.BlurredBackgroundColorPro
 @SuppressLint("ViewConstructor")
 public class ChatActivityBlurredRoundPageDownButton extends FrameLayout {
     private final Theme.ResourcesProvider resourcesProvider;
+    private final boolean showsUnreadMessages;
 
     private ChatActivityBlurredRoundButton buttonView;
     private CounterView counterView;
 
-    public ChatActivityBlurredRoundPageDownButton(Context context, Theme.ResourcesProvider resourcesProvider) {
+    private ChatActivityBlurredRoundPageDownButton(Context context, Theme.ResourcesProvider resourcesProvider, boolean showsUnreadMessages) {
         super(context);
         this.resourcesProvider = resourcesProvider;
+        this.showsUnreadMessages = showsUnreadMessages;
     }
 
     public void addButtonView(ChatActivityBlurredRoundButton button, int size) {
@@ -50,6 +52,9 @@ public class ChatActivityBlurredRoundPageDownButton extends FrameLayout {
     public void setCount(int count, boolean animated) {
         if (counterView == null) {
             counterView = new CounterView(getContext(), resourcesProvider);
+            if (showsUnreadMessages) {
+                counterView.useUnreadBadgeColors();
+            }
             counterView.setReverse(reversedCounter);
             addView(counterView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 28, Gravity.TOP));
         }
@@ -92,9 +97,10 @@ public class ChatActivityBlurredRoundPageDownButton extends FrameLayout {
         Theme.ResourcesProvider resourcesProvider,
         BlurredBackgroundDrawableViewFactory factory,
         BlurredBackgroundColorProvider colorProvider,
-        @DrawableRes int res
+        @DrawableRes int res,
+        boolean showsUnreadMessages
     ) {
-        ChatActivityBlurredRoundPageDownButton button = new ChatActivityBlurredRoundPageDownButton(context, resourcesProvider);
+        ChatActivityBlurredRoundPageDownButton button = new ChatActivityBlurredRoundPageDownButton(context, resourcesProvider, showsUnreadMessages);
         button.addButtonView(ChatActivityBlurredRoundButton.create(context, factory, colorProvider, resourcesProvider, res, iconSize), size);
         ScaleStateListAnimator.apply(button, .13f, 2f);
 

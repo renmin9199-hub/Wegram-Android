@@ -1558,28 +1558,91 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
         return handleIntent(intent, isNew, restore, fromPassword, null, true, false);
     }
 
+    private static long resolveDirectShareDialog(Intent share, int account) {
+        if (!SharedConfig.directShare || share.hasCategory(Intent.CATEGORY_BROWSABLE)
+                || account != UserConfig.selectedAccount || SharedConfig.directShareHash == null) {
+            return 0;
+        }
+        try {
+            Intent target = share;
+            if (share.getLongExtra("dialogId", 0) == 0) {
+                String id = share.getStringExtra(ShortcutManagerCompat.EXTRA_SHORTCUT_ID);
+                if (id == null) {
+                    return 0;
+                }
+                for (ShortcutInfoCompat info : ShortcutManagerCompat.getDynamicShortcuts(ApplicationLoader.applicationContext)) {
+                    if (id.equals(info.getId())) {
+                        target = info.getIntent();
+                        break;
+                    }
+                }
+            }
+            // The share hash is device-wide. A cached shortcut can belong to a different login.
+            if (NotificationAccountIdentity.isCurrent(target, account)
+                    && SharedConfig.directShareHash.equals(target.getStringExtra("hash"))) {
+                return target.getLongExtra("dialogId", 0);
+            }
+        } catch (RuntimeException e) {
+            FileLog.e(e);
+        }
+        return 0;
+    }
+
     @SuppressLint("Range")
     private boolean handleIntent(Intent intent, boolean isNew, boolean restore, boolean fromPassword, Browser.Progress progress, boolean rebuildFragments, boolean openedTelegram) {
+        if (intent == null) {
+            return false;
+        }
+        final int requestedAccount = intent.getIntExtra("currentAccount", -1);
+        // Sharing keeps the selected account. Only resolve a recipient after the passcode gate.
+        final boolean sharing = Intent.ACTION_SEND.equals(intent.getAction());
+        final boolean trustedAccount = !sharing && NotificationAccountIdentity.isCurrent(intent, requestedAccount);
         final boolean attachedBotShortcut = OpenAttachedMenuBotReceiver.isShortcutAction(intent);
-        if (NotificationAccountIdentity.isStale(intent)
-                || (OpenChatReceiver.isOpenChatAction(intent) || attachedBotShortcut)
-                && !NotificationAccountIdentity.isCurrent(intent, intent.getIntExtra("currentAccount", -1))) {
+        if (!sharing && !trustedAccount && (NotificationAccountIdentity.isStale(intent)
+                || OpenChatReceiver.isOpenChatAction(intent) || attachedBotShortcut)) {
             return false;
         }
         final long shortcutBotId = attachedBotShortcut ? OpenAttachedMenuBotReceiver.getShortcutBotId(intent) : 0;
         if (attachedBotShortcut && shortcutBotId == 0) {
             return false;
         }
-        if (GiftInfoBottomSheet.handleIntent(intent, progress)) {
-            return true;
+        int flags = intent.getFlags();
+        String action = intent.getAction();
+        final int selectedAccount = UserConfig.selectedAccount;
+        final int fallbackAccount = selectedAccount >= 0 && selectedAccount < UserConfig.MAX_ACCOUNT_COUNT ? selectedAccount : 0;
+        final int[] intentAccount = new int[]{trustedAccount ? requestedAccount : fallbackAccount};
+        final boolean isVoipIntent = action != null && action.equals("voip");
+        final boolean isVoipAnswerIntent = action != null && action.equals("voip_answer");
+        if ((isVoipIntent || isVoipAnswerIntent) && !isNew && ApplicationLoader.mainInterfacePaused) {
+            voipLaunchedInBackground = true;
         }
-        if (GiftRecipientSheet.handleIntent(intent, progress)) {
-            return true;
+        final boolean passcodeRequired = !fromPassword
+                && (AndroidUtilities.needShowPasscode(true) || SharedConfig.isWaitingForPasscodeEnter);
+        if (passcodeRequired) {
+            showPasscodeActivity(true, false, -1, -1, null, null);
+            UserConfig.getInstance(currentAccount).saveConfig(false);
+            if (!isVoipIntent && !isVoipAnswerIntent) {
+                passcodeSaveIntent = intent;
+                passcodeSaveIntentIsNew = isNew;
+                passcodeSaveIntentIsRestore = restore;
+                return false;
+            }
         }
-        if (AndroidUtilities.handleProxyIntent(this, intent, true)) {
-            return true;
+        if (!passcodeRequired) {
+            switchToAccount(intentAccount[0], true);
         }
-        if (intent == null || !Intent.ACTION_MAIN.equals(intent.getAction())) {
+        if (!passcodeRequired) {
+            if (GiftInfoBottomSheet.handleIntent(intent, progress)) {
+                return true;
+            }
+            if (GiftRecipientSheet.handleIntent(intent, progress)) {
+                return true;
+            }
+            if (AndroidUtilities.handleProxyIntent(this, intent, true)) {
+                return true;
+            }
+        }
+        if (!Intent.ACTION_MAIN.equals(action)) {
             if (PhotoViewer.hasInstance() && PhotoViewer.getInstance().isVisible()) {
                 PhotoViewer.getInstance().closePhoto(false, true);
             }
@@ -1589,25 +1652,6 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
         if (webviewShareAPIDoneListener != null) {
             webviewShareAPIDoneListener.run(true);
             webviewShareAPIDoneListener = null;
-        }
-        int flags = intent.getFlags();
-        String action = intent.getAction();
-        final int[] intentAccount = new int[]{intent.getIntExtra("currentAccount", UserConfig.selectedAccount)};
-        switchToAccount(intentAccount[0], true);
-        final boolean isVoipIntent = action != null && action.equals("voip");
-        final boolean isVoipAnswerIntent = action != null && action.equals("voip_answer");
-        if ((isVoipIntent || isVoipAnswerIntent) && !isNew && ApplicationLoader.mainInterfacePaused) {
-            voipLaunchedInBackground = true;
-        }
-        if (!fromPassword && (AndroidUtilities.needShowPasscode(true) || SharedConfig.isWaitingForPasscodeEnter)) {
-            showPasscodeActivity(true, false, -1, -1, null, null);
-            UserConfig.getInstance(currentAccount).saveConfig(false);
-            if (!isVoipIntent && !isVoipAnswerIntent) {
-                passcodeSaveIntent = intent;
-                passcodeSaveIntentIsNew = isNew;
-                passcodeSaveIntentIsRestore = restore;
-                return false;
-            }
         }
         boolean pushOpened = false;
         long push_user_id = 0;
@@ -1660,35 +1704,8 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
 
         if ((flags & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) == 0) {
             if (intent != null && intent.getAction() != null && !restore) {
-                if (Intent.ACTION_SEND.equals(intent.getAction())) {
-                    if (SharedConfig.directShare && intent != null && intent.getExtras() != null && !intent.hasCategory(Intent.CATEGORY_BROWSABLE)) {
-                        dialogId = intent.getExtras().getLong("dialogId", 0);
-                        String hash = null;
-                        if (dialogId == 0) {
-                            try {
-                                String id = intent.getExtras().getString(ShortcutManagerCompat.EXTRA_SHORTCUT_ID);
-                                if (id != null) {
-                                    List<ShortcutInfoCompat> list = ShortcutManagerCompat.getDynamicShortcuts(ApplicationLoader.applicationContext);
-                                    for (int a = 0, N = list.size(); a < N; a++) {
-                                        ShortcutInfoCompat info = list.get(a);
-                                        if (id.equals(info.getId())) {
-                                            Bundle extras = info.getIntent().getExtras();
-                                            dialogId = extras.getLong("dialogId", 0);
-                                            hash = extras.getString("hash", null);
-                                            break;
-                                        }
-                                    }
-                                }
-                            } catch (Throwable e) {
-                                FileLog.e(e);
-                            }
-                        } else {
-                            hash = intent.getExtras().getString("hash", null);
-                        }
-                        if (SharedConfig.directShareHash == null || !SharedConfig.directShareHash.equals(hash)) {
-                            dialogId = 0;
-                        }
-                    }
+                if (sharing) {
+                    dialogId = resolveDirectShareDialog(intent, currentAccount);
 
                     boolean error = false;
                     String type = intent.getType();
@@ -2022,7 +2039,11 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
                                     return false;
                                 case "http":
                                 case "https": {
-                                    String host = data.getHost().toLowerCase();
+                                    final String rawHost = data.getHost();
+                                    if (TextUtils.isEmpty(rawHost)) {
+                                        break;
+                                    }
+                                    String host = rawHost.toLowerCase(java.util.Locale.ROOT);
                                     Matcher prefixMatcher = PREFIX_T_ME_PATTERN.matcher(host);
                                     boolean isPrefix = prefixMatcher.find();
                                     if (host.equals("telegram.me") || host.equals("t.me") || host.equals("telegram.dog") || isPrefix) {
@@ -3396,9 +3417,9 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
         }
         if (isVoipAnswerIntent) {
             if (intent != null && VOIP_ANSWER_TOKEN.equals(intent.getStringExtra(EXTRA_VOIP_ANSWER_TOKEN))) {
-                if (intent.hasExtra("group_call_invite_msg_id")) {
+                if (intent.hasExtra("group_call_invite_msg_id") && trustedAccount) {
                     VoIPGroupNotification.answer(this, intentAccount[0], intent.getIntExtra("group_call_invite_msg_id", 0));
-                } else {
+                } else if (!intent.hasExtra("group_call_invite_msg_id")) {
                     VoIPPreNotificationService.answer(this);
                 }
             }
@@ -7072,6 +7093,7 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
             ApplicationLoader.mainInterfaceVisibleInSplitScreen = true;
             BackgroundConnectionPolicy.onForegroundStateChanged();
             ConnectionsManager.getInstance(currentAccount).setAppPaused(false, false);
+            WegramUnreplied.onConnectionStateChanged(currentAccount);
         } else {
             int account = splitScreenNetworkAccount;
             splitScreenNetworkAccount = -1;
@@ -7205,17 +7227,8 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
             Log.i("tmessages", "DEBUG_THEME keys on screen (" + keys.size() + "): " + sb);
             return;
         }
-        final SharedPreferences preferences = ApplicationLoader.applicationContext.getSharedPreferences("themeconfig", Activity.MODE_PRIVATE);
-        String dayThemeName = preferences.getString("lastDayTheme", "Blue");
-        if (Theme.getTheme(dayThemeName) == null || Theme.getTheme(dayThemeName).isDark()) {
-            dayThemeName = "Blue";
-        }
-        String nightThemeName = preferences.getString("lastDarkTheme", "Dark Blue");
-        if (Theme.getTheme(nightThemeName) == null || !Theme.getTheme(nightThemeName).isDark()) {
-            nightThemeName = "Dark Blue";
-        }
         final boolean toDark = "night".equals(mode) || !"day".equals(mode) && !Theme.getActiveTheme().isDark();
-        final Theme.ThemeInfo themeInfo = Theme.getTheme(toDark ? nightThemeName : dayThemeName);
+        final Theme.ThemeInfo themeInfo = Theme.getWegramThemeForMode(toDark);
         Log.i("tmessages", "DEBUG_THEME " + (toDark ? "night" : "day") + " (" + themeInfo.getKey() + "), style " + style);
         if ("instant".equals(style)) {
             // same notification as the in-app toggle (fragments such as ChatActivity react to it), without animation

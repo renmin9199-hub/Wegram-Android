@@ -14,6 +14,7 @@ import org.telegram.messenger.MessagesController;
 import org.telegram.messenger.MessagesStorage;
 import org.telegram.messenger.NotificationCenter;
 import org.telegram.messenger.UserConfig;
+import org.telegram.messenger.LocalAccountSession;
 import org.telegram.messenger.Utilities;
 import org.telegram.tgnet.ConnectionsManager;
 import org.telegram.tgnet.NativeByteBuffer;
@@ -41,12 +42,26 @@ public class QuickRepliesController {
             lockObjects[i] = new Object();
         }
     }
+    private final LocalAccountSession accountLogin;
+
+    public static void retire(int account) {
+        synchronized (lockObjects[account]) {
+            QuickRepliesController old = Instance[account];
+            Instance[account] = null;
+            if (old == null) return;
+            old.replies.clear();
+            old.localReplies.clear();
+            old.filtered.clear();
+        }
+    }
+
     public static QuickRepliesController getInstance(int num) {
+        final LocalAccountSession login = LocalAccountSession.capture(num);
         QuickRepliesController localInstance = Instance[num];
-        if (localInstance == null) {
+        if (localInstance == null || !localInstance.accountLogin.equals(login)) {
             synchronized (lockObjects[num]) {
                 localInstance = Instance[num];
-                if (localInstance == null) {
+                if (localInstance == null || !localInstance.accountLogin.equals(login)) {
                     Instance[num] = localInstance = new QuickRepliesController(num);
                 }
             }
@@ -57,6 +72,7 @@ public class QuickRepliesController {
     public final int currentAccount;
     private QuickRepliesController(int currentAccount) {
         this.currentAccount = currentAccount;
+        accountLogin = LocalAccountSession.capture(currentAccount);
     }
 
     public class QuickReply {
@@ -110,19 +126,23 @@ public class QuickRepliesController {
     private boolean loading;
     private boolean loaded;
     public void load() {
+        if (!accountLogin.isCurrent()) return;
 //        if (!UserConfig.getInstance(currentAccount).isPremium()) return;
         load(true, null);
     }
     private void load(boolean cache) {
+        if (!accountLogin.isCurrent()) return;
         load(cache, null);
     }
     private void load(boolean cache, Runnable whenLoaded) {
+        if (!accountLogin.isCurrent()) return;
         if (loading || loaded) return;
         loading = true;
         if (cache) {
             MessagesStorage storage = MessagesStorage.getInstance(currentAccount);
             final long selfId = UserConfig.getInstance(currentAccount).getClientUserId();
             storage.getStorageQueue().postRunnable(() -> {
+                if (!accountLogin.isCurrent()) return;
                 final ArrayList<QuickReply> result = new ArrayList<>();
                 final ArrayList<TLRPC.User> users = new ArrayList<>();
                 final ArrayList<TLRPC.Chat> chats = new ArrayList<>();
@@ -186,6 +206,7 @@ public class QuickRepliesController {
                 }
 
                 AndroidUtilities.runOnUIThread(() -> {
+                    if (!accountLogin.isCurrent()) return;
                     loading = false;
                     MessagesController.getInstance(currentAccount).putUsers(users, true);
                     MessagesController.getInstance(currentAccount).putChats(chats, true);
@@ -215,6 +236,7 @@ public class QuickRepliesController {
                 }
             }
             ConnectionsManager.getInstance(currentAccount).sendRequest(req, ((res, err) -> AndroidUtilities.runOnUIThread(() -> {
+                if (!accountLogin.isCurrent()) return;
                 ArrayList<QuickReply> result = null;
                 if (res instanceof TLRPC.TL_messages_quickReplies) {
                     TLRPC.TL_messages_quickReplies quickReplies = (TLRPC.TL_messages_quickReplies) res;
@@ -265,6 +287,7 @@ public class QuickRepliesController {
     }
 
     private void ensureLoaded(Runnable done) {
+        if (!accountLogin.isCurrent()) return;
         if (loaded) {
             done.run();
         } else {
@@ -273,8 +296,10 @@ public class QuickRepliesController {
     }
 
     private void saveToCache() {
+        if (!accountLogin.isCurrent()) return;
         MessagesStorage storage = MessagesStorage.getInstance(currentAccount);
         storage.getStorageQueue().postRunnable(() -> {
+            if (!accountLogin.isCurrent()) return;
             SQLitePreparedStatement state = null;
             try {
                 SQLiteDatabase db = storage.getDatabase();
@@ -300,14 +325,17 @@ public class QuickRepliesController {
     }
 
     private void updateOrder() {
+        if (!accountLogin.isCurrent()) return;
         for (int i = 0; i < replies.size(); ++i) {
             replies.get(i).order = i;
         }
     }
 
     private void addReply(QuickReply reply) {
+        if (!accountLogin.isCurrent()) return;
         MessagesStorage storage = MessagesStorage.getInstance(currentAccount);
         storage.getStorageQueue().postRunnable(() -> {
+            if (!accountLogin.isCurrent()) return;
             SQLitePreparedStatement state = null;
             try {
                 SQLiteDatabase db = storage.getDatabase();
@@ -377,6 +405,7 @@ public class QuickRepliesController {
     }
 
     public void removeReply(long topicId) {
+        if (!accountLogin.isCurrent()) return;
         QuickReply reply = null;
         for (int i = 0; i < replies.size(); ++i) {
             if (replies.get(i).id == topicId) {
@@ -391,6 +420,7 @@ public class QuickRepliesController {
 
         MessagesStorage storage = MessagesStorage.getInstance(currentAccount);
         storage.getStorageQueue().postRunnable(() -> {
+            if (!accountLogin.isCurrent()) return;
             try {
                 SQLiteDatabase db = storage.getDatabase();
                 db.executeFast("DELETE FROM business_replies WHERE topic_id = " + topicId).stepThis().dispose();
@@ -404,6 +434,7 @@ public class QuickRepliesController {
     }
 
     public void reorder() {
+        if (!accountLogin.isCurrent()) return;
         ArrayList<Integer> oldOrder = new ArrayList<>();
         for (int i = 0; i < replies.size(); ++i) {
             oldOrder.add(replies.get(i).id);
@@ -422,6 +453,7 @@ public class QuickRepliesController {
                 req.order.add(replies.get(i).id);
             }
             ConnectionsManager.getInstance(currentAccount).sendRequest(req, (res, err) -> AndroidUtilities.runOnUIThread(() -> {
+                if (!accountLogin.isCurrent()) return;
 
             }));
             saveToCache();
@@ -429,6 +461,7 @@ public class QuickRepliesController {
     }
 
     public void renameReply(int topicId, String name) {
+        if (!accountLogin.isCurrent()) return;
         QuickReply reply = findReply(topicId);
         if (reply == null) return;
         final String oldName = reply.name;
@@ -437,6 +470,7 @@ public class QuickRepliesController {
         req.shortcut_id = topicId;
         req.shortcut = name;
         ConnectionsManager.getInstance(currentAccount).sendRequest(req, (res, err) -> AndroidUtilities.runOnUIThread(() -> {
+            if (!accountLogin.isCurrent()) return;
 
         }));
         saveToCache();
@@ -445,6 +479,7 @@ public class QuickRepliesController {
     }
 
     public void deleteReplies(ArrayList<Integer> ids) {
+        if (!accountLogin.isCurrent()) return;
         for (int i = 0; i < ids.size(); ++i) {
             if (findReply(ids.get(i)) == null) {
                 ids.remove(i);
@@ -461,6 +496,7 @@ public class QuickRepliesController {
             TLRPC.TL_messages_deleteQuickReplyShortcut req = new TLRPC.TL_messages_deleteQuickReplyShortcut();
             req.shortcut_id = reply.id;
             ConnectionsManager.getInstance(currentAccount).sendRequest(req, (res, err) -> AndroidUtilities.runOnUIThread(() -> {
+                if (!accountLogin.isCurrent()) return;
 
             }));
 
@@ -485,6 +521,7 @@ public class QuickRepliesController {
         saveToCache();
         final MessagesStorage storage = MessagesStorage.getInstance(currentAccount);
         storage.getStorageQueue().postRunnable(() -> {
+            if (!accountLogin.isCurrent()) return;
             try {
                 storage.getDatabase().executeFast(String.format("DELETE FROM quick_replies_messages WHERE topic_id IN (%s)", TextUtils.join(", ", finalIds))).stepThis().dispose();
             } catch (Exception e) {
@@ -496,10 +533,12 @@ public class QuickRepliesController {
     }
 
     private void updateTopMessage(QuickReply reply) {
+        if (!accountLogin.isCurrent()) return;
         if (reply == null) return;
         final long selfId = UserConfig.getInstance(currentAccount).getClientUserId();
         final MessagesStorage storage = MessagesStorage.getInstance(currentAccount);
         storage.getStorageQueue().postRunnable(() -> {
+            if (!accountLogin.isCurrent()) return;
             SQLiteCursor cursor = null;
             try {
                 ArrayList<Long> usersToLoad = new ArrayList<>();
@@ -536,6 +575,7 @@ public class QuickRepliesController {
                 }
                 final MessageObject finalMessageObject = messageObject;
                 AndroidUtilities.runOnUIThread(() -> {
+                    if (!accountLogin.isCurrent()) return;
                     MessagesController.getInstance(currentAccount).putUsers(users, true);
                     MessagesController.getInstance(currentAccount).putChats(chats, true);
                     reply.topMessage = finalMessageObject;
@@ -557,6 +597,7 @@ public class QuickRepliesController {
     }
 
     public boolean processUpdate(TLRPC.Update update, String quick_reply_shortcut, int quick_reply_shortcut_id) {
+        if (!accountLogin.isCurrent()) return false;
         if (update instanceof TL_update.TL_updateQuickReplyMessage) {
             TLRPC.Message message = ((TL_update.TL_updateQuickReplyMessage) update).message;
             ensureLoaded(() -> {
@@ -671,6 +712,7 @@ public class QuickRepliesController {
                     final int topicId = reply.id;
                     MessagesStorage storage = MessagesStorage.getInstance(currentAccount);
                     storage.getStorageQueue().postRunnable(() -> {
+                        if (!accountLogin.isCurrent()) return;
                         try {
                             SQLiteDatabase db = storage.getDatabase();
                             db.executeFast("DELETE FROM business_replies WHERE topic_id = " + topicId).stepThis().dispose();
@@ -709,6 +751,7 @@ public class QuickRepliesController {
     }
 
     public void checkLocalMessages(ArrayList<MessageObject> messages) {
+        if (!accountLogin.isCurrent()) return;
         for (MessageObject message : messages) {
             if (!message.isSending()) continue;
             QuickReply reply = findReply(message.getQuickReplyId());
@@ -730,12 +773,14 @@ public class QuickRepliesController {
             reply.localIds.add(message.getId());
 
             AndroidUtilities.runOnUIThread(() -> {
+                if (!accountLogin.isCurrent()) return;
                 NotificationCenter.getInstance(currentAccount).postNotificationName(NotificationCenter.quickRepliesUpdated);
             });
         }
     }
 
     public void deleteLocalReply(String name) {
+        if (!accountLogin.isCurrent()) return;
         QuickReply reply = findLocalReply(name);
         if (reply != null) {
             localReplies.remove(reply);
@@ -744,12 +789,14 @@ public class QuickRepliesController {
     }
 
     public void deleteLocalMessages(ArrayList<Integer> messages) {
+        if (!accountLogin.isCurrent()) return;
         for (int id : messages) {
             deleteLocalMessage(id);
         }
     }
 
     public void deleteLocalMessage(int messageId) {
+        if (!accountLogin.isCurrent()) return;
         for (int i = 0; i < localReplies.size(); ++i) {
             QuickReply reply = localReplies.get(i);
             if (reply.localIds.contains(messageId)) {
@@ -768,6 +815,7 @@ public class QuickRepliesController {
     }
 
     public void sendQuickReplyTo(long dialogId, QuickRepliesController.QuickReply reply) {
+        if (!accountLogin.isCurrent()) return;
         if (reply == null) return;
 
         TLRPC.TL_messages_sendQuickReplyMessages req = new TLRPC.TL_messages_sendQuickReplyMessages();
@@ -777,6 +825,7 @@ public class QuickRepliesController {
 
         MessagesStorage storage = MessagesStorage.getInstance(currentAccount);
         storage.getStorageQueue().postRunnable(() -> {
+            if (!accountLogin.isCurrent()) return;
             ArrayList<Integer> ids = new ArrayList<>();
             SQLiteCursor cursor = null;
             try {
@@ -792,10 +841,12 @@ public class QuickRepliesController {
                 }
             }
             AndroidUtilities.runOnUIThread(() -> {
+                if (!accountLogin.isCurrent()) return;
                 if (ids.isEmpty() || ids.size() < reply.getMessagesCount()) {
                     TLRPC.TL_messages_getQuickReplyMessages req2 = new TLRPC.TL_messages_getQuickReplyMessages();
                     req2.shortcut_id = reply.id;
                     ConnectionsManager.getInstance(currentAccount).sendRequest(req2, (res, err) -> AndroidUtilities.runOnUIThread(() -> {
+                        if (!accountLogin.isCurrent()) return;
                         if (res instanceof TLRPC.TL_messages_messages) {
                             ArrayList<TLRPC.Message> messages = ((TLRPC.TL_messages_messages) res).messages;
                             ids.clear();

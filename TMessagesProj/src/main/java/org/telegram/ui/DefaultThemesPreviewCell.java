@@ -181,30 +181,11 @@ public class DefaultThemesPreviewCell extends LinearLayout implements Theme.Colo
                         return;
                     }
                     DialogsActivity.switchingTheme = true;
-                    SharedPreferences preferences = ApplicationLoader.applicationContext.getSharedPreferences("themeconfig", Activity.MODE_PRIVATE);
-                    String dayThemeName = preferences.getString("lastDayTheme", "Blue");
-                    if (Theme.getTheme(dayThemeName) == null || Theme.getTheme(dayThemeName).isDark()) {
-                        dayThemeName = "Blue";
-                    }
-                    String nightThemeName = preferences.getString("lastDarkTheme", "Dark Blue");
-                    if (Theme.getTheme(nightThemeName) == null || !Theme.getTheme(nightThemeName).isDark()) {
-                        nightThemeName = "Dark Blue";
-                    }
-                    Theme.ThemeInfo themeInfo = Theme.getActiveTheme();
-                    if (dayThemeName.equals(nightThemeName)) {
-                        if (themeInfo.isDark() || dayThemeName.equals("Dark Blue") || dayThemeName.equals("Night")) {
-                            dayThemeName = "Blue";
-                        } else {
-                            nightThemeName = "Dark Blue";
-                        }
-                    }
-
-                    boolean toDark;
-                    if (toDark = !Theme.isCurrentThemeDark()) {
-                        themeInfo = Theme.getTheme(nightThemeName);
-                    } else {
-                        themeInfo = Theme.getTheme(dayThemeName);
-                    }
+                    Theme.ThemeInfo currentTheme = Theme.getActiveTheme();
+                    boolean toDark = !currentTheme.isDark();
+                    ApplicationLoader.applicationContext.getSharedPreferences("themeconfig", Activity.MODE_PRIVATE)
+                            .edit().putString(toDark ? "lastDayTheme" : "lastDarkTheme", currentTheme.getKey()).apply();
+                    Theme.ThemeInfo themeInfo = Theme.getWegramThemeForMode(toDark);
 
                     darkThemeDrawable.setCustomEndFrame(toDark ? darkThemeDrawable.getFramesCount() - 1 : 0);
 
@@ -377,7 +358,8 @@ public class DefaultThemesPreviewCell extends LinearLayout implements Theme.Colo
                 }
             }
         }
-        if (selectedPosition == -1 && currentType != ThemeActivity.THEME_TYPE_THEMES_BROWSER) {
+        if (selectedPosition == -1 && currentType != ThemeActivity.THEME_TYPE_THEMES_BROWSER
+                && !Theme.getActiveTheme().isWegramBuiltIn()) {
             selectedPosition = adapter.items.size() - 1;
         }
         for (int i = 0; i < adapter.items.size(); i++) {

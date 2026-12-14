@@ -40,8 +40,11 @@ def main():
         assert set(actual) == keys and len(actual) == len(keys), locale
         assert "%1$s" in next(n.text for n in result if n.attrib["name"] == "WgDeleteConfirmMessage")
     assert "0x418d4e0b" in block(tl, "public static class deleteAccount extends")
-    assert "clearConfig(true)" in block(config, "public void clearConfig()")
-    assert "if (!hasActivated && clearSharedConfigWhenLast)" in block(config, "void clearConfig(boolean")
+    assert "clearConfig(true, 0, null)" in block(config, "public void clearConfig()")
+    clear_config = block(config, "private boolean clearConfig(boolean")
+    assert re.search(r"if\s*\(clearSharedConfigWhenLast\s*&&\s*getActivatedAccountsCount\(\)\s*==\s*0\)\s*\{\s*SharedConfig\.clearConfig\(\);", clear_config)
+    assert clear_config.index("!persistDeletedSlotPreferences()") < clear_config.index("currentUser = null")
+    assert "getUserConfig().clearConfig();" in block(controller, "public void performLogout(int type)")
     assert "bindRequestToGuid(token, classGuid)" in block(flow, "private void checkPasswordState")
     assert "password.has_password" in block(flow, "private void checkPasswordState")
     assert "SRPHelper.startCheck" in block(flow, "private void derivePasswordProof")
@@ -57,9 +60,12 @@ def main():
 
     java = STUBS.replace("/* TL_REQUEST */", block(tl, "public static class deleteAccountAuthenticated"))
     java = java.replace("/* SLOT_CLEANUP */", "\n".join(block(controller, signature) for signature in [
-        "public void performConfirmedAccountDeletion", "void logoutDeletedAccountIfCurrent", "public void performLogout(int type)",
+        "public void performConfirmedAccountDeletion", "boolean logoutDeletedAccountIfCurrent",
     ]))
-    java = java.replace("/* PREF_CLEANUP */", local[local.index("private static final long DELETION_RETRY_DELAY"):local.index("public static long owner")])
+    java = java.replace("/* SLOT_PREFERENCES */", block(config, "private boolean persistDeletedSlotPreferences()"))
+    deletion = local[local.index("private static final long DELETION_RETRY_DELAY"):local.index("public static long owner")]
+    assert deletion.index("BotAccountState.clearDeletedOwner(userId)") < deletion.index('"bot_biometry"')
+    java = java.replace("/* PREF_CLEANUP */", deletion.replace("org.telegram.ui.bots.BotAccountState", "BotAccountState"))
     java = java.replace("/* FOLDER_CLEANUP */", block(folders, "static boolean clearDeletedOwner"))
     java = java.replace("/* TOKEN_CLEANUP */", "\n".join(block(tokens, signature) for signature in [
         "private static TLRPC.TL_auth_authorization decodeLogInToken", "static synchronized boolean clearDeletedLogInTokens",
@@ -147,11 +153,30 @@ public final class DeletionGateTest {
     static final class UserConfig {
         static final int MAX_ACCOUNT_COUNT = 10;
         static int selectedAccount = 2;
+        final int currentAccount = 2;
+        final SharedPreferences preferences = new SharedPreferences();
         long uid = 111;
         String session = "first";
-        boolean isClientActivated() { return uid > 0; }
-        long getClientUserId() { return uid; }
-        String getNotificationSessionId() { return session; }
+        boolean loaded = true;
+        static UserConfig getAccountForDisplay(int account) {
+            check(account == 2);
+            UserConfig config = MessagesController.slot.config;
+            config.loaded = true;
+            return config;
+        }
+        boolean isClientActivated() { return loaded && uid > 0; }
+        long getClientUserId() { return loaded ? uid : 0; }
+        String getNotificationSessionId() { return loaded ? session : ""; }
+        boolean matchesLoginSession(long owner, String captured) {
+            return loaded && uid == owner && captured != null && captured.equals(session);
+        }
+        SharedPreferences getPreferences() { return preferences; }
+        boolean clearConfigForConfirmedDeletion(long owner, String captured) {
+            if (!matchesLoginSession(owner, captured) || !persistDeletedSlotPreferences()) return false;
+            uid = 0;
+            return true;
+        }
+        /* SLOT_PREFERENCES */
     }
     static final class WegramLocal {
         /* PREF_CLEANUP */
@@ -159,6 +184,8 @@ public final class DeletionGateTest {
     static final class LegacyForwardErrors {
         static void cleanup(Context context) {}
     }
+    static final class BotAccountState { static boolean clearDeletedOwner(long id) { check(id==111); return true; } }
+    static final class FeedReports { static boolean clearDeletedOwner(long id) { check(id==111); return true; } }
     static final class SharedPreferences {
         final Map<String,Object> data = new HashMap<>(), disk = new HashMap<>();
         int failWrites;
@@ -238,10 +265,37 @@ public final class DeletionGateTest {
     static final class AuthTokensHelper {
         /* TOKEN_CLEANUP */
     }
+    static final class WegramUnrepliedStore {
+        static final Set<Long> owners = new HashSet<>(List.of(111L, 222L));
+        static void clearDeletedOwnerAsync(long owner, Utilities.Callback<Boolean> callback) {
+            Utilities.globalQueue.postRunnable(() -> {
+                owners.remove(owner);
+                callback.run(true);
+            });
+        }
+    }
+    static final class WegramNewsFollowing {
+        static final Set<Long> owners = new HashSet<>(List.of(111L, 222L));
+        static void clearDeletedOwner(long owner, Utilities.Callback<Boolean> callback) {
+            Utilities.globalQueue.postRunnable(() -> {
+                owners.remove(owner);
+                callback.run(true);
+            });
+        }
+    }
+    static final class WegramDeletedDialogsCleanup {
+        static final String FAILURE_STORE = "deleted_dialog_cleanup";
+    }
+    static final class WegramPrivateChatProtectionStore {
+        static final String SECTION = "private_chat_protection";
+    }
     static final class QuickReplyStore {
         static void clearDeletedOwner(long owner, Utilities.Callback<Boolean> callback) {
             callback.run(WegramLocal.deleteOwnerSettings("quick_replies", owner));
         }
+    }
+    static final class ConnectionsManager {
+        void cleanup(boolean resetKeys) { check(!resetKeys); }
     }
     static final class MessagesController {
         static MessagesController slot;
@@ -251,10 +305,15 @@ public final class DeletionGateTest {
         MessagesController(UserConfig config) { this.config = config; slot = this; }
         static MessagesController getInstance(int account) { check(account == 2); return slot; }
         UserConfig getUserConfig() { return config; }
-        void performLogout(int type, boolean clearSharedConfigWhenLast) {
-            check(type == 0 && !clearSharedConfigWhenLast || type == 1 && clearSharedConfigWhenLast);
-            clears++;
+        ConnectionsManager getConnectionsManager() { return new ConnectionsManager(); }
+        void performLogout(int type) {
+            check(type == 1);
             config.uid = 0;
+            finishLogout();
+        }
+        void finishLogout() {
+            check(config.uid == 0);
+            clears++;
         }
         /* SLOT_CLEANUP */
     }
@@ -326,7 +385,8 @@ public final class DeletionGateTest {
             this.config = config;
             userId = config.uid;
             sessionId = config.session;
-            controller = new MessagesController(config);
+            controller = MessagesController.slot != null && MessagesController.slot.config == config
+                    ? MessagesController.slot : new MessagesController(config);
         }
         UserConfig getUserConfig() { return config; }
         MessagesController getMessagesController() { return controller; }
@@ -428,6 +488,7 @@ public final class DeletionGateTest {
         WegramLocal.resumeConfirmedDeletions();
         Utilities.globalQueue.drain();
         check(!folders.owners.containsKey(111L) && folders.owners.get(222L).equals(Set.of(2L)));
+        check(WegramUnrepliedStore.owners.equals(Set.of(222L)) && WegramNewsFollowing.owners.equals(Set.of(222L)));
         check(login.disk.equals(Map.of("count", 2,"log_in_token_0", "222", "log_in_token_1", "invalid")));
         check(WegramLocal.deletionJournal().disk.isEmpty() && loggedOut.disk.equals(Map.of("anonymous", "keep")));
         check(page.controller.clears == 0 && replacement.controller.clears == 0 && original.uid == 222);
@@ -491,6 +552,31 @@ public final class DeletionGateTest {
         check(WegramLocal.deletionJournal().disk.isEmpty() && !Utilities.globalQueue.delayed.isEmpty());
         Utilities.globalQueue.retry();
         check(page.controller.clears == 3 && original.uid == 0 && notes.disk.isEmpty() && WegramLocal.deletionJournal().disk.isEmpty());
+        // An unloaded sleeping slot must still load persisted UserConfig before logout recovery.
+        original.uid = 111;
+        original.session = "first";
+        original.loaded = false;
+        WegramLocal.recordConfirmedDeletion(111, 2, "first");
+        WegramLocal.resumeConfirmedDeletions();
+        Utilities.globalQueue.drain();
+        check(original.loaded && original.uid == 0 && page.controller.clears == 4 && WegramLocal.deletionJournal().disk.isEmpty());
+
+        // A failed slot write must leave the deletion journal and owner data durable for restart.
+        original.uid = 111;
+        original.session = "first";
+        original.preferences.edit().putString("user", "persisted user").commit();
+        notes.edit().putInt("x", 9).commit();
+        original.preferences.failWrites = 1;
+        page.controller.performConfirmedAccountDeletion(111, "first", result -> check(!result));
+        Utilities.globalQueue.drain();
+        check(page.controller.clears == 4 && original.uid == 111 && notes.disk.containsKey("x"));
+        check(original.preferences.disk.containsKey("user") && WegramLocal.deletionJournal().disk.containsKey("111"));
+        Utilities.globalQueue.delayed.clear();
+        original.preferences.restart();
+        WegramLocal.resumeConfirmedDeletions();
+        Utilities.globalQueue.drain();
+        check(page.controller.clears == 5 && original.uid == 0 && original.preferences.disk.isEmpty());
+        check(notes.disk.isEmpty() && WegramLocal.deletionJournal().disk.isEmpty());
         check(AccountDeletionActivity.messageFor(new TLRPC.TL_error("SRP_ID_INVALID")) == R.string.WgDeletePasswordChanged);
         check(AccountDeletionActivity.messageFor(new TLRPC.TL_error("SESSION_TOO_FRESH_900")) == R.string.WgDeleteSecurityWait);
         check(AccountDeletionActivity.messageFor(new TLRPC.TL_error("FLOOD_WAIT_60")) == R.string.WgDeleteRateLimited);

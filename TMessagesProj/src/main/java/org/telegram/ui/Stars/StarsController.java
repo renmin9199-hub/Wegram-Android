@@ -49,6 +49,7 @@ import org.telegram.messenger.R;
 import org.telegram.messenger.SendMessagesHelper;
 import org.telegram.messenger.TopicsController;
 import org.telegram.messenger.UserConfig;
+import org.telegram.messenger.LocalAccountSession;
 import org.telegram.messenger.UserObject;
 import org.telegram.messenger.Utilities;
 import org.telegram.messenger.utils.tlutils.AmountUtils;
@@ -147,12 +148,41 @@ public class StarsController {
         return getInstance(num, currency == AmountUtils.Currency.TON);
     }
 
+    private final LocalAccountSession accountLogin;
+
+    public static void retire(int account) {
+        for (int currency = 0; currency < Instance.length; currency++) {
+            synchronized (lockObjects[currency][account]) {
+                StarsController old = Instance[currency][account];
+                Instance[currency][account] = null;
+                if (old == null) continue;
+                old.balance = TL_stars.StarsAmount.ofStars(0);
+                old.minus = 0;
+                old.balanceLoaded = false;
+                for (ArrayList<TL_stars.StarsTransaction> page : old.transactions) page.clear();
+                old.subscriptions.clear();
+                old.insufficientSubscriptions.clear();
+                old.gifts.clear();
+                old.sortedGifts.clear();
+                old.birthdaySortedGifts.clear();
+                old.giftCollections.clear();
+                old.giftLists.clear();
+                if (old.currentPendingReactions != null) {
+                    AndroidUtilities.cancelRunOnUIThread(old.currentPendingReactions.closeRunnable);
+                    AndroidUtilities.cancelRunOnUIThread(old.currentPendingReactions.cancelRunnable);
+                    old.currentPendingReactions = null;
+                }
+            }
+        }
+    }
+
     public static StarsController getInstance(int num, boolean ton) {
+        final LocalAccountSession login = LocalAccountSession.capture(num);
         StarsController localInstance = Instance[ton ? 1 : 0][num];
-        if (localInstance == null) {
+        if (localInstance == null || !localInstance.accountLogin.equals(login)) {
             synchronized (lockObjects[ton ? 1 : 0][num]) {
                 localInstance = Instance[ton ? 1 : 0][num];
-                if (localInstance == null) {
+                if (localInstance == null || !localInstance.accountLogin.equals(login)) {
                     Instance[ton ? 1 : 0][num] = localInstance = new StarsController(num, ton);
                 }
             }
@@ -165,6 +195,7 @@ public class StarsController {
 
     private StarsController(int account, boolean ton) {
         this.currentAccount = account;
+        accountLogin = LocalAccountSession.capture(account);
         this.ton = ton;
     }
 
@@ -199,12 +230,14 @@ public class StarsController {
     }
 
     public TL_stars.StarsAmount getBalance(boolean withMinus, Runnable loaded, boolean force) {
+        if (!accountLogin.isCurrent()) return TL_stars.StarsAmount.ofStars(0);
         if ((!balanceLoaded || System.currentTimeMillis() - lastBalanceLoaded > 1000 * 60) && !balanceLoading || force) {
             balanceLoading = true;
             TL_stars.TL_payments_getStarsStatus req = new TL_stars.TL_payments_getStarsStatus();
             req.ton = ton;
             req.peer = new TLRPC.TL_inputPeerSelf();
             ConnectionsManager.getInstance(currentAccount).sendRequest(req, (res, err) -> AndroidUtilities.runOnUIThread(() -> {
+                if (!accountLogin.isCurrent()) return;
                 boolean updatedTransactions = false;
                 boolean updatedSubscriptions = false;
                 boolean updatedBalance = !balanceLoaded;
@@ -293,6 +326,7 @@ public class StarsController {
     }
 
     public void updateBalance(TL_stars.StarsAmount balance) {
+        if (!accountLogin.isCurrent()) return;
         if (!this.balance.equals(balance)) {
             this.balance = balance;
             this.minus = 0;
@@ -319,6 +353,7 @@ public class StarsController {
         }
         optionsLoading = true;
         ConnectionsManager.getInstance(currentAccount).sendRequest(new TL_stars.TL_payments_getStarsTopupOptions(), (res, err) -> AndroidUtilities.runOnUIThread(() -> {
+            if (!accountLogin.isCurrent()) return;
             ArrayList<TL_stars.TL_starsTopupOption> loadedOptions = new ArrayList<>();
             ArrayList<TL_stars.TL_starsTopupOption> toLoadStorePrice = new ArrayList<>();
             if (res instanceof Vector) {
@@ -349,6 +384,7 @@ public class StarsController {
                         );
                     }
                     BillingController.getInstance().queryProductDetails(productQueries, (result, list) -> AndroidUtilities.runOnUIThread(() -> {
+                        if (!accountLogin.isCurrent()) return;
                         if (result.getResponseCode() != BillingClient.BillingResponseCode.OK) {
                             bulletinError("BILLING_" + BillingController.getResponseCodeString(result.getResponseCode()));
                             return;
@@ -406,6 +442,7 @@ public class StarsController {
         giftOptionsLoading = true;
         TL_stars.TL_payments_getStarsGiftOptions req = new TL_stars.TL_payments_getStarsGiftOptions();
         ConnectionsManager.getInstance(currentAccount).sendRequest(req, (res, err) -> AndroidUtilities.runOnUIThread(() -> {
+            if (!accountLogin.isCurrent()) return;
             ArrayList<TL_stars.TL_starsGiftOption> loadedOptions = new ArrayList<>();
             ArrayList<TL_stars.TL_starsGiftOption> toLoadStorePrice = new ArrayList<>();
             if (res instanceof Vector) {
@@ -436,6 +473,7 @@ public class StarsController {
                         );
                     }
                     BillingController.getInstance().queryProductDetails(productQueries, (result, list) -> AndroidUtilities.runOnUIThread(() -> {
+                        if (!accountLogin.isCurrent()) return;
                         if (result.getResponseCode() != BillingClient.BillingResponseCode.OK) {
                             bulletinError("BILLING_" + BillingController.getResponseCodeString(result.getResponseCode()));
                             return;
@@ -493,6 +531,7 @@ public class StarsController {
         giveawayOptionsLoading = true;
         TL_stars.TL_payments_getStarsGiveawayOptions req = new TL_stars.TL_payments_getStarsGiveawayOptions();
         ConnectionsManager.getInstance(currentAccount).sendRequest(req, (res, err) -> AndroidUtilities.runOnUIThread(() -> {
+            if (!accountLogin.isCurrent()) return;
             ArrayList<TL_stars.TL_starsGiveawayOption> loadedOptions = new ArrayList<>();
             ArrayList<TL_stars.TL_starsGiveawayOption> toLoadStorePrice = new ArrayList<>();
             if (res instanceof Vector) {
@@ -523,6 +562,7 @@ public class StarsController {
                         );
                     }
                     BillingController.getInstance().queryProductDetails(productQueries, (result, list) -> AndroidUtilities.runOnUIThread(() -> {
+                        if (!accountLogin.isCurrent()) return;
                         if (result.getResponseCode() != BillingClient.BillingResponseCode.OK) {
                             bulletinError("BILLING_" + BillingController.getResponseCodeString(result.getResponseCode()));
                             return;
@@ -610,6 +650,7 @@ public class StarsController {
         }
     }
     public void loadTransactions(int type) {
+        if (!accountLogin.isCurrent()) return;
         if (loading[type] || endReached[type]) {
             return;
         }
@@ -626,6 +667,7 @@ public class StarsController {
             req.offset = "";
         }
         ConnectionsManager.getInstance(currentAccount).sendRequest(req, (res, err) -> AndroidUtilities.runOnUIThread(() -> {
+            if (!accountLogin.isCurrent()) return;
             loading[type] = false;
             if (res instanceof TL_stars.StarsStatus) {
                 TL_stars.StarsStatus r = (TL_stars.StarsStatus) res;
@@ -677,6 +719,7 @@ public class StarsController {
     }
 
     public void loadSubscriptions() {
+        if (!accountLogin.isCurrent()) return;
         if (ton || subscriptionsLoading || subscriptionsEndReached) return;
         subscriptionsLoading = true;
         final TL_stars.TL_getStarsSubscriptions req = new TL_stars.TL_getStarsSubscriptions();
@@ -686,6 +729,7 @@ public class StarsController {
             req.offset = "";
         }
         ConnectionsManager.getInstance(currentAccount).sendRequest(req, (res, err) -> AndroidUtilities.runOnUIThread(() -> {
+            if (!accountLogin.isCurrent()) return;
             subscriptionsLoading = false;
             if (res instanceof TL_stars.StarsStatus) {
                 TL_stars.StarsStatus r = (TL_stars.StarsStatus) res;
@@ -711,6 +755,7 @@ public class StarsController {
     public final ArrayList<TL_stars.StarsSubscription> insufficientSubscriptions = new ArrayList<>();
     private boolean insufficientSubscriptionsLoading;
     public void loadInsufficientSubscriptions() {
+        if (!accountLogin.isCurrent()) return;
         if (insufficientSubscriptionsLoading) return;
         insufficientSubscriptionsLoading = true;
         TL_stars.TL_getStarsSubscriptions req = new TL_stars.TL_getStarsSubscriptions();
@@ -718,6 +763,7 @@ public class StarsController {
         req.missing_balance = true;
         req.offset = "";
         ConnectionsManager.getInstance(currentAccount).sendRequest(req, (res, err) -> AndroidUtilities.runOnUIThread(() -> {
+            if (!accountLogin.isCurrent()) return;
             insufficientSubscriptionsLoading = false;
             if (res instanceof TL_stars.StarsStatus) {
                 TL_stars.StarsStatus r = (TL_stars.StarsStatus) res;
@@ -816,6 +862,7 @@ public class StarsController {
         Utilities.Callback2<Boolean, String> whenDone,
         TLRPC.InputPeer purposePeer
     ) {
+        if (!accountLogin.isCurrent()) return;
         if (activity == null) {
             return;
         }
@@ -855,6 +902,7 @@ public class StarsController {
             req.invoice = invoice;
 
             ConnectionsManager.getInstance(currentAccount).sendRequest(req, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
+                if (!accountLogin.isCurrent()) return;
                 if (error != null) {
                     if (whenDone != null) {
                         whenDone.run(false, error.text);
@@ -919,6 +967,7 @@ public class StarsController {
                 .build();
         FileLog.d("StarsController.buy starts queryProductDetails");
         BillingController.getInstance().queryProductDetails(Arrays.asList(product), (billingResult, list) -> AndroidUtilities.runOnUIThread(() -> {
+            if (!accountLogin.isCurrent()) return;
             if (list.isEmpty()) {
                 FileLog.d("StarsController.buy queryProductDetails done: no products");
                 if (!BuildVars.allowExternalDigitalPayments()) {
@@ -958,7 +1007,7 @@ public class StarsController {
                 });
                 FileLog.d("StarsController.buy launchBillingFlow");
                 BillingController.getInstance().launchBillingFlow(
-                        activity, AccountInstance.getInstance(externalPaymentsAllowed ? UserConfig.selectedAccount : currentAccount), payload,
+                        activity, AccountInstance.getInstance(currentAccount), payload,
                         Collections.singletonList(BillingFlowParams.ProductDetailsParams.newBuilder().setProductDetails(productDetails).build())
                 );
             };
@@ -968,6 +1017,7 @@ public class StarsController {
                 final TLRPC.TL_payments_canPurchaseStore request = new TLRPC.TL_payments_canPurchaseStore();
                 request.purpose = payload;
                 ConnectionsManager.getInstance(currentAccount).sendRequest(request, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
+                    if (!accountLogin.isCurrent()) return;
                     if (response instanceof TLRPC.TL_boolTrue && currentAccount == UserConfig.selectedAccount
                             && BillingController.getInstance().isReady() && !activity.isFinishing() && !activity.isDestroyed()) {
                         launch.run();
@@ -980,6 +1030,7 @@ public class StarsController {
     }
 
     public void buyGift(Activity activity, TL_stars.TL_starsGiftOption option, long user_id, Utilities.Callback2<Boolean, String> whenDone) {
+        if (!accountLogin.isCurrent()) return;
         if (activity == null) {
             return;
         }
@@ -1017,6 +1068,7 @@ public class StarsController {
             req.invoice = invoice;
 
             ConnectionsManager.getInstance(currentAccount).sendRequest(req, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
+                if (!accountLogin.isCurrent()) return;
                 if (error != null) {
                     if (whenDone != null) {
                         whenDone.run(false, error.text);
@@ -1075,6 +1127,7 @@ public class StarsController {
                 .setProductId(option.store_product)
                 .build();
         BillingController.getInstance().queryProductDetails(Arrays.asList(product), (billingResult, list) -> AndroidUtilities.runOnUIThread(() -> {
+            if (!accountLogin.isCurrent()) return;
             if (list.isEmpty()) {
                 if (!BuildVars.allowExternalDigitalPayments()) {
                     showPlayPurchaseUnavailable(activity, whenDone);
@@ -1101,6 +1154,7 @@ public class StarsController {
             TLRPC.TL_payments_canPurchaseStore checkReq = new TLRPC.TL_payments_canPurchaseStore();
             checkReq.purpose = payload;
             ConnectionsManager.getInstance(currentAccount).sendRequest(checkReq, (res, err) -> AndroidUtilities.runOnUIThread(() -> {
+                if (!accountLogin.isCurrent()) return;
                 if (res instanceof TLRPC.TL_boolTrue) {
                     BillingController.getInstance().addResultListener(productDetails.getProductId(), billingResult1 -> {
                         final boolean success = billingResult.getResponseCode() == BillingClient.BillingResponseCode.OK;
@@ -1111,7 +1165,7 @@ public class StarsController {
                         AndroidUtilities.runOnUIThread(() -> whenDone.run(false, null));
                     });
                     BillingController.getInstance().launchBillingFlow(
-                            activity, AccountInstance.getInstance(UserConfig.selectedAccount), payload,
+                            activity, AccountInstance.getInstance(currentAccount), payload,
                             Collections.singletonList(BillingFlowParams.ProductDetailsParams.newBuilder()
                                     .setProductDetails(list.get(0))
                                     .build())
@@ -1140,6 +1194,7 @@ public class StarsController {
             boolean withAdditionPrize, String prizeDescription,
             Utilities.Callback2<Boolean, String> whenDone
     ) {
+        if (!accountLogin.isCurrent()) return;
         if (activity == null) {
             return;
         }
@@ -1201,6 +1256,7 @@ public class StarsController {
             req.invoice = invoice;
 
             ConnectionsManager.getInstance(currentAccount).sendRequest(req, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
+                if (!accountLogin.isCurrent()) return;
                 if (error != null) {
                     if (whenDone != null) {
                         whenDone.run(false, error.text);
@@ -1253,6 +1309,7 @@ public class StarsController {
                 .setProductId(option.store_product)
                 .build();
         BillingController.getInstance().queryProductDetails(Arrays.asList(product), (billingResult, list) -> AndroidUtilities.runOnUIThread(() -> {
+            if (!accountLogin.isCurrent()) return;
             if (list.isEmpty()) {
                 if (!BuildVars.allowExternalDigitalPayments()) {
                     showPlayPurchaseUnavailable(activity, whenDone);
@@ -1276,6 +1333,7 @@ public class StarsController {
             TLRPC.TL_payments_canPurchaseStore checkReq = new TLRPC.TL_payments_canPurchaseStore();
             checkReq.purpose = payload;
             ConnectionsManager.getInstance(currentAccount).sendRequest(checkReq, (res, err) -> AndroidUtilities.runOnUIThread(() -> {
+                if (!accountLogin.isCurrent()) return;
                 if (res instanceof TLRPC.TL_boolTrue) {
                     BillingController.getInstance().addResultListener(productDetails.getProductId(), billingResult1 -> {
                         final boolean success = billingResult.getResponseCode() == BillingClient.BillingResponseCode.OK;
@@ -1286,7 +1344,7 @@ public class StarsController {
                         AndroidUtilities.runOnUIThread(() -> whenDone.run(false, null));
                     });
                     BillingController.getInstance().launchBillingFlow(
-                            activity, AccountInstance.getInstance(UserConfig.selectedAccount), payload,
+                            activity, AccountInstance.getInstance(currentAccount), payload,
                             Collections.singletonList(BillingFlowParams.ProductDetailsParams.newBuilder()
                                     .setProductDetails(list.get(0))
                                     .build())
@@ -1336,6 +1394,7 @@ public class StarsController {
         req.invoice = inputInvoice;
 
         final int reqId = ConnectionsManager.getInstance(currentAccount).sendRequest(req, (res, err) -> AndroidUtilities.runOnUIThread(() -> {
+            if (!accountLogin.isCurrent()) return;
             if (res instanceof TLRPC.TL_payments_paymentFormStars) {
                 openPaymentForm(messageObject, inputInvoice, (TLRPC.TL_payments_paymentFormStars) res, whenShown, null);
             } else {
@@ -1352,6 +1411,7 @@ public class StarsController {
     private boolean paymentFormOpened;
 
     public void openPaymentForm(MessageObject messageObject, TLRPC.InputInvoice inputInvoice, TLRPC.TL_payments_paymentFormStars form, Runnable whenShown, Utilities.Callback<String> whenAllDone) {
+        if (!accountLogin.isCurrent()) return;
         if (form == null || form.invoice == null || paymentFormOpened) return;
         MessagesController.getInstance(currentAccount).putUsers(form.users, false);
 
@@ -1478,7 +1538,7 @@ public class StarsController {
 
         if (context == null) return;
 
-        final int currentAccount = UserConfig.selectedAccount;
+        if (!accountLogin.isCurrent()) return;
 
         final boolean[] allDone = new boolean[] { false };
         StarsIntroActivity.openStarsChannelInviteSheet(context, resourcesProvider, currentAccount, chatInvite, whenDone -> {
@@ -1548,6 +1608,7 @@ public class StarsController {
     }
 
     public void payAfterConfirmed(MessageObject messageObject, TLRPC.InputInvoice inputInvoice, TLRPC.TL_payments_paymentFormStars form, Utilities.Callback<Boolean> whenDone) {
+        if (!accountLogin.isCurrent()) return;
         if (form == null) {
             return;
         }
@@ -1596,6 +1657,7 @@ public class StarsController {
         req2.form_id = form.form_id;
         req2.invoice = inputInvoice;
         ConnectionsManager.getInstance(currentAccount).sendRequest(req2, (res2, err2) -> AndroidUtilities.runOnUIThread(() -> {
+            if (!accountLogin.isCurrent()) return;
             paymentFormOpened = false;
             BaseFragment fragment = LaunchActivity.getLastFragment();
             BulletinFactory b = fragment != null && fragment.visibleDialog == null ? BulletinFactory.of(fragment) : BulletinFactory.global();
@@ -1666,6 +1728,7 @@ public class StarsController {
                 }
                 req.invoice = inputInvoice;
                 ConnectionsManager.getInstance(currentAccount).sendRequest(req, (res3, err3) -> AndroidUtilities.runOnUIThread(() -> {
+                    if (!accountLogin.isCurrent()) return;
                     if (res3 instanceof TLRPC.TL_payments_paymentFormStars) {
                         payAfterConfirmed(messageObject, inputInvoice, (TLRPC.TL_payments_paymentFormStars) res3, whenDone);
                     } else {
@@ -1692,6 +1755,7 @@ public class StarsController {
     }
 
     private void payAfterConfirmed(String hash, TLRPC.ChatInvite chatInvite, Utilities.Callback2<Long, Boolean> whenDone) {
+        if (!accountLogin.isCurrent()) return;
         if (chatInvite == null || chatInvite.subscription_pricing == null) {
             return;
         }
@@ -1713,6 +1777,7 @@ public class StarsController {
         req2.form_id = chatInvite.subscription_form_id;
         req2.invoice = inputInvoice;
         ConnectionsManager.getInstance(currentAccount).sendRequest(req2, (res2, err2) -> AndroidUtilities.runOnUIThread(() -> {
+            if (!accountLogin.isCurrent()) return;
             paymentFormOpened = false;
             BaseFragment fragment = LaunchActivity.getLastFragment();
             BulletinFactory b = !AndroidUtilities.hasDialogOnTop(fragment) ? BulletinFactory.of(fragment) : BulletinFactory.global();
@@ -1835,6 +1900,7 @@ public class StarsController {
         req.media = media;
 
         ConnectionsManager.getInstance(currentAccount).sendRequest(req, (res, err) -> AndroidUtilities.runOnUIThread(() -> {
+            if (!accountLogin.isCurrent()) return;
             if (res instanceof TLRPC.Updates) {
                 Utilities.stageQueue.postRunnable(() -> {
                     MessagesController.getInstance(currentAccount).processUpdates((TLRPC.Updates) res, false);
@@ -1845,6 +1911,7 @@ public class StarsController {
                 req2.peer = MessagesController.getInstance(currentAccount).getInputPeer(dialog_id);
                 req2.id.add(msg_id);
                 ConnectionsManager.getInstance(currentAccount).sendRequest(req2, (res2, err2) -> AndroidUtilities.runOnUIThread(() -> {
+                    if (!accountLogin.isCurrent()) return;
                     if (res2 instanceof TLRPC.TL_messages_messages) {
                         TLRPC.TL_messages_messages m = (TLRPC.TL_messages_messages) res2;
                         MessagesController.getInstance(currentAccount).putUsers(m.users, false);
@@ -2079,6 +2146,7 @@ public class StarsController {
 
         public final Runnable closeRunnable = this::close;
         public void close() {
+            if (!accountLogin.isCurrent()) return;
             AndroidUtilities.cancelRunOnUIThread(closeRunnable);
 
             if (applied) {
@@ -2120,6 +2188,7 @@ public class StarsController {
         }
 
         public void commit() {
+            if (!accountLogin.isCurrent()) return;
             if (committed || cancelled) {
                 return;
             }
@@ -2176,6 +2245,7 @@ public class StarsController {
             invalidateBalance();
 
             connectionsManager.sendRequest(req, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
+                if (!accountLogin.isCurrent()) return;
                 if (response != null) {
                     Utilities.stageQueue.postRunnable(() -> {
                         messagesController.processUpdates((TLRPC.Updates) response, false);
@@ -2291,6 +2361,7 @@ public class StarsController {
     }
 
     public void commitPaidReaction() {
+        if (!accountLogin.isCurrent()) return;
         if (currentPendingReactions != null) {
             currentPendingReactions.close();
         }
@@ -2340,6 +2411,7 @@ public class StarsController {
     }
 
     public void loadStarGifts() {
+        if (!accountLogin.isCurrent()) return;
         if (giftsLoading || giftsLoaded && (System.currentTimeMillis() - giftsRemoteTime) < 1000 * 60) return;
         giftsLoading = true;
 
@@ -2406,6 +2478,7 @@ public class StarsController {
         final ArrayList<TL_stars.StarGift> result = new ArrayList<>();
         final MessagesStorage storage = MessagesStorage.getInstance(currentAccount);
         storage.getStorageQueue().postRunnable(() -> {
+            if (!accountLogin.isCurrent()) return;
             final SQLiteDatabase db = storage.getDatabase();
             int hash = 0;
             long time = 0;
@@ -2462,6 +2535,7 @@ public class StarsController {
     private void saveStarGiftsCached(ArrayList<TL_stars.StarGift> gifts, int hash, long time) {
         final MessagesStorage storage = MessagesStorage.getInstance(currentAccount);
         storage.getStorageQueue().postRunnable(() -> {
+            if (!accountLogin.isCurrent()) return;
             final SQLiteDatabase db = storage.getDatabase();
             SQLitePreparedStatement state = null;
             try {
@@ -2496,6 +2570,7 @@ public class StarsController {
         TL_stars.getStarGifts req = new TL_stars.getStarGifts();
         req.hash = hash;
         ConnectionsManager.getInstance(currentAccount).sendRequest(req, (res, err) -> AndroidUtilities.runOnUIThread(() -> {
+            if (!accountLogin.isCurrent()) return;
            if (res instanceof TL_stars.StarGifts) {
                whenDone.run((TL_stars.StarGifts) res);
            } else {
@@ -2549,6 +2624,7 @@ public class StarsController {
     }
 
     public void buyPremiumGift(long dialogId, Object option, TLRPC.TL_textWithEntities text, Utilities.Callback2<Boolean, String> whenDone) {
+        if (!accountLogin.isCurrent()) return;
         final Context context = LaunchActivity.instance != null ? LaunchActivity.instance : ApplicationLoader.applicationContext;
         final Theme.ResourcesProvider resourcesProvider = getResourceProvider();
 
@@ -2600,6 +2676,7 @@ public class StarsController {
         req.invoice = inputInvoice;
 
         final int reqId = ConnectionsManager.getInstance(currentAccount).sendRequest(req, (res, err) -> AndroidUtilities.runOnUIThread(() -> {
+            if (!accountLogin.isCurrent()) return;
             if (!(res instanceof TLRPC.TL_payments_paymentFormStars)) {
                 bulletinError(err, "NO_PAYMENT_FORM");
                 whenDone.run(false, null);
@@ -2616,6 +2693,7 @@ public class StarsController {
             }
             final long stars = _stars;
             ConnectionsManager.getInstance(currentAccount).sendRequest(req2, (res2, err2) -> AndroidUtilities.runOnUIThread(() -> {
+                if (!accountLogin.isCurrent()) return;
                 final BaseFragment fragment = LaunchActivity.getLastFragment();
                 BulletinFactory b = fragment != null && fragment.visibleDialog == null ? BulletinFactory.of(fragment) : BulletinFactory.global();
 
@@ -2721,6 +2799,7 @@ public class StarsController {
     }
 
     public void buyStarGift(TL_stars.StarGift gift, boolean anonymous, boolean upgraded, long dialogId, TLRPC.TL_textWithEntities text, Utilities.Callback2<Boolean, String> whenDone) {
+        if (!accountLogin.isCurrent()) return;
         final Context context = LaunchActivity.instance != null ? LaunchActivity.instance : ApplicationLoader.applicationContext;
         final Theme.ResourcesProvider resourcesProvider = getResourceProvider();
 
@@ -2764,6 +2843,7 @@ public class StarsController {
         req.invoice = inputInvoice;
 
         final int reqId = ConnectionsManager.getInstance(currentAccount).sendRequest(req, (res, err) -> AndroidUtilities.runOnUIThread(() -> {
+            if (!accountLogin.isCurrent()) return;
             if (!(res instanceof TLRPC.TL_payments_paymentFormStarGift)) {
                 bulletinError(err, "NO_PAYMENT_FORM");
                 whenDone.run(false, null);
@@ -2780,6 +2860,7 @@ public class StarsController {
             }
             final long stars = _stars;
             ConnectionsManager.getInstance(currentAccount).sendRequest(req2, (res2, err2) -> AndroidUtilities.runOnUIThread(() -> {
+                if (!accountLogin.isCurrent()) return;
                 final BaseFragment fragment = LaunchActivity.getLastFragment();
                 BulletinFactory b = fragment != null && fragment.visibleDialog == null ? BulletinFactory.of(fragment) : BulletinFactory.global();
 
@@ -2949,6 +3030,7 @@ public class StarsController {
         req.invoice = inputInvoice;
 
         final int reqId = ConnectionsManager.getInstance(currentAccount).sendRequest(req, (res, err) -> AndroidUtilities.runOnUIThread(() -> {
+            if (!accountLogin.isCurrent()) return;
             if (!(res instanceof TLRPC.TL_payments_paymentFormStarGift)) {
                 bulletinError(err, "NO_PAYMENT_FORM");
                 whenDone.run(null);
@@ -2970,10 +3052,12 @@ public class StarsController {
 
     @Deprecated
     public void buyResellingGift(TLRPC.TL_payments_paymentFormStarGift form, TL_stars.StarGift gift, long dialogId, Utilities.Callback2<Boolean, String> whenDone) {
+        if (!accountLogin.isCurrent()) return;
         buyResellingGift(form, gift, dialogId, null, true, whenDone);
     }
 
     public void buyResellingGift(TLRPC.TL_payments_paymentFormStarGift form, TL_stars.StarGift gift, long dialogId, TLRPC.TL_textWithEntities message, boolean hideMyName, Utilities.Callback2<Boolean, String> whenDone) {
+        if (!accountLogin.isCurrent()) return;
         if (ton && !BuildVars.allowExternalDigitalPayments()) {
             BulletinFactory.global().createErrorBulletin(getString(R.string.WgPlayPurchaseUnavailable)).show();
             if (whenDone != null) whenDone.run(false, null);
@@ -3027,6 +3111,7 @@ public class StarsController {
         }
         final long stars = _stars;
         ConnectionsManager.getInstance(currentAccount).sendRequest(req2, (res2, err2) -> AndroidUtilities.runOnUIThread(() -> {
+            if (!accountLogin.isCurrent()) return;
             final BaseFragment fragment = LaunchActivity.getLastFragment();
             BulletinFactory b = fragment != null && fragment.visibleDialog == null ? BulletinFactory.of(fragment) : BulletinFactory.global();
 
@@ -3194,6 +3279,7 @@ public class StarsController {
     public static class GiftsCollections {
 
         public final int currentAccount;
+        private final LocalAccountSession accountLogin;
         public final long dialogId;
 
         public GiftsCollections(int currentAccount, long dialogId) {
@@ -3201,6 +3287,7 @@ public class StarsController {
         }
         public GiftsCollections(int currentAccount, long dialogId, boolean load) {
             this.currentAccount = currentAccount;
+            accountLogin = LocalAccountSession.capture(currentAccount);
             this.dialogId = dialogId;
             if (load) load();
         }
@@ -3293,6 +3380,7 @@ public class StarsController {
         }
 
         public void load() {
+            if (!accountLogin.isCurrent()) return;
             if (loading || loaded) return;
 
             loading = true;
@@ -3301,6 +3389,7 @@ public class StarsController {
             req.peer = MessagesController.getInstance(currentAccount).getInputPeer(dialogId);
             req.hash = getHash(collections);
             currentRequestId = ConnectionsManager.getInstance(currentAccount).sendRequest(req, (res, err) -> AndroidUtilities.runOnUIThread(() -> {
+                if (!accountLogin.isCurrent()) return;
                 if (res instanceof TL_stars.TL_starGiftCollections) {
                     final TL_stars.TL_starGiftCollections r = (TL_stars.TL_starGiftCollections) res;
 
@@ -3366,6 +3455,7 @@ public class StarsController {
             req.peer = MessagesController.getInstance(currentAccount).getInputPeer(dialogId);
             req.title = title;
             ConnectionsManager.getInstance(currentAccount).sendRequest(req, (res, err) -> AndroidUtilities.runOnUIThread(() -> {
+                if (!accountLogin.isCurrent()) return;
                 creating = false;
                 if (res instanceof TL_stars.TL_starGiftCollection) {
                     final TL_stars.TL_starGiftCollection loaded = (TL_stars.TL_starGiftCollection) res;
@@ -3489,6 +3579,7 @@ public class StarsController {
                 }
             }
             ConnectionsManager.getInstance(currentAccount).sendRequest(req, (res, err) -> AndroidUtilities.runOnUIThread(() -> {
+                if (!accountLogin.isCurrent()) return;
                 if (res instanceof TL_stars.TL_starGiftCollection) {
                     final TL_stars.TL_starGiftCollection loaded = (TL_stars.TL_starGiftCollection) res;
                     int index = indexOf(loaded.collection_id);
@@ -3547,6 +3638,7 @@ public class StarsController {
             }
             final int count = req.delete_stargift.size();
             ConnectionsManager.getInstance(currentAccount).sendRequest(req, (res, err) -> AndroidUtilities.runOnUIThread(() -> {
+                if (!accountLogin.isCurrent()) return;
                 if (res instanceof TL_stars.TL_starGiftCollection) {
                     final TL_stars.TL_starGiftCollection loaded = (TL_stars.TL_starGiftCollection) res;
                     int index = indexOf(loaded.collection_id);
@@ -3577,6 +3669,7 @@ public class StarsController {
         }
 
         public void sendOrder() {
+            if (!accountLogin.isCurrent()) return;
             final TL_stars.reorderStarGiftCollections req = new TL_stars.reorderStarGiftCollections();
             req.peer = MessagesController.getInstance(currentAccount).getInputPeer(dialogId);
             for (final TL_stars.TL_starGiftCollection collection : collections) {
@@ -3603,6 +3696,7 @@ public class StarsController {
     public static class GiftsList implements IGiftsList {
 
         public final int currentAccount;
+        private final LocalAccountSession accountLogin;
         public final long dialogId;
 
         public GiftsList(int currentAccount, long dialogId) {
@@ -3610,6 +3704,7 @@ public class StarsController {
         }
         public GiftsList(int currentAccount, long dialogId, boolean load) {
             this.currentAccount = currentAccount;
+            accountLogin = LocalAccountSession.capture(currentAccount);
             this.dialogId = dialogId;
             if (load) load();
         }
@@ -3856,6 +3951,7 @@ public class StarsController {
         }
 
         public void load() {
+            if (!accountLogin.isCurrent()) return;
             if (loading || endReached) return;
 
             boolean first = lastOffset == null;
@@ -3894,6 +3990,7 @@ public class StarsController {
             // the own user, the owner of the gifts, may come as it was before an own change on its way meanwhile
             final int selfStateVersion = MessagesController.getInstance(currentAccount).getSelfStateVersion();
             reqId[0] = currentRequestId = ConnectionsManager.getInstance(currentAccount).sendRequest(request, (res, err) -> AndroidUtilities.runOnUIThread(() -> {
+                if (!accountLogin.isCurrent()) return;
                 if (reqId[0] != currentRequestId) return;
                 loading = false;
                 currentRequestId = -1;
@@ -3949,6 +4046,7 @@ public class StarsController {
                 input.slug = giftToAdd.slug;
                 req.stargift.add(input);
                 ConnectionsManager.getInstance(currentAccount).sendRequest(req, (res, err) -> AndroidUtilities.runOnUIThread(() -> {
+                    if (!accountLogin.isCurrent()) return;
                     if (res instanceof TL_stars.TL_payments_savedStarGifts) {
                         final TL_stars.TL_payments_savedStarGifts r = (TL_stars.TL_payments_savedStarGifts) res;
                         MessagesController.getInstance(currentAccount).putUsers(r.users, false);
@@ -4115,6 +4213,7 @@ public class StarsController {
 
         /** Sends the order of a finished reordering when it differs from {@code snapshot}. */
         public void sendReorder(ArrayList<TL_stars.SavedStarGift> snapshot) {
+            if (!accountLogin.isCurrent()) return;
             savedPinnedState = null;
             if (snapshot == null || isOrderChanged(snapshot)) {
                 sendPinnedOrder();
@@ -4131,6 +4230,7 @@ public class StarsController {
         }
 
         public void sendPinnedOrder() {
+            if (!accountLogin.isCurrent()) return;
             if (isCollection) {
                 final TL_stars.updateStarGiftCollection req = new TL_stars.updateStarGiftCollection();
                 req.peer = MessagesController.getInstance(currentAccount).getInputPeer(dialogId);
@@ -4217,6 +4317,7 @@ public class StarsController {
         TL_stars.getStarGiftUpgradePreview req = new TL_stars.getStarGiftUpgradePreview();
         req.gift_id = gift_id;
         ConnectionsManager.getInstance(currentAccount).sendRequest(req, (res, err) -> AndroidUtilities.runOnUIThread(() -> {
+            if (!accountLogin.isCurrent()) return;
             if (res instanceof TL_stars.starGiftUpgradePreview) {
                 giftPreviews.put(gift_id, (TL_stars.starGiftUpgradePreview) res);
                 got.run((TL_stars.starGiftUpgradePreview) res);
@@ -4233,6 +4334,7 @@ public class StarsController {
         final TL_stars.getSavedStarGift req = new TL_stars.getSavedStarGift();
         req.stargift.add(inputSavedStarGift);
         ConnectionsManager.getInstance(currentAccount).sendRequest(req, (res, err) -> AndroidUtilities.runOnUIThread(() -> {
+            if (!accountLogin.isCurrent()) return;
             progressDialog.dismiss();
             TL_stars.SavedStarGift upgradedGift = null;
             if (res instanceof TL_stars.TL_payments_savedStarGifts) {
@@ -4261,6 +4363,7 @@ public class StarsController {
             req.parent_peer = MessagesController.getInstance(currentAccount).getInputPeer(parent_id);
         }
         ConnectionsManager.getInstance(currentAccount).sendRequest(req, (res, err) -> AndroidUtilities.runOnUIThread(() -> {
+            if (!accountLogin.isCurrent()) return;
             if (res instanceof TL_account.paidMessagesRevenue) {
                 got.run(((TL_account.paidMessagesRevenue) res).stars_amount);
             } else {
@@ -4278,6 +4381,7 @@ public class StarsController {
         req.refund_charged = refund;
         req.require_payment = !stop;
         ConnectionsManager.getInstance(currentAccount).sendRequest(req, (res, err) -> AndroidUtilities.runOnUIThread(() -> {
+            if (!accountLogin.isCurrent()) return;
             if (res instanceof TLRPC.TL_boolTrue) {
                 if (parent_id != 0) {
                     processUpdateMonoForumNoPaidException(-parent_id, user_id, stop);
@@ -4471,6 +4575,7 @@ public class StarsController {
 
         private final Runnable sendRunnable = this::send;
         public void send() {
+            if (!accountLogin.isCurrent()) return;
             if (undone || sent) return;
             sent = true;
 

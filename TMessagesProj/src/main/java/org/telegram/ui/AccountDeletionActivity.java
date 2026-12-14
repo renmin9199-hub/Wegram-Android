@@ -14,8 +14,8 @@ import android.util.SparseArray;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.EditText;
+import android.widget.FrameLayout;
 import android.widget.LinearLayout;
-import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -38,9 +38,14 @@ import org.telegram.ui.ActionBar.ActionBar;
 import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.Theme;
+import org.telegram.ui.ActionBar.ThemeBind;
+import org.telegram.ui.Cells.ShadowSectionCell;
 import org.telegram.ui.Components.AvatarDrawable;
 import org.telegram.ui.Components.BackupImageView;
+import org.telegram.ui.Components.EditTextBoldCursor;
 import org.telegram.ui.Components.LayoutHelper;
+import org.telegram.ui.Components.RecyclerListView;
+import org.telegram.ui.Components.SectionsScrollView;
 
 import java.nio.ByteBuffer;
 import java.nio.CharBuffer;
@@ -55,6 +60,7 @@ final class AccountDeletionActivity extends BaseFragment {
     private static final SparseArray<AccountDeletionActivity> submittedDeletions = new SparseArray<>();
     private final long userId;
     private final String sessionId;
+    private SectionsScrollView scrollView;
     private TextView continueButton;
     private AlertDialog progressDialog;
     private boolean working;
@@ -72,51 +78,95 @@ final class AccountDeletionActivity extends BaseFragment {
     }
 
     @Override
+    protected boolean useSimpleActionBar() {
+        return true;
+    }
+
+    @Override
+    public boolean isSupportEdgeToEdge() {
+        return true;
+    }
+
+    @Override
+    protected SectionsScrollView getScrollViewForSimpleGlass() {
+        return scrollView;
+    }
+
+    @Override
     public View createView(Context context) {
-        actionBar.setTitle(text(context, R.string.WgDeleteAccount));
-        actionBar.setBackButtonImage(R.drawable.ic_ab_back);
-        actionBar.setActionBarMenuOnItemClick(new ActionBar.ActionBarMenuOnItemClick() {
+        setHasOwnBackground(true);
+        simpleActionBar.setTitle(text(context, R.string.WgDeleteAccount));
+        simpleActionBar.setBackButtonImage(R.drawable.ic_ab_back);
+        simpleActionBar.setActionBarMenuOnItemClick(new ActionBar.ActionBarMenuOnItemClick() {
             @Override
             public void onItemClick(int id) {
                 if (id == -1) finishFragment();
             }
         });
 
-        ScrollView scrollView = new ScrollView(context);
-        scrollView.setFillViewport(true);
-        scrollView.setBackgroundColor(getThemedColor(Theme.key_windowBackgroundWhite));
-        fragmentView = scrollView;
+        Theme.ResourcesProvider resources = getResourceProvider();
+        FrameLayout frameLayout = new FrameLayout(context);
+        ThemeBind.backgroundColor(frameLayout, Theme.key_windowBackgroundGray, resources);
+        fragmentView = frameLayout;
 
-        LinearLayout content = new LinearLayout(context);
-        content.setOrientation(LinearLayout.VERTICAL);
-        content.setGravity(Gravity.CENTER_HORIZONTAL);
-        content.setPadding(dp(24), dp(32), dp(24), dp(24));
-        scrollView.addView(content, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+        LinearLayout mainContainer = new SectionsScrollView.SectionsLinearLayout(context);
+        mainContainer.setOrientation(LinearLayout.VERTICAL);
+        scrollView = new SectionsScrollView(context, mainContainer, resources);
+        scrollView.setDrawBackground(true);
+        scrollView.setFillViewport(true);
+        scrollView.setOverScrollMode(View.OVER_SCROLL_ALWAYS);
+        scrollView.addView(mainContainer, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+        frameLayout.addView(scrollView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
 
         TLRPC.User user = getUserConfig().getCurrentUser();
         if (isSameSession() && user != null && user.id == userId) {
+            LinearLayout header = new LinearLayout(context);
+            header.setOrientation(LinearLayout.VERTICAL);
+            header.setGravity(Gravity.CENTER_HORIZONTAL);
+            header.setPadding(dp(24), dp(16), dp(24), dp(20));
+            header.setTag(RecyclerListView.TAG_NOT_SECTION);
             AvatarDrawable avatarDrawable = new AvatarDrawable();
             avatarDrawable.setInfo(user);
             BackupImageView avatar = new BackupImageView(context);
             avatar.setRoundRadius(dp(36));
             avatar.setForUserOrChat(user, avatarDrawable);
-            content.addView(avatar, LayoutHelper.createLinear(72, 72, Gravity.CENTER_HORIZONTAL, 0, 0, 0, 16));
-            addText(content, UserObject.getUserName(user), 20, Theme.key_windowBackgroundWhiteBlackText, 6);
+            header.addView(avatar, LayoutHelper.createLinear(72, 72, Gravity.CENTER_HORIZONTAL, 0, 0, 0, 14));
+            addText(header, UserObject.getUserName(user), 20, Theme.key_windowBackgroundWhiteBlackText, 6);
             String username = UserObject.getPublicUsername(user);
-            addText(content, TextUtils.isEmpty(username) ? text(context, R.string.WgDeleteUsernameUnavailable)
-                    : "@" + username, 16, Theme.key_windowBackgroundWhiteGrayText, 6);
+            addText(header, TextUtils.isEmpty(username) ? text(context, R.string.WgDeleteUsernameUnavailable)
+                    : "@" + username, 15, Theme.key_windowBackgroundWhiteGrayText, 4);
             String phone = TextUtils.isEmpty(user.phone) ? text(context, R.string.WgDeletePhoneUnavailable)
                     : PhoneFormat.getInstance().format("+" + user.phone);
-            addText(content, phone, 16, Theme.key_windowBackgroundWhiteGrayText, 24);
+            addText(header, phone, 15, Theme.key_windowBackgroundWhiteGrayText, 0);
+            mainContainer.addView(header, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
         }
-        addText(content, text(context, R.string.WgDeleteWarning), 16, Theme.key_windowBackgroundWhiteBlackText, 24);
-        continueButton = addText(content, text(context, R.string.WgDeleteContinue), 16, Theme.key_text_RedRegular, 0);
-        continueButton.setMinHeight(dp(48));
+
+        FrameLayout warningCard = new FrameLayout(context);
+        warningCard.setPadding(dp(20), dp(16), dp(20), dp(16));
+        TextView warningView = new TextView(context);
+        warningView.setText(text(context, R.string.WgDeleteWarning));
+        warningView.setTextSize(15);
+        ThemeBind.textColor(warningView, Theme.key_windowBackgroundWhiteBlackText, resources);
+        warningView.setGravity(Gravity.CENTER_HORIZONTAL);
+        warningCard.addView(warningView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+        mainContainer.addView(warningCard, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+
+        ShadowSectionCell divider = new ShadowSectionCell(context, 12);
+        mainContainer.addView(divider, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+
+        continueButton = new TextView(context);
+        continueButton.setText(text(context, R.string.WgDeleteContinue));
+        continueButton.setTextSize(16);
+        ThemeBind.textColor(continueButton, Theme.key_text_RedRegular, resources);
+        continueButton.setMinHeight(dp(50));
         continueButton.setGravity(Gravity.CENTER);
         continueButton.setTypeface(AndroidUtilities.bold());
-        continueButton.setBackground(Theme.createSelectorDrawable(getThemedColor(Theme.key_listSelector)));
+        ThemeBind.selectorBackground(continueButton,
+                Theme.createSelectorDrawable(Theme.getColor(Theme.key_listSelector, resources), 2),
+                null, ThemeBind.of(Theme.key_listSelector), resources);
         continueButton.setOnClickListener(v -> showFinalConfirmation());
         continueButton.setEnabled(isTargetActive());
+        mainContainer.addView(continueButton, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
         return fragmentView;
     }
 
@@ -124,7 +174,7 @@ final class AccountDeletionActivity extends BaseFragment {
         TextView view = new TextView(container.getContext());
         view.setText(content);
         view.setTextSize(size);
-        view.setTextColor(getThemedColor(themeKey));
+        ThemeBind.textColor(view, themeKey, getResourceProvider());
         view.setGravity(Gravity.CENTER_HORIZONTAL);
         container.addView(view, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT,
                 Gravity.CENTER_HORIZONTAL, 0, 0, 0, bottomMargin));
@@ -149,8 +199,8 @@ final class AccountDeletionActivity extends BaseFragment {
                 .setNegativeButton(getString(R.string.Cancel), null)
                 .create();
         if (showDialog(dialog) == null) return;
+        dialog.makeRed(AlertDialog.BUTTON_POSITIVE);
         TextView positive = (TextView) dialog.getButton(AlertDialog.BUTTON_POSITIVE);
-        positive.setTextColor(getThemedColor(Theme.key_text_RedRegular));
         watchInput(input, positive, keyword);
         positive.setOnClickListener(v -> {
             if (!TextUtils.equals(input.getText(), keyword)) return;
@@ -199,8 +249,8 @@ final class AccountDeletionActivity extends BaseFragment {
                 .setNegativeButton(getString(R.string.Cancel), null)
                 .create();
         if (showDialog(dialog, d -> input.setText("")) == null) return;
+        dialog.makeRed(AlertDialog.BUTTON_POSITIVE);
         TextView positive = (TextView) dialog.getButton(AlertDialog.BUTTON_POSITIVE);
-        positive.setTextColor(getThemedColor(Theme.key_text_RedRegular));
         watchInput(input, positive, null);
         positive.setOnClickListener(v -> {
             if (input.length() == 0 || !canStart()) return;
@@ -385,16 +435,22 @@ final class AccountDeletionActivity extends BaseFragment {
         return R.string.WgDeleteRequestFailed;
     }
 
-    private EditText newInput(Context context, String hint, boolean secret) {
-        EditText field = new EditText(context);
+    private EditTextBoldCursor newInput(Context context, String hint, boolean secret) {
+        Theme.ResourcesProvider resources = getResourceProvider();
+        EditTextBoldCursor field = new EditTextBoldCursor(context);
         field.setSingleLine(true);
+        field.setTextSize(16);
         field.setInputType(InputType.TYPE_CLASS_TEXT | (secret ? InputType.TYPE_TEXT_VARIATION_PASSWORD : 0));
         field.setSaveEnabled(false);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             field.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
         }
-        field.setTextColor(getThemedColor(Theme.key_dialogTextBlack));
-        field.setHintTextColor(getThemedColor(Theme.key_dialogTextGray3));
+        field.setBackground(Theme.createEditTextDrawable(context,
+                Theme.getColor(Theme.key_dialogInputField, resources),
+                Theme.getColor(Theme.key_dialogInputFieldActivated, resources)));
+        ThemeBind.textColor(field, Theme.key_dialogTextBlack, resources);
+        ThemeBind.hintTextColor(field, Theme.key_dialogTextHint, resources);
+        ThemeBind.cursorColor(field, Theme.key_dialogTextBlack, resources);
         field.setHint(hint);
         return field;
     }

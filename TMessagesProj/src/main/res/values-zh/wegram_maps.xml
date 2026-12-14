@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="WgMapPickerUnavailable">此版本暂不支持在应用内选择位置。</string>
+    <string name="WgMapOpenExternal">要把这个位置的坐标交给手机上的地图应用打开吗？</string>
+    <string name="WgMapNoHandler">没有可打开此位置的地图应用。</string>
+</resources>

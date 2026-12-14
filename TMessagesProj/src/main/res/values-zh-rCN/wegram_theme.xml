@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="WgThemeSoftComfort">柔和护眼</string>
-    <string name="WgThemeMidnightSoft">深夜柔光</string>
-    <string name="WgThemeTwilightRose">暮光玫瑰</string>
-    <string name="WgThemeFrostedGlacier">雾面冰川</string>
-    <string name="WgThemeMorningAmber">晨曦暖橙</string>
-    <string name="WgThemeSpringGreen">初春新绿</string>
+    <string name="WgThemeBookPavilion">书香宝阁</string>
+    <string name="WgThemeObsidianGold">曜金商务</string>
+    <string name="WgThemeAmberSky">琥珀晴蓝</string>
+    <string name="WgThemePistachioCherry">奶绿樱桃</string>
+    <string name="WgThemeApricotRose">薰草玫瑰</string>
+    <string name="WgThemeMistyCeladon">烟雨青瓷</string>
 </resources>

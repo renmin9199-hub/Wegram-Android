@@ -142,13 +142,22 @@ public class GramWallet implements GramWalletStreaming.IGramWalletStreamingSubsc
     private static volatile GramWallet[] Instance = new GramWallet[UserConfig.MAX_ACCOUNT_COUNT];
 
     public static GramWallet getInstance(int num) {
+        final org.telegram.messenger.LocalAccountSession login = org.telegram.messenger.LocalAccountSession.capture(num);
         GramWallet localInstance = Instance[num];
-        if (localInstance == null) {
+        if (localInstance == null || !localInstance.walletLogin.equals(login)) {
+            GramWallet stale = null;
             synchronized (GramWallet.class) {
                 localInstance = Instance[num];
-                if (localInstance == null) {
+                if (localInstance == null || !localInstance.walletLogin.equals(login)) {
+                    // A wallet created before sign-in (or for a previous login in this slot) must
+                    // never sign, poll or store top-ups for the account that now owns the slot.
+                    stale = localInstance;
                     Instance[num] = localInstance = new GramWallet(num);
                 }
+            }
+            if (stale != null) {
+                final GramWallet retired = stale;
+                AndroidUtilities.runOnUIThread(retired::reset);
             }
         }
         return localInstance;
@@ -210,8 +219,16 @@ public class GramWallet implements GramWalletStreaming.IGramWalletStreamingSubsc
         FileLog.e("[gram-wallet] " + s, e);
     }
 
+    final org.telegram.messenger.LocalAccountSession walletLogin;
+    private volatile boolean retired;
+
+    boolean activeLogin() {
+        return !retired && walletLogin.isCurrent();
+    }
+
     public GramWallet(int account) {
         currentAccount = account;
+        walletLogin = org.telegram.messenger.LocalAccountSession.capture(account);
         loadPrefs();
         currencies = new CurrenciesController(this);
         requestState();
@@ -616,6 +633,9 @@ public class GramWallet implements GramWalletStreaming.IGramWalletStreamingSubsc
     }
 
     public void reset() {
+        retired = true;
+        whenReadyCallbacks.clear();
+        whenReadyGaslessCallbacks.clear();
         GramWalletStorage.removeChangeListener(onLocalWalletsChanged);
         previousWallets.clear();
         cachedAddressInfos.clear();
@@ -1231,7 +1251,13 @@ public class GramWallet implements GramWalletStreaming.IGramWalletStreamingSubsc
             }
             final String gasless_address = gasless != null && gasless.available && !TextUtils.isEmpty(gasless.relayer_address) && false ? gasless.relayer_address : null;
             log("prepare disable backup: preparing transfer");
+            final GramWalletStorage target = storage;
             engine.prepareRotateKey(secretPhrase, gasless_address, (transfer, newSecretPhrase, newPublicKey, error2) -> {
+                if (!activeLogin()) return;
+                if (target == null || target != storage) {
+                    whenDone.run(null, "STORAGE_CHANGED");
+                    return;
+                }
                 if (transfer == null || newSecretPhrase == null || newPublicKey == null) {
                     err("prepare disable backup, failed to prepare transfer: " + (error2 == null ? "NULL_ERROR" : error2));
                     whenDone.run(null, error2 == null ? "NULL_ERROR" : error2);
@@ -1242,11 +1268,15 @@ public class GramWallet implements GramWalletStreaming.IGramWalletStreamingSubsc
                 prepared.newPublicKey = newPublicKey;
                 prepared.newSecretPhrase = newSecretPhrase.copy();
                 prepared.transfer = transfer;
-                storage.init(
-                    UserConfig.getInstance(currentAccount).getClientUserId(),
+                target.init(
+                    walletLogin,
                     newPublicKey,
                     newSecretPhrase,
                     error3 -> {
+                        if (!activeLogin() || target != storage) {
+                            prepared.close();
+                            return;
+                        }
                         if (error3 != null) {
                             prepared.close();
                             err("prepare disable backup, failed to save secret phrase to local storage: " + error3);
@@ -2330,13 +2360,26 @@ public class GramWallet implements GramWalletStreaming.IGramWalletStreamingSubsc
      * Without it nothing is delivered then, as before: only for callers that take that error without showing it.
      */
     private void getSecretPhrase(boolean sheet, boolean progress, boolean reportCancel, Utilities.Callback2<SecretPhrase /* secretPhrase */, String /* error */> received) {
+        if (!activeLogin()) return;
         log("getSecretPhrase: whenReady...");
         whenReady(() -> {
+            if (!activeLogin()) return;
             log("getSecretPhrase: ready!");
             final TL_wallet.TL_walletState state = (TL_wallet.TL_walletState) this.state;
-            if (storage.containsSecretPhrase(state.public_key)) {
+            final GramWalletStorage target = storage;
+            if (state.public_key == null || target == null) {
+                received.run(null, "STORAGE_CHANGED");
+                return;
+            }
+            final byte[] expectedKey = state.public_key.clone();
+            if (target.containsSecretPhrase(expectedKey)) {
                 log("getSecretPhrase: device has secured phrase, requesting");
-                storage.getSecretPhrase(state.public_key, secretPhrase -> {
+                target.getSecretPhrase(expectedKey, secretPhrase -> {
+                    if (!activeLogin()) return;
+                    if (target != storage || !Arrays.equals(expectedKey, getPublicKey())) {
+                        received.run(null, "STORAGE_CHANGED");
+                        return;
+                    }
                     if (secretPhrase != null) {
                         received.run(secretPhrase, null);
                         return;
@@ -2366,12 +2409,17 @@ public class GramWallet implements GramWalletStreaming.IGramWalletStreamingSubsc
                 req.password = password;
                 return req;
             }, (secretParts, error, password) -> {
+                if (!activeLogin()) return;
+                if (target != storage || !Arrays.equals(expectedKey, getPublicKey())) {
+                    received.run(null, "STORAGE_CHANGED");
+                    return;
+                }
                 if (secretParts == null) {
                     err("getSecretPhrase: no secret parts: " + (error != null && error.text != null ? error.text : "NULL_ERROR"));
                     received.run(null, error != null && error.text != null ? error.text : "NULL_ERROR");
                     return;
                 }
-                fetchSecretPhrase(secretParts, (phrase, error2) -> received.run(phrase, error2));
+                fetchSecretPhrase(secretParts, target, expectedKey, received);
             }, sheet, progress, null, !reportCancel ? null : () -> {
                 err("getSecretPhrase: password request closed without a result");
                 received.run(null, ERROR_CANCELLED);
@@ -2379,7 +2427,7 @@ public class GramWallet implements GramWalletStreaming.IGramWalletStreamingSubsc
         });
     }
 
-    private void fetchSecretPhrase(TL_wallet.secretPhraseParts secretPhraseParts, Utilities.Callback2<SecretPhrase /* secretPhrase */, String /* error */> received) {
+    private void fetchSecretPhrase(TL_wallet.secretPhraseParts secretPhraseParts, GramWalletStorage target, byte[] expectedKey, Utilities.Callback2<SecretPhrase /* secretPhrase */, String /* error */> received) {
         final ArrayList<Integer> dcs = secretPhraseParts.dcs;
         if (dcs.size() <= 0) {
             err("getSecretPhrase: no secret parts, zero dcs");
@@ -2418,19 +2466,23 @@ public class GramWallet implements GramWalletStreaming.IGramWalletStreamingSubsc
                 if (!allLoaded) return;
 
                 log("getSecretPhrase: received all parts");
-                completeFetchingSecretPhrase(private_key, parts, errors, received, progressDialog);
+                completeFetchingSecretPhrase(private_key, parts, errors, target, expectedKey, received, progressDialog);
             }, dc, 0);
         }
     }
 
-    private void completeFetchingSecretPhrase(long private_key, TL_wallet.encryptedSecretPhrasePart[] parts, TLRPC.TL_error[] errors, Utilities.Callback2<SecretPhrase /* secretPhrase */, String /* error */> received, AlertDialog progressDialog) {
+    private void completeFetchingSecretPhrase(long private_key, TL_wallet.encryptedSecretPhrasePart[] parts, TLRPC.TL_error[] errors, GramWalletStorage target, byte[] expectedKey, Utilities.Callback2<SecretPhrase /* secretPhrase */, String /* error */> received, AlertDialog progressDialog) {
         final Utilities.Callback2<SecretPhrase /* secretPhrase */, String /* error */> done = (phrase, error) -> {
             AndroidUtilities.runOnUIThread(() -> {
                 SecretPhrase.deliver(phrase, value -> {
                     progressDialog.dismiss();
-                    if (phrase != null && !phrase.isEmpty() && state instanceof TL_wallet.TL_walletState && storage != null && !storage.containsSecretPhrase(((TL_wallet.TL_walletState) state).public_key)) {
-                        final TL_wallet.TL_walletState state = (TL_wallet.TL_walletState) this.state;
-                        storage.init(UserConfig.getInstance(currentAccount).getClientUserId(), state.public_key, phrase, null);
+                    if (!activeLogin()) return;
+                    if (target != storage || !Arrays.equals(expectedKey, getPublicKey())) {
+                        received.run(null, "STORAGE_CHANGED");
+                        return;
+                    }
+                    if (value != null && !value.isEmpty() && !target.containsSecretPhrase(expectedKey)) {
+                        target.init(walletLogin, expectedKey, value, null);
                     }
                     received.run(value, error);
                 });
@@ -2439,8 +2491,8 @@ public class GramWallet implements GramWalletStreaming.IGramWalletStreamingSubsc
         for (int i = 0; i < parts.length; ++i) {
             if (parts[i] == null) {
                 final TLRPC.TL_error error = errors[i];
-                err("getSecretPhrase: part " + i + ": " + (errors != null && error.text != null ? error.text : "NULL_ERROR"));
-                done.run(null, errors != null && error.text != null ? error.text : "NULL_ERROR");
+                err("getSecretPhrase: part " + i + ": " + (error != null && error.text != null ? error.text : "NULL_ERROR"));
+                done.run(null, error != null && error.text != null ? error.text : "NULL_ERROR");
                 return;
             } else if (parts[i].data.length < 33) {
                 err("getSecretPhrase: part " + i + " length < 33 (len=" + parts[i].data.length + ")");
@@ -2453,6 +2505,10 @@ public class GramWallet implements GramWalletStreaming.IGramWalletStreamingSubsc
             SecretPhrase phrase = null;
             byte[] seed = null;
             try {
+                if (!activeLogin()) {
+                    done.run(null, ERROR_CANCELLED);
+                    return;
+                }
                 for (int i = 0; i < parts.length; ++i) {
                     final int index = i;
                     final byte[] partFirst = Arrays.copyOfRange(parts[i].data, 0, 32);
@@ -2495,7 +2551,7 @@ public class GramWallet implements GramWalletStreaming.IGramWalletStreamingSubsc
                 phrase = new SecretPhrase(seed);
                 Arrays.fill(seed, (byte) 0);
                 final byte[] derivedPublicKey = WalletEngine2.secretPhraseToPublicKey(phrase);
-                final byte[] serverPublicKey = state instanceof TL_wallet.TL_walletState ? ((TL_wallet.TL_walletState) state).public_key : null;
+                final byte[] serverPublicKey = expectedKey;
                 final boolean mnemonicMatchesServerKey = derivedPublicKey != null && serverPublicKey != null && Arrays.equals(derivedPublicKey, serverPublicKey);
                 if (!mnemonicMatchesServerKey) {
                     err("getSecretPhrase: mnemonic public key doesn't match one from server: server=" + Utilities.bytesToHex(serverPublicKey) + " derived=" + Utilities.bytesToHex(derivedPublicKey));
@@ -2523,7 +2579,9 @@ public class GramWallet implements GramWalletStreaming.IGramWalletStreamingSubsc
     }
 
     public void makeSureSecretPhraseBackedUpLocally(boolean sheet, boolean progress, Utilities.Callback<String /* error */> whenDone) {
+        if (!activeLogin()) return;
         whenReady(() -> {
+            if (!activeLogin()) return;
             final TL_wallet.TL_walletState state = (TL_wallet.TL_walletState) this.state;
             if (storage != null && TextUtils.equals(storage.getAddress(), state.address) && storage.containsSecretPhrase(state.public_key)) {
                 whenDone.run(null);
@@ -2542,12 +2600,11 @@ public class GramWallet implements GramWalletStreaming.IGramWalletStreamingSubsc
                     whenDone.run("STORAGE_CHANGED");
                     return;
                 }
-                final SecretPhrase result = phrase.copy();
                 storage.init(
-                    UserConfig.getInstance(currentAccount).getClientUserId(),
+                    walletLogin,
                     state.public_key,
                     phrase,
-                    error2 -> SecretPhrase.deliver(result, value -> whenDone.run(error2))
+                    error2 -> { if (activeLogin()) whenDone.run(error2); }
                 );
             });
         });
@@ -2575,6 +2632,7 @@ public class GramWallet implements GramWalletStreaming.IGramWalletStreamingSubsc
     }
 
     public void importWallet(boolean sheet, boolean progress, SecretPhrase phrase, Utilities.Callback<String> whenDone) {
+        if (!activeLogin()) return;
         try {
             if (!WalletEngine2.isTgWalletSecretPhrase(phrase)) {
                 whenDone.run("WRONG_CONTRACT");
@@ -2593,6 +2651,10 @@ public class GramWallet implements GramWalletStreaming.IGramWalletStreamingSubsc
         log("import wallet: requesting proof challenge");
         PasswordRequest.<TL_wallet.WalletState>open(currentAccount, (password, send) -> {
             proveChallenge(owned, true, (proof, err2) -> {
+                if (!activeLogin()) {
+                    send.run(null);
+                    return;
+                }
                 if (proof == null) {
                     whenDone.run(err2 == null ? "NULL_ERROR" : err2);
                     send.run(null);
@@ -2610,6 +2672,7 @@ public class GramWallet implements GramWalletStreaming.IGramWalletStreamingSubsc
                 send.run(req);
             });
         }, (state, error, password) -> {
+            if (!activeLogin()) return;
             if (error != null && "WALLET_PROOF_EXPIRED".equalsIgnoreCase(error.text)) {
                 return;
             } else if (error != null) {
@@ -2619,7 +2682,9 @@ public class GramWallet implements GramWalletStreaming.IGramWalletStreamingSubsc
             updateState(state);
             // Import completes only after local persistence; propagate storage/authentication failures.
             new GramWalletStorage(getContext(), currentAccount, getAddress())
-                .init(UserConfig.getInstance(currentAccount).getClientUserId(), public_key, owned, whenDone);
+                .init(walletLogin, public_key, owned, result -> {
+                    if (activeLogin()) whenDone.run(result);
+                });
             onWalletChanged();
         }, sheet, progress, owned::close);
     }
@@ -2926,13 +2991,14 @@ public class GramWallet implements GramWalletStreaming.IGramWalletStreamingSubsc
     private HashMap<String, TL_stars.StarGift> topUpGifts;
 
     private SharedPreferences topUpPrefs() {
-        return getContext().getSharedPreferences("gram_wallet_topups" + currentAccount, Activity.MODE_PRIVATE);
+        return org.telegram.messenger.WegramLocal.settings("wallet_topup_info", walletLogin.owner());
     }
 
     private void loadTopUps() {
         if (topUpGifts != null) return;
         topUpComments = new ArrayList<>();
         topUpGifts = new HashMap<>();
+        if (!activeLogin()) return;
         try {
             final JSONArray array = new JSONArray(topUpPrefs().getString("list", "[]"));
             for (int i = 0; i < array.length(); ++i) {
@@ -2971,7 +3037,7 @@ public class GramWallet implements GramWalletStreaming.IGramWalletStreamingSubsc
                 array.put(new JSONObject().put("comment", c).put("gift", android.util.Base64.encodeToString(data.toByteArray(), android.util.Base64.NO_WRAP)));
                 data.cleanup();
             }
-            topUpPrefs().edit().putString("list", array.toString()).apply();
+            if (activeLogin()) topUpPrefs().edit().putString("list", array.toString()).apply();
         } catch (Exception e) {
             err("failed to save top-ups", e);
         }

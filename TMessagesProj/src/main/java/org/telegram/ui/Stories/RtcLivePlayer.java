@@ -270,7 +270,7 @@ public class RtcLivePlayer extends LivePlayer implements AudioManager.OnAudioFoc
         if (destroyed) return;
 
         instance = NativeInstance.makeGroup(
-                VoIPHelper.getLogFilePath("live_" + inputCall.id),
+                org.telegram.messenger.BuildConfig.WEGRAM_PUBLIC_BETA ? "" : VoIPHelper.getLogFilePath("live_" + inputCall.id),
                 0,
                 false,
                 SharedConfig.noiseSupression,

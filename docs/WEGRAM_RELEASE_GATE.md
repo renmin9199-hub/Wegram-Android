@@ -65,3 +65,52 @@ if ($LASTEXITCODE) { throw 'Publication metadata could not be recorded.' }
 ## 4. CI 门禁
 
 `.github/workflows/release-verification.yml` 运行离线回归测试。手动校验使用标签为 `wegram-release-verification` 的专用可信 self-hosted runner，仅从主分支进入 `wegram-release-review` 人工审查环境。项目维护者需将该环境限制到主分支，配置必需审批，并为该 runner 提供 `WEGRAM_RELEASE_BUNDLE_ROOT`、`WEGRAM_RELEASE_SOURCE_ROOT` 和 Android/Java 相关环境变量。私有证据目录按构建号命名，由操作人员在受控设备上准备。流水线只有仓库读权限，不接收签名私钥、不打包工作区，也不上传 APK 或发布版本。审批、发布权限和必检状态的仓库级配置需由维护者启用。
+
+## 5. 多架构候选
+
+在相同的锁定源码和签名环境中运行网站发行矩阵。构建机应具备项目锁定的 JDK、SDK、NDK、CMake 和供 x86 系列构建使用的 NASM。输出目录位于源码树外，每次构建使用新目录。
+
+```powershell
+python -B Tools/release/build_multi_abi.py website --repo $repo --jdk $env:JAVA_HOME `
+  --sdk $env:ANDROID_HOME --out $bundle
+```
+
+一次 Gradle Release 构建输出 ARM64、ARM32、x86_64、x86 和 Universal 五个可独立安装的 APK。工具核对已签名 APK 的包名、签名、版本、原生库清单和业务内容，生成 `architecture-report.json`、`build-evidence.json` 和候选包 `SHA256SUMS.txt`。ARM64 沿用原有文件名、下载主入口和应用内更新清单。其他架构通过所选发行 APK 手动覆盖升级。
+
+运行记录应以被测 APK 的 SHA-256 绑定每一份结果。将已验证记录保存在 `abi-runtime.json`。Universal 需要在它包含的四种进程架构上分别验收。64 位运行在 16 KiB 页且关闭兼容模式的环境记录。32 位增加低内存、多账号切换及恢复验收。下面是记录格式说明，实际结果从设备验收得出。
+
+```json
+{
+  "schemaVersion": 1,
+  "runs": [{
+    "apkSha256": "<实际受测 APK 的 SHA-256>",
+    "processAbi": "arm64-v8a",
+    "pageSizeBytes": 16384,
+    "pageSizeCompatDisabled": true,
+    "evidence": "<设备、日志及验收记录的引用>",
+    "checks": {
+      "installAndLaunch": "PASS",
+      "upgradePreservesAccountData": "PASS",
+      "networkAndDatabase": "PASS",
+      "mediaAndCalls": "PASS"
+    }
+  }]
+}
+```
+
+32 位记录在 `checks` 中另填 `lowMemoryMultiAccount`。覆盖升级应验证从上一版相同渠道安装包切换到同架构和 Universal，保留账号、数据库及偏好。基本业务验收覆盖网络重连、本地数据库读写、媒体编解码、语音和视频通话。可以使用测试账号和已有模拟器自动化入口做安装、冷启动和崩溃检查。
+
+```powershell
+python -B Tools/release/generate_release.py finalize --repo $repo --channel public-beta `
+  --apk (Join-Path $bundle $arm64File) --evidence (Join-Path $bundle 'build-evidence.json') `
+  --build-tools (Join-Path $env:ANDROID_HOME 'build-tools/36.0.0') `
+  --abi-runtime (Join-Path $bundle 'abi-runtime.json') `
+  --out (Join-Path $bundle 'release-manifest.json') `
+  --release-notes-out (Join-Path $bundle 'release-notes.md') `
+  --github-assets-out (Join-Path $bundle 'github-assets.json')
+& ./Tools/release/Invoke-WegramReleaseGate.ps1 -Stage preflight -Bundle $bundle -SourceRoot $repo
+```
+
+GitHub 按 `github-assets.json` 上传 APK。候选目录可包含等待运行验收的安装包，正式附件以导出的清单为准。官网从通过 GitHub 回读的发布记录生成双语下载列表。
+
+Play 构建走独立的上传签名配置。使用 `python -B Tools/release/build_multi_abi.py play --help` 查看参数。该命令生成 AAB 及本地签名的逐 ABI QA 安装集，验证上传证书、包名、ELF、16 KiB 对齐声明和 bundletool 分包内容。Play 架构范围以本次的实际验收为准，包含某 32 位架构时需要保留对应的 64 位版本。QA 安装集用于验证本次构建，Play 内部测试还需验证商店签名后的安装、升级与账号保留。

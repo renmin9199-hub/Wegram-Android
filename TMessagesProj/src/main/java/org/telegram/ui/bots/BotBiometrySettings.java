@@ -18,11 +18,10 @@ import org.telegram.ui.ActionBar.ActionBar;
 import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.ActionBar.BackDrawable;
 import org.telegram.ui.ActionBar.BaseFragment;
-import org.telegram.ui.ActionBar.Theme;
-import org.telegram.ui.ActionBar.ThemeBind;
 import org.telegram.ui.AvatarSpan;
 import org.telegram.ui.Business.QuickRepliesController;
 import org.telegram.ui.Components.LayoutHelper;
+import org.telegram.ui.Components.RecyclerListView;
 import org.telegram.ui.Components.UItem;
 import org.telegram.ui.Components.UniversalAdapter;
 import org.telegram.ui.Components.UniversalRecyclerView;
@@ -31,15 +30,32 @@ import java.util.ArrayList;
 import java.util.HashMap;
 
 public class BotBiometrySettings extends BaseFragment {
+    private org.telegram.messenger.LocalAccountSession login;
 
     private UniversalRecyclerView listView;
 
     @Override
+    protected boolean useSimpleActionBar() {
+        return true;
+    }
+
+    @Override
+    public boolean isSupportEdgeToEdge() {
+        return true;
+    }
+
+    @Override
+    protected RecyclerListView getListViewForSimpleGlass() {
+        return listView;
+    }
+
+    @Override
     public View createView(Context context) {
-        actionBar.setBackButtonDrawable(new BackDrawable(false));
-        actionBar.setAllowOverlayTitle(true);
-        actionBar.setTitle(getString(R.string.PrivacyBiometryBots));
-        actionBar.setActionBarMenuOnItemClick(new ActionBar.ActionBarMenuOnItemClick() {
+        login = org.telegram.messenger.LocalAccountSession.capture(currentAccount);
+        setHasOwnBackground(true);
+        simpleActionBar.setBackButtonDrawable(new BackDrawable(false));
+        simpleActionBar.setTitle(getString(R.string.PrivacyBiometryBots));
+        simpleActionBar.setActionBarMenuOnItemClick(new ActionBar.ActionBarMenuOnItemClick() {
             @Override
             public void onItemClick(int id) {
                 if (id == -1) {
@@ -49,9 +65,11 @@ public class BotBiometrySettings extends BaseFragment {
         });
 
         FrameLayout contentView = new FrameLayout(context);
-        ThemeBind.backgroundColor(contentView, Theme.key_windowBackgroundGray, resourceProvider);
 
         listView = new UniversalRecyclerView(this, this::fillItems, this::onClick, this::onLongClick);
+        listView.adapter.setApplyBackground(false);
+        listView.setSections();
+        listView.setSectionsDrawBackground(true);
         contentView.addView(listView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT, Gravity.FILL));
 
         BotBiometry.getBots(getContext(), currentAccount, bots -> {
@@ -87,6 +105,7 @@ public class BotBiometrySettings extends BaseFragment {
     }
 
     private void onClick(UItem item, View view, int position, float x, float y) {
+        if (isFinished || login == null || !login.isCurrent()) return;
         if (item.viewType == UniversalAdapter.VIEW_TYPE_CHECK) {
             if (item.id < 0 || item.id >= biometryBots.size()) return;
             BotBiometry.Bot bot = biometryBots.get(item.id);

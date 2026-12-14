@@ -51,6 +51,10 @@ public class CounterView extends View {
         counterDrawable.circleColorKey = circleKey;
     }
 
+    public void useUnreadBadgeColors() {
+        counterDrawable.useUnreadBadgeColors = true;
+    }
+
     public void setGravity(int gravity) {
         counterDrawable.gravity = gravity;
     }
@@ -100,6 +104,7 @@ public class CounterView extends View {
         private int textColor;
         private int textColorKey = Theme.key_chat_goDownButtonCounter;
         private int circleColorKey = Theme.key_chat_goDownButtonCounterBackground;
+        private boolean useUnreadBadgeColors;
 
         int lastH;
         int width;
@@ -310,8 +315,9 @@ public class CounterView extends View {
 
         public void draw(Canvas canvas) {
             if (type != TYPE_CHAT_PULLING_DOWN && type != TYPE_CHAT_REACTIONS) {
-                int textColor = getThemedColor(textColorKey);
-                int circleColor = getThemedColor(circleColorKey);
+                final boolean usePreset = useUnreadBadgeColors && Theme.usesStandardInChatUnreadBadge(resourcesProvider);
+                int textColor = getThemedColor(usePreset ? WegramUnreadBadgeColors.textKey(false) : textColorKey);
+                int circleColor = getThemedColor(usePreset ? WegramUnreadBadgeColors.backgroundKey(false) : circleColorKey);
                 if (this.textColor != textColor) {
                     this.textColor = textColor;
                     textPaint.setColor(textColor);

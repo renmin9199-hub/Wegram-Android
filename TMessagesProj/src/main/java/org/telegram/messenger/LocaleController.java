@@ -17,6 +17,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.SharedPreferences;
+import android.content.pm.PackageInfo;
 import android.content.res.Configuration;
 import android.icu.text.RelativeDateTimeFormatter;
 import android.os.Build;
@@ -740,6 +741,9 @@ public class LocaleController {
                 if (currentInfo != null) {
                     override = true;
                 }
+            } else if (shouldDefaultToEnglish(preferences)) {
+                currentInfo = getLanguageFromDict("en");
+                override = currentInfo != null;
             }
 
             if (currentInfo == null && systemDefaultLocale.getLanguage() != null) {
@@ -769,6 +773,22 @@ public class LocaleController {
         }
 
         AndroidUtilities.runOnUIThread(() -> currentSystemLocale = getSystemLocaleStringIso639());
+    }
+
+    private static boolean shouldDefaultToEnglish(SharedPreferences preferences) {
+        if (preferences.contains("intro_crashed_time")) {
+            return false;
+        }
+        final Context context = ApplicationLoader.applicationContext;
+        try {
+            final PackageInfo info = context.getPackageManager().getPackageInfo(context.getPackageName(), 0);
+            // Package timestamps identify upgrades even for users who follow the system locale.
+            return info.firstInstallTime > 0 && info.firstInstallTime == info.lastUpdateTime
+                    && UserConfig.getActivatedAccountsCount() == 0;
+        } catch (Exception e) {
+            FileLog.e(e);
+            return false;
+        }
     }
 
     public static String getLanguageFlag(String countryCode) {

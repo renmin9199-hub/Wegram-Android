@@ -726,6 +726,13 @@ public class FileLoadOperation {
         }
     }
 
+    /** Every file an in-flight operation may still read or write, including resume sidecars. */
+    boolean usesFile(File file) {
+        return file != null && (file.equals(cacheFileTemp) || file.equals(cacheFileFinal)
+                || file.equals(cacheFileParts) || file.equals(cacheFilePreload)
+                || file.equals(cacheIvTemp) || file.equals(cacheFileGzipTemp));
+    }
+
     private long getDownloadedLengthFromOffsetInternal(ArrayList<Range> ranges, final long offset, final long length) {
         if (ranges == null || state == stateFinished || ranges.isEmpty()) {
             if (state == stateFinished) {
@@ -1109,8 +1116,10 @@ public class FileLoadOperation {
 
         if (!finalFileExist) {
             cacheFileTemp = new File(tempPath, fileNameTemp);
+            AutoDeleteMediaTask.beginPartial(cacheFileTemp);
             if (ungzip) {
                 cacheFileGzipTemp = new File(tempPath, fileNameTemp + ".gz");
+                AutoDeleteMediaTask.beginPartial(cacheFileGzipTemp);
             }
             boolean newKeyGenerated = false;
 
@@ -1153,6 +1162,7 @@ public class FileLoadOperation {
             boolean[] preloaded = new boolean[]{false};
             if (supportsPreloading && fileNamePreload != null) {
                 cacheFilePreload = new File(tempPath, fileNamePreload);
+                AutoDeleteMediaTask.beginPartial(cacheFilePreload);
                 boolean closeStream = false;
                 try {
                     preloadStream = new RandomAccessFile(cacheFilePreload, "rws");
@@ -1231,6 +1241,7 @@ public class FileLoadOperation {
                 if (!cacheFileTemp.exists()) {
                     cacheFileParts.delete();
                 }
+                AutoDeleteMediaTask.beginPartial(cacheFileParts);
                 try {
                     filePartsStream = new RandomAccessFile(cacheFileParts, "rws");
                     long len = filePartsStream.length();
@@ -1297,6 +1308,7 @@ public class FileLoadOperation {
 
             if (fileNameIv != null) {
                 cacheIvTemp = new File(tempPath, fileNameIv);
+                AutoDeleteMediaTask.beginPartial(cacheIvTemp);
                 try {
                     fiv = new RandomAccessFile(cacheIvTemp, "rws");
                     if (downloadedBytes != 0 && !newKeyGenerated) {
@@ -1436,6 +1448,17 @@ public class FileLoadOperation {
 
     public void cancel() {
         cancel(false);
+    }
+
+    // An isolated, non-resumable restore never needs late bytes from a cancelled request.
+    // Complete even while queued or waiting for a file reference, when there are no RPCs to ack.
+    void cancelPrivateDownload() {
+        Utilities.stageQueue.postRunnable(() -> {
+            if (state != stateIdle && state != stateDownloading) return;
+            state = stateCancelling;
+            cancelRequests(null);
+            onFail(false, 1);
+        });
     }
 
     private void cancel(boolean deleteFiles) {
@@ -1664,6 +1687,12 @@ public class FileLoadOperation {
             final File cacheFilePreloadFinal = cacheFilePreload;
             final File cacheFileTempFinal = cacheFileTemp;
             filesQueue.postRunnable(() -> {
+                // Completion may deliver the temp file itself when a rename fails.
+                AutoDeleteMediaTask.finishPartial(cacheFileTempFinal);
+                AutoDeleteMediaTask.finishPartial(cacheFileGzipTemp);
+                AutoDeleteMediaTask.finishPartial(cacheIvTempFinal);
+                AutoDeleteMediaTask.finishPartial(cacheFilePartsFinal);
+                AutoDeleteMediaTask.finishPartial(cacheFilePreloadFinal);
                 if (cacheIvTempFinal != null) {
                     cacheIvTempFinal.delete();
                 }

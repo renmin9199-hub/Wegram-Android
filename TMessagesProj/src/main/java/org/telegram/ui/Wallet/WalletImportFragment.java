@@ -27,7 +27,7 @@ import androidx.core.view.WindowInsetsCompat;
 
 import org.telegram.messenger.FileLog;
 import org.telegram.messenger.MediaDataController;
-import org.telegram.messenger.UserConfig;
+import org.telegram.messenger.LocalAccountSession;
 import org.telegram.ui.Components.BackupImageView;
 
 import org.telegram.messenger.AndroidUtilities;
@@ -63,6 +63,7 @@ public class WalletImportFragment extends BaseFragment {
     private int keyboardInset;
     private boolean wipe;
     private byte[] matchPublicKey;
+    private LocalAccountSession login;
 
     public WalletImportFragment setWipe(boolean wipe) {
         this.wipe = wipe;
@@ -78,6 +79,7 @@ public class WalletImportFragment extends BaseFragment {
 
     @Override
     public View createView(Context context) {
+        if (login == null) login = LocalAccountSession.capture(currentAccount);
         actionBar.setAddToContainer(false);
         actionBar.setOccupyStatusBar(false);
 
@@ -253,6 +255,7 @@ public class WalletImportFragment extends BaseFragment {
     }
 
     private void onImportPressed() {
+        if (login == null || !login.isCurrent()) return;
         if (importButton.isLoading()) return;
 
         ArrayList<String> words = new ArrayList<>();
@@ -308,7 +311,13 @@ public class WalletImportFragment extends BaseFragment {
                     return;
                 } else {
                     final GramWallet wallet = GramWallet.getInstance(currentAccount);
-                    wallet.storage.init(UserConfig.getInstance(currentAccount).getClientUserId(), publicKey, phrase, error -> {
+                    if (!wallet.activeLogin() || wallet.storage == null || !Arrays.equals(wallet.getPublicKey(), publicKey)) {
+                        importButton.setLoading(false);
+                        BulletinFactory.of(this).showForError("STORAGE_CHANGED");
+                        return;
+                    }
+                    wallet.storage.init(login, publicKey, phrase, error -> {
+                        if (!login.isCurrent()) return;
                         importButton.setLoading(false);
                         if (error != null) {
                             BulletinFactory.of(this).showForError(error);
@@ -329,6 +338,7 @@ public class WalletImportFragment extends BaseFragment {
                     ? getParentLayout().getFragmentStack().get(getParentLayout().getFragmentStack().size() - 2)
                     : null;
             wallet.importWallet(phrase, error -> {
+                if (!login.isCurrent()) return;
                 importButton.setLoading(false);
                 if ("WRONG_CONTRACT".equalsIgnoreCase(error) || "INVALID_PHRASE".equalsIgnoreCase(error)) {
                     new AlertDialog.Builder(getContext(), getResourceProvider())

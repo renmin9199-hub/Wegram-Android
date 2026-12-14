@@ -13298,7 +13298,7 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
 
             if (siteNameLayout != null) {
                 final int siteColor = getThemedColor(currentMessageObject.isOutOwner() ? Theme.key_chat_outSiteNameText : Theme.key_chat_inSiteNameText);
-                Theme.chat_replyNamePaint.setColor(Theme.getWegramMessageLinkColor(siteColor, resourcesProvider));
+                Theme.chat_replyNamePaint.setColor(siteColor);
                 canvas.save();
                 float x = -siteNameLeft + (hasInvoicePreview ? 0 : dp(10));
                 canvas.translate(linkX + x, linkPreviewY - dp(3));
@@ -14192,11 +14192,11 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
                     blockSpoilersColor = quoteLine.getColor();
 
                     int quoteLinkColor = currentMessageObject.isOutOwner() ? Theme.getColor(Theme.key_chat_messageLinkOut, resourcesProvider)
-                            : (Theme.hasWegramLinkPalette() ? getThemedColor(Theme.key_chat_messageLinkIn) : quoteLine.getColor());
+                            : (Theme.hasWegramLinkPalette(resourcesProvider) ? getThemedColor(Theme.key_chat_messageLinkIn) : quoteLine.getColor());
                     Theme.chat_replyTextPaint.linkColor =
                     Theme.chat_quoteTextPaint.linkColor = quoteLinkColor;
                     Theme.chat_msgGameTextPaint.linkColor =
-                    Theme.chat_msgTextPaint.linkColor = Theme.getWegramMessageLinkColor(quoteLinkColor, resourcesProvider);
+                    Theme.chat_msgTextPaint.linkColor = quoteLinkColor;
 
                     if (block.quoteCollapse && block.height > block.collapsedHeight) {
                         collapsed = block.collapsed(transitionParams);
@@ -14229,7 +14229,7 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
                     Theme.chat_replyTextPaint.linkColor =
                     Theme.chat_quoteTextPaint.linkColor = linkColor;
                     Theme.chat_msgGameTextPaint.linkColor =
-                    Theme.chat_msgTextPaint.linkColor = Theme.getWegramMessageLinkColor(linkColor, resourcesProvider);
+                    Theme.chat_msgTextPaint.linkColor = linkColor;
 
                     if (block.code && block.compactCode) {
                         canvas.save();
@@ -16029,7 +16029,7 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
 
         if (isEphemeral) {
             final ColoredImageSpan coloredImageSpan = new ColoredImageSpan(R.drawable.mini_ephemeral_hidden_14);
-            coloredImageSpan.setColorKey(messageObject.shouldDrawWithoutBackground() ? getThemedColor(Theme.key_chat_stickerReplyNameText) : messageObject.isOut() && (resourcesProvider != null ? resourcesProvider.isDark() : Theme.isCurrentThemeDark()) ? Theme.key_chat_messageLinkOut : Theme.key_chat_tagAdmin);
+            coloredImageSpan.setColorKey(messageObject.shouldDrawWithoutBackground() ? getThemedColor(Theme.key_chat_stickerReplyNameText) : getBubbleEphemeralColorKey(messageObject));
             // coloredImageSpan.setTopOffset(1);
             SpannableStringBuilder ssb = new SpannableStringBuilder("* ");
 
@@ -17397,6 +17397,21 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
         return currentMessageObject.isOutOwner() ? Theme.key_chat_messageLinkOut : Theme.key_chat_messageLinkIn;
     }
 
+    private int getInBubbleMetadataColor(boolean selected) {
+        if (Theme.isWegramMistyCeladon(resourcesProvider)) {
+            return getThemedColor(selected ? Theme.key_chat_inTimeSelectedText : Theme.key_chat_inTimeText);
+        }
+        return getThemedColor(selected ? Theme.key_chat_inAdminSelectedText : Theme.key_chat_inAdminText);
+    }
+
+    private int getBubbleEphemeralColorKey(MessageObject messageObject) {
+        if (Theme.isWegramMistyCeladon(resourcesProvider)) {
+            return messageObject.isOutOwner() ? Theme.key_chat_messageLinkOut : Theme.key_chat_messageLinkIn;
+        }
+        final boolean dark = resourcesProvider != null ? resourcesProvider.isDark() : Theme.isCurrentThemeDark();
+        return messageObject.isOut() && dark ? Theme.key_chat_messageLinkOut : Theme.key_chat_tagAdmin;
+    }
+
     public void setupTextColors() {
         final int messageTextColor = getThemedColor(currentMessageObject.isOutOwner() ? Theme.key_chat_messageTextOut : Theme.key_chat_messageTextIn);
         Theme.chat_msgTextPaint.setColor(messageTextColor);
@@ -17412,7 +17427,7 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
         Theme.chat_msgTextPaint.linkColor =
         Theme.chat_msgTextCodePaint.linkColor =
         Theme.chat_msgTextCode2Paint.linkColor =
-        Theme.chat_msgTextCode3Paint.linkColor = Theme.getWegramMessageLinkColor(linkColor, resourcesProvider);
+        Theme.chat_msgTextCode3Paint.linkColor = linkColor;
 
         if (documentAttach != null) {
             if (documentAttachType == DOCUMENT_ATTACH_TYPE_AUDIO || documentAttachType == DOCUMENT_ATTACH_TYPE_ROUND) {
@@ -19708,9 +19723,9 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
                     if (adminLayoutIsOwner) {
                         color = getThemedColor(Theme.key_chat_tagCreator);
                     } else if (adminLayoutIsAdmin) {
-                        color = getThemedColor(Theme.key_chat_tagAdmin);
+                        color = getThemedColor(Theme.isWegramMistyCeladon(resourcesProvider) ? Theme.key_chat_inReplyNameText : Theme.key_chat_tagAdmin);
                     } else {
-                        color = getThemedColor(isDrawSelectionBackground() ? Theme.key_chat_inAdminSelectedText : Theme.key_chat_inAdminText);
+                        color = getInBubbleMetadataColor(isDrawSelectionBackground());
                     }
                 }
                 Theme.chat_adminPaint.setColor(color);
@@ -19813,9 +19828,7 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
 
             final int ephemeralBaseColor = currentMessageObject.shouldDrawWithoutBackground() ?
                 getThemedColor(Theme.key_chat_stickerReplyNameText) :
-                getThemedColor(
-                    currentMessageObject.isOut() && (resourcesProvider != null ? resourcesProvider.isDark() : Theme.isCurrentThemeDark()) ?
-                        Theme.key_chat_messageLinkOut : Theme.key_chat_tagAdmin);
+                getThemedColor(getBubbleEphemeralColorKey(currentMessageObject));
 
             Theme.chat_ephemeralPaint.setColor(ephemeralBaseColor);
 
@@ -20193,7 +20206,7 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
                     }
                 }
             }
-            if (Theme.hasWegramLinkPalette() && !currentMessageObject.shouldDrawWithoutBackground() && !currentMessageObject.isReplyToStory()) {
+            if (Theme.hasWegramLinkPalette(resourcesProvider) && !currentMessageObject.shouldDrawWithoutBackground() && !currentMessageObject.isReplyToStory()) {
                 Theme.chat_replyTextPaint.linkColor = getThemedColor(currentMessageObject.isOutOwner()
                         ? Theme.key_chat_messageLinkOut : Theme.key_chat_messageLinkIn);
             }
@@ -21782,7 +21795,7 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
         }
         if (isCompactTimeInName()) {
             // compact mode: on the name's line, in the member tag's gray
-            Theme.chat_timePaint.setColor(getThemedColor(drawSelectionBackground ? Theme.key_chat_inAdminSelectedText : Theme.key_chat_inAdminText));
+            Theme.chat_timePaint.setColor(getInBubbleMetadataColor(drawSelectionBackground));
         }
         if (getTransitionParams().animateDrawingTimeAlpha) {
             alpha *= getTransitionParams().animateChangeProgress;

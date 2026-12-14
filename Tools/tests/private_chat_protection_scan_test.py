@@ -2,7 +2,10 @@
 """Exercise the real anti-spam scan and request state machine with controllable queues."""
 
 import argparse
+import json
 from pathlib import Path
+import re
+import sqlite3
 import subprocess
 import tempfile
 
@@ -10,6 +13,7 @@ import tempfile
 FRAGMENTS = (
     "private static boolean isForeground(",
     "public static synchronized void onForegroundAccountChanged(",
+    "static void onPolicyChanged(",
     "public static void onConnectionRestored(",
     "private static void wakeInbox(",
     "private static boolean scanCurrent(",
@@ -179,9 +183,14 @@ FIXTURE = """
         static final MessagesStorage[] slots = {new MessagesStorage(), new MessagesStorage()};
         static MessagesStorage getInstanceIfCreated(int account) { return slots[account]; }
         final List<Long> acknowledged = new ArrayList<>();
+        final List<Long> cleanup = new ArrayList<>();
         Utilities.Callback<List<PrivateChatProtectionInboxEntry>> loading;
         long cursor;
         int loads;
+        void discardPrivateChatProtectionInboxWhenDisabled(long owner, long session) {
+            cleanup.add(owner);
+            cleanup.add(session);
+        }
         void acknowledgePrivateChatProtection(long owner, long session, long sequence) { acknowledged.add(sequence); }
         void acknowledgePrivateChatProtection(long owner, long session, List<Long> entries) { acknowledged.addAll(entries); }
         void loadPrivateChatProtectionPage(long owner, long session, int enabledAt, long sequence, int limit,
@@ -439,10 +448,82 @@ FIXTURE = """
         changeForeground(0, false);
         check(first.loads == loads + 2 && first.cursor == 0 && now < networkRetryAfter[0],
                 "prior login flood wait cannot block new account in same slot");
+        changeForeground(0, true);
+        snapshots[1].settings.enabled = false;
+        onPolicyChanged(1);
+        check(first.cleanup.isEmpty() && other.cleanup.equals(List.of(12L, 2L)),
+                "settled disable schedules cleanup for its owner and session without taking foreground");
+        snapshots[1].settings.enabled = true;
+        onPolicyChanged(1);
+        check(other.cleanup.size() == 2, "enabled settings changes do not discard pending rows");
         System.out.println("PASS " + checks + " anti-spam scan and official reply provenance assertions");
     }
 }
 """
+
+
+def check_inbox_retention(storage_source):
+    storage = storage_source.read_text(encoding="utf-8")
+
+    def sql(expression):
+        return "".join(json.loads(value) for value in re.findall(r'"(?:[^"\\]|\\.)*"', expression))
+
+    schema = java_block(storage, "private void ensurePrivateChatProtectionInbox(")
+    statements = re.findall(r"database\.executeFast\((.*?)\)\.stepThis", schema, re.S)
+    bound = int(re.search(r"PRIVATE_CHAT_PROTECTION_INBOX_LIMIT = ([\d_]+);", storage)[1].replace("_", ""))
+    trim = sql(re.search(r"TRIM_PRIVATE_CHAT_PROTECTION_INBOX =\s*([^;]+);", storage)[1])
+    capture = java_block(storage, "private boolean capturePrivateChatProtectionInternal(")
+    insert = sql(re.search(r'statement = database\.executeFast\(("INSERT.*?)\);', capture, re.S)[1])
+    savepoint, release, rollback, _ = re.findall(
+        r'database\.executeFast\("((?:SAVEPOINT|RELEASE|ROLLBACK TO) wegram_private_chat_capture)"\)', capture)
+    assert capture.index("trimPrivateChatProtectionInbox(owner)") < capture.index('database.executeFast("RELEASE')
+    scan = java_block(storage, "private ArrayList<PrivateChatProtectionInboxEntry> readPrivateChatProtectionPage(")
+    assert scan.index("trimPrivateChatProtectionInbox(owner)") < scan.index("database.queryFinalized")
+    cleanup = java_block(storage, "void discardPrivateChatProtectionInboxWhenDisabled(")
+    assert "canAccessPrivateChatProtectionInbox(owner, session)" in cleanup
+    assert "activationForCapture(currentAccount, owner, session) == 0" in cleanup
+    clear = sql(re.search(r'discard = database\.executeFast\(("DELETE.*?)\);', cleanup, re.S)[1])
+    assert bound == 2000
+
+    with sqlite3.connect(":memory:") as db:
+        for statement in statements:
+            db.execute(sql(statement))
+        db.execute("CREATE TABLE messages_v2 (uid INTEGER, mid INTEGER, out INTEGER, PRIMARY KEY (uid, mid))")
+        for owner in (11, 12):
+            db.executemany("INSERT INTO wegram_private_chat_inbox (owner, peer, mid, edit_date, content_date)"
+                           " VALUES (?, 99, ?, 0, 100)",
+                           ((owner, mid) for mid in range(1, bound + 4)))
+        db.execute(trim, (11, 11, bound))
+        assert db.execute("SELECT MIN(mid), MAX(mid), COUNT(*) FROM wegram_private_chat_inbox WHERE owner = 11"
+                          ).fetchone() == (4, bound + 3, bound), "upgraded inbox keeps newest pending references"
+        assert db.execute("SELECT COUNT(*) FROM wegram_private_chat_inbox WHERE owner = 12").fetchone() == (bound + 3,)
+        db.execute("INSERT INTO messages_v2 VALUES (99, ?, 0)", (bound + 4,))
+        db.execute(insert, (11, 99, bound + 4, 0, 110, 99, bound + 4, 11, 99, bound + 4, 0))
+        db.execute(trim, (11, 11, bound))
+        assert db.execute("SELECT MIN(mid), MAX(mid), COUNT(*) FROM wegram_private_chat_inbox WHERE owner = 11"
+                          ).fetchone() == (5, bound + 4, bound), "current capture stays within the owner's bound"
+        old_seq = db.execute("SELECT seq FROM wegram_private_chat_inbox WHERE owner = 11 AND mid = ?",
+                             (bound + 4,)).fetchone()[0]
+        db.execute(insert, (11, 99, bound + 4, 0, 110, 99, bound + 4, 11, 99, bound + 4, 0))
+        assert db.execute("SELECT seq FROM wegram_private_chat_inbox WHERE owner = 11 AND mid = ?",
+                          (bound + 4,)).fetchone() == (old_seq,), "duplicate updates do not advance retention"
+        db.execute(insert, (11, 99, bound + 4, 115, 115, 99, bound + 4, 11, 99, bound + 4, 115))
+        db.execute("DELETE FROM wegram_private_chat_inbox WHERE owner = ? AND seq = ?", (11, old_seq))
+        assert db.execute("SELECT edit_date FROM wegram_private_chat_inbox WHERE owner = 11 AND mid = ?",
+                          (bound + 4,)).fetchone() == (115,), "late acknowledgment cannot remove a fresh edit"
+        db.execute("INSERT INTO messages_v2 VALUES (99, ?, 0)", (bound + 5,))
+        db.execute(savepoint)
+        db.execute(insert, (11, 99, bound + 5, 0, 120, 99, bound + 5, 11, 99, bound + 5, 0))
+        db.execute(trim, (11, 11, bound))
+        db.execute(rollback)
+        db.execute(release)
+        assert db.execute("SELECT MIN(mid), MAX(mid), COUNT(*) FROM wegram_private_chat_inbox WHERE owner = 11"
+                          ).fetchone() == (5, bound + 4, bound), "rollback preserves inbox contents before capture and trim"
+        db.execute(clear, (11,))
+        assert db.execute("SELECT owner, COUNT(*) FROM wegram_private_chat_inbox GROUP BY owner"
+                          ).fetchall() == [(12, bound + 3)], "disable cleanup only discards its owner's pending references"
+        assert db.execute("SELECT COUNT(*) FROM messages_v2").fetchone() == (2,), "retention does not delete any message"
+    print("PASS production anti-spam inbox capacity, upgrade, disable cleanup and owner isolation")
 
 
 def main():
@@ -451,6 +532,7 @@ def main():
     args = parser.parse_args()
     source = Path(__file__).resolve().parents[2] / "TMessagesProj/src/main/java/org/telegram/messenger/WegramPrivateChatProtection.java"
     java = source.read_text(encoding="utf-8")
+    check_inbox_retention(source.parent / "MessagesStorage.java")
     sender_history = (source.parent / "WegramPrivateChatSenderHistory.java").read_text(encoding="utf-8")
     fields = java[java.index("    private static final"):java.index("    private WegramPrivateChatProtection()")]
     with tempfile.TemporaryDirectory(prefix="wegram-protection-scan-") as folder:

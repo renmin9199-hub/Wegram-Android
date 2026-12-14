@@ -5,9 +5,7 @@ import static org.telegram.messenger.AndroidUtilities.lerp;
 import static org.telegram.messenger.LocaleController.formatString;
 import static org.telegram.messenger.LocaleController.getString;
 
-import android.app.Activity;
 import android.content.Context;
-import android.content.SharedPreferences;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Color;
@@ -73,13 +71,13 @@ import org.telegram.ui.WrappedResourceProvider;
 import java.net.URLDecoder;
 import java.text.BreakIterator;
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.HashSet;
 
 public class AddressBarList extends FrameLayout {
 
     public static final int MAX_RECENTS = 20;
-    public final int currentAccount = UserConfig.selectedAccount;
+    public final int currentAccount;
+    private final BrowserHistory browserHistory;
 
     public final WrappedResourceProvider resourceProvider;
 
@@ -101,12 +99,14 @@ public class AddressBarList extends FrameLayout {
 
     private final BookmarksList bookmarksList;
 
-    public AddressBarList(Context context) {
+    public AddressBarList(Context context, BrowserHistory browserHistory) {
         super(context);
+        this.browserHistory = browserHistory;
+        currentAccount = browserHistory.account();
 
         setWillNotDraw(false);
 
-        listView = new UniversalRecyclerView(context, UserConfig.selectedAccount, 0, this::fillItems, this::itemClick, null, resourceProvider = new WrappedResourceProvider(null)) {
+        listView = new UniversalRecyclerView(context, currentAccount, 0, this::fillItems, this::itemClick, null, resourceProvider = new WrappedResourceProvider(null)) {
             @Override
             public void onScrolled(int dx, int dy) {
                 super.onScrolled(dx, dy);
@@ -173,7 +173,7 @@ public class AddressBarList extends FrameLayout {
             .setTitle(getString(R.string.WebRecentClearTitle))
             .setMessage(getString(R.string.WebRecentClearText))
             .setPositiveButton(getString(R.string.OK), (di, w) -> {
-                AddressBarList.clearRecentSearches(getContext());
+                browserHistory.writeSearches(false, null);
                 listView.adapter.update(true);
             }).setNegativeButton(getString(R.string.Cancel), null)
             .show();
@@ -184,7 +184,7 @@ public class AddressBarList extends FrameLayout {
             items.add(UItem.asCustom(currentContainer));
         }
 
-        final ArrayList<String> queries = getRecentSearches(getContext());
+        final ArrayList<String> queries = getRecentSearches();
         final int count = suggestions.size() + queries.size();
         if (!suggestions.isEmpty()) {
             items.add(UItem.asCustom(space));
@@ -735,7 +735,7 @@ public class AddressBarList extends FrameLayout {
             TLRPC.WebPage webPage = MessageObject.getMedia(messageObject) != null ? MessageObject.getMedia(messageObject).webpage : null;
             final String url = webPage != null ? webPage.url : getLink(messageObject);
             final String domain = AndroidUtilities.getHostAuthority(url, true);
-            final WebMetadataCache.WebMetadata meta = WebMetadataCache.getInstance().get(domain);
+            final WebMetadataCache.WebMetadata meta = BrowserHistory.forAccount(messageObject.currentAccount).metadataFor(domain);
             if (webPage != null && webPage.title != null) {
                 textView.setText(webPage.title);
             } else if (webPage != null && webPage.site_name != null) {
@@ -985,12 +985,27 @@ public class AddressBarList extends FrameLayout {
             this.query = query;
             this.lastUsage = time;
         }
+
+        static double boundedRank(double value) {
+            return Double.isNaN(value) || Double.isInfinite(value) ? 0d : Math.max(0d, Math.min(value, 1000d));
+        }
+
+        double score(long now) {
+            double age = Math.max(0d, (double) now - lastUsage);
+            return boundedRank(rank) * Math.exp(-age / (28d * 24 * 60 * 60 * 1000));
+        }
+
+        static void sort(ArrayList<QueryEntry> entries, long now) {
+            entries.sort((a, b) -> {
+                int order = Double.compare(b.score(now), a.score(now));
+                return order != 0 ? order : Long.compare(b.lastUsage, a.lastUsage);
+            });
+        }
     }
 
-    public static ArrayList<String> getRecentSearches(Context context) {
-        final SharedPreferences pref = context.getSharedPreferences("webhistory", Activity.MODE_PRIVATE);
+    private ArrayList<String> getRecentSearches() {
         final ArrayList<String> queries = new ArrayList<>();
-        final String json = pref.getString("queries_json", null);
+        final String json = browserHistory.readSearches(false);
         if (json != null) {
             try {
                 final ArrayList<QueryEntry> entries = new ArrayList<>();
@@ -1001,10 +1016,10 @@ public class AddressBarList extends FrameLayout {
                         obj.optString("name"),
                         obj.optLong("usage", System.currentTimeMillis())
                     );
-                    entry.rank = obj.optDouble("rank", 0.0);
+                    entry.rank = QueryEntry.boundedRank(obj.optDouble("rank", 0.0));
                     entries.add(entry);
                 }
-                Collections.sort(entries, (a, b) -> (int) (b.rank - a.rank));
+                QueryEntry.sort(entries, System.currentTimeMillis());
                 for (QueryEntry e : entries) {
                     if (queries.size() >= MAX_RECENTS) break;
                     queries.add(e.query);
@@ -1014,9 +1029,9 @@ public class AddressBarList extends FrameLayout {
         return queries;
     }
 
-    public static void pushRecentSearch(Context context, String query) {
-        final SharedPreferences pref = context.getSharedPreferences("webhistory", Activity.MODE_PRIVATE);
-        final String json = pref.getString("queries_json", null);
+    public void pushRecentSearch(String query) {
+        if (!browserHistory.isCurrent() || TextUtils.isEmpty(query) || query.length() > 4096) return;
+        final String json = browserHistory.readSearches(false);
         final ArrayList<QueryEntry> entries = new ArrayList<>();
         if (json != null) {
             try {
@@ -1027,10 +1042,10 @@ public class AddressBarList extends FrameLayout {
                         obj.optString("name"),
                         obj.optLong("usage", System.currentTimeMillis())
                     );
-                    entry.rank = obj.optDouble("rank", 0.0);
+                    entry.rank = QueryEntry.boundedRank(obj.optDouble("rank", 0.0));
                     entries.add(entry);
                 }
-                Collections.sort(entries, (a, b) -> (int) (b.rank - a.rank));
+                QueryEntry.sort(entries, System.currentTimeMillis());
             } catch (Exception e) {
                 FileLog.e(e);
             }
@@ -1045,13 +1060,14 @@ public class AddressBarList extends FrameLayout {
                 }
             }
             final long now = System.currentTimeMillis();
-            if (entry != null) {
-                entry.rank += Math.exp((now - entry.lastUsage) / 2419200.0);
-            } else {
+            if (entry == null) {
+                while (entries.size() >= MAX_RECENTS) entries.remove(entries.size() - 1);
                 entry = new QueryEntry(query, now);
                 entries.add(entry);
             }
+            entry.rank = Math.min(1000d, entry.score(now) + 1d);
             entry.lastUsage = now;
+            QueryEntry.sort(entries, now);
 
             JSONArray finalArray = new JSONArray();
             for (int i = 0; i < Math.min(entries.size(), MAX_RECENTS); ++i) {
@@ -1062,15 +1078,10 @@ public class AddressBarList extends FrameLayout {
                 obj.put("usage", e.lastUsage);
                 finalArray.put(obj);
             }
-            pref.edit().putString("queries_json", finalArray.toString()).apply();
+            browserHistory.writeSearches(false, finalArray.toString());
         } catch (Exception e) {
             FileLog.e(e);
         }
-    }
-
-    public static void clearRecentSearches(Context context) {
-        final SharedPreferences pref = context.getSharedPreferences("webhistory", Activity.MODE_PRIVATE);
-        pref.edit().remove("queries_json").apply();
     }
 
     public static class BookmarksList implements NotificationCenter.NotificationCenterDelegate {

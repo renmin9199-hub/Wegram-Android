@@ -17,7 +17,7 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import quote, unquote, urljoin, urlsplit, urlunsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
-from release_common import format_release_notes
+from release_common import check_architecture_downloads, format_release_notes
 
 
 APK_FIELDS = (
@@ -181,6 +181,7 @@ def release_urls(manifest, config):
     source = f"{web}/tree/{manifest['gitCommit']}"
     require(manifest["downloadUrl"] == download and manifest["sourceUrl"] == source,
             "Public manifest requires the exact GitHub asset and immutable source commit URL")
+    check_architecture_downloads(manifest)
     return repository, api, f"{web}/releases/tag/{tag}"
 
 
@@ -217,7 +218,7 @@ def verify_preflight(manifest, *, config, transport=None):
             "githubMainCommit": manifest["gitCommit"]}
 
 
-def download_apk(url, manifest, inspect_apk, transport, *, github=False):
+def download_apk(url, manifest, inspect_apk, transport, *, github=False, architecture=None):
     https_url(url)
     with tempfile.TemporaryDirectory(prefix="wegram-verified-download-") as directory:
         apk = Path(directory) / manifest["apkFileName"]
@@ -233,14 +234,14 @@ def download_apk(url, manifest, inspect_apk, transport, *, github=False):
         with apk.open("rb") as stream:
             digest = hashlib.file_digest(stream, "sha256").hexdigest()
         require(digest == manifest["apkSha256"], f"Downloaded APK SHA-256 mismatch at {safe_url(url)}")
-        inspected = inspect_apk(apk)
+        inspected = inspect_apk(apk) if architecture is None else inspect_apk(apk, abi=architecture)
         for field in APK_FIELDS:
             require(inspected.get(field) == manifest[field], f"Downloaded APK {field} mismatch at {safe_url(url)}")
     return {"url": safe_url(url), "finalUrl": safe_url(reply.url), "sha256": digest, "byteSize": manifest["apkSize"]}
 
 
 def verify_github(manifest, *, config, inspect_apk, transport=None):
-    """Verify an uploaded GitHub release and its public APK before website sync."""
+    """Verify an uploaded GitHub release and every public APK before website sync."""
     transport = transport or HttpTransport()
     repository, api, release_web = release_urls(manifest, config)
     tag = manifest["releaseTag"]
@@ -258,15 +259,29 @@ def verify_github(manifest, *, config, inspect_apk, transport=None):
     body = (release.get("body") or "").replace("\r\n", "\n").strip()
     require(release.get("name") == manifest["releaseTitle"] and body == format_release_notes(manifest).strip(),
             "GitHub release title or notes do not match the generated release metadata")
+    alternates = manifest.get("architectureDownloads", ())
+    packages = [manifest, *({**manifest, **alternate} for alternate in alternates)]
     apks = [asset for asset in release.get("assets", []) if asset.get("name", "").lower().endswith(".apk")]
-    require(len(apks) == 1, "GitHub release must expose exactly one standard APK")
-    app = apks[0]
-    require(app.get("name") == manifest["apkFileName"] and app.get("state") == "uploaded"
-            and app.get("browser_download_url") == manifest["downloadUrl"] and app.get("size") == manifest["apkSize"]
-            and app.get("digest") == "sha256:" + manifest["apkSha256"], "GitHub APK asset identity, size or digest mismatch")
-    return {"publishedAt": when, "releaseUrl": release_web, "githubTagCommit": manifest["gitCommit"],
-            "githubMainCommit": manifest["gitCommit"],
-            "githubApk": download_apk(app["browser_download_url"], manifest, inspect_apk, transport, github=True)}
+    by_name = {asset["name"]: asset for asset in apks}
+    require(len(apks) == len(by_name) == len(packages)
+            and set(by_name) == {package["apkFileName"] for package in packages},
+            "GitHub release APK assets differ from the verified APK inventory")
+    for package in packages:
+        asset = by_name[package["apkFileName"]]
+        require(asset.get("state") == "uploaded"
+                and asset.get("browser_download_url") == package["downloadUrl"] and asset.get("size") == package["apkSize"]
+                and asset.get("digest") == "sha256:" + package["apkSha256"],
+                f"GitHub APK asset identity, size or digest mismatch for {package['apkFileName']}")
+    result = {"publishedAt": when, "releaseUrl": release_web, "githubTagCommit": manifest["gitCommit"],
+              "githubMainCommit": manifest["gitCommit"],
+              "githubApk": download_apk(manifest["downloadUrl"], manifest, inspect_apk, transport, github=True)}
+    if alternates:
+        result["githubArchitectureApks"] = {
+            package["abi"]: download_apk(package["downloadUrl"], package, inspect_apk, transport,
+                                         github=True, architecture=package["abi"])
+            for package in packages[1:]
+        }
+    return result
 
 
 class ReleasePage(HTMLParser):
@@ -336,7 +351,7 @@ def verify_website(url, manifest, transport, allowed_downloads, release_web, web
             and page.attrs["wegram-release"].get("type") == "application/json",
             f"Missing generated release metadata at {safe_url(url)}")
     require(json.loads(metadata) == manifest, f"Stale or changed website release metadata at {safe_url(url)}")
-    locale = "en" if urlsplit(url).path.lstrip("/").split("/", 1)[0] == "en" else "zh"
+    locale = "en" if urlsplit(url).path.strip("/").split("/", 1)[0] in {"", "en"} else "zh"
     require(page.lang == locale, f"Website redirected to the wrong language at {safe_url(url)}")
     version = page.value("apk-version")
     size = page.value("apk-size")
@@ -354,8 +369,10 @@ def verify_website(url, manifest, transport, allowed_downloads, release_web, web
             f"Visible release details differ at {safe_url(url)}")
     links = {urljoin(reply.url, link) for link, _ in page.links}
     marked = {urljoin(reply.url, link) for link, is_download in page.links if is_download}
+    required_downloads = {manifest["downloadUrl"], *(item["downloadUrl"] for item in manifest.get("architectureDownloads", ()))}
+    allowed_downloads = allowed_downloads | required_downloads
     downloads = {link for link in links if urlsplit(link).path.lower().endswith(".apk") or link in allowed_downloads} | marked
-    require(manifest["downloadUrl"] in marked and downloads <= allowed_downloads
+    require(required_downloads <= marked and downloads <= allowed_downloads
             and release_web in links and manifest["sourceUrl"] in links,
             f"Unexpected APK, notes, or source link at {safe_url(url)}")
     return {"url": safe_url(url), "finalUrl": safe_url(reply.url), "downloads": sorted(downloads)}

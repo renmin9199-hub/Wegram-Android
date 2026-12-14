@@ -1,4 +1,4 @@
-"""Exercise News Following cache isolation and split-album staging on the host."""
+"""Exercise News Following cache isolation, display publication and split-album staging."""
 
 import argparse
 from contextlib import contextmanager
@@ -80,6 +80,13 @@ def build_fixture(java, javac, store):
     ))
     types = source[source.index("    private static final class Candidate"):source.index("    private static final class Item")]
     methods = source[source.index("    private static void prunePendingAlbums"):source.index("    static boolean canDeliverAlert")]
+    settings_types = source[source.index("    private static final class Session"):source.index("    private static final class Candidate")]
+    display_types = source[source.index("    private static final class Item"):source.index("    static List<String> normalizeWords(")]
+    refresh = source[source.index("    private static void refreshDisplayedPosts("):source.index("    private static void publish(")]
+    get_posts = source[source.index("    public static List<MessageObject> getPosts("):source.index("    static void clearDeletedOwner(")]
+    can_show = source[source.index("    private static boolean canShow("):source.index("    public static void load(")]
+    persistence = (SOURCES / "messenger/WegramKeywordPersistence.java").read_text(encoding="utf-8")
+    fence = persistence[persistence.index("    static final class ReadFence"):persistence.index("    private WegramKeywordPersistence()")]
     store_constants = "\n".join(re.findall(
         r"^    private static final .*?\b(?:POST_ORDER|POSTS_PER_OWNER|POST_BYTES_PER_OWNER) = .*?;$", store, re.M))
     quota = store[store.index("    private static int retainedPostCount("):store.index("    void clearOwner(")]
@@ -87,6 +94,7 @@ def build_fixture(java, javac, store):
     with tempfile.TemporaryDirectory(prefix="wegram-news-test-") as temporary:
         path = Path(temporary) / "WegramNewsFollowingAlbumFixture.java"
         code = harness.replace("// PRODUCTION ALBUM STAGING", "\n".join((constants, types, methods)))
+        code = code.replace("// PRODUCTION DISPLAY", "\n".join((settings_types, display_types, refresh, get_posts, can_show, fence)))
         path.write_text(code.replace("// PRODUCTION POST QUOTA", store_constants + "\n" + quota), encoding="utf-8")
         subprocess.run([javac, "-source", "17", "-target", "17", "-Xlint:-options", "-d", temporary, str(path)], check=True)
         yield [java, "-cp", temporary, path.stem]

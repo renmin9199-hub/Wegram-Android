@@ -24,7 +24,6 @@ import android.text.TextUtils;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewParent;
-import android.webkit.CookieManager;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
@@ -39,6 +38,7 @@ import org.telegram.messenger.LocaleController;
 import org.telegram.messenger.MessageObject;
 import org.telegram.messenger.MessagesController;
 import org.telegram.messenger.R;
+import org.telegram.ui.web.AccountWebView;
 import org.telegram.messenger.Utilities;
 import org.telegram.messenger.browser.Browser;
 import org.telegram.tgnet.ConnectionsManager;
@@ -61,7 +61,7 @@ import java.util.HashSet;
 
 public class WebviewActivity extends BaseFragment {
 
-    private WebView webView;
+    private AccountWebView webView;
     private ActionBarMenuItem progressItem;
     private ContextProgressView progressView;
 
@@ -212,7 +212,7 @@ public class WebviewActivity extends BaseFragment {
         }
 
         AndroidUtilities.checkAndroidTheme(context, true);
-        webView = new WebView(context);
+        webView = new AccountWebView(context, currentAccount);
         webView.getSettings().setJavaScriptEnabled(true);
         webView.getSettings().setDomStorageEnabled(true);
 
@@ -229,8 +229,7 @@ public class WebviewActivity extends BaseFragment {
 
         if (Build.VERSION.SDK_INT >= 21) {
             webView.getSettings().setMixedContentMode(WebSettings.MIXED_CONTENT_ALWAYS_ALLOW);
-            CookieManager cookieManager = CookieManager.getInstance();
-            cookieManager.setAcceptThirdPartyCookies(webView, true);
+            webView.enableThirdPartyCookies(false);
             if (type == TYPE_GAME) {
                 webView.addJavascriptInterface(new TelegramWebviewProxy(), "TelegramWebviewProxy");
             }
@@ -374,11 +373,13 @@ public class WebviewActivity extends BaseFragment {
     public static void openGameInBrowser(String urlStr, MessageObject messageObject, Activity parentActivity, String short_name, String username) {
         try {
             String url = urlStr;
-            SharedPreferences sharedPreferences = ApplicationLoader.applicationContext.getSharedPreferences("botshare", Activity.MODE_PRIVATE);
-            String existing = sharedPreferences.getString("" + messageObject.getId(), null);
-            StringBuilder hash = new StringBuilder(existing != null ? existing : "");
+            int account = messageObject.currentAccount;
+            if (!org.telegram.messenger.UserConfig.isValidAccount(account)
+                    || org.telegram.messenger.UserConfig.selectedAccount != account) return;
+            SharedPreferences sharedPreferences = ApplicationLoader.applicationContext.getSharedPreferences("botshare_" + account, Activity.MODE_PRIVATE);
+            StringBuilder hash = new StringBuilder();
             StringBuilder addHash = new StringBuilder("tgShareScoreUrl=" + URLEncoder.encode("tgb://share_game_score?hash=", "UTF-8"));
-            if (existing == null) {
+            {
                 final char[] chars = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ".toCharArray();
                 for (int i = 0; i < 20; i++) {
                     hash.append(chars[Utilities.random.nextInt(chars.length)]);
@@ -401,6 +402,14 @@ public class WebviewActivity extends BaseFragment {
                 }
             }
             SharedPreferences.Editor editor = sharedPreferences.edit();
+            editor.putString(hash + "_session", org.telegram.messenger.NotificationAccountIdentity.sessionKey(account));
+            long now = System.currentTimeMillis() / 1000L;
+            for (String key : sharedPreferences.getAll().keySet()) {
+                if (key.endsWith("_date") && now - sharedPreferences.getInt(key, 0) >= 86400) {
+                    String old = key.substring(0, key.length() - 5);
+                    editor.remove(key).remove(old + "_session").remove(old + "_m").remove(old + "_link");
+                }
+            }
             editor.putInt(hash + "_date", (int) (System.currentTimeMillis() / 1000));
             SerializedData serializedData = new SerializedData(messageObject.messageOwner.getObjectSize());
             messageObject.messageOwner.serializeToStream(serializedData);

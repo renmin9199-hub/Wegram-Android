@@ -34,6 +34,7 @@ public class ScreenReceiver extends BroadcastReceiver {
             BackgroundConnectionPolicy.onForegroundStateChanged();
             ConnectionsManager.getInstance(UserConfig.selectedAccount).setAppPaused(false, true);
             WegramPrivateChatProtection.onForegroundAccountChanged();
+            WegramUnreplied.onConnectionStateChanged(UserConfig.selectedAccount);
         }
         NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.screenStateChanged);
     }

@@ -1,0 +1,821 @@
+# Wegram Obsidian Gold
+# Obsidian surfaces, slate message bubbles and champagne interaction accents.
+# Translucent white keeps native service labels and inline bot buttons distinct.
+
+# Application surfaces and text
+actionBarDefault=#13171E
+actionBarDefaultArchived=#13171E
+actionBarDefaultArchivedSearch=#F5F6F8
+actionBarDefaultArchivedSelector=#1FF2D28B
+actionBarDefaultArchivedTitle=#F5F6F8
+actionBarDefaultSearch=#F5F6F8
+actionBarDefaultSearchArchivedPlaceholder=#B0B7C2
+actionBarDefaultSearchPlaceholder=#B0B7C2
+actionBarDefaultSelector=#1FF2D28B
+actionBarDefaultSubmenuBackground=#1C222C
+actionBarDefaultSubmenuItem=#F5F6F8
+actionBarDefaultSubmenuItemIcon=#A3ABB6
+actionBarDefaultSubmenuSeparator=#282F39
+actionBarDefaultSubtitle=#B0B7C2
+actionBarDefaultTitle=#F5F6F8
+actionBarWhiteSelector=#1FF2D28B
+chat_messagePanelBackground=#1C222C
+chats_menuBackground=#1C222C
+dialogBackground=#1C222C
+dialogBackgroundGray=#13171E
+dialogButton=#F2D28B
+dialogButtonSelector=#1FF2D28B
+dialogEmptyText=#B0B7C2
+dialogFloatingButton=#F2D28B
+dialogFloatingIcon=#13171E
+dialogGrayLine=#282F39
+dialogIcon=#A3ABB6
+dialogInputField=#6D7582
+dialogInputFieldActivated=#F2D28B
+dialogLinkSelection=#36F2D28B
+dialogSearchBackground=#252D38
+dialogSearchHint=#B0B7C2
+dialogSearchIcon=#A3ABB6
+dialogSearchText=#F5F6F8
+dialogTextBlack=#F5F6F8
+dialogTextBlue=#D5C29C
+dialogTextBlue2=#D5C29C
+dialogTextBlue4=#D5C29C
+dialogTextGray=#B0B7C2
+dialogTextGray2=#B0B7C2
+dialogTextGray3=#B0B7C2
+dialogTextGray4=#B0B7C2
+dialogTextHint=#B0B7C2
+dialogTextLink=#F2D28B
+divider=#282F39
+glass_defaultIcon=#A3ABB6
+glass_defaultText=#A3ABB6
+glass_tabSelected=#F2D28B
+glass_tabSelectedText=#F2D28B
+glass_tabUnselected=#A3ABB6
+glass_targetMainTabs=#1C222C
+glass_targetMainTopPanel=#13171E
+graySection=#13171E
+key_graySectionText=#B0B7C2
+key_sheet_other=#282F39
+key_sheet_scrollUp=#616B7B
+listSelectorSDK21=#1FF2D28B
+player_background=#1C222C
+progressCircle=#F2D28B
+share_icon=#B0B7C2
+share_linkBackground=#252D38
+share_linkText=#D5C29C
+windowBackgroundGray=#13171E
+windowBackgroundWhite=#1C222C
+windowBackgroundWhiteBlackText=#F5F6F8
+windowBackgroundWhiteBlueButton=#F2D28B
+windowBackgroundWhiteBlueHeader=#F5F6F8
+windowBackgroundWhiteBlueIcon=#F2D28B
+windowBackgroundWhiteBlueText=#D5C29C
+windowBackgroundWhiteBlueText2=#D5C29C
+windowBackgroundWhiteBlueText3=#D5C29C
+windowBackgroundWhiteBlueText4=#D5C29C
+windowBackgroundWhiteBlueText5=#D5C29C
+windowBackgroundWhiteBlueText6=#D5C29C
+windowBackgroundWhiteBlueText7=#D5C29C
+windowBackgroundWhiteGrayIcon=#A3ABB6
+windowBackgroundWhiteGrayText=#B0B7C2
+windowBackgroundWhiteGrayText2=#B0B7C2
+windowBackgroundWhiteGrayText3=#B0B7C2
+windowBackgroundWhiteGrayText4=#B0B7C2
+windowBackgroundWhiteGrayText5=#B0B7C2
+windowBackgroundWhiteGrayText6=#B0B7C2
+windowBackgroundWhiteGrayText8=#B0B7C2
+windowBackgroundWhiteHintText=#B0B7C2
+windowBackgroundWhiteInputField=#6D7582
+windowBackgroundWhiteInputFieldActivated=#F2D28B
+windowBackgroundWhiteLinkSelection=#36F2D28B
+windowBackgroundWhiteLinkText=#F2D28B
+windowBackgroundWhiteValueText=#D5C29C
+
+# Navigation and chat list
+actionBarActionModeDefault=#303A47
+actionBarActionModeDefaultIcon=#F5F6F8
+actionBarActionModeDefaultSelector=#1FF2D28B
+actionBarActionModeDefaultTop=#1FF2D28B
+actionBarActionModeReaction=#303A47
+actionBarActionModeReactionText=#B0B7C2
+actionBarDefaultArchivedIcon=#F5F6F8
+actionBarDefaultIcon=#F5F6F8
+actionBarTabActiveText=#F2D28B
+actionBarTabLine=#F2D28B
+actionBarTabSelector=#1FF2D28B
+actionBarTabUnactiveText=#A3ABB6
+chats_actionBackground=#F2D28B
+chats_actionIcon=#13171E
+chats_actionMessage=#D5C29C
+chats_actionPressedBackground=#DCBD76
+chats_archiveBackground=#303A47
+chats_archiveIcon=#F5F6F8
+chats_archivePinBackground=#596674
+chats_archivePullDownBackground=#6D7582
+chats_archivePullDownBackgroundActive=#615432
+chats_archiveText=#F5F6F8
+chats_attachMessage=#D5C29C
+chats_date=#B0B7C2
+chats_date_bold=#B0B7C2
+chats_mentionIcon=#13171E
+chats_menuItemCheck=#D5C29C
+chats_menuItemIcon=#A3ABB6
+chats_menuItemText=#F5F6F8
+chats_message=#B0B7C2
+chats_messageArchived=#B0B7C2
+chats_message_threeLines=#B0B7C2
+chats_muteIcon=#A3ABB6
+chats_name=#F5F6F8
+chats_nameArchived=#F5F6F8
+chats_nameMessage=#F5F6F8
+chats_nameMessageArchived=#B0B7C2
+chats_nameMessageArchived_threeLines=#B0B7C2
+chats_nameMessage_threeLines=#F5F6F8
+chats_pinnedIcon=#A3ABB6
+chats_pinnedOverlay=#10000000
+chats_sentCheck=#D5C29C
+chats_sentClock=#D5C29C
+chats_sentReadCheck=#F2D28B
+chats_tabUnreadActiveBackground=#F2D28B
+chats_tabUnreadUnactiveBackground=#6D7582
+chats_tabletSelectedOverlay=#1FF2D28B
+chats_unreadCounter=#F2D28B
+chats_unreadCounterMuted=#6D7582
+chats_unreadCounterText=#13171E
+chats_verifiedBackground=#F2D28B
+chats_verifiedCheck=#13171E
+
+# Selection and native controls
+checkbox=#F2D28B
+checkboxCheck=#13171E
+chat_attachCheckBoxCheck=#13171E
+checkboxSquareBackground=#F2D28B
+checkboxSquareCheck=#13171E
+checkboxSquareUnchecked=#6D7582
+dialogCheckboxSquareBackground=#F2D28B
+dialogCheckboxSquareCheck=#13171E
+dialogCheckboxSquareUnchecked=#6D7582
+dialogRadioBackground=#6D7582
+dialogRadioBackgroundChecked=#F2D28B
+dialogRoundCheckBox=#F2D28B
+dialogRoundCheckBoxCheck=#13171E
+radioBackground=#6D7582
+radioBackgroundChecked=#F2D28B
+switch2TrackChecked=#F2D28B
+switchTrack=#6D7582
+switchTrackBlue=#6D7582
+switchTrackBlueChecked=#F2D28B
+switchTrackBlueSelector=#18A3ABB6
+switchTrackBlueSelectorChecked=#28F2D28B
+switchTrackBlueThumb=#13171E
+switchTrackBlueThumbChecked=#13171E
+switchTrackChecked=#F2D28B
+windowBackgroundCheckText=#13171E
+windowBackgroundChecked=#F2D28B
+windowBackgroundUnchecked=#6D7582
+
+# Message bubbles, hyperlinks, and chat background
+chat_adminSelectedText=#C3CAD4
+chat_adminText=#B0B7C2
+chat_botKeyboardButtonBackground=#252D38
+chat_botKeyboardButtonBackgroundPressed=#303A47
+chat_botKeyboardButtonText=#FFFFFF
+chat_compact_background=#13171E
+chat_compact_fadeEdge=#13171E
+chat_compact_fadeMiddle=#A313171E
+chat_compact_inTimeText=#B0B7C2
+chat_compact_outAccentFill=#F2D28B
+chat_compact_outAccentIcon=#13171E
+chat_compact_outBackground=#354453
+chat_compact_outCheck=#F2D28B
+chat_compact_outReplyText=#F5F6F8
+chat_compact_outSecondaryText=#B0B7C2
+chat_compact_outTimeText=#B0B7C2
+chat_compact_reactionBackgroundSelected=#F2D28B
+chat_compact_reactionTextSelected=#13171E
+chat_compact_replyText=#B0B7C2
+chat_compact_topicSeparatorText=#F5F6F8
+chat_goDownButton=#1C222C
+chat_goDownButtonCounter=#13171E
+chat_goDownButtonCounterBackground=#F2D28B
+chat_inAudioCacheSeekbar=#59677486
+chat_inAudioDurationSelectedText=#C3CAD4
+chat_inAudioDurationText=#B0B7C2
+chat_inAudioPerfomerSelectedText=#F5F6F8
+chat_inAudioPerfomerText=#F5F6F8
+chat_inAudioProgress=#252D38
+chat_inAudioSeekbar=#566375
+chat_inAudioSeekbarFill=#F2D28B
+chat_inAudioSeekbarSelected=#566375
+chat_inAudioSelectedProgress=#303A47
+chat_inAudioTitleText=#F5F6F8
+chat_inBubble=#252D38
+chat_inBubbleSelected=#303A47
+chat_inBubbleShadow=#13171E
+chat_inContactNameText=#F5F6F8
+chat_inContactPhoneSelectedText=#F5F6F8
+chat_inContactPhoneText=#F5F6F8
+chat_inFileBackground=#303A47
+chat_inFileBackgroundSelected=#394553
+chat_inFileInfoSelectedText=#C3CAD4
+chat_inFileInfoText=#B0B7C2
+chat_inFileNameText=#F5F6F8
+chat_inFileProgress=#252D38
+chat_inFileProgressSelected=#303A47
+chat_inForwardedNameText=#D5C29C
+chat_inInstant=#D5C29C
+chat_inInstantSelected=#D5C29C
+chat_inLoader=#F2D28B
+chat_inLoaderSelected=#F2D28B
+chat_inMediaIcon=#252D38
+chat_inMediaIconSelected=#303A47
+chat_inMenu=#B0B7C2
+chat_inMenuSelected=#B0B7C2
+chat_inPreviewInstantText=#D5C29C
+chat_inPreviewLine=#D5C29C
+chat_inQuote=#D5C29C
+chat_inReactionButtonBackground=#F2D28B
+chat_inReactionButtonText=#F2D28B
+chat_inReactionButtonTextSelected=#13171E
+chat_inReplyLine=#D5C29C
+chat_inReplyMediaMessageSelectedText=#C3CAD4
+chat_inReplyMediaMessageText=#B0B7C2
+chat_inReplyMessageText=#F5F6F8
+chat_inReplyNameText=#D5C29C
+chat_inSiteNameText=#D5C29C
+chat_inTextSelectionHighlight=#33F2D28B
+chat_inTimeSelectedText=#C3CAD4
+chat_inTimeText=#B0B7C2
+chat_inVenueInfoSelectedText=#B0B7C2
+chat_inVenueInfoText=#B0B7C2
+chat_inViaBotNameText=#D5C29C
+chat_inViews=#B0B7C2
+chat_inViewsSelected=#B0B7C2
+chat_inVoiceSeekbar=#566375
+chat_inVoiceSeekbarFill=#F2D28B
+chat_inVoiceSeekbarSelected=#566375
+chat_linkSelectBackground=#28F2D28B
+chat_messageLinkIn=#F2D28B
+chat_messageLinkOut=#F2D28B
+chat_messageTextIn=#F5F6F8
+chat_messageTextOut=#F5F6F8
+chat_outAdminSelectedText=#C3CAD4
+chat_outAdminText=#B0B7C2
+chat_outAudioCacheSeekbar=#596E7B8B
+chat_outAudioDurationSelectedText=#C3CAD4
+chat_outAudioDurationText=#B0B7C2
+chat_outAudioPerfomerSelectedText=#F5F6F8
+chat_outAudioPerfomerText=#F5F6F8
+chat_outAudioProgress=#354453
+chat_outAudioSeekbar=#728091
+chat_outAudioSeekbarFill=#F2D28B
+chat_outAudioSeekbarSelected=#728091
+chat_outAudioSelectedProgress=#3F4E5D
+chat_outAudioTitleText=#F5F6F8
+chat_outBubble=#354453
+chat_outBubbleSelected=#3F4E5D
+chat_outBubbleShadow=#13171E
+chat_outContactNameText=#F5F6F8
+chat_outContactPhoneSelectedText=#F5F6F8
+chat_outContactPhoneText=#F5F6F8
+chat_outFileBackground=#3F4E5D
+chat_outFileBackgroundSelected=#3F4E5D
+chat_outFileInfoSelectedText=#C3CAD4
+chat_outFileInfoText=#B0B7C2
+chat_outFileNameText=#F5F6F8
+chat_outFileProgress=#354453
+chat_outFileProgressSelected=#3F4E5D
+chat_outForwardedNameText=#D5C29C
+chat_outInstant=#D5C29C
+chat_outInstantSelected=#D5C29C
+chat_outLinkSelectBackground=#26F2D28B
+chat_outLoader=#F2D28B
+chat_outLoaderSelected=#F2D28B
+chat_outMediaIcon=#354453
+chat_outMediaIconSelected=#3F4E5D
+chat_outMenu=#B0B7C2
+chat_outMenuSelected=#C3CAD4
+chat_outPreviewInstantText=#D5C29C
+chat_outPreviewLine=#D5C29C
+chat_outQuote=#D5C29C
+chat_outReactionButtonBackground=#F2D28B
+chat_outReactionButtonText=#F2D28B
+chat_outReactionButtonTextSelected=#13171E
+chat_outReplyLine=#D5C29C
+chat_outReplyLine2=#D5C29C
+chat_outReplyMediaMessageSelectedText=#C3CAD4
+chat_outReplyMediaMessageText=#B0B7C2
+chat_outReplyMessageText=#F5F6F8
+chat_outReplyNameText=#D5C29C
+chat_outSentCheck=#D5C29C
+chat_outSentCheckRead=#F2D28B
+chat_outSentCheckReadSelected=#F2D28B
+chat_outSentCheckSelected=#D5C29C
+chat_outSentClock=#D5C29C
+chat_outSentClockSelected=#D5C29C
+chat_outSiteNameText=#D5C29C
+chat_outTextSelectionHighlight=#33F2D28B
+chat_outTimeSelectedText=#C3CAD4
+chat_outTimeText=#B0B7C2
+chat_outVenueInfoSelectedText=#C3CAD4
+chat_outVenueInfoText=#B0B7C2
+chat_outViaBotNameText=#D5C29C
+chat_outViews=#B0B7C2
+chat_outViewsSelected=#C3CAD4
+chat_outVoiceSeekbar=#728091
+chat_outVoiceSeekbarFill=#F2D28B
+chat_outVoiceSeekbarSelected=#728091
+chat_selectedBackground=#1FF2D28B
+chat_serviceBackground=#17FFFFFF
+chat_serviceBackgroundSelected=#29FFFFFF
+chat_status=#B0B7C2
+chat_textSelectBackground=#26F2D28B
+chat_topPanelBackground=#1C222C
+chat_topPanelClose=#A3ABB6
+chat_topPanelLine=#D5C29C
+chat_topPanelMessage=#B0B7C2
+chat_topPanelTitle=#D5C29C
+chat_unreadMessagesStartArrowIcon=#F2D28B
+chat_unreadMessagesStartBackground=#1C222C
+chat_unreadMessagesStartText=#D5C29C
+
+# Composer, emoji picker, and profiles
+avatar_backgroundInProfileBlue=#13171E
+avatar_subtitleInProfileBlue=#B0B7C2
+chat_TextSelectionCursor=#F2D28B
+chat_botSwitchToInlineText=#D5C29C
+chat_emojiBottomPanelIcon=#B0B7C2
+chat_emojiPanelBackground=#1C222C
+chat_emojiPanelBackspace=#A3ABB6
+chat_emojiPanelEmptyText=#B0B7C2
+chat_emojiPanelIcon=#A3ABB6
+chat_emojiPanelIconSelected=#F2D28B
+chat_emojiPanelNewTrending=#F2D28B
+chat_emojiPanelStickerPackSelector=#303A47
+chat_emojiPanelStickerPackSelectorLine=#F2D28B
+chat_emojiPanelStickerSetName=#B0B7C2
+chat_emojiPanelStickerSetNameHighlight=#D5C29C
+chat_emojiPanelStickerSetNameIcon=#B0B7C2
+chat_emojiPanelTrendingDescription=#B0B7C2
+chat_emojiPanelTrendingTitle=#F5F6F8
+chat_emojiSearchBackground=#252D38
+chat_emojiSearchIcon=#A3ABB6
+chat_fieldOverlayText=#D5C29C
+chat_messagePanelCancelInlineBot=#A3ABB6
+chat_messagePanelCursor=#F2D28B
+chat_messagePanelHint=#B0B7C2
+chat_messagePanelIcons=#A3ABB6
+chat_messagePanelSend=#F2D28B
+chat_messagePanelText=#F5F6F8
+chat_messagePanelVoiceBackground=#252D38
+chat_messagePanelVoiceDuration=#F5F6F8
+chat_messagePanelVoicePressed=#13171E
+chat_outTextSelectionCursor=#F2D28B
+featuredStickers_addButton=#F2D28B
+featuredStickers_addButton2=#F2D28B
+featuredStickers_addButtonPressed=#DCBD76
+profile_actionBackground=#1C222C
+profile_actionIcon=#B0B7C2
+profile_actionPressedBackground=#1FF2D28B
+profile_creatorIcon=#F2D28B
+profile_status=#B0B7C2
+profile_tabSelectedLine=#F2D28B
+profile_tabSelectedText=#D5C29C
+profile_tabSelector=#1FF2D28B
+profile_tabText=#B0B7C2
+profile_title=#F5F6F8
+profile_verifiedBackground=#F2D28B
+profile_verifiedCheck=#13171E
+
+# Native forwarding, previews, and extended surfaces
+actionBarActionModeReactionDot=#F5F6F8
+avatar_actionBarIconBlue=#F5F6F8
+avatar_backgroundActionBarBlue=#13171E
+chat_addContact=#B0B7C2
+chat_attachActiveTab=#D5C29C
+chat_attachUnactiveTab=#B0B7C2
+chat_compact_actionBackground=#17FFFFFF
+chat_compact_actionIcon=#F5F6F8
+chat_compact_actionText=#F5F6F8
+chat_compact_botButtonText=#FFFFFF
+chat_compact_inAudioDuration=#F5F6F8
+chat_compact_inTranscribeButton=#D5C29C
+chat_compact_inWaveform=#F2D28B
+chat_compact_outAccent=#F5F6F8
+chat_compact_outReplyLine=#D5C29C
+chat_compact_progress=#F5F6F8
+chat_compact_pullingDownText=#F5F6F8
+chat_compact_reactionBackground=#303A47
+chat_compact_reactionText=#F5F6F8
+chat_compact_sideButtonIcon=#F5F6F8
+chat_compact_topicEmptyText=#F5F6F8
+chat_inCodeBackground=#F5DFB1
+chat_inContactBackground=#F2D28B
+chat_inContactIcon=#13171E
+chat_inLoaderPhoto=#252D38
+chat_inLocationBackground=#252D38
+chat_inSentClock=#A3ABB6
+chat_inSentClockSelected=#A3ABB6
+chat_lockIcon=#F5F6F8
+chat_messagePanelVoiceDelete=#B0B7C2
+chat_msgIvButtonDangerIn=#463B44
+chat_msgIvButtonDangerInPressed=#52404F
+chat_msgIvButtonDangerInText=#E0AAAD
+chat_msgIvButtonDangerOut=#463B44
+chat_msgIvButtonDangerOutPressed=#52404F
+chat_msgIvButtonDangerOutText=#E0AAAD
+chat_msgIvButtonDefaultIn=#17FFFFFF
+chat_msgIvButtonDefaultInPressed=#29FFFFFF
+chat_msgIvButtonDefaultInText=#F5F6F8
+chat_msgIvButtonDefaultInlineIn=#17FFFFFF
+chat_msgIvButtonDefaultInlineInPressed=#29FFFFFF
+chat_msgIvButtonDefaultInlineInText=#FFFFFF
+chat_msgIvButtonDefaultInlineOut=#17FFFFFF
+chat_msgIvButtonDefaultInlineOutPressed=#29FFFFFF
+chat_msgIvButtonDefaultInlineOutText=#FFFFFF
+chat_msgIvButtonDefaultOut=#17FFFFFF
+chat_msgIvButtonDefaultOutPressed=#29FFFFFF
+chat_msgIvButtonDefaultOutText=#F5F6F8
+chat_msgIvButtonPrimaryIn=#17FFFFFF
+chat_msgIvButtonPrimaryInPressed=#29FFFFFF
+chat_msgIvButtonPrimaryInText=#FFFFFF
+chat_msgIvButtonPrimaryOut=#17FFFFFF
+chat_msgIvButtonPrimaryOutPressed=#29FFFFFF
+chat_msgIvButtonPrimaryOutText=#FFFFFF
+chat_msgIvButtonSuccessIn=#2F4037
+chat_msgIvButtonSuccessInPressed=#3B5143
+chat_msgIvButtonSuccessInText=#ADD1B3
+chat_msgIvButtonSuccessOut=#2F4037
+chat_msgIvButtonSuccessOutPressed=#3B5143
+chat_msgIvButtonSuccessOutText=#ADD1B3
+chat_muteIcon=#A3ABB6
+chat_outCodeBackground=#2413171E
+chat_inArticleCodeBackground=#1C222C
+chat_outArticleCodeBackground=#1F2732
+chat_outContactBackground=#F2D28B
+chat_outContactIcon=#13171E
+chat_recordVoiceCancel=#D5C29C
+chat_replyPanelClose=#A3ABB6
+chat_replyPanelIcons=#F2D28B
+chat_replyPanelLine=#F2D28B
+chat_replyPanelName=#D5C29C
+chat_searchPanelIcons=#B0B7C2
+chat_searchPanelText=#F5F6F8
+chat_secretChatStatusText=#B0B7C2
+chat_serviceIcon=#F5F6F8
+chat_serviceLink=#D5C29C
+chat_serviceText=#F5F6F8
+chat_stickerNameText=#F5F6F8
+chat_stickerReplyMessageText=#F5F6F8
+chat_stickersHintPanel=#1C222C
+chats_draft=#F3A5A5
+chats_menuName=#F5F6F8
+chats_menuPhone=#B0B7C2
+chats_menuTopBackground=#1C222C
+chats_menuTopBackgroundCats=#1C222C
+chats_onlineCircle=#9EBFA1
+chats_secretIcon=#9EBFA1
+chats_secretName=#9EBFA1
+dialogEmptyImage=#B0B7C2
+dialogLineProgress=#F2D28B
+dialogLineProgressBackground=#282F39
+dialogScrollGlow=#1C222C
+emptyListPlaceholder=#B0B7C2
+fastScrollActive=#F2D28B
+featuredStickers_addedIcon=#F2D28B
+featuredStickers_buttonText=#13171E
+featuredStickers_removeButtonText=#D5C29C
+featuredStickers_unread=#F2D28B
+files_folderIcon=#13171E
+files_folderIconBackground=#F2D28B
+groupcreate_cursor=#F2D28B
+groupcreate_hintText=#B0B7C2
+groupcreate_sectionText=#B0B7C2
+groupcreate_spanBackground=#303A47
+groupcreate_spanText=#F5F6F8
+inappPlayerBackground=#1C222C
+inappPlayerClose=#B0B7C2
+inappPlayerPerformer=#F5F6F8
+inappPlayerTitle=#B0B7C2
+iv_background=#1C222C
+iv_backgroundGray=#13171E
+iv_navigationBackground=#1C222C
+key_chat_messagePanelVoiceLock=#B0B7C2
+key_chat_messagePanelVoiceLockBackground=#1C222C
+picker_badge=#13171E
+player_actionBarItems=#B0B7C2
+player_actionBarSelector=#1C222C
+player_actionBarSubtitle=#B0B7C2
+player_actionBarTitle=#F5F6F8
+player_button=#F5F6F8
+player_buttonActive=#F2D28B
+player_progress=#F2D28B
+player_progressBackground=#282F39
+player_time=#B0B7C2
+sharedMedia_linkPlaceholder=#252D38
+sharedMedia_linkPlaceholderText=#B0B7C2
+sharedMedia_photoPlaceholder=#1C222C
+sharedMedia_startStopLoadIcon=#F2D28B
+text_RedBold=#F3A5A5
+text_RedRegular=#F3A5A5
+undo_background=#1C222C
+undo_cancelColor=#D5C29C
+undo_infoColor=#F5F6F8
+windowBackgroundWhiteGreenText=#9EBFA1
+windowBackgroundWhiteGreenText2=#9EBFA1
+
+# Remaining native dark component colors
+avatar_actionBarSelectorBlue=#19FFFFFF
+avatar_background2Orange=#E58943
+avatar_background2Red=#D9614F
+avatar_background2Saved=#283747
+avatar_backgroundArchived=#3C4857
+avatar_backgroundArchivedHidden=#3C4857
+avatar_backgroundOrange=#F2BC64
+avatar_backgroundRed=#DC805B
+avatar_backgroundSaved=#3B4B5D
+avatar_nameInMessageBlue=#5CADEA
+avatar_nameInMessageCyan=#53CCC6
+avatar_nameInMessageGreen=#7DD071
+avatar_nameInMessageOrange=#E8AB5A
+avatar_nameInMessagePink=#E8749A
+avatar_nameInMessageRed=#E88878
+avatar_nameInMessageViolet=#8C8DEA
+bot_loadingIcon=#1EFFFFFF
+calls_callReceivedGreenIcon=#48DD76
+chat_attachAudioBackground=#F66F6B
+chat_attachContactBackground=#DEB045
+chat_attachGalleryBackground=#4D96F5
+chat_attachPollBackground=#DEB045
+chat_compact_backgroundGradient=#00000000
+chat_compact_buttonGlassOutline=#00000000
+chat_compact_glassHairline=#00000000
+chat_compact_glassOutline=#00000000
+chat_compact_glassShadow=#00000000
+chat_compact_inWaveformBackground=#4DFFFFFF
+chat_compact_inputGlassOutline=#00000000
+chat_compact_outAccentBorder=#29A3ABB6
+chat_compact_outAccentLight=#16FFFFFF
+chat_compact_outReplyBackground=#17FFFFFF
+chat_emojiPanelShadowLine=#282F39
+chat_inLocationIcon=#FFFFFF
+chat_inlineResultIcon=#D5C29C
+chat_mediaMenu=#FFFFFF
+chat_mediaSentClock=#B2FFFFFF
+chat_messagePanelShadow=#79000000
+chat_outLocationIcon=#FFFFFF
+chat_outUpCall=#FFFFFF
+chat_recordTime=#78FFFFFF
+chat_recordedVoiceBackground=#252D38
+chat_recordedVoiceDot=#ED5D54
+chat_secretTimeText=#CDCDCE
+chat_sentError=#D9555D
+chats_menuPhoneCats=#B0B7C2
+chats_menuTopShadow=#8413171E
+checkboxSquareDisabled=#64445362
+code_comment=#C1CAD3
+code_constant=#FFAD9C
+code_function=#FFAD9C
+code_keyword=#FFAD9C
+code_number=#59DED7
+code_operator=#DCE3EA
+code_string=#88E378
+color_blue=#529FFF
+color_green=#3DC23F
+color_lightblue=#3C78EC
+color_lightgreen=#8FCF39
+color_orange=#F28C39
+color_purple=#875CE5
+color_red=#F34C44
+color_yellow=#DEAC1F
+contextProgressInner1=#5AFFFFFF
+contextProgressOuter1=#D5C29C
+dialogCardShadow=#40000000
+dialogCheckboxSquareDisabled=#282F39
+dialogShadowLine=#14000000
+dialogTopBackground=#252D38
+dialog_liveLocationProgress=#D5C29C
+fastScrollInactive=#475261
+gift_ribbon=#41607F
+gift_ribbon_soldout=#7E4B41
+inappPlayerPlayPause=#F2D28B
+key_chat_messagePanelVoiceLockShadow=#00000000
+key_player_progressCachedBackground=#495564
+location_liveLocationProgress=#D5C29C
+location_placeLocationBackground=#D5C29C
+location_sendLocationBackground=#D5C29C
+passport_authorizeBackground=#516479
+passport_authorizeBackgroundSelected=#61758A
+picker_disabledButton=#596473
+picker_enabledButton=#F2D28B
+premiumGradientBackground1=#03080F
+premiumGradientBackground2=#020207
+premiumGradientBackground3=#13171E
+premiumGradientBackground4=#13171E
+premiumStarGradient1=#DC40EA
+premiumStarGradient2=#6784FF
+premiumStartSmallStarsColor=#8180FF
+returnToCallBackground=#546678
+statisticChartActivePickerChart=#D8586473
+statisticChartBackZoomColor=#D5C29C
+statisticChartChevronColor=#A3ABB6
+statisticChartHintLine=#1AFFFFFF
+statisticChartInactivePickerChart=#D8313944
+statisticChartLine_blue=#529FFF
+statisticChartLine_golden=#DEAC1F
+statisticChartLine_green=#3DC23F
+statisticChartLine_indigo=#875CE5
+statisticChartLine_lightblue=#3C78EC
+statisticChartLine_lightgreen=#8FCF39
+statisticChartLine_orange=#F28C39
+statisticChartLine_red=#F34C44
+statisticChartRipple=#1FF2D28B
+statisticChartSignature=#B7A3B1C2
+statisticChartSignatureAlpha=#8BFFFFFF
+stickers_menu=#A3ABB6
+stickers_menuSelector=#17FFFFFF
+stories_circle1=#39DF3C
+stories_circle2=#4DBBFF
+stories_circle_closeFriends1=#C9EB38
+stories_circle_closeFriends2=#09C167
+stories_circle_dialog1=#4AED55
+stories_circle_dialog2=#4DC3FF
+table_background=#0AA3ABB6
+table_border=#19FFFFFF
+wallet_out_commentBorder=#536171
+
+# Additional native controls and exact component surface colors
+botKeyboard_button_danger=#A73E4D
+botKeyboard_button_primary=#526779
+botKeyboard_button_success=#356547
+chat_botButtonText=#FFFFFF
+chat_inlineBotButtonBackground=#E6303842
+chat_inlineBotButtonText=#F2D28B
+chat_inlineBotButtonBorder=#40F2D28B
+chat_compact_outTranscribeButton=#D5C29C
+chat_inBubbleSelectedOverlay=#33F2D28B
+chat_inPsaNameText=#9EBFA1
+chat_messagePanelSendForeground=#13171E
+chat_outBubbleGradient=#00000000
+chat_outBubbleGradient2=#00000000
+chat_outBubbleGradient3=#00000000
+chat_outBubbleGradientAnimated=#00000000
+chat_outBubbleSelectedOverlay=#33F2D28B
+chat_outPsaNameText=#9EBFA1
+chat_reactionServiceButtonBackgroundSelected=#F2D28B
+chat_reactionServiceButtonTextSelected=#13171E
+chat_recordedVoiceDarkerBackground=#1C222C
+chat_recordedVoicePlayPause=#F2D28B
+chat_recordedVoiceProgress=#728091
+chat_recordedVoiceProgressInner=#F2D28B
+chat_serviceBackgroundSelector=#20FFFFFF
+chat_stickerReplyLine=#D5C29C
+chat_stickerReplyNameText=#F5F6F8
+chats_sentError=#D9555D
+chats_sentErrorIcon=#FFFFFF
+chats_unreadCounterMutedText=#FFFFFF
+dialogGiftsBackground=#252D38
+fastScrollText=#13171E
+fill_RedDark=#B04046
+fill_RedNormal=#D9555D
+groupcreate_sectionShadow=#282F39
+switch2Track=#6D7582
+telegram_color=#F2D28B
+telegram_color_dialogsLogo=#F5F6F8
+telegram_color_text=#D5C29C
+topics_unreadCounter=#F2D28B
+topics_unreadCounterMuted=#6D7582
+wegram_dialogListBackground=#13171E
+wegram_folderSelectedBackground=#1FF2D28B
+wegram_searchFieldBackground=#252D38
+wegram_settingsPageBackground=#13171E
+windowBackgroundGrayShadow=#282F39
+windowBackgroundWhiteGrayText7=#B0B7C2
+WPS
+ÿØÿà JFIF      ÿâØICC_PROFILE   È    0  mntrRGB XYZ à        acsp                             öÖ     Ó-                                                   	desc   ğ   $rXYZ     gXYZ  (   bXYZ  <   wtpt  P   rTRC  d   (gTRC  d   (bTRC  d   (cprt  Œ   <mluc          enUS       s R G BXYZ       o¢  8õ  XYZ       b™  ·…  ÚXYZ       $   „  ¶ÏXYZ       öÖ     Ó-para        ff  ò§  Y  Ğ  
+[        mluc          enUS        G o o g l e   I n c .   2 0 1 6ÿÛ C 		
+
+	 "" $(4,$&1'-=-157:::#+?D?8C49:7ÿÛ C
+
+
+7%%77777777777777777777777777777777777777777777777777ÿÀ  Ğ" ÿÄ            ÿÄ 5  !1AQaq"2¡‘±BÁRÑğñ#á3Cbr‚ÿÄ               ÿÄ            A1ÿÚ   ? ü÷¯Òó“74ïÍÄé¤:Üş\x¿	Íßø=K™a.aêmõ”—? ·ûp~h%æRğ_“àÆnùi/ıKúë:w_S÷ÓO ±W5s³0     *      @  T       E@@   (  *    ¨ %RşÜü²ÖMeè Kƒ•8Q,:[„½xelN¶kï€H]Úü%€L“0Ÿò³ ú×^};dÇLèÚ|ÿ ÃWm±‚P[ç¶w™şVdç`cÔãtôîr¦óo&v é3sŸÊUÎ3Ù½~¶ÉÁöPNÒÜeo,Ş,SŸÂÎRcV/ò½ š‚ïE             AP  E@   T  P P ( € Š   *NÉVÀ<ı"çõLğ—2Ø‚…±NòKann1;ìÍÍ¹¤Ùd³–tîĞ/Hnf ¯üêß³Oîã¤¼ïv4fYŒàŞİÙ¼í6jã9™KñĞ1ª~¬ò÷3kW<$€¥ñäŸ€üh™ÇÄWôÖ³òÆ«™‰%´×'¾cş™şW|/vÍÙ¨@¡€      @@   PP @@ @€      •PP      ¬ÕÒ µoêÓó•f¯mÌAªE×§ıÓ>ÚÀ¶„† ‹&LnÔİDß8[ò¹N®A&á8%ÄÆWgbs0™ß{ÂmÈ5yçd²]üv'™|ò	mÕqIõùğ¶İğÌÚĞScòmg _,Ö³µß–m¿ßÓ¢YÎ¯â-bïmèá  È( €  ¨ ˆ     ¨  *    "-@   @(        €
+"‚   É @2z{ş¯êÚìº|ûM_ºÏ”TTUE‘¤›E…N@»ÎYÌé­ºK%¿ ¼€}]XÜêgtÎôÎlŞäÉnöçdüwIÆûÍÇ’mùíoøşÉãà’ïRî	ŒûïR1lu³Ó[õjÆ1áËWH¢ N@    L‚¡ P@      P@    PP @@@   PT P@  ¦TNÖÈ}‚é¸Õ/Êkı÷íe5o3Üål‘U(ÊyéeàÚ‚C}À(t©¶3Ÿ¨³>f~SÂßÕÀ›¹Ş<ÚxLc~p9Âg1g ^»ùM»^¹KÖ./Ù›Ì‹òšg»_ğ‚ú˜8ß{\¯.µŸêjšugN¥øs Ø ¨ 
+  €
+€¢€   @ EL€   T ¢  ¨  "   Š€"‚  " 
+‚ôU@@YÈ'ÚY»\3ğ.ÖyŒÒr‚÷†§Ë|VÁQo3²‡\/=pÏX]ğ	sÁÒÜı% œìêmğK™‹ÇÂuÿ >Ë¸7dòÏ6Ä³İ+Rfâq€göïWUöï±ªg17Æ(/êóásá/‰ræbÛqĞÕÔÕêi›zz}Óï‰ş\ıkNİ=9«Óş‹V¯nŞ¦¿n~¿ö•c—Ø‘D P   E@T @     TT  @ E@    ¨     €  "  
+   ¨¢^@ íU¨Î¹úø%è'8¼515g;1.ë7Qu\êµ6>ÆÀ—á/KõS°/ù7ÔÍß)ó³¿¯êú:ı9ş–şøyºóªjšîúuoŸÁœ[•Ñ;ÎÜ‚Ş2Í¶LÏÉ-Õnsò–ç /„Ø;Âé^ÃÕ¹×~=]yÑéè™“DşSĞôï­ëbb{¯6ìÎ«_	ªNÿ 
+¨  (r-ğ"   *
+ €    v  *U¨(  ‚ª(""      D  T      ENÀE %6) ÕÌ¿·«¯„Â	.<ycª7±Ë^:\íurŸáoûnA	n/·¾K‹„ïwÀ>¦')¿»›Å¿IŒjWmÖ]¶É‹/ÒMîàÕÚX˜ÿ ÈfówÉ÷È3gŞSÔ¾İ–§ËŸ¯ÆŸ ×ôºıšµgUÓ=¶-z8ÿ RLg7»„Õ¦éÕtİ¬å5EET   '"éâß„@QP T  PE@D  PT A   P      Z‚ˆ¨ ¢ˆ¢€ ”ø^ÄDÿ *a8²­Ï=%‚µftçá˜×§oˆ½a,ø^ò\gåF,µ«<mbÉ·3L]2ä	ç´¹&ÜòuÈ¢ãWÛ	Ï ú[~wŸá¬ƒ;ÛóÍ>º»¯Yå..,1¹‹Í©ÖbÌò1êiº´í³¥ç–5~ÛŒƒÍ35I[¼¹é¾ïRZéªoP PT€ªä¬!œĞB¢€"   
+ˆ €©@QE@  Q  T @ @  T    E@‚ •<´–
+šy]SªF¬Ùsğ‚¿åPÕ¼“bgo'F·› •x‰hïtõn4Ìs–µ{tãV«3Ó½^û²¯?2Ü¹ş¿wêÌo¯lªÏ[$ï„ããäÎ&@Oís²oµ±yæ~¹»æµªæ[y•7ÏvÚ»æ{s«œµÉî¸òß:r
+‡Òı€ ¼û'§5     A@A@@      P@¨
+Š€"€€    "    
+*
+@ €8Š^ Ìå¯öêgŠÖ™3}Üb Ï<ªoÜX¡Ñ¿p‡`rÏ©®iÓ1ºîx=¿õ ç›ªîé4ÙÓSLÛv±»Ô×âãí&Ò\u]9–í{®s\·|ûTnonı,ãşé¦Ëñ–´Ìí&h.{Ú¯Ÿâ'v^Ó¸«0’ï½KwÂË¸<Ş¼ısş£÷á™¾˜­vÍnLtQ]*c6} Î«¾<    ¨         ¨   *   € 
+€  €€(  ¨*   ¨ ¨ (€P(
+†yEœ–äÇ§ªş&ÌŞ[×ÿ ëÓ§lİÑYæ"ÌNUÕqËïuã]^î¸îšfà’5ñ•@6Àpİ®Ë¦Ì3£LÌÍü7%Õ<ÛWÛ=Øï.rÔÎygLñ7]»Æ~An>©vd·Ë6j ™ùX˜ó1V¬o6 ãıE÷z·§û+û³]tÍ®ÜƒzfØi5@»¦¹¾:MõF/”¦<4ŠbÏ    A   @     T   E@   P P  @r€
+€
+€( ¿bEÜ€%[ÊvŞ©W= ÍÊjñßmmËïjÅÙq¶z ëtœp¼ÚÍÒcådØí8ömwYãã”Ó1wj]8Æws¶Ë?nK™lÂ[¼“|Şsl-ÏÇ”Óû±™ÖLìı¼ÿ İÇUêó—]\O‡ŸUÏ©,òz—Lèÿ Ó‡©sê_£¯¥zï’_<ªc7‚Í¥¾vŒ¥Õ=ØêqòeEÀª‚‚"* 
+@     T    P   T @@@   @  T      &DÈ(F´iÍôôçV»İuëÎ­WÔš¥Õ™›#8A›ÏÀ¶
+|$ãeI·`v¨ ³èœ“€{4ß×tæ{£¤²ÜpÕôt[mÓfo2¹kÓ«MÛx~n¯şI¦\ıXÆÒÅÕæı¦™^í[çœt¶g„³72­»jÏ.öõ4ı»ë·N®÷=·_Km_‡-?.º9dâ]IğÖ½´Í6ow¨®vl“UÓ1w%Æ8Qfüp•&tğ²Ìî”TE@@   @Q Q   ( Š
+‚  €
+” @   @   
+ € *      ¢ Š™š½Ù½>7Ôº4Í2]\–æ‚İztçecß®ægõÃi¸36Ú-H¸ÛòÍOœQ2v ¼ÍÓü* ©ÒƒëmdcT—à–ÎÉsqÀ8zÙÓ½Ÿ5\â\=º´Ë¦Î|<¦mÌà¦›qú¾ÍSÎîZ}[¦â·ş§¾É8ì9ŸlëÓ·Ã§–5Ùí áÛ®Ÿ5Ç.Ş–ZìÓ¦fÔ´ş™îÕ3â1u]VÛsjúš´ê×ú3í›L§DS¿‚}e~”K³ËYJ"qÂå,Ø…J €  ( ˆ   € *   
+‚ˆ ¨  *    %T È  
+ € ˆ«4äFytôôãzI"ÛĞÍC*(š¦6jc¶5[@“´–bùÉŸÓœ}ökÏ?ÜğSOêÑîœwğÀ¨&ê p©ö"ÎŒo‚ü,âäB.÷”]º[æ¹Íz›âÇIã8ûM_ËëOw©q1á×F™ééÄ›ŞZõ4Léç,i¹Úó5İís¾¬eİs°<r\½sÿ ‹Òº1f­\ßŸÓzõQêhÏ§éã3ŒŞ£—©ªê·UæòV?Ë_|*/ÊÄ‹ò	ÕJ	„ï
+”
+  ‚    €  €  Š€       AP         “"äH¬äÍ‘œÖ²¤5_l›nêÕspÍÕ„Şr–å?§Ã8kK<p§®è¹œw<»j“İ?·Vó.2O—_Nû¥Ñ9æØö©œù]Ô[øH'`}Ü®øú@Ks“¬üäl–ñ“ò–ïò	«mR×;Í¿Ë¦­ØÕ3 ÷/§£_«êéôôiÎ­WO.z®¯é}ÿ Ó×êiÏúú§·Mÿ ¦^oÚUkúV§£úOÏO›ÿ V®ëÍY•®w$ø'·4Æé¯V8˜gDÕªÜÕG_ºÎ­}irõf©«¿³NAÒİ•›ÄÎÍÌ`Ä¼´Í €      "     €   "   (      -@T2€     
+   ¹@,ÜÛ2µ;VzLVùKà’H•¼3A×M²íµê¦vÅDó5K¯Lÿ ıO2Ùn+¤³Vúf1Ì84ÅÚ®l;ÊO¯îc<÷á9µAô:àL™ßiäÎà_)³ı×;ny å«“ÕÓ}=wMæ7¦gÔÓ¶wŒzú½Ş¾»sû»MTææ¬‰)>ÕÓ¦Kºí^—ìwå3ğpd^Ÿvœ3éæm[@ZÆ©á®RŠÊ€‚ ”  @T A    E@     P P@  JP  P     P : ]›Êİ¸dò—y”@fòŠ ²šu]:¦©ÌBwÖo§İ§ç‚W)ªé¹“}>ı<gyàYºEÇ
+>Ñ?Óšõj›Ü{sÂ©nZq1‡=³™ˆ·‹¼ò“ÅM»›xÁşSl¦­X€éı.?üÜIsœg6»îõ5jórïı?©§N½Z®ß¢áçbjã[/Lñ–¶TYxTŠæ§Ò¥ ¨…¡P@ @@   
+   € 
+Š™  @  Z‚ 
+   "    
+‚¨  ( € *  ”Î
+P\ôY²5±‘\í:[ÊY;T@%À€º¸†wF¬Ï«/pNAé²cN­?·W	Û?ÓYu{5æM[KâºYe²ÍáíûçÁ<ÏãàæyT>™ù\oÉws$í‹cW›áËÕÕ8œĞK®ûd—kÏÊÈÄßòÜß »©ºı¨½ğ™ß<QL”¿HPP   P  @ @  E@P@ P @  P   E QY¼ªv"v¨¢‚À,Æ7KJ‚%F‘n µ›rÏk6´K—²Ïõ4©9Ó¶¹ÿ /.‰Û·¥¯Ùª\Kæ^Ê¯o{ğœÎOãòX¨sKgˆ%ãh^sÓÍêkıWÏG«q¦ŞzpşŸGú¶‰e¹¼yAtÌjúÙÓznn|îév)éDÌÿ ÙÑ±ô R€ € €   P  J¨  ª ‚    %   E@  ((  Š€( ¨    " ¢Š@‰L+ n¤Âr*Ä¨dEé(”¢T
+—€ ¬Ü‘½srèá¹Æ+3jÖzØW·8›a;j¢Ûå%ß?ı1«W·á^¬Ó5Lo`1ê_~¬chëı5š5ë¶ã5{~ğá¡×Géš¬îcû¥V4ÇH˜Çò¨Ö(‹|œô¸ä)™ŞVÉàã¨°È€e”  P @ @      EE      E@ €  
+Š€ŠŠ% *‚§{pÍkUb  #xÎ$“k]4ÌC²xjø—ÇöT‹?€{k:µl[Ù×ê{fqú¯^gÔ×4m¿»º¹[íŞŞ×äÓ6‘ÒÉ4Iß5ŸF{µN·İnó(32Š…À—ì(~ Ø¾å(9Ş     "§@¢(  Q DQP   PT T  E@@ P     J Ti!yØÔ ÀÈwÕÓ7©£ikZ7· Ö™îë²™œq˜¿;ƒÓ›où®6ææîŞ»téÇûµ$øQ6ğÌ—-ÙÓÓîÕoÏNgLÆµê÷_ñAbïôŸù¹ÌP¾MÔÆ{Æ øÉSò¼ó¸&æôí ÎæÅä  ¨
+       (Š‚ € 
+€        ¨  € €
+€
+Š€"€ŠŠ   ‚@ª "  !D %»Dt“Û§7›1‰ˆÜ˜Œé–ÖúÛÉÍœÏ]¹¦İ§F.dìÕ¯:î«ŞíMRáŒy$íGO«³¯£<Ï—)v‘×FÚoĞ1yäÉ€¦bì“½Ã9Ÿ"˜Ü»Q\¡Ò 
+d@E@ @@Q           €¨  ¨
+  T   E@ @¨ Š
+ *¨ ABŠ""ˆ")UY/(ŒÏ1oêÔÖœiÓ‰Ïlé¦Ñ*Ô¼lªó¶Rìw9Â"Î<ÇOK:úÓş\úk_éôtÎîôUœ&zKUÆq‡}vÉ‡=2g>×«İªƒ8ì«nûl€c¾Lø†s1`*ñ¸Š"c¸UúKä<‚‚    ¢    €( *     "¢ÁDT TE@ EA P EA   P  ;PE2¨Š  ©&l×UçÉ¦nÎ7Û-(·9Ù)v›SnÑSîü­ãfnÿ pEÓ3ªO•õµg]Çá=>u_(=CXÄM<n¶Ìr¢ÌÏNÛÆdf]òß©,ô}-8Ÿ«:³æqÿ wji3Ñ7Û³µåYÆÉ±ùl³àÏƒ;'Eå:L¨	jóÂ  
+€  A@P      P T AT@     TPE@PUP P  EQr•b Ş8ıVğÄŞº[¿¶¦U¼l¼Dàí'ÎËv¹í9åUlÄ¸fß|5?»¨‹¦ş›òëı6&»êkãÓìy½G)6jÛ'úsoÚUuÕªÛ½&n©'i[ôe’ú¸ÛNÒüˆºõ[ÄÚLcÁ£õq×.{ù\Ë>Ek»Ó2çj²éÕû¯F6Î	ak=—€RTÉ\D» @       @P E       E@   *   ¨ !@P   @ DªÈ5£–ôÌê¬éÛN[Ó´·È*Sò¶l£Á§Oºïà¸7Óv®:YÍoW©5LwòÎ7ûûs„Æ&oàÓ;g}Z¶oO8Z×©úq¢gn~ÍsY’iß–mÍÍçÈ'&Q7‹Ÿ;¢‚íx¿İ7Ÿ0MVmÏÀ)/ö3/X¦s¿ !   
+€       ¨ ¨      @   A@@   @@   T EU D PF™@©Ø ’fhç ÕåjIºÿ  s"gÉ··•É¿%»ŞÒïÖrYœ-³N™'	êqgá5[4ûlå´Îútÿ OVgÎñ4èöÏloLÅÇ ôúÙôôéônœj—:şü87ªïnso9g¦ÜÏ¢¯hª‰Àÿ 6Y±ö r‹0_E•6è@QA€  Š€* ¹@      @   E@  P   QP@ A@D@DTP@ Z€… 78b:é€I±ô×{3İŠ%¸¸â¤ÆVï šzò·¾	Œs³:µqˆzînû'0õ/]Öôh³kıtÑ¾ÿ .²ÿ ôÆœM—MŒgÂ‘DNğµ1¾À,óĞ—Œ@S èÂ/Øãcn‹>@á  TPP  @  P  EA@  A  
+  Q  QP@Q@    DPS¡TA*U$ÍÑ;té-
+ğ©ò¨—	Êô—j	Ó7İ­[±ªíÂ+:4ûıIäz$ÄË—¡£Vú¸—g£WÀŒÍ±ÒñÁdóŸøK0£bïŸ¶ò½m±I¾İ,ÇåxÎ;NÁAkMİ{H¢* …¹¢ "ˆ €  €  ‚  
+      (€  €         * ¦@ ^”d
+ˆ‹¥;np*ÅM…a:àã7šÍêğ×å5bK 3n÷mœµoqÛ¦»‰~Xô¥ÕêDW¯F‰§F™Æ'ò—ÖíÉs‡<ˆ_›Ú é8Ù	xPéŸªÕß¶m;í²v·~±–~ÁbÆbË¾ğŠ€/J½8µı¨Š ¨"       
+"Š (€   
+   €€ *   ¨
+ ( ¨(  
+€(ÌE»@f¢ÔMÛŒÆà¡9¦KÀ‚^W­²Ÿ*,»î^?îÎvIzè»Mñ~×únu[½â&®1q²ú;\ÿ tíı>ÛvğÌAq¹ÍBv‰yù[çtçe™ßî_(”³•·5tâíAˆ±›1Z—lxœ5<ÖfõAo Ö™¾ın	¯lNç,—9¶÷D @               @TT     @       QD ¨†@ 5œ´S19%¥›O	nÀ—ƒŒ%¹úN İ4ÌLxcFŸv¯ˆêJ™2²Ìa"ñğcdã’|¬¶oÜQ3Š—áyKq,Lô—`jï£=Æc§§&©tùsšw°Ó6Ë^oƒnŠòº¿lùEõ6²xˆ2‚UÊ            @EE      @   @@P @ @Q AT"  ¨„Y<‚Èš¶é,ÚøO’& å1²ãà€Î6J×–A¿J~œõkygN&-}l—ÇÒKm¸ğ²g{v3¶& Ÿû^öIü,Ï@¸òoÎ³8KlíE™3¹1eŞÏ°	å>Õ­7Ûvné÷OtåÊO=½•šfàå-³èo×–k÷IµsÛ;Ğ];ê‘/î­if  ŠÔ A TP     (€€(€ªŠ‚  *ˆ¢¨ "* (¢ 
+ ˆ *
+¨    Š€*€ R àŞ}VÜ$¹Ú’\ïÀ-¹“·”Èåü¥È_DMLå«wLfÉ×VÚtcÂK‹pº±umÇL‘W¼õjï6é:Âò!~öYÆÿ İ1äüƒRñ.RéÌ,Îeå8Tj[ú%¿Ù%íe˜çì;fÍöIú¾téÏ3vé¬íŒ&ı2oEuÛ^Ÿe»ôòÙú°ôhıÎZôûuïöîÄÛò‰Êˆb¨  €       Š€ (      ˆª€ ¨" 
+‰@P   @AP@E
+°¼»+6NÚÉ*(¦6MÕ-€rjÇU6*ús÷j³‰ü³c¥İtãÅJ»¤ŞÇ4	ÏŸìu“¬ì—9‹Ø,J¢[“9L7$€i˜åv4ï¹w¦6\fî“æ(©.[Ô˜Æ3o•²NÜuê÷jÊİc3i•JŠª»ˆ(T¥AJ €  ( ˆ¨      €( € (€  @PT D P Q  P@"Š©@DPà"dKr‹&Â"çÑ&n;Ó'î¼OäÕm¶ÕÏ"r)Ÿğg–\òc±?İfße¶M°’sîØñ•Æ›ÊÏÆÀ¾VO'ÊÉº‰‹åqçuÆßF'@^1'á¬Ì^S|æ–åeÙ<âmÙœN@õ5cNo7hã}~fŸúfÿ nxÙ ‹E-" ¨       ª¨€€    @@   @TPPª€ ( ˆ*     (€
+Š  d0
+”&|ºoíÛšÇÓZ¯ğ	.Í|g]Ï
+œt[·%3;Ó¿4L~©eŸƒ8¥Şcÿ E¸å&ÆAÓv´í3×N·«wÙDÇÿ {¥Ûe»]Í¾@Ç‹·…‰§çe¹“=P;Ùt~ı3™›'/©Òı9ı}ÿ ıRzµ{õjÕyº³„ò’e¯°dÂàª*O•    Š D  P@Q   @P  D   P@ AEQPE   TT  T ¨ ¢€  3nê€†V²JºV¹/ëúRş­Xè»ÛIóÂÌá8Ÿ –íƒ8Ç‹Ñ–w÷Ih.Åñå-Çá.©1Asòe2|ƒÙ~M¶-Ûé.ê%ÚgÁ/ÇánóÅ% ™ÅÂ¥Ú\íŸÀ7§\Ón«½ëíÃW;ÜÖõí£jçœÄ5Ş‚a;@C*ÍØ
+ui **        €*(ˆ ¨( €  ¢            T  b ¨ €%á¦h#¼Ó‰%·{ôt{ıI?‡]_¦Ù|Š›Ngiô¨"_¦n.í_´·`bù»™gİÑv­<&x&àöŞ7;„ù"…ñ‚c²ã;^"c0Sì'ÌQ²bÚç.{u×‰éê·—5´YÇ'j,]’(Á)A0Íå«Y¢µ§g"!y  P@ @   @P @  @ U@@ P @  @ TEÊP D J´“7g°oÓÕìß«ş5Éfgòáªï·Şœº½9ñEb¦Zïâ³q2!˜ÆªÕã—;sq(ï›c+ó‘RêÛ2Ÿöñ`jÊYŒÏğg(lŸFÓîô]æÀ,Kr^>OWö|¹M=_ÛòçşáZÇÊÄùU¢ŠRo6¢¦«‹‚Ä¹ÿ rÁRò–Pè@ PE @    @E@  TPPT  @@ P   QP D Qtí-EÍöIöØß£«Û«íYK6äG}zqváÏ_7§Ô–O.zå¹Ç Æ«™&OÁƒìV¥/;%Ä°˜Á±·ºljSŞğ¢LæÉ–¦›‹ş	qsÓ{yäíŒö“™•»|¥èıK¼fo•Õ«:ùÚ3§:}	…†É^WƒH)YÄT´DE ¼2µ T  E      E @@  @ @      @     @   õ<fl-Î«E1±Œğv³ëq³ÎWF¿uºoi«kX— º¹:]\¦0Ù²ÎyMPŸ ²d»N–Êûe€õbuEœ{¶ğ˜Q1gòtl'Ã®©§NùËsòáëêÍÓ:QŒça¹ğÌ‹§mXÜşR,Æ@áeÁŞËÚ„/À•@Jµœ¨  aD   P èP      @@           E@            kMÄµ>š×údÑv³zÀ,¸2‹Äu2·~¬ÔIËV|‚EŸ&3ÚQqYOÈ=Vì‹å/Ú€&@Õq¦¼Ú·×^›ûn^]7{”ébéİqtÿ éBa¯¦g/ ±S•€2×Û7”
+Fr¹Ô j      
+   " *¢¥@        DP      È(    g1NÒ‚[ALä¨ØE@EëtY¾À²M÷ú4÷”§ Ô›|µ8O*MÆû¦æd<îS]¿ºóM½<šq—§×Õíôìæãg—@;i¸kÿ »3ËRÏ•¢Ÿ }1ní[ˆæ
+©P;@   @@  @U@                  @Q Q T QE  ·Œ$ä·pÈ—‘@; Å ^IÊEœƒ[Oø…¦íRq“>IñÂ‹&"É·ı’}­»| òÿ S«7ús3«}wwM;Pn^™›í¼n!€Çj¡iÅ¬ê¸DM^<³yKs@X©UŠ‘UjÚ€Š‚*„   P @   EA@ È     €¢(¢ €  ( €  
+    
+ 
+"ğ!Q@')Ù¾{0)ö™ÆD@¶2t•zù]æP¹ŞâiÍÚMêï.;ìŒLfæÕêå?
+Û7o¦5ëÄÕ«m¸gÔ×£©ªY"	¢në7Œúzn§I'@ÿ –§Îé&eşgÄ‚®x˜V{ùª#—©wÃ¦ªãw¨‹¶ ‚ª…¢*( ª 
+€ ¨
+       *   €  (" 
+      ¨(  ‚ **
+ªÊ‚ã¦W„\ˆ)wä€ß@îTŸxÎR l#QR.fëÄ“¹ëÕ¶û·uÍ:w®ZõË8QÇÔ¸²9é™Ì5Ë.ëéÌêAßDÛcá%´¹Ìªlœ¬Ç+1½ç3;\˜©z€Î»³“zï†V 
+ÔeADPT; TPP@T  EAE @  Q@    @     ¨( € € 
+(¬¯@ ¢
+¿FqÌC>h‘(-ğ$P:oÒísMã;±Ó®™4ÿ MuÛúµjÄŸ	U­z­ßê]3=·mÎøgVœÎ7Tr¿ªfÔô³5-ÓqÎpß§¦jÓ½À:c;Zºvë,ãV‹¾`ã¥%ãm×g¦s_ê\LNk:¿Lù5oR¨
+€)   ì P   @Q"€ ¨@P  E@A @       
+ €*   Š”  TP t  JŠ}‚gğ¾éÜLº|\³Ÿ+Æñs¶ò"ÙæÉe "‚Éî³Læ·ëYîöé¹Ó§eôeÓ§W«Ö¿5ÏíÚòÏ©n‰d»İ¿vÎ«Ã†n­Jã8š,ÓÎvbnÜŸ‚{®»¾&Ÿ)fÛ2g Ô«-é'˜]´åFuo­Rå©´·Ë•¹¨
+€* 
+ 
+Š         ˆ       €¨d      ( €€¢(   ( @(   `½¥'Ğ!`|¿	ÆÕ©±ó€Kšº³æğg€MZ~1Yût»í–½-2ú’jÍÓ7Õqo×—Óôı?C:nÓ]Ç›6ŸÙÇ­Õ¯V¯78Ysß÷H5ıEÆ>Ÿî¿ğã¦x]z®½w^­î«–ı-9¿[¨º[ëœ¦™ñ»rNÄgf¬ÆwİórmAc:·Ä]W	6¹½EÕÕ‰‡([›‘T@QP   T      @         T @  D    NE Z”Ÿv¸8¹jÍïmÀü™Üg8Îjİóü'ÒLä:z8ÿ KÕÕ|M3óúbíã_ÿ ’ówJ¬ãÃ[YÙ2¨ÌÚtşŒÎmÄsÓ.«$vÕí÷IÖ6Æp³û¤ÛÖ€Y¼İq²Oµ“~W4œqÒj»ì¾¦4èùçK–bƒA@T    P   TTP EA@€* P   Q @E          €‘@ @\ù;Ù!Àª}1úzØÛ;d¾ 3ÎêuV´Évám˜Ÿ	¥.ôFwµp•`:úSÛ.«õy«ãË^¦&4iÿ lşYÎÒŠY—é.qƒ‘ÎK}½¤fÜİ€ÑúµoÄcÖ¹²N#ZµI¢ãŸ."¨‘ArdP\Š   AETQ@A     È( ‹P E@PP@@ ¨ ‚            
+*(€ TéN…\~™Œ'GÒÁşŸø3ÆÆ0N~€bU©‘Kwá;*Íè7§m>îúg>Õ™§v7ğ"]“-`šfqıÁÚ~*ôŸwø;Ø²cÂ“¬‚j¶G=WÛ§æµ®Û©ËÔ¿« ÎØ@Q`, 
+Š(±@ PAP@E   TQP      ÄP    E@     @    Q@  äßŸ: }§äúí	åA.ízs5˜éNœöz—7&qË7<¬¹š“=±1³`ÜÚİ×ÓˆqAf.ÅÚìKÛ¯êÀ&»íŞ¸ósW^¬ß„€( ,„‹ ¾/+ P*( ¨  "ˆ   
+€    ¨     "€€ ¨ €ADP          E@ PDP ìá)Èğ}†@íiò€r³o@é¢{µc£ÔÕ3p¿³FÙÍÿ wpLã9Y-Æ37Ã{N ,’bgís·;Ü&;üávÛü—o‘YÕ«Û¥Âê·5¯SVvc¡‚€°P"¤P@PÓÎ@ @€    A   
+    (Š(    (          (        ¦ŞÄ .8Àp†ì²ã°KÃ6ô·Œ_SDù€ëëÜzÚôÎ®&>îöb'©®êÕuwn[Ó&3Uı×‰ğŠ·LÓ™9ìÁ&xÂ ½—ìÿ Îß×ôo£«Ûw–{´ÙÅ—‡RãOÍz½/Vkôç¡êêı9Î_ôßû<¾¿§¯Óõ,×;ÚõR\Zá­˜×©½L*,`*ÄP
+Úa  @P       PPT  QP@@ P  P   P  @ U @  TP  QQz: N×"
+¹ˆ%kĞÕìÕ«_sMÇİÙ›WLı?”6Û´fİï&¾´Î'òH+MsUæ¨	óÒÿ a;|½>©ı_£¯Òõ-ÿ WÓÑŸNçœtòg3+èú—Òõôz’ñwÇÓÔXóŸÔèÿ O××§™Ìú»Ç%EX‹mÏì!‘UYjfïAUDàTEA *
+*(*  
+ "     €¨€  €  €  ( " 
+   € ( ( Š ªl
+€-¨‡X1¹ o„
+";Oÿ \Õ'—«úŒéº=<şÍ2~R«˜º`iÛ…F³ÿ ‘~Qeÿ Êê“jC¼b\³ŒÆîé=Y5zzuOİ§kó:qvâïÅåÊÏmÚíÕEBŠ
+ ²5„ÂˆEˆ Q,@DQ   @    PE@      @T  @@  P @@ ì§y0(DD\%ÿ ¤Ñ5ÿ Q£Mã9kÖõ/«êë×q›rE·«®æLhÕÏÓwM\\m†§›3„‹ùTOµŸÂ/4¦µhºtû®$èÓêIéãÛú¼³8Şäø/®g9İ-È›‹1xóányÂ­6\†µéÌÏ†4Ğ\5'	ÓÈ,“p§ …¥¸Läe@                      TPE@  @ @  @ P€( :>Ìø? °å ÔÓ:Óúk§Lõuj»û,“ÎYÓ]=MÑôæSÿ —Vú§ı3şîRá"ºJ½nÌ­*’LôØ9YÂsq(ÍŞì¾ìY†~ ?uÆÑV8³áÆm]ôâjİ?ªÑ=?_V™Âj±9^ãßr¨ÖK|¤@keÙ˜Ô€²tY…› ‚Ë 
+p€       E  P           J¨ ( ¨         € /Ø ²dL‚×OGÛéÿ òëÿ oík‹êj’Kó|/­¯N½xÓ¶‰¶˜•RêÕ®İzíºµ\Ûy´Õ§3åWeF4W\í—.5f:i»X9ç@/füvüƒ  »| ~¾uİ:õc}3†Ñf­ÍWâ¥W=¸cVŸmu×¢úz±ªb³ftğ¨Æ™»XÜŸ-Î&•Æ+['[‚ad#@ÎµªáÎê´3á Q Q  @@P     PP@  @    @    S *   c ›Û‰7Vô~½KÏîƒ:õßGN¯N[5]µYzğã5U»Û”ÓÈ®’êñ³w)8UCÑuj½lçéêÎsãe×îõ8ı½9âé ôúz³1bş=+X¯EÜÀP`€ }  ¯§o©?ÓÕÿ üüW=ø¤¶\Î[õ'»NŸRM®ÖÏ(®Sœ79c¶”j§$Í±©¦ŞD$Ù5jöíÙ«T“g+È-¶óAEQ   AP @   @( ‚¨  ( €€  €  (      ¢V* ImÇkF‰«}Wg,úº½÷2bN'…×ªgx›}³vˆ®z¸M<µws¼ª=œÆ4néÔ¹ü6Mze‹ŒÌ³íÌ»Ø+–ùÚ½–¿vŸ£†©q‰	5Mæe‚=iÓ=Lsdo2÷°0  @ uô¬Õèzš;˜Ôä×¥q®{®×j•YÅµ¹¦iß_â&©í·Ë:®o•÷óí’1uj½¢ˆ˜     P          ª €  
+         Š (  *€   
+ ¥§ş[ûdü¢¡x¢j¿¦¨Å»0Õà“ÿ ßœß¥¶—IûvåÏÓı®˜ñ„Úéç|KÊI½ šsî½á¼o¶RKÖÍK>„féÌÅb]Z5q™zvÅñYÕ §Ğ DTfQ`7ë_Õ'3Ã›§¯1êÙÆ$ÿ }$
+¢€¢¢ˆ€            
+€ *
+¨** 
+*         
+    
+  @  @™·uov&&œ÷xDTKÃU›&*£ß†õÌzr~k:nû5û®àß§údYg=šv›-ßäfeên—m¬Ü3·Ø&©ŒÕÂkı³è.ÅÇ†§éÓ¾ş*7qxÙ‹°b('KÎİÑto¯LA¯ê1}Sİvs[eÕlâÒE 0 ‚        
+   
+€     *
+¨  ¨ … °          AT     €²fü"İ¦?¸¥·UÏöD¼XÓ7€r»z=Zã]ı)ú 7›¦í².ü$Çà-å|ìM·Æ`3œSWÉlÎa€>×¦?OÉ8Ø›pI9ÉY·›àUŞâåŸuÆ:ÉÑqà&ÜV¦ÿ 4¥Ñq«<mÂ.‰Rcˆ±"€)Ğ Š*    
+€        * 
+€                 Š€* * *   ¨Îsà¼ä¾Ğ31€Ë7dÉÕ;zsg\Ï§y,Ó'À,şäŞî“Å\õäl—…Ól»v–ãiÈ&4ã&qv¿ØÏ™ƒ9¿ ×7ám—c±8å¬‚Ûµâ9ê¹©®û¸ÊÍ ³ˆyÙzÙoÀ&ß&ó~Ó³~Á­µ|_—İŒ2³ š¦5Y<†¿Ü€«”ìó˜
+€( €€   @ PE @  @  @     @ @    @fÛ§Ê[š* P@©È9ócÓ.tÎm;W£Ò¹ôììâSÈÄ…N‰¸§<˜è^>Ä]<n–Igòq7ìÏÀ3'u©1öO°^!,Íÿ )Ñ6›º-œ¥ l*ú˜Æ‹3›7g8«ª~)ğ
+ ‚A@ @     @  @@  A Q P     E P(YpÈİµ:ú7ô×=MúW`t”¸Ï“ŒÃìdçrã>PU’ß£³Šºl™qçbã)ŸœœĞ4“ÎN$Ù ?„·ÁœÜÄ—¾ÀÍÇ…“¢ã ew@V¤÷fmå™²é¸Õ/ÊëİvxA°Q8  A    @@  @   @   PDT  A QQ@  P   P     Ö×¥.3<³©ÓÓŸ§ã‘”Û®Éâ™»ß´¿ÉôoœÇ'Ë_	,ÆğBUóv‰™¢\û¤À«2½äé&â5Öÿ Œ'šBä¤Û9¼¢Û·Ä@@EÕ½Ï˜–@P@**
+   €  Š    Š    Š  "€€ Š€¢€€ €  *                €”vv“våéÌêË·û­¼DÙo;'4Sl¯ÒJ·<áf¬s¸$Şx1eäÌßµ.Óöâ-ñ„€zå KÆÇK«ød
+8³ã"KŠ¡f$³´è        (      € €     *   ¨             Š€¨  €JÕI3A­Õ<Ú¹ÎRğBÕé7ì³šox‰ğgxR|—€Y´íI>@.õ>×le(©EûN„
+{T Şœ_NÎæñƒEÆ¦µL}TV@T    P T  @T  @  A T                      ´Ñ;5òÖ™‰­+ö ïx —âLíµ/È%NÖğ™Û`jmµY¼Âvy ×YØ›§+‹€ÆRo±¸ Q¾}ú¬5şÛ*TePE@    @         P@        Q@      E@   	Èq>A9»ºN#¹£è€"ò'@S(\
+›Cè¤äF°²¢‚È™ EÊrˆ¹ò  ^ZŸ¶ı2ºyÇ”NÕT B    €  
+€‚(€(
+ Š   ‚      ‚€ ( ( €     * *  ¥^’oEoLÄX¸X}€	Ğ^g –ô³”»,äü,ñ”YŞ@†èÔ/÷F¸©DC!yØŸ'€¦@
+Š—`.ó=ö‹§”ETQ@      A@         E @A@A@@   PAP PA@E E    @  T ^"è‰xkO ÔTŠgĞ
+€|—o’”ğ°yÈ€P@£3d²›ô^6_ NÀä¹OîˆŠ ¨ ( €‚€€  ‚ (ˆ*    
+      €           € € €
+RZ›2Üä	ÊÀ€„€…0`   	­3~ğÿÙ
+WPE

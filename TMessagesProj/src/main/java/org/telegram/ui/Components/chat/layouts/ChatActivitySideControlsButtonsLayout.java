@@ -234,7 +234,8 @@ public class ChatActivitySideControlsButtonsLayout extends FrameLayout implement
                 resourcesProvider,
                 blurredBackgroundDrawableViewFactory,
                 colorProvider,
-                buttonIcons[buttonId]
+                buttonIcons[buttonId],
+                buttonId == BUTTON_PAGE_DOWN
             );
 
             button.setPivotX(dp(size / 2f));

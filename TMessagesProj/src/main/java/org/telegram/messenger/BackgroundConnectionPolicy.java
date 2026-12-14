@@ -15,6 +15,7 @@ import java.util.concurrent.atomic.AtomicReferenceArray;
 /** Shared settings for account-specific connections and the app-wide foreground service. */
 public final class BackgroundConnectionPolicy {
     public static final int MAX_BACKGROUND_CONNECTIONS = 10;
+    private static final long LOGOUT_TIMEOUT_MS = 12_000;
 
     public enum ChangeResult {
         APPLIED,
@@ -41,6 +42,9 @@ public final class BackgroundConnectionPolicy {
     private static volatile int loginAccounts;
     private static volatile int callAccounts;
     private static volatile int workingAccounts;
+    private static volatile int retiringAccounts;
+    // Only a confirmed local logout may hold this allowance across account retirement.
+    private static final LogoutLease[] logoutLeases = new LogoutLease[UserConfig.MAX_ACCOUNT_COUNT];
     private static final int[] workCounts = new int[UserConfig.MAX_ACCOUNT_COUNT];
     private static final int[] workGenerations = new int[UserConfig.MAX_ACCOUNT_COUNT];
     private static final ThreadLocal<WorkLease> workContext = new ThreadLocal<>();
@@ -250,7 +254,69 @@ public final class BackgroundConnectionPolicy {
 
     public static boolean allowsNetwork(int account) {
         return allowsAutomaticNetwork(account)
-                || validAccount(account) && (workingAccounts & (1 << account)) != 0;
+                || validAccount(account) && ((workingAccounts | retiringAccounts) & (1 << account)) != 0;
+    }
+
+    static LogoutLease beginLogout(int account, ConnectionsManager connection) {
+        final LogoutLease lease;
+        synchronized (accountLock) {
+            if (!UserConfig.isAccountActivated(account) || logoutLeases[account] != null) {
+                return null;
+            }
+            lease = new LogoutLease(account, connection);
+            logoutLeases[account] = lease;
+            retiringAccounts |= 1 << account;
+        }
+        updateConnectionAllowance(account);
+        Utilities.stageQueue.postRunnable(lease.timeout, LOGOUT_TIMEOUT_MS);
+        return lease;
+    }
+
+    public static void finishPendingLogout(int account) {
+        if (!validAccount(account)) {
+            return;
+        }
+        final LogoutLease lease;
+        synchronized (accountLock) {
+            lease = logoutLeases[account];
+        }
+        if (lease != null) {
+            lease.finish(false);
+        }
+    }
+
+    static final class LogoutLease {
+        private final int account;
+        private final ConnectionsManager connection;
+        private final Runnable timeout = () -> finish(false);
+
+        private LogoutLease(int account, ConnectionsManager connection) {
+            this.account = account;
+            this.connection = connection;
+        }
+
+        void runIfCurrent(Runnable action) {
+            synchronized (accountLock) {
+                if (logoutLeases[account] == this) {
+                    action.run();
+                }
+            }
+        }
+
+        boolean finish(boolean serverConfirmed) {
+            synchronized (accountLock) {
+                if (logoutLeases[account] != this) {
+                    return false;
+                }
+                logoutLeases[account] = null;
+                retiringAccounts &= ~(1 << account);
+                // Queue the native cleanup before another login may use this account slot.
+                connection.cleanup(!serverConfirmed);
+            }
+            Utilities.stageQueue.cancelRunnable(timeout);
+            updateConnectionAllowance(account);
+            return true;
+        }
     }
 
     static boolean allowsAutomaticNetwork(int account) {

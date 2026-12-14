@@ -1,0 +1,96 @@
+package org.telegram.messenger;
+
+import org.json.*;
+import org.telegram.ui.bots.WebViewRequestProps;
+import java.util.*;
+
+import static org.telegram.messenger.WegramPrivateChatProtectionStore.*;
+import static org.telegram.messenger.WegramSyncRules.*;
+
+// The news store is a test double. Its normalizer and limits come from production.
+final class WegramNewsFollowing {
+    // NORMALIZE
+    static List<String> words = List.of("local");
+    static Runnable beforeRead;
+    static void readWords(int slot, long owner, long session, Utilities.Callback<List<String>> done) {
+        if (beforeRead != null) beforeRead.run();
+        done.run(words);
+    }
+    static void setWords(int slot, long owner, long session, List<String> prior, List<String> next,
+                         Utilities.Callback<WegramKeywordPersistence.Result> done) {
+        if (!new LocalAccountSession(slot, owner, session).isCurrent() || !prior.equals(words)) throw new AssertionError();
+        words = List.copyOf(next);
+        done.run(WegramKeywordPersistence.Result.SAVED);
+    }
+}
+
+public class WegramSyncRulesFixture {
+    private static int checks;
+    private static void check(boolean ok, String name) {
+        if (!ok) throw new AssertionError(name);
+        checks++;
+    }
+
+    private static WebViewRequestProps request() {
+        return WebViewRequestProps.of(2, 42, 42, null, null, 1, 0, 0, false, null, false, null, null, 0, false, false);
+    }
+
+    public static void main(String[] args) throws Exception {
+        UserConfig.accounts[2] = new UserConfig(101, 5);
+        WebViewRequestProps first = request();
+        check(first.isCurrentLogin() && first.equals(request()), "same login can restore its own tab");
+        Settings enabled = new Settings(true, Action.BLOCK_AND_DELETE_CHAT, true, "old", "keep", Set.of(77L));
+        save(2, 101, 5, 0, enabled, result -> check(result.error == null, "seed policy"));
+        JSONObject payload = new JSONObject().put("names", "new").put("messages", "")
+                .put("news", new JSONArray(List.of("newspaper")));
+        check(validate(payload), "valid rules");
+        check(!validate(new JSONObject().put("allowlist", new JSONArray())), "no allowlist injection");
+        check(!validate(new JSONObject().put("enabled", true)), "no activation");
+        check(!validate(new JSONObject().put("names", "/[/")), "invalid regex");
+        check(!validate(new JSONObject().put("news", new JSONArray().put(3))), "no type coercion");
+        check(!validate(new JSONObject().put("news", new JSONArray(List.of("X", "x")))), "normalized duplicates");
+        check(!validate(new JSONObject().put("news", new JSONArray(List.of("X".repeat(257))))), "word length");
+        check(!validate(new JSONObject().put("messages", "x\n".repeat(101))), "per-list limit");
+        check(needsProtectionOff(2, payload), "refuse changing active policy");
+        checkProtectionOff(2, 101, 5, payload, off -> check(Boolean.TRUE.equals(off), "preflight"));
+        restore(2, 101, 5, payload, ok -> check(!ok, "active destructive policy not changed"));
+        check(WegramNewsFollowing.words.equals(List.of("local")), "preflight leaves both stores alone");
+        JSONObject newsOnly = selected(payload, false, true);
+        check(!hasProtection(newsOnly) && hasNews(newsOnly), "news selection");
+        restore(2, 101, 5, newsOnly, ok -> check(ok, "news only with active protection"));
+        check(WegramNewsFollowing.words.equals(List.of("newspaper")), "selected list replaced");
+        save(2, 101, 5, cached(2).revision, new Settings(false, enabled.action, true, "old", "keep", enabled.allowlist),
+                result -> check(result.error == null, "disable explicitly"));
+        JSONObject protectionOnly = selected(payload, true, false);
+        check(!hasNews(protectionOnly) && hasProtection(protectionOnly), "protection selection");
+        restore(2, 101, 5, protectionOnly, ok -> check(ok, "restore rules"));
+        Settings s = cached(2).settings;
+        check("new".equals(s.nameRules) && "keep".equals(s.messageRules), "empty list preserves local value");
+        check(!s.enabled && s.action == enabled.action && s.dangerConsent && s.allowlist.equals(enabled.allowlist),
+                "sensitive local fields preserved");
+        restore(2, 101, 5, new JSONObject().put("news", new JSONArray()), ok -> check(ok, "empty snapshot"));
+        check(WegramNewsFollowing.words.equals(List.of("newspaper")), "empty list preserves news");
+        exportRules(2, 101, 5, json -> check(json.length() == 3 && validate(json) && hasNews(json) && hasProtection(json),
+                "export only three allowed text fields"));
+        WegramNewsFollowing.beforeRead = () -> {throw new AssertionError("unselected news store was read");};
+        exportRules(2, 101, 5, true, false, json -> check(hasProtection(json) && !hasNews(json), "export protection only"));
+        exportRules(2, 101, 5, false, false, json -> check(json.length() == 0, "export neither"));
+        WegramNewsFollowing.beforeRead = null;
+        save(2, 101, 5, cached(2).revision, new Settings(false, enabled.action, true, "  \n\t ", "\r\n", enabled.allowlist),
+                result -> check(result.error == null, "empty editor lines accepted"));
+        exportRules(2, 101, 5, json -> check(validate(json) && hasNews(json) && !hasProtection(json),
+                "empty protection lines must not break the other selected sections"));
+        invalidate(2);
+        exportRules(2, 101, 5, false, true, json -> check(hasNews(json) && !hasProtection(json) && cached(2) == null,
+                "unselected protection store was not read"));
+        UserConfig.accounts[2] = new UserConfig(101, 6);
+        check(!first.isCurrentLogin() && !first.equals(request()), "same UID new generation rejects old tab");
+        restore(2, 101, 5, payload, ok -> check(!ok, "old generation cannot restore"));
+        WebViewRequestProps second = request();
+        WegramNewsFollowing.beforeRead = () -> UserConfig.accounts[2] = new UserConfig(202, 6);
+        exportRules(2, 101, 6, json -> check(json == null, "slot replaced between reads"));
+        check(!second.isCurrentLogin() && !second.equals(request()), "new UID rejects previous tab");
+        check(checks == 34, "every callback returned, count=" + checks);
+        System.out.println("PASS " + checks + " snapshot, authorization and account reuse checks");
+    }
+}

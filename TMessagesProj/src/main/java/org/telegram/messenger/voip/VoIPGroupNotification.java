@@ -28,6 +28,7 @@ import org.telegram.messenger.FileLog;
 import org.telegram.messenger.LocaleController;
 import org.telegram.messenger.MessageObject;
 import org.telegram.messenger.MessagesController;
+import org.telegram.messenger.NotificationAccountIdentity;
 import org.telegram.messenger.R;
 import org.telegram.tgnet.ConnectionsManager;
 import org.telegram.tgnet.TLObject;
@@ -174,8 +175,8 @@ public class VoIPGroupNotification {
 
         final Intent intent = new Intent(context, LaunchActivity.class)
             .setAction("voip")
-            .putExtra("group_call_invite_msg_id", msg_id)
-            .putExtra("currentAccount", account);
+            .putExtra("group_call_invite_msg_id", msg_id);
+        NotificationAccountIdentity.attach(intent, account);
         final Notification.Builder builder = new Notification.Builder(context)
             .setContentTitle(LocaleController.getString(R.string.VoipGroupInCallBranding))
             .setSmallIcon(R.drawable.call)
@@ -183,7 +184,7 @@ public class VoIPGroupNotification {
                 PendingIntent.getActivity(
                     context, 0,
                     intent,
-                    PendingIntent.FLAG_MUTABLE | PendingIntent.FLAG_CANCEL_CURRENT
+                    PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_CANCEL_CURRENT
                 )
             );
         SharedPreferences nprefs = MessagesController.getGlobalNotificationsSettings();
@@ -252,26 +253,22 @@ public class VoIPGroupNotification {
                 PendingIntent.FLAG_MUTABLE | PendingIntent.FLAG_CANCEL_CURRENT
             );
 
-        final Intent answerIntent = new Intent(context, VoIPActionsReceiver.class);
-        answerIntent.setAction(context.getPackageName() + ".ANSWER_CALL");
-        answerIntent.putExtra("call_id", call_id);
-        answerIntent.putExtra("group_call_invite_msg_id", msg_id);
-        answerIntent.putExtra("currentAccount", account);
         CharSequence answerTitle = LocaleController.getString(R.string.VoipAnswerCall);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
             answerTitle = new SpannableString(answerTitle);
             ((SpannableString) answerTitle).setSpan(new ForegroundColorSpan(0xFF00AA00), 0, answerTitle.length(), 0);
         }
+        final Intent answerIntent = new Intent(context, LaunchActivity.class)
+            .setAction("voip_answer")
+            .putExtra(LaunchActivity.EXTRA_VOIP_ANSWER_TOKEN, LaunchActivity.VOIP_ANSWER_TOKEN)
+            .putExtra("group_call_invite_msg_id", msg_id);
+        NotificationAccountIdentity.attach(answerIntent, account);
         final PendingIntent answerPendingIntent =
             PendingIntent.getActivity(
                 context,
                 0,
-                new Intent(context, LaunchActivity.class)
-                    .setAction("voip_answer")
-                    .putExtra(LaunchActivity.EXTRA_VOIP_ANSWER_TOKEN, LaunchActivity.VOIP_ANSWER_TOKEN)
-                    .putExtra("group_call_invite_msg_id", msg_id)
-                    .putExtra("currentAccount", account),
-                PendingIntent.FLAG_MUTABLE | PendingIntent.FLAG_CANCEL_CURRENT
+                answerIntent,
+                PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_CANCEL_CURRENT
             );
 
         builder.setPriority(Notification.PRIORITY_MAX);

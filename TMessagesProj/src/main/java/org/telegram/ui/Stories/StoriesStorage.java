@@ -12,6 +12,7 @@ import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.BuildVars;
 import org.telegram.messenger.DialogObject;
 import org.telegram.messenger.FileLog;
+import org.telegram.messenger.LocalAccountSession;
 import org.telegram.messenger.MessageObject;
 import org.telegram.messenger.MessagesController;
 import org.telegram.messenger.MessagesStorage;
@@ -212,35 +213,34 @@ public class StoriesStorage {
         }
     }
 
-    public void putStoryInternal(long dialogId, TL_stories.StoryItem storyItem) {
-        SQLiteDatabase database = storage.getDatabase();
-        try {
-            SQLitePreparedStatement state = database.executeFast("REPLACE INTO stories VALUES(?, ?, ?, ?)");
-            if (storyItem instanceof TL_stories.TL_storyItemDeleted) {
-                FileLog.e("putStoryInternal: try write deleted story");
-                return;
+    // Only merge translation fields into a row that still has the requested caption.
+    // An edit or deletion queued while translation was running must take precedence.
+    public void updateStoryTranslation(LocalAccountSession login, long dialogId, int storyId, String caption,
+                                       Utilities.Callback<TL_stories.StoryItem> update) {
+        if (login.account() != currentAccount || !login.isCurrent() || dialogId == 0) return;
+        storage.getStorageQueue().postRunnable(() -> {
+            if (!login.isCurrent()) return;
+            SQLitePreparedStatement state = null;
+            NativeByteBuffer params = null;
+            try {
+                TL_stories.StoryItem stored = getStoryInternal(dialogId, storyId);
+                if (stored == null || stored instanceof TL_stories.TL_storyItemDeleted
+                        || !TextUtils.equals(caption, stored.caption)) return;
+                update.run(stored);
+                params = StoryCustomParamsHelper.writeLocalParams(stored);
+                if (params == null || !login.isCurrent()) return;
+                state = storage.getDatabase().executeFast("UPDATE stories SET custom_params = ? WHERE dialog_id = ? AND story_id = ?");
+                state.bindByteBuffer(1, params);
+                state.bindLong(2, dialogId);
+                state.bindInteger(3, storyId);
+                state.step();
+            } catch (Exception e) {
+                FileLog.e(e);
+            } finally {
+                if (state != null) state.dispose();
+                if (params != null) params.reuse();
             }
-            state.bindLong(1, dialogId);
-            state.bindLong(2, storyItem.id);
-
-            NativeByteBuffer data = new NativeByteBuffer(storyItem.getObjectSize());
-            storyItem.serializeToStream(data);
-            state.bindByteBuffer(3, data);
-            NativeByteBuffer nativeByteBuffer = StoryCustomParamsHelper.writeLocalParams(storyItem);
-            if (nativeByteBuffer != null) {
-                state.bindByteBuffer(4, nativeByteBuffer);
-            } else {
-                state.bindNull(4);
-            }
-            if (nativeByteBuffer != null) {
-                nativeByteBuffer.reuse();
-            }
-            state.step();
-            data.reuse();
-            state.dispose();
-        } catch (Exception e) {
-            FileLog.e(e);
-        }
+        });
     }
 
     public void saveAllStories(ArrayList<TL_stories.PeerStories> user_stories, boolean isNext, boolean hidden, Runnable callback) {
@@ -313,34 +313,25 @@ public class StoriesStorage {
     }
 
     private TL_stories.StoryItem getStoryInternal(long user_id, int storyId) {
-        SQLiteDatabase database = storage.getDatabase();
         SQLiteCursor cursor = null;
-        TL_stories.StoryItem storyItem = null;
+        NativeByteBuffer data = null, params = null;
         try {
-            cursor = database.queryFinalized(String.format(Locale.US, "SELECT data, custom_params FROM stories WHERE dialog_id = %d AND story_id = %d", user_id, storyId));
-
-            if (cursor.next()) {
-                NativeByteBuffer data = cursor.byteBufferValue(0);
-                NativeByteBuffer customData = cursor.byteBufferValue(1);
-                if (data != null) {
-                    storyItem = TL_stories.StoryItem.TLdeserialize(data, data.readInt32(true), true);
-                    storyItem.dialogId = user_id;
-                    data.reuse();
-                }
-                if (storyItem != null) {
-                    StoryCustomParamsHelper.readLocalParams(storyItem, customData);
-                }
-                if (customData != null) {
-                    customData.reuse();
-                }
-            }
-            cursor.dispose();
-        } catch (SQLiteException e) {
+            cursor = storage.getDatabase().queryFinalized("SELECT data, custom_params FROM stories WHERE dialog_id = ? AND story_id = ?", user_id, storyId);
+            if (!cursor.next() || (data = cursor.byteBufferValue(0)) == null) return null;
+            TL_stories.StoryItem item = TL_stories.StoryItem.TLdeserialize(data, data.readInt32(true), true);
+            item.dialogId = user_id;
+            params = cursor.byteBufferValue(1);
+            StoryCustomParamsHelper.readLocalParams(item, params);
+            return item;
+        } catch (Exception e) {
             FileLog.e(e);
+            return null;
+        } finally {
+            if (data != null) data.reuse();
+            if (params != null) params.reuse();
+            if (cursor != null) cursor.dispose();
         }
-        return storyItem;
     }
-
 
     public void getStories(long dialogId, Utilities.Callback<TL_stories.PeerStories> consumer) {
         storage.getStorageQueue().postRunnable(() -> {

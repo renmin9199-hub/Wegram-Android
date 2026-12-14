@@ -4,7 +4,9 @@ import android.content.Context;
 import android.content.SharedPreferences;
 
 public class SharedPrefsHelper {
-    private static String WEB_VIEW_SHOWN_DIALOG_FORMAT = "confirm_shown_%d_%d";
+    private static String webViewKey(LocalAccountSession login, long botId) {
+        return "confirm_shown_" + login.account() + "_" + login.owner() + "_" + botId;
+    }
 
     private static SharedPreferences webViewBotsPrefs;
 
@@ -13,11 +15,13 @@ public class SharedPrefsHelper {
     }
 
     public static boolean isWebViewConfirmShown(int currentAccount, long botId) {
-        return webViewBotsPrefs.getBoolean(String.format(WEB_VIEW_SHOWN_DIALOG_FORMAT, currentAccount, botId), false);
+        LocalAccountSession login = LocalAccountSession.capture(currentAccount);
+        return login.isCurrent() && webViewBotsPrefs.getBoolean(webViewKey(login, botId), false);
     }
 
     public static void setWebViewConfirmShown(int currentAccount, long botId, boolean shown) {
-        webViewBotsPrefs.edit().putBoolean(String.format(WEB_VIEW_SHOWN_DIALOG_FORMAT, currentAccount, botId), shown).apply();
+        LocalAccountSession login = LocalAccountSession.capture(currentAccount);
+        if (login.isCurrent()) webViewBotsPrefs.edit().putBoolean(webViewKey(login, botId), shown).apply();
     }
 
     public static void cleanupAccount(int account) {

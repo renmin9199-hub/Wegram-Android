@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="WgKeywordAdd">Add Keywords</string>
+    <string name="WgKeywordEdit">Edit Keywords</string>
+    <string name="WgKeywordCurrent">Current Keywords (%1$d/%2$d)</string>
+    <string name="WgKeywordClear">Clear Keywords</string>
+    <string name="WgKeywordSeparator">", "</string>
+    <string name="WgKeywordEmpty">No keywords yet.</string>
+    <string name="WgKeywordInstructions">Separate multiple keywords with commas. Keywords can be added or edited in bulk.</string>
+    <string name="WgKeywordRegexInstructions">Plain keywords match when contained in the text. Use /expression/ for a regular expression.</string>
+    <string name="WgKeywordAdded">Added %1$d keywords. Total: %2$d.</string>
+    <string name="WgKeywordUpdated">Keywords updated. Total: %1$d.</string>
+    <string name="WgKeywordClearConfirm">Clear all keywords?</string>
+    <string name="WgKeywordCleared">All keywords cleared.</string>
+    <string name="WgKeywordNoNew">No new keywords to add.</string>
+    <string name="WgKeywordUnchanged">No changes made.</string>
+    <string name="WgKeywordLimit">Maximum %1$d keywords allowed. Please reduce the number and try again.</string>
+    <string name="WgKeywordInvalidRegex">Invalid regular expression. Please correct it and try again.</string>
+    <string name="WgKeywordInvalidLiteral">A plain keyword must contain at least one letter or number.</string>
+    <string name="WgKeywordCheckEntry">Check keyword %1$d.</string>
+    <string name="WgKeywordTooLong">One or more keywords are too long. Please shorten them and try again.</string>
+    <string name="WgKeywordSaveFailed">Failed to save. Existing keywords remain unchanged. Please try again.</string>
+    <string name="WgKeywordResultUnknown">Unable to confirm the save result. Please try again later.</string>
+    <string name="WgKeywordLoadFailed">Unable to load keywords. Please try again.</string>
+    <string name="WgKeywordStale">Keywords changed elsewhere. Review your changes and try again.</string>
+</resources>

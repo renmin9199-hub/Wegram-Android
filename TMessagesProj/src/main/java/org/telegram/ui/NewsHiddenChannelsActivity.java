@@ -57,8 +57,12 @@ public class NewsHiddenChannelsActivity extends UniversalFragment {
         this.onChanged = onChanged;
     }
 
+    private org.telegram.messenger.LocalAccountSession login;
+
     @Override
     public boolean onFragmentCreate() {
+        login = org.telegram.messenger.LocalAccountSession.capture(currentAccount);
+        if (!login.isCurrent()) return false;
         // the device's copy shows until the server answers
         hidden.addAll(NewsSettings.getHiddenChannels(currentAccount));
         count = hidden.size();
@@ -74,6 +78,7 @@ public class NewsHiddenChannelsActivity extends UniversalFragment {
 
     /** The first page (reset: for the current query) or the next one. */
     private void load(boolean reset) {
+        if (!login.isCurrent() || isFinished) return;
         if (reset) {
             if (requestId != 0) getConnectionsManager().cancelRequest(requestId, true);
             requestId = 0;
@@ -90,6 +95,7 @@ public class NewsHiddenChannelsActivity extends UniversalFragment {
         req.limit = PAGE;
         final boolean first = TextUtils.isEmpty(req.offset);
         requestId = getConnectionsManager().sendRequest(req, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
+            if (!login.isCurrent() || isFinished) return;
             requestId = 0;
             loading = false;
             if (!TextUtils.equals(q, TextUtils.isEmpty(query) ? null : query)) return;
@@ -234,6 +240,7 @@ public class NewsHiddenChannelsActivity extends UniversalFragment {
         if (!hidden.remove(chatId)) return;
         count = Math.max(0, count - 1);
         if (count == 0) leavingEmpty = true;
+        if (!login.isCurrent() || isFinished) return;
         NewsSettings.setChannelHidden(currentAccount, chatId, false, error -> {
             if (error == null) return;
             // the server kept it hidden: back in the list (and on the device), with the error

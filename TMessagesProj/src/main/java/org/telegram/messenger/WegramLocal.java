@@ -58,8 +58,25 @@ public final class WegramLocal {
     }
 
     static void retryConfirmedDeletion(long userId, int slot, String sessionId) {
-        Utilities.globalQueue.postRunnable(() -> AndroidUtilities.runOnUIThread(() ->
-                MessagesController.getInstance(slot).performConfirmedAccountDeletion(userId, sessionId, null)), DELETION_RETRY_DELAY);
+        Utilities.globalQueue.postRunnable(() -> AndroidUtilities.runOnUIThread(() -> {
+            if (recordConfirmedDeletion(userId, slot, sessionId)) {
+                finishConfirmedDeletion(userId, slot, sessionId, null);
+            } else {
+                retryConfirmedDeletion(userId, slot, sessionId);
+            }
+        }), DELETION_RETRY_DELAY);
+    }
+
+    static void finishConfirmedDeletion(long owner, int slot, String session, Utilities.Callback<Boolean> completion) {
+        UserConfig config = UserConfig.getAccountForDisplay(slot);
+        if (config.matchesLoginSession(owner, session)
+                && !MessagesController.getInstance(slot).logoutDeletedAccountIfCurrent(owner, session)) {
+            // The slot still belongs to the deleted session, and its durable logout failed.
+            retryConfirmedDeletion(owner, slot, session);
+            if (completion != null) completion.run(false);
+            return;
+        }
+        clearDeletedAccountData(owner, completion);
     }
 
     private static synchronized boolean persistDeletionMarker(long userId, String marker) {
@@ -116,8 +133,17 @@ public final class WegramLocal {
 
     private static void finishDeletionStores(long userId, Utilities.Callback<Boolean> completion, String marker, boolean written) {
         try {
+            // Resolve the biometric aliases while the owner's preferences still exist.
+            written &= org.telegram.ui.bots.BotAccountState.clearDeletedOwner(userId);
+            written &= FeedReports.clearDeletedOwner(userId);
+            SharedPreferences oldRingtones = ApplicationLoader.applicationContext.getSharedPreferences(
+                    "ringtones_pref_" + userId, Context.MODE_PRIVATE);
+            written &= commitDeletion(oldRingtones, oldRingtones.edit().clear());
             for (String section : new String[]{"notes", "targets", "managed_folder", "forward_errors", "chat_behavior",
-                    WegramDeletedDialogsCleanup.FAILURE_STORE, WegramPrivateChatProtectionStore.SECTION}) {
+                "article_positions", "wallet_topup_info",
+                "native_settings", "gallery_users", "gallery_groups", "gallery_channels", "download_presets",
+                "native_news", "ai_local", "bot_location", "bot_biometry", "bot_downloads",
+                WegramDeletedDialogsCleanup.FAILURE_STORE, WegramPrivateChatProtectionStore.SECTION}) {
                 written &= deleteOwnerSettings(section, userId);
             }
             SharedPreferences downloads = settings("download", 0);
@@ -148,10 +174,7 @@ public final class WegramLocal {
                     int slot = Integer.parseInt(marker.substring(0, separator));
                     if (owner <= 0 || slot < 0 || slot >= UserConfig.MAX_ACCOUNT_COUNT) continue;
                     String session = marker.substring(separator + 1);
-                    AndroidUtilities.runOnUIThread(() -> {
-                        MessagesController.getInstance(slot).logoutDeletedAccountIfCurrent(owner, session);
-                        clearDeletedAccountData(owner, null);
-                    });
+                    AndroidUtilities.runOnUIThread(() -> finishConfirmedDeletion(owner, slot, session, null));
                 } catch (NumberFormatException ignored) {
                     // Only records written by recordConfirmedDeletion are actionable.
                 }

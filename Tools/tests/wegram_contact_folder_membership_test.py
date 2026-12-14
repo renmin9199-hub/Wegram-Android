@@ -36,12 +36,15 @@ def main():
     assert "matchesFolder(dialogId)" in block(search, "private int appendPage(")
 
     check_sqlite_migration(store)
-    limits = re.findall(r"private static final int MAX_MEMBERS_PER_\w+ = [\d_]+;", store)
+    limits = re.findall(r"(?:private|public) static final int MAX_(?:MEMBERS_PER_\w+|NAME_LENGTH) = [\d_]+;", store)
+    assert "parseBackup(json)" in block(store, "public boolean restoreBackup(")
+    assert "normalizeName(" in block(store, "private List<Folder> parseBackup(")
+    assert "encodeBackup(merged)" in block(store, "public boolean restoreBackup(")
     code = JAVA.replace("/* STORE */", "\n".join(block(store, signature) for signature in (
         "private WegramContactFolders(int account", "public static WegramContactFolders forAccount(",
         "public boolean isActive(", "public boolean canAssign(", "public boolean isMemberId(",
         "private boolean canSaveNewMembers(", "private static boolean hasMember(", "private long ownedMemberCount(",
-        "private boolean canGrowMembership(",
+        "private boolean canGrowMembership(", "private static String normalizeName(",
     )) + "\n" + "\n".join(limits))
     code = code.replace("/* SEARCH */", "\n".join(block(search, signature) for signature in (
         "private boolean matchesFolder(", "public boolean canOpenDialog(", "public boolean canOpenUser(",
@@ -114,6 +117,9 @@ public final class MembershipHarness {
         long getLocalDataSession(long user) { return owner==user ? session : 0; }
     }
     static final class ApplicationLoader { static final Object applicationContext=new Object(); }
+    static final class DialogObject {
+        static boolean isUserDialog(long id) { return id > 0 && (id & 0x6000000000000000L) == 0; }
+    }
     static final class MessagesController {
         static final MessagesController[] accounts={new MessagesController(),new MessagesController()};
         static MessagesController getInstance(int slot) { return accounts[slot]; }
@@ -151,6 +157,9 @@ public final class MembershipHarness {
     }
     public static void main(String[] args) {
         WegramContactFolders folders=WegramContactFolders.forAccount(0);
+        check("x".repeat(100).equals(WegramContactFolders.normalizeName(" " + "x".repeat(100) + " ")));
+        check(WegramContactFolders.normalizeName("x".repeat(101)) == null);
+        check(WegramContactFolders.normalizeName("   ") == null);
         TLRPC.User contact=new TLRPC.User(41,true,false), noncontact=new TLRPC.User(42,false,false);
         TLRPC.User bot=new TLRPC.User(43,false,true), deleted=new TLRPC.User(44,false,false);
         TLRPC.User self=new TLRPC.User(11,false,false), flaggedSelf=new TLRPC.User(45,false,false);
@@ -158,6 +167,7 @@ public final class MembershipHarness {
         check(folders.canAssign(contact)&&folders.canAssign(noncontact)&&folders.canAssign(bot));
         check(!folders.canAssign(deleted)&&!folders.canAssign(self)&&!folders.canAssign(flaggedSelf)&&!folders.canAssign(null));
         check(folders.isMemberId(bot.id)&&!folders.isMemberId(11)&&!folders.isMemberId(0));
+        check(!folders.isMemberId(0x4000000000000011L)&&!folders.isMemberId(0x2000000000000011L));
         Map<Long,TLRPC.User> known=MessagesController.getInstance(0).users;
         for(TLRPC.User user:List.of(contact,noncontact,bot,deleted,self,flaggedSelf)) known.put(user.id,user);
         SQLiteDatabase db=new SQLiteDatabase();

@@ -1,5 +1,7 @@
 package org.telegram.ui;
 
+import org.telegram.messenger.LocalAccountSession;
+
 import android.text.TextUtils;
 
 import org.telegram.messenger.AndroidUtilities;
@@ -43,9 +45,18 @@ public class NewsTranslator {
     private static final int GROUPING_DELAY = 80;
 
     private final int account;
+    private final LocalAccountSession login;
+    private final Cache cache;
     private final Utilities.Callback<TLRPC.Message> onChanged;
     /** detected languages by post ("" none) */
-    private final HashMap<String, String> languages = new HashMap<>();
+    private static <V> LinkedHashMap<String, V> recentPosts() {
+        return new LinkedHashMap<String, V>(64, .75f, true) {
+            @Override protected boolean removeEldestEntry(Map.Entry<String, V> eldest) {
+                return size() > Cache.MAX;
+            }
+        };
+    }
+    private final Map<String, String> languages = recentPosts();
     /** detections running, with what waits on each */
     private final java.util.HashMap<String, ArrayList<Runnable>> detecting = new java.util.HashMap<>();
     /** posts queued or in a request, by post and target */
@@ -54,7 +65,7 @@ public class NewsTranslator {
      * posts the server had no translation of, or whose request failed, by post and target: not asked again this
      * session, and shown as they are
      */
-    private final HashSet<String> untranslatable = new HashSet<>();
+    private final java.util.Set<String> untranslatable = java.util.Collections.newSetFromMap(recentPosts());
     /** requests in flight */
     private final ArrayList<Batch> sending = new ArrayList<>();
 
@@ -73,7 +84,7 @@ public class NewsTranslator {
         }
     }
     /** posts the user switched back to their original */
-    private final HashSet<String> shownOriginal = new HashSet<>();
+    private final java.util.Set<String> shownOriginal = java.util.Collections.newSetFromMap(recentPosts());
     private final ArrayList<TLRPC.Message> queue = new ArrayList<>();
     private Runnable flush;
     private int queuedChars;
@@ -82,7 +93,13 @@ public class NewsTranslator {
     public NewsTranslator(int account, Utilities.Callback<TLRPC.Message> onChanged) {
         this.account = account;
         this.onChanged = onChanged;
-        Cache.get(account).load(null);
+        this.login = LocalAccountSession.capture(account);
+        this.cache = Cache.get(login);
+        cache.load(null);
+    }
+
+    static void onLogout(int account) {
+        Cache.forgetRetired(account);
     }
 
     /** Whether For you is translated now: turned on, and the user has Premium. */
@@ -122,7 +139,7 @@ public class NewsTranslator {
     // MARK: what a post shows
 
     public int state(TLRPC.Message m) {
-        if (!hasText(m) || !isActive(account)) return STATE_NONE;
+        if (!login.isCurrent() || !hasText(m) || !isActive(account)) return STATE_NONE;
         final String to = target(account), k = key(m);
         final boolean translated = hasTranslation(m, to); // (a cached one also names the language)
         // a language put on Don't translate leaves its posts as they are, a translation already made included
@@ -136,7 +153,7 @@ public class NewsTranslator {
 
     /** The language the post was translated from (UNKNOWN when no detector named it), or null. */
     public String sourceLanguage(TLRPC.Message m) {
-        if (m == null) return null;
+        if (!login.isCurrent() || m == null) return null;
         String lang = languages.get(key(m));
         if (TextUtils.isEmpty(lang) && m.originalLanguage != null) lang = normalize(m.originalLanguage);
         return TextUtils.isEmpty(lang) ? null : lang;
@@ -144,6 +161,7 @@ public class NewsTranslator {
 
     /** Show Original / Show Translation. */
     public void toggleOriginal(TLRPC.Message m) {
+        if (!login.isCurrent()) return;
         final String k = key(m);
         if (!shownOriginal.remove(k)) shownOriginal.add(k);
         onChanged.run(m);
@@ -151,7 +169,7 @@ public class NewsTranslator {
 
     private boolean hasTranslation(TLRPC.Message m, String to) {
         if (m.translatedText != null && to.equals(m.translatedToLanguage) && !TextUtils.isEmpty(m.translatedText.text)) return true;
-        Translation cached = Cache.get(account).get(cacheKey(m, to));
+        Translation cached = cache.get(cacheKey(m, to));
         if (cached == null) return false;
         m.translatedText = cached.text;
         m.translatedToLanguage = to;
@@ -175,8 +193,8 @@ public class NewsTranslator {
 
     /** A post on (or near) the screen: its language detected, then queued for the next batch if it needs translating. */
     public void check(TLRPC.Message m) {
-        if (!hasText(m) || !isActive(account) || stopped) return;
-        Cache.get(account).load(() -> detect(m, () -> {
+        if (!login.isCurrent() || !hasText(m) || !isActive(account) || stopped) return;
+        cache.load(() -> detect(m, () -> {
             final String to = target(account);
             if (hasTranslation(m, to)) {
                 onChanged.run(m);
@@ -203,10 +221,10 @@ public class NewsTranslator {
      * the moment it is bound, and a translation already on the device right away.
      */
     public void detectAhead(TLRPC.Message m) {
-        if (!hasText(m) || !isActive(account) || stopped) return;
+        if (!login.isCurrent() || !hasText(m) || !isActive(account) || stopped) return;
         final String k = key(m);
         if (languages.containsKey(k) || detecting.containsKey(k)) return;
-        Cache.get(account).load(() -> {
+        cache.load(() -> {
             if (hasTranslation(m, target(account))) {
                 onChanged.run(m);
                 return;
@@ -233,7 +251,9 @@ public class NewsTranslator {
             return;
         }
         final String to = target(account);
+        final ArrayList<Runnable> pending = new ArrayList<>();
         final Utilities.Callback<String> done = result -> {
+            if (!login.isCurrent() || detecting.get(k) != pending) return;
             String lang = normalize(result);
             if ((lang.isEmpty() || "und".equals(lang)) && mostlyOtherScript(m.message, to)) {
                 // the detector gave up on a short, mixed post: its script's main language, or one with no name
@@ -243,9 +263,8 @@ public class NewsTranslator {
             ArrayList<Runnable> all = detecting.remove(k);
             if (all != null) for (Runnable r : all) r.run();
         };
-        ArrayList<Runnable> all = new ArrayList<>();
-        all.add(then);
-        detecting.put(k, all);
+        pending.add(then);
+        detecting.put(k, pending);
         try {
             LanguageDetector.detectLanguage(m.message,
                 result -> AndroidUtilities.runOnUIThread(() -> done.run(result)),
@@ -285,6 +304,7 @@ public class NewsTranslator {
 
     private void flush() {
         flush = null;
+        if (!login.isCurrent()) return;
         queuedChars = 0;
         final String to = target(account);
         ArrayList<TLRPC.Message> posts = new ArrayList<>(queue);
@@ -311,6 +331,7 @@ public class NewsTranslator {
     }
 
     private void send(ArrayList<TLRPC.Message> posts, String to) {
+        if (!login.isCurrent()) return;
         final Batch batch = new Batch(posts, to);
         TL_feed.TL_feed_translatePosts req = new TL_feed.TL_feed_translatePosts();
         for (TLRPC.Message m : posts) {
@@ -324,7 +345,7 @@ public class NewsTranslator {
         sending.add(batch);
         batch.requestId = ConnectionsManager.getInstance(account).sendRequest(req, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
             sending.remove(batch);
-            if (batch.cancelled) return;
+            if (batch.cancelled || !login.isCurrent()) return;
             ArrayList<TLRPC.TL_textWithEntities> result = response instanceof TLRPC.TL_messages_translateResult ? ((TLRPC.TL_messages_translateResult) response).result : null;
             if (error != null) {
                 FileLog.d("news translate: " + error.text);
@@ -344,7 +365,7 @@ public class NewsTranslator {
                 } else {
                     m.translatedText = text;
                     m.translatedToLanguage = to;
-                    Cache.get(account).put(ck, languages.get(key(m)), text);
+                    cache.put(ck, languages.get(key(m)), text);
                 }
                 onChanged.run(m);
             }
@@ -356,6 +377,16 @@ public class NewsTranslator {
      * requested translations are dropped, and a request none of whose posts is left is cancelled.
      */
     public void retain(java.util.Set<String> present) {
+        if (!login.isCurrent()) return;
+        shownOriginal.retainAll(present);
+        languages.keySet().retainAll(present);
+        detecting.keySet().retainAll(present);
+        java.util.Iterator<String> failed = untranslatable.iterator();
+        while (failed.hasNext()) {
+            String id = failed.next();
+            int split = id.lastIndexOf('_');
+            if (split < 0 || !present.contains(id.substring(0, split))) failed.remove();
+        }
         final String to = target(account);
         for (int i = queue.size() - 1; i >= 0; i--) {
             TLRPC.Message m = queue.get(i);
@@ -398,14 +429,30 @@ public class NewsTranslator {
     /** The last translations, by post, edit and target language, kept in a file per account. */
     private static class Cache {
         private static final int MAX = 600;
+        private static final int MAX_BYTES = 8 * 1024 * 1024;
         private static final Cache[] instances = new Cache[UserConfig.MAX_ACCOUNT_COUNT];
 
-        static Cache get(int account) {
-            if (instances[account] == null) instances[account] = new Cache(account);
+        static synchronized Cache get(LocalAccountSession login) {
+            int account = login.account();
+            if (instances[account] == null || !instances[account].login.equals(login)) {
+                instances[account] = new Cache(login);
+            }
             return instances[account];
         }
 
-        private final int account;
+        static synchronized void forgetRetired(int account) {
+            Cache retired = instances[account];
+            if (retired != null && retired.login.isCurrent()) return;
+            instances[account] = null;
+            if (retired != null && retired.save != null) AndroidUtilities.cancelRunOnUIThread(retired.save);
+            Utilities.globalQueue.postRunnable(() -> {
+                File cache = fileFor(account);
+                cache.delete();
+                new File(cache.getPath() + ".tmp").delete();
+            });
+        }
+
+        private final LocalAccountSession login;
         private final LinkedHashMap<String, Translation> entries = new LinkedHashMap<String, Translation>(64, .75f, true) {
             @Override
             protected boolean removeEldestEntry(Map.Entry<String, Translation> eldest) {
@@ -416,15 +463,22 @@ public class NewsTranslator {
         private final ArrayList<Runnable> waiting = new ArrayList<>();
         private Runnable save;
 
-        private Cache(int account) {
-            this.account = account;
+        private Cache(LocalAccountSession login) {
+            this.login = login;
         }
 
         private File file() {
-            return new File(ApplicationLoader.getFilesDirFixed(), "news_translations_" + account + ".dat");
+            return fileFor(login.account());
+        }
+
+        private static File fileFor(int account) {
+            // One replaceable cache per slot. The header authenticates neither contents nor identity,
+            // but prevents mixing data from different owners. Older unscoped files are never imported.
+            return new File(ApplicationLoader.applicationContext.getCacheDir(), "news_translations_v2_" + account + ".dat");
         }
 
         void load(Runnable then) {
+            if (!login.isCurrent()) return;
             if (loaded) {
                 if (then != null) then.run();
                 return;
@@ -436,10 +490,11 @@ public class NewsTranslator {
                 final LinkedHashMap<String, Translation> read = new LinkedHashMap<>();
                 try {
                     File f = file();
-                    if (f.exists()) {
+                    if (login.isCurrent() && f.isFile() && f.length() <= MAX_BYTES) {
                         SerializedData data = new SerializedData(f);
                         int version = data.readInt32(false);
-                        int count = version == 1 ? data.readInt32(false) : 0;
+                        int count = version == 2 && data.readInt64(false) == login.owner()
+                                ? Math.min(MAX, data.readInt32(false)) : 0;
                         for (int i = 0; i < count; i++) {
                             String key = data.readString(false);
                             Translation e = new Translation();
@@ -453,6 +508,10 @@ public class NewsTranslator {
                     FileLog.e(e);
                 }
                 AndroidUtilities.runOnUIThread(() -> {
+                    if (!login.isCurrent()) {
+                        waiting.clear();
+                        return;
+                    }
                     for (Map.Entry<String, Translation> e : read.entrySet()) if (!entries.containsKey(e.getKey())) entries.put(e.getKey(), e.getValue());
                     loaded = true;
                     loading = false;
@@ -478,25 +537,48 @@ public class NewsTranslator {
 
         private void save() {
             save = null;
-            final ArrayList<Map.Entry<String, Translation>> copy = new ArrayList<>(entries.entrySet());
+            if (!login.isCurrent()) return;
+            final ArrayList<Map.Entry<String, Translation>> copy = new ArrayList<>();
+            for (Map.Entry<String, Translation> e : entries.entrySet()) {
+                copy.add(new java.util.AbstractMap.SimpleImmutableEntry<>(e));
+            }
             Utilities.globalQueue.postRunnable(() -> {
+                if (!login.isCurrent()) return;
+                File tmp = new File(file().getPath() + ".tmp");
+                SerializedData data = null;
                 try {
-                    SerializedData data = new SerializedData();
-                    data.writeInt32(1);
-                    data.writeInt32(copy.size());
-                    for (Map.Entry<String, Translation> e : copy) {
+                    // Entries are LRU ordered. Keep the newest suffix that actually fits.
+                    int start = copy.size(), bytes = 16;
+                    while (start > 0) {
+                        Map.Entry<String, Translation> e = copy.get(start - 1);
+                        SerializedData size = new SerializedData(true);
+                        size.writeString(e.getKey());
+                        size.writeString(e.getValue().from);
+                        e.getValue().text.serializeToStream(size);
+                        if (size.length() > MAX_BYTES - bytes) break;
+                        bytes += size.length();
+                        start--;
+                    }
+                    data = new SerializedData(bytes);
+                    data.writeInt32(2);
+                    data.writeInt64(login.owner());
+                    data.writeInt32(copy.size() - start);
+                    for (int i = start; i < copy.size(); i++) {
+                        Map.Entry<String, Translation> e = copy.get(i);
                         data.writeString(e.getKey());
                         data.writeString(e.getValue().from);
                         e.getValue().text.serializeToStream(data);
                     }
-                    File tmp = new File(file().getPath() + ".tmp");
+                    if (data.length() > MAX_BYTES || !login.isCurrent()) return;
                     try (FileOutputStream out = new FileOutputStream(tmp)) {
                         out.write(data.toByteArray());
                     }
-                    data.cleanup();
-                    if (!tmp.renameTo(file())) FileLog.d("news translations: can't save");
+                    if (login.isCurrent() && !tmp.renameTo(file())) FileLog.d("news translations: can't save");
                 } catch (Exception e) {
                     FileLog.e(e);
+                } finally {
+                    if (data != null) data.cleanup();
+                    if (tmp.exists()) tmp.delete();
                 }
             });
         }

@@ -177,6 +177,7 @@ import org.telegram.messenger.ImageReceiver;
 import org.telegram.messenger.LiteMode;
 import org.telegram.messenger.LocaleController;
 import org.telegram.messenger.MediaController;
+import org.telegram.messenger.NativeAccountCache;
 import org.telegram.messenger.MediaDataController;
 import org.telegram.messenger.MessageObject;
 import org.telegram.messenger.MessageSuggestionParams;
@@ -1085,9 +1086,34 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
     private boolean playerAutoStarted;
     private boolean playerLooping;
     private float seekToProgressPending;
+    private NativeAccountCache videoPositionCache;
     private String shouldSavePositionForCurrentVideo;
     private String shouldSavePositionForCurrentVideoShortTerm;
-    private static final HashMap<String, SavedVideoPosition> savedVideoPositions = new HashMap<>();
+    private static final HashMap<Integer, java.util.LinkedHashMap<String, SavedVideoPosition>> savedVideoPositions = new HashMap<>();
+
+    public static void clearAccountVideoPositions(int account) {
+        savedVideoPositions.remove(account);
+    }
+
+    private static SavedVideoPosition videoPosition(int account, String key) {
+        HashMap<String, SavedVideoPosition> positions = savedVideoPositions.get(account);
+        return positions == null ? null : positions.get(key);
+    }
+
+    private void rememberVideoPosition(float progress) {
+        if (videoPositionCache == null || !videoPositionCache.current() || shouldSavePositionForCurrentVideoShortTerm == null) return;
+        int account = videoPositionCache.account();
+        java.util.LinkedHashMap<String, SavedVideoPosition> positions = savedVideoPositions.get(account);
+        if (positions == null) {
+            positions = new java.util.LinkedHashMap<>();
+            savedVideoPositions.put(account, positions);
+        }
+        positions.remove(shouldSavePositionForCurrentVideoShortTerm);
+        if (progress > 0 && progress < .999f) {
+            positions.put(shouldSavePositionForCurrentVideoShortTerm, new SavedVideoPosition(progress, SystemClock.elapsedRealtime()));
+            if (positions.size() > 128) positions.remove(positions.keySet().iterator().next());
+        }
+    }
     private long lastSaveTime;
     private float seekToProgressPending2;
     private boolean streamingAlertShown;
@@ -1607,10 +1633,7 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
                             if (currentMessageObject != null) {
                                 currentMessageObject.cachedSavedTimestamp = value;
                             }
-                            Utilities.globalQueue.postRunnable(() -> {
-                                SharedPreferences.Editor editor = ApplicationLoader.applicationContext.getSharedPreferences("media_saved_pos", Activity.MODE_PRIVATE).edit();
-                                editor.putFloat(saveFor, value).commit();
-                            });
+                            if (videoPositionCache != null) videoPositionCache.savePosition(saveFor, value);
                         }
                     }
                     updateVideoPlayerTime();
@@ -10257,7 +10280,8 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
                 final String name = currentMessageObject.messageOwner != null && currentMessageObject.messageOwner.media != null && currentMessageObject.messageOwner.media.webpage != null ? currentMessageObject.messageOwner.media.webpage.url : null;
                 if (!TextUtils.isEmpty(name)) {
                     if (duration >= 10) {
-                        SavedVideoPosition videoPosition = savedVideoPositions.get(name);
+                        videoPositionCache = NativeAccountCache.get(currentMessageObject.currentAccount);
+                        SavedVideoPosition videoPosition = videoPosition(currentMessageObject.currentAccount, videoPositionCache.positionKey(name));
                         if (currentMessageObject.forceSeekTo < 0 && videoPosition != null) {
                             float pos = videoPosition.position;
                             if (pos > 0 && pos < 0.999f) {
@@ -10265,18 +10289,17 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
                                 videoPlayerSeekbar.setProgress(pos);
                             }
                         }
-                        shouldSavePositionForCurrentVideoShortTerm = name;
+                        shouldSavePositionForCurrentVideoShortTerm = videoPositionCache.positionKey(name);
                     }
                     if (duration >= 5 * 60) {
                         if (currentMessageObject.forceSeekTo < 0) {
-                            SharedPreferences preferences = ApplicationLoader.applicationContext.getSharedPreferences("media_saved_pos", Activity.MODE_PRIVATE);
-                            float pos = preferences.getFloat(name, -1);
+                            float pos = videoPositionCache.readPosition(videoPositionCache.positionKey(name));
                             if (pos > 0 && pos < 0.999f) {
                                 currentMessageObject.forceSeekTo = pos;
                                 videoPlayerSeekbar.setProgress(pos);
                             }
                         }
-                        shouldSavePositionForCurrentVideo = name;
+                        shouldSavePositionForCurrentVideo = videoPositionCache.positionKey(name);
                     }
                 }
             }
@@ -10370,6 +10393,9 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
             isPlaying = false;
             AndroidUtilities.cancelRunOnUIThread(updateProgressRunnable);
             if (playbackState == ExoPlayer.STATE_ENDED) {
+                rememberVideoPosition(1f);
+                if (videoPositionCache != null) videoPositionCache.savePosition(shouldSavePositionForCurrentVideo, 1f);
+                if (currentMessageObject != null) currentMessageObject.cachedSavedTimestamp = 0f;
                 if (isCurrentVideo) {
                     if (!videoTimelineView.isDragging()) {
                         videoTimelineView.setProgress(videoTimelineView.getLeftProgress());
@@ -10736,7 +10762,8 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
                 final String name = currentMessageObject.getFileNameFast();
                 if (!TextUtils.isEmpty(name)) {
                     if (duration >= 10) {
-                        SavedVideoPosition videoPosition = savedVideoPositions.get(name);
+                        videoPositionCache = NativeAccountCache.get(currentMessageObject.currentAccount);
+                        SavedVideoPosition videoPosition = videoPosition(currentMessageObject.currentAccount, videoPositionCache.positionKey(name));
                         if (currentMessageObject.forceSeekTo < 0 && videoPosition != null) {
                             float pos = videoPosition.position;
                             if (pos > 0 && pos < 0.999f) {
@@ -10744,18 +10771,17 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
                                 videoPlayerSeekbar.setProgress(pos);
                             }
                         }
-                        shouldSavePositionForCurrentVideoShortTerm = name;
+                        shouldSavePositionForCurrentVideoShortTerm = videoPositionCache.positionKey(name);
                     }
                     if (duration >= 5 * 60) {
                         if (currentMessageObject.forceSeekTo < 0) {
-                            SharedPreferences preferences = ApplicationLoader.applicationContext.getSharedPreferences("media_saved_pos", Activity.MODE_PRIVATE);
-                            float pos = preferences.getFloat(name, -1);
+                            float pos = videoPositionCache.readPosition(videoPositionCache.positionKey(name));
                             if (pos > 0 && pos < 0.999f) {
                                 currentMessageObject.forceSeekTo = pos;
                                 videoPlayerSeekbar.setProgress(pos);
                             }
                         }
-                        shouldSavePositionForCurrentVideo = name;
+                        shouldSavePositionForCurrentVideo = videoPositionCache.positionKey(name);
                     }
                 }
             }
@@ -11014,7 +11040,7 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
             AndroidUtilities.cancelRunOnUIThread(hideActionBarRunnable);
             if (shouldSavePositionForCurrentVideoShortTerm != null) {
                 final float progress = videoPlayer.getCurrentPosition() / (float) videoPlayer.getDuration();
-                savedVideoPositions.put(shouldSavePositionForCurrentVideoShortTerm, new SavedVideoPosition(progress, SystemClock.elapsedRealtime()));
+                rememberVideoPosition(progress);
                 if (currentMessageObject != null) {
                     currentMessageObject.cachedSavedTimestamp = progress;
                 }
@@ -11028,7 +11054,7 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
             AndroidUtilities.cancelRunOnUIThread(hideActionBarRunnable);
             if (shouldSavePositionForCurrentVideoShortTerm != null) {
                 float progress = getCurrentVideoPosition() / (float) getVideoDuration();
-                savedVideoPositions.put(shouldSavePositionForCurrentVideoShortTerm, new SavedVideoPosition(progress, SystemClock.elapsedRealtime()));
+                rememberVideoPosition(progress);
                 if (currentMessageObject != null) {
                     currentMessageObject.cachedSavedTimestamp = progress;
                 }
@@ -18116,7 +18142,7 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
         if (!isEmbedVideo) {
             return;
         }
-        photoViewerWebView = new PhotoViewerWebView(this, parentActivity, pipItem) {
+        photoViewerWebView = new PhotoViewerWebView(this, parentActivity, pipItem, currentAccount) {
 
             Rect rect = new Rect();
 
@@ -23451,7 +23477,7 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
         final String name = msg.isEmbedVideo() ? msg.messageOwner.media.webpage.url : msg.getFileNameFast();
         if (!TextUtils.isEmpty(name)) {
             if (duration >= 10) {
-                final SavedVideoPosition videoPosition = savedVideoPositions.get(name);
+                final SavedVideoPosition videoPosition = videoPosition(msg.currentAccount, NativeAccountCache.get(msg.currentAccount).positionKey(name));
                 if (msg != null && msg.forceSeekTo < 0 && videoPosition != null) {
                     float pos = videoPosition.position;
                     if (pos > 0 && pos < 0.999f) {
@@ -23468,7 +23494,7 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
         final String name = msg.isEmbedVideo() ? msg.messageOwner.media.webpage.url : msg.getFileNameFast();
         if (!TextUtils.isEmpty(name)) {
             if (duration >= 10) {
-                SavedVideoPosition videoPosition = savedVideoPositions.get(name);
+                SavedVideoPosition videoPosition = videoPosition(msg.currentAccount, NativeAccountCache.get(msg.currentAccount).positionKey(name));
                 if (msg != null && msg.forceSeekTo < 0 && videoPosition != null) {
                     float pos = videoPosition.position;
                     if (pos > 0 && pos < 0.999f) {
@@ -23478,8 +23504,8 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
             }
             if (duration >= 2 * 60) {
                 if (msg.forceSeekTo < 0) {
-                    SharedPreferences preferences = ApplicationLoader.applicationContext.getSharedPreferences("media_saved_pos", Activity.MODE_PRIVATE);
-                    float pos = preferences.getFloat(name, -1);
+                    NativeAccountCache positions = NativeAccountCache.get(msg.currentAccount);
+                    float pos = positions.readPosition(positions.positionKey(name));
                     if (pos > 0 && pos < 0.999f) {
                         return pos;
                     }

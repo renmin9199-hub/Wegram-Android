@@ -620,12 +620,24 @@ public class NotificationsSettingsActivity extends BaseFragment implements Notif
                     if (reseting) {
                         return;
                     }
+                    final long owner = getUserConfig().getClientUserId();
+                    final long session = getUserConfig().getLocalDataSession(owner);
+                    if (session == 0) return;
                     reseting = true;
                     TL_account.resetNotifySettings req = new TL_account.resetNotifySettings();
                     ConnectionsManager.getInstance(currentAccount).sendRequest(req, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
-                        getMessagesController().enableJoined = true;
                         reseting = false;
+                        if (session != getUserConfig().getLocalDataSession(owner)) return;
+                        if (error != null || !(response instanceof TLRPC.TL_boolTrue)) {
+                            if (getParentActivity() != null) {
+                                Toast.makeText(getParentActivity(), getString(R.string.ErrorOccurred), Toast.LENGTH_SHORT).show();
+                            }
+                            return;
+                        }
+                        getMessagesController().enableJoined = true;
                         BackgroundConnectionPolicy.resetNotificationSettings(currentAccount);
+                        getNotificationsController().resetLocalNotificationPreferences();
+                        getNotificationsController().updateBadge();
                         ConnectionsManager.getInstance(currentAccount).setPushConnectionEnabled(
                                 BackgroundConnectionPolicy.shouldUseNativePushConnection(currentAccount));
                         ApplicationLoader.startPushService();

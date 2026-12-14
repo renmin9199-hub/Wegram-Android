@@ -13,6 +13,8 @@ import android.graphics.Path;
 import android.graphics.PorterDuff;
 import android.graphics.PorterDuffColorFilter;
 import android.graphics.RectF;
+import android.graphics.drawable.BitmapDrawable;
+import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
 import android.view.animation.OvershootInterpolator;
 
@@ -37,6 +39,27 @@ import java.util.Arrays;
 
 class BotButton {
     private static final ColorFilter WHITE_EMOJI_FILTER = new PorterDuffColorFilter(Color.WHITE, PorterDuff.Mode.SRC_IN);
+    // At this luminance white and black have equal WCAG contrast.
+    private static final double WHITE_BLACK_CONTRAST_CROSSOVER = 0.1791287847;
+    private static InlinePalette inlinePalette;
+
+    private static final class InlinePalette {
+        final int generation;
+        final boolean hasBackground;
+        final boolean hasText;
+        final int background;
+        final int text;
+        final int border;
+
+        InlinePalette(int generation) {
+            this.generation = generation;
+            hasBackground = Theme.hasThemeKey(Theme.key_chat_inlineBotButtonBackground);
+            hasText = Theme.hasThemeKey(Theme.key_chat_inlineBotButtonText);
+            background = Theme.getCurrentColor(Theme.key_chat_inlineBotButtonBackground);
+            text = Theme.getCurrentColor(Theme.key_chat_inlineBotButtonText);
+            border = Theme.getCurrentColor(Theme.key_chat_inlineBotButtonBorder);
+        }
+    }
 
     public final Runnable invalidateRunnable;
 
@@ -65,10 +88,10 @@ class BotButton {
     private final float[] radii = new float[8];
     private ColorFilter foregroundFilter;
     private int foregroundFilterColor;
-    private int emojiForeground;
-    private int lastContrastBackground;
-    private int lastNativeForeground;
-    private int semanticForeground;
+    private ColorFilter emojiForegroundFilter;
+    private int selectorColor;
+    private int measuredOfficialFill;
+    private int measuredOfficialForeground;
 
     public LoadingDrawable loadingDrawable;
     public Drawable selectorDrawable;
@@ -98,12 +121,13 @@ class BotButton {
         if (s != 1) {
             canvas.scale(s, s, rect.centerX(), rect.centerY());
         }
-        final BotInlineKeyboard.BackgroundColor bgColor =
-            buttonImpl != null ? buttonImpl.getColor() :
-            BotInlineKeyboard.BackgroundColor.NONE;
-        final boolean useWegramTheme = buttonImpl instanceof BotInlineKeyboard.ButtonBot
-                && Theme.hasWegramInlineBotButtonPalette(resourcesProvider);
-        final boolean useWegramDefault = useWegramTheme && bgColor == BotInlineKeyboard.BackgroundColor.NONE;
+        final BotInlineKeyboard.BackgroundColor bgColor = getBackgroundColor();
+        final boolean nativeStyle = bgColor != BotInlineKeyboard.BackgroundColor.NONE;
+        final boolean officialPalette = usesOfficialPalette(bgColor, resourcesProvider);
+        final InlinePalette palette = getOrdinaryPalette(bgColor, resourcesProvider);
+        final boolean customBackground = palette != null && palette.hasBackground;
+        final boolean customText = palette != null && palette.hasText;
+        final boolean overrideText = customText || officialPalette;
         Arrays.fill(radii, dp(Math.min(6.75f, SharedConfig.bubbleRadius)));
         if (hasPositionFlag(MessageObject.POSITION_FLAG_LEFT | MessageObject.POSITION_FLAG_BOTTOM)) {
             radii[6] = radii[7] = dp(SharedConfig.bubbleRadius);
@@ -114,40 +138,34 @@ class BotButton {
 
         path.rewind();
         path.addRoundRect(rect, radii, Path.Direction.CW);
-        int foreground = 0;
-        if (useWegramDefault) {
-            foreground = Theme.getColor(Theme.key_wegram_inlineBotButtonText, resourcesProvider);
-            paint.setColor(Theme.getColor(Theme.key_wegram_inlineBotButtonBackground, resourcesProvider));
+        final Paint servicePaint = customBackground ? null : Theme.getThemePaint(Theme.key_paint_chatActionBackground, resourcesProvider);
+        final int semanticOverlay = nativeStyle ? getSemanticOverlay(bgColor, officialPalette, resourcesProvider) : Color.TRANSPARENT;
+        final boolean hasGradientService = !customBackground
+                && (resourcesProvider != null ? resourcesProvider.hasGradientService() : Theme.hasGradientService());
+        final boolean officialDark = officialPalette
+                && (resourcesProvider != null ? resourcesProvider.isDark() : Theme.isCurrentThemeDark());
+        final int officialCompactText = officialPalette && compact
+                ? Theme.getDefaultColor(officialDark ? Theme.key_chat_botButtonText : Theme.key_chat_compact_botButtonText)
+                : Color.TRANSPARENT;
+        final int foreground = customText ? palette.text : officialPalette
+                ? (compact && !hasGradientService ? officialCompactText
+                        : !compact && !officialDark ? getOfficialDayForeground(servicePaint, semanticOverlay, hasGradientService)
+                        : Theme.getDefaultColor(Theme.key_chat_botButtonText))
+                : title.paint.getColor();
+        if (customBackground) {
+            paint.setColor(palette.background);
             canvas.drawPath(path, paint);
         } else {
-            final Paint servicePaint = Theme.getThemePaint(Theme.key_paint_chatActionBackground, resourcesProvider);
             canvas.drawPath(path, servicePaint);
-            if (bgColor != BotInlineKeyboard.BackgroundColor.NONE) {
-                final int colorKey;
-                switch (bgColor) {
-                    case DANGER: colorKey = Theme.key_botKeyboard_button_danger; break;
-                    case SUCCESS: colorKey = Theme.key_botKeyboard_button_success; break;
-                    default: colorKey = Theme.key_botKeyboard_button_primary; break;
-                }
-                final int overlay = Theme.multAlpha(Theme.getColor(colorKey, resourcesProvider), .7f);
-                paint.setColor(overlay);
+            if (nativeStyle) {
+                paint.setColor(semanticOverlay);
                 canvas.drawPath(path, paint);
-                if (useWegramTheme) {
-                    // For a wallpaper shader use the service background's representative theme color.
-                    final int serviceColor = servicePaint.getShader() == null ? servicePaint.getColor()
-                            : Theme.getColor(Theme.key_chat_serviceBackground, resourcesProvider);
-                    final int wallpaperColor = Theme.getColor(compact ? Theme.key_chat_compact_background
-                            : Theme.key_chat_wallpaper, resourcesProvider) | 0xff000000;
-                    final int background = ColorUtils.compositeColors(overlay, ColorUtils.compositeColors(serviceColor, wallpaperColor));
-                    foreground = getSemanticForeground(background);
-                }
             }
-            final boolean hasGradientService = resourcesProvider != null ? resourcesProvider.hasGradientService() : Theme.hasGradientService();
-            if (hasGradientService && (bgColor == BotInlineKeyboard.BackgroundColor.NONE || resourcesProvider != null && resourcesProvider.isDark())) {
+            if (hasGradientService && (!nativeStyle || resourcesProvider != null && resourcesProvider.isDark())) {
                 canvas.drawPath(path, Theme.chat_actionBackgroundGradientDarkenPaint);
             }
         }
-        final ColorFilter tint = getForegroundFilter(foreground);
+        final ColorFilter tint = customText || nativeStyle ? getForegroundFilter(foreground) : null;
 
 //        boolean drawProgress = (button instanceof TLRPC.TL_keyboardButtonCallback_layer228 || button instanceof TLRPC.TL_keyboardButtonGame || button instanceof TLRPC.TL_keyboardButtonBuy_layer228 || button instanceof TLRPC.TL_keyboardButtonUrlAuth_layer228) && SendMessagesHelper.getInstance(currentAccount).isSendingCallback(currentMessageObject, button)
 //                || button instanceof TLRPC.TL_keyboardButtonRequestGeoLocation && SendMessagesHelper.getInstance(currentAccount).isSendingCurrentLocation(currentMessageObject, button)
@@ -163,8 +181,9 @@ class BotButton {
 
         canvas.save();
         canvas.clipPath(path);
-        if (useWegramDefault) {
-            paint.setColor(Theme.getColor(Theme.key_wegram_inlineBotButtonBorder, resourcesProvider));
+        final int borderColor = palette != null ? palette.border : Color.TRANSPARENT;
+        if (Color.alpha(borderColor) != 0) {
+            paint.setColor(borderColor);
             paint.setStyle(Paint.Style.STROKE);
             // The clip retains the inner half of the stroke and the native button bounds.
             paint.setStrokeWidth(AndroidUtilities.dpf2(2));
@@ -190,13 +209,14 @@ class BotButton {
             loadingRect.inset(AndroidUtilities.dpf2(.625f), AndroidUtilities.dpf2(.625f));
             loadingDrawable.setRadii(radii);
             loadingDrawable.setBounds(loadingRect);
-            if (useWegramDefault) {
+            if (customBackground || customText) {
                 loadingDrawable.setColors(Color.TRANSPARENT, Color.TRANSPARENT,
                         Theme.multAlpha(foreground, .35f), Theme.multAlpha(foreground, .9f));
             } else {
-                final int loadingColor = compact ?
-                    Theme.multAlpha(Theme.getColor(Theme.key_chat_compact_botButtonText, resourcesProvider), .125f) :
-                    Theme.getColor(Theme.key_chat_serviceBackgroundSelector, resourcesProvider);
+                final int loadingColor = compact
+                        ? Theme.multAlpha(officialPalette ? officialCompactText
+                                : Theme.getColor(Theme.key_chat_compact_botButtonText, resourcesProvider), .125f)
+                        : getSelectorColor(null, officialPalette, resourcesProvider);
                 loadingDrawable.setColors(
                     Theme.multAlpha(loadingColor, 1f),
                     Theme.multAlpha(loadingColor, 2.5f),
@@ -210,6 +230,13 @@ class BotButton {
         }
 
         if (selectorDrawable != null) {
+            if (buttonImpl instanceof BotInlineKeyboard.ButtonBot) {
+                final int color = getSelectorColor(palette, officialPalette, resourcesProvider);
+                if (selectorColor != color) {
+                    selectorColor = color;
+                    Theme.setSelectorDrawableColor(selectorDrawable, color, true);
+                }
+            }
             selectorDrawable.setBounds((int) rect.left, (int) rect.top, (int) rect.right, (int) rect.bottom);
             selectorDrawable.setAlpha(0xFF);
             selectorDrawable.draw(canvas);
@@ -220,9 +247,11 @@ class BotButton {
         int iconWithMarginPx = iconDrawable != null || animatedEmojiDrawable != null ? dp(24 + 2) : 0;
         float titleX = rect.left + (rect.width() - (title.getWidth() + (iconDrawable != null ? dp(4): 0)) - iconWithMarginPx) / 2f;
         if (animatedEmojiDrawable != null) {
-            if (emojiForeground != foreground) {
-                emojiForeground = foreground;
-                animatedEmojiDrawable.setColorFilter(tint != null ? tint : WHITE_EMOJI_FILTER);
+            final ColorFilter emojiTint = tint != null ? tint : WHITE_EMOJI_FILTER;
+            if (emojiForegroundFilter != emojiTint) {
+                emojiForegroundFilter = emojiTint;
+                // AnimatedEmojiDrawable applies the filter only to native colorable documents, including after load.
+                animatedEmojiDrawable.setColorFilter(emojiTint);
             }
             final int top = (int) (rect.centerY() - dp(20) / 2f);
             animatedEmojiDrawable.setBounds(
@@ -248,7 +277,7 @@ class BotButton {
         }
         title.ellipsize(Math.max(1, rect.width() - dp(15) - iconWithMarginPx));
         final float titleAlpha = isLocked ? .5f : 1f;
-        if (foreground == 0) {
+        if (!overrideText) {
             title.draw(canvas, titleX, rect.centerY(), titleAlpha);
         } else {
             final int previousColor = title.paint.getColor();
@@ -296,7 +325,7 @@ class BotButton {
         } else if (TLKeyboardHelper.isType(button, TL_keyboard.TL_inlineButtonTypeBuy.class) && drawBuyCard) {
             final int x = (int) rect.right - dp(5) - Theme.chat_botCardDrawable.getIntrinsicWidth();
             BaseCell.setDrawableBounds(Theme.chat_botCardDrawable, x, rect.top + dp(4));
-            Theme.chat_botCardDrawable.draw(canvas);
+            drawWithTint(canvas, Theme.chat_botCardDrawable, tint);
         }
 
         canvas.restore();
@@ -304,26 +333,91 @@ class BotButton {
         return invalidate;
     }
 
-    private int getSemanticForeground(int background) {
-        final int nativeColor = title.paint.getColor();
-        if (lastContrastBackground != background || lastNativeForeground != nativeColor) {
-            lastContrastBackground = background;
-            lastNativeForeground = nativeColor;
-            if (ColorUtils.calculateContrast(nativeColor, background) >= 4.5) {
-                semanticForeground = 0;
-            } else {
-                semanticForeground = ColorUtils.calculateContrast(Color.BLACK, background)
-                        >= ColorUtils.calculateContrast(Color.WHITE, background) ? Color.BLACK : Color.WHITE;
-            }
+    private BotInlineKeyboard.BackgroundColor getBackgroundColor() {
+        return buttonImpl != null ? buttonImpl.getColor() : BotInlineKeyboard.BackgroundColor.NONE;
+    }
+
+    private static int getSemanticOverlay(BotInlineKeyboard.BackgroundColor color, boolean officialPalette, Theme.ResourcesProvider resourcesProvider) {
+        final int key = switch (color) {
+            case DANGER -> Theme.key_botKeyboard_button_danger;
+            case SUCCESS -> Theme.key_botKeyboard_button_success;
+            default -> Theme.key_botKeyboard_button_primary;
+        };
+        return Theme.multAlpha(officialPalette ? Theme.getDefaultColor(key) : Theme.getColor(key, resourcesProvider), .7f);
+    }
+
+    private int getOfficialDayForeground(Paint servicePaint, int semanticOverlay, boolean hasGradientService) {
+        final int light = Theme.getDefaultColor(Theme.key_chat_botButtonText);
+        final int dark = Theme.getDefaultColor(Theme.key_chat_compact_botButtonText);
+        // A dialog wallpaper has its own paint. The app wallpaper estimate does not describe it.
+        if (servicePaint != Theme.chat_actionBackgroundPaint) {
+            return light;
         }
-        return semanticForeground;
+        if (Theme.THEME_BACKGROUND_SLUG.equals(Theme.getSelectedBackgroundSlug())) {
+            return dark;
+        }
+        final Drawable wallpaper = Theme.getCachedWallpaperNonBlocking();
+        final int backdrop;
+        if (wallpaper instanceof ColorDrawable solid) {
+            backdrop = solid.getColor();
+        } else if (wallpaper instanceof BitmapDrawable && Theme.serviceMessageColorBackup != 0) {
+            // The wallpaper loader already caches a darkened representative color for service messages.
+            backdrop = Theme.serviceMessageColorBackup | 0xff000000;
+        } else {
+            return light;
+        }
+        if (Color.alpha(backdrop) != 255) {
+            return light;
+        }
+        final int serviceFill = hasGradientService ? backdrop : ColorUtils.compositeColors(servicePaint.getColor(), backdrop);
+        final int fill = ColorUtils.compositeColors(semanticOverlay, serviceFill);
+        if (fill != measuredOfficialFill) {
+            measuredOfficialFill = fill;
+            measuredOfficialForeground = ColorUtils.calculateLuminance(fill) >= WHITE_BLACK_CONTRAST_CROSSOVER ? dark : light;
+        }
+        return measuredOfficialForeground;
+    }
+
+    private static boolean usesOfficialPalette(BotInlineKeyboard.BackgroundColor background, Theme.ResourcesProvider resourcesProvider) {
+        if (background == BotInlineKeyboard.BackgroundColor.NONE
+                || resourcesProvider != null && !resourcesProvider.usesAppThemeForInlineBotButtons()) {
+            return false;
+        }
+        final Theme.ThemeInfo theme = Theme.getEffectiveTheme(resourcesProvider);
+        return theme != null && theme.isWegramBuiltIn();
+    }
+
+    @Nullable
+    private InlinePalette getOrdinaryPalette(BotInlineKeyboard.BackgroundColor background, Theme.ResourcesProvider resourcesProvider) {
+        if (background != BotInlineKeyboard.BackgroundColor.NONE || !(buttonImpl instanceof BotInlineKeyboard.ButtonBot)
+                || resourcesProvider != null && (!resourcesProvider.usesAppThemeForInlineBotButtons()
+                || Theme.getEffectiveTheme(resourcesProvider) != Theme.getActiveTheme())) {
+            return null;
+        }
+        final int generation = Theme.getThemeGenerationId();
+        if (inlinePalette == null || inlinePalette.generation != generation) {
+            inlinePalette = new InlinePalette(generation);
+        }
+        return inlinePalette;
+    }
+
+    void createSelectorDrawable(Theme.ResourcesProvider resourcesProvider) {
+        final BotInlineKeyboard.BackgroundColor background = getBackgroundColor();
+        selectorColor = getSelectorColor(getOrdinaryPalette(background, resourcesProvider),
+                usesOfficialPalette(background, resourcesProvider), resourcesProvider);
+        selectorDrawable = Theme.createRadSelectorDrawable(selectorColor, 6, 6);
+    }
+
+    private static int getSelectorColor(@Nullable InlinePalette palette, boolean officialPalette, Theme.ResourcesProvider resourcesProvider) {
+        if (palette != null && palette.hasText) {
+            return Theme.multAlpha(palette.text, .18f);
+        }
+        return officialPalette ? Theme.getDefaultColor(Theme.key_chat_serviceBackgroundSelector)
+                : Theme.getColor(Theme.key_chat_serviceBackgroundSelector, resourcesProvider);
     }
 
     private ColorFilter getForegroundFilter(int foreground) {
-        if (foreground == 0) {
-            return null;
-        }
-        if (foregroundFilterColor != foreground) {
+        if (foregroundFilter == null || foregroundFilterColor != foreground) {
             foregroundFilterColor = foreground;
             foregroundFilter = new PorterDuffColorFilter(foreground, PorterDuff.Mode.SRC_IN);
         }

@@ -15,7 +15,7 @@ import java.util.List;
 public class LauncherIconController {
     private static final String RETIRED_CRYSTAL_ALIAS = "org.telegram.messenger.CrystalIcon";
     private static final List<LauncherIcon> SELECTABLE_ICONS = Collections.unmodifiableList(Arrays.asList(
-            LauncherIcon.DEFAULT, LauncherIcon.WATER, LauncherIcon.LUXURY, LauncherIcon.AQUA,
+            LauncherIcon.DEFAULT, LauncherIcon.CHINESE_RED, LauncherIcon.WATER, LauncherIcon.LUXURY, LauncherIcon.AQUA,
             LauncherIcon.SPRING_GREEN, LauncherIcon.WARM_ORANGE, LauncherIcon.TURBO));
 
     public static List<LauncherIcon> getSelectableIcons() {
@@ -100,7 +100,9 @@ public class LauncherIconController {
         SPRING_GREEN("SpringGreenIcon", R.color.wegram_launcher_classic_background, R.drawable.wegram_launcher_classic_foreground,
                 R.drawable.wegram_icon_spring_green_preview, R.string.WgLauncherIconSpringGreen, false),
         WARM_ORANGE("WarmOrangeIcon", R.color.wegram_launcher_classic_background, R.drawable.wegram_launcher_classic_foreground,
-                R.drawable.wegram_icon_warm_orange_preview, R.string.WgLauncherIconWarmOrange, false);
+                R.drawable.wegram_icon_warm_orange_preview, R.string.WgLauncherIconWarmOrange, false),
+        CHINESE_RED("ChineseRedIcon", R.color.wegram_launcher_classic_background, R.drawable.wegram_launcher_classic_foreground,
+                R.drawable.wegram_icon_chinese_red_preview, R.string.WgLauncherIconChineseRed, false);
 
         public final String key;
         // Existing Telegram Premium showcase artwork metadata.

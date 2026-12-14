@@ -1,5 +1,7 @@
 package org.telegram.ui.web;
 
+import org.telegram.messenger.LocalAccountSession;
+
 import static org.telegram.messenger.AndroidUtilities.dp;
 import static org.telegram.messenger.AndroidUtilities.readRes;
 import static org.telegram.messenger.AndroidUtilities.replaceSingleLinkBold;
@@ -47,7 +49,6 @@ import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.inputmethod.EditorInfo;
-import android.webkit.CookieManager;
 import android.webkit.DownloadListener;
 import android.webkit.GeolocationPermissions;
 import android.webkit.JavascriptInterface;
@@ -214,6 +215,22 @@ public abstract class BotWebViewContainer extends FrameLayout implements Notific
     private String secondaryButtonData;
 
     private int currentAccount = UserConfig.selectedAccount;
+    private LocalAccountSession documentLogin;
+
+    private void resetBotState() {
+        biometry = null;
+        if (location != null) location.unlisten(notifyLocationChecked);
+        location = null;
+        downloads = null;
+        storage = null;
+        secureStorage = null;
+    }
+
+    private void bindDocumentLogin(int account) {
+        LocalAccountSession next = LocalAccountSession.capture(account);
+        if (!next.equals(documentLogin)) resetBotState();
+        documentLogin = next;
+    }
     private boolean isPageLoaded;
     private boolean lastExpanded;
     private boolean isRequestingPageOpen;
@@ -362,9 +379,11 @@ public abstract class BotWebViewContainer extends FrameLayout implements Notific
     }
 
     public void replaceWebView(int currentAccount, MyWebView webView, Object proxy, String url, boolean sameOrigin) {
+        if (webView == null || !webView.belongsTo(currentAccount)) return;
         this.currentAccount = currentAccount;
         preserving = false;
         if (bot) {
+            bindDocumentLogin(currentAccount);
             documentGeneration++;
             restrictBridgeToOrigin = sameOrigin;
             trustedOrigin = sameOrigin ? getOriginHost(url) : null;
@@ -443,12 +462,16 @@ public abstract class BotWebViewContainer extends FrameLayout implements Notific
         } catch (Exception e) {
             FileLog.e(e);
         }
-        webView = replaceWith == null ? new MyWebView(getContext(), bot, bot ? botUser == null ? 0 : botUser.id : 0) : replaceWith;
+        webView = replaceWith == null ? new MyWebView(getContext(), currentAccount, bot, bot ? botUser == null ? 0 : botUser.id : 0) : replaceWith;
+        if (!webView.canLoad()) {
+            flickerView.setVisibility(GONE);
+            webViewNotAvailable = true;
+            webViewNotAvailableText.setText(getString(R.string.WebErrorInfo));
+            webViewNotAvailableText.setVisibility(VISIBLE);
+            return;
+        }
         if (!bot) {
-            CookieManager cookieManager = CookieManager.getInstance();
-            cookieManager.setAcceptCookie(true);
-            cookieManager.setAcceptThirdPartyCookies(webView, true);
-            CookieManager.getInstance().flush();
+            webView.enableThirdPartyCookies(true);
             webView.opener = opener;
         } else {
             webView.setBackgroundColor(getColor(Theme.key_windowBackgroundWhite));
@@ -703,6 +726,10 @@ public abstract class BotWebViewContainer extends FrameLayout implements Notific
     }
 
     public void setBotUser(TLRPC.User botUser) {
+        if (this.botUser != null && (botUser == null || botUser.id != this.botUser.id)) {
+            documentGeneration++;
+            resetBotState();
+        }
         this.botUser = botUser;
     }
 
@@ -1026,7 +1053,10 @@ public abstract class BotWebViewContainer extends FrameLayout implements Notific
     }
 
     public void reload() {
+        final LocalAccountSession login = LocalAccountSession.capture(currentAccount);
         NotificationCenter.getInstance(currentAccount).doOnIdle(() -> {
+            if (!login.isCurrent() || currentAccount != login.account()
+                    || webView != null && !webView.belongsTo(currentAccount)) return;
             if (isSettingsButtonVisible) {
                 isSettingsButtonVisible = false;
                 if (delegate != null) {
@@ -1055,8 +1085,12 @@ public abstract class BotWebViewContainer extends FrameLayout implements Notific
     }
 
     public void loadUrl(int currentAccount, String url, boolean sameOrigin) {
+        final LocalAccountSession pageLogin = LocalAccountSession.capture(currentAccount);
+        if (!pageLogin.isCurrent() || webView != null && !webView.belongsTo(currentAccount)) return;
         this.currentAccount = currentAccount;
+        final BrowserHistory pageHistory = bot ? null : BrowserHistory.forAccount(currentAccount);
         if (bot) {
+            bindDocumentLogin(currentAccount);
             documentGeneration++;
             restrictBridgeToOrigin = sameOrigin;
             trustedOrigin = sameOrigin ? getOriginHost(url) : null;
@@ -1064,13 +1098,17 @@ public abstract class BotWebViewContainer extends FrameLayout implements Notific
                 setupBotWebMessageBridge();
             }
         }
+        final long generation = documentGeneration;
         NotificationCenter.getInstance(currentAccount).doOnIdle(() -> {
+            if (!pageLogin.isCurrent() || currentAccount != this.currentAccount) return;
+            if (bot && (generation != documentGeneration || documentLogin == null || !documentLogin.isCurrent())) return;
             isPageLoaded = false;
             lastClickMs = 0;
             hasUserPermissions = false;
             mUrl = url;
             checkCreateWebView();
-            if (webView != null) {
+            if (webView != null && webView.belongsTo(currentAccount)) {
+                if (!bot && webView.browserHistory == null) webView.browserHistory = pageHistory;
                 webView.onResume();
                 webView.loadUrl(url);
             }
@@ -1175,7 +1213,10 @@ public abstract class BotWebViewContainer extends FrameLayout implements Notific
 
     @SuppressWarnings("deprecation")
     public void evaluateJs(String script, boolean create) {
+        final LocalAccountSession login = LocalAccountSession.capture(currentAccount);
         NotificationCenter.getInstance(currentAccount).doOnIdle(() -> {
+            if (!login.isCurrent() || currentAccount != login.account()
+                    || webView != null && !webView.belongsTo(currentAccount)) return;
             if (create) {
                 checkCreateWebView();
             }
@@ -1259,6 +1300,7 @@ public abstract class BotWebViewContainer extends FrameLayout implements Notific
 
     private boolean isRequestContextCurrent(WebRequestContext context) {
         return context != null
+                && (!bot || documentLogin != null && documentLogin.isCurrent())
                 && context.owner == this
                 && context.webView == webView
                 && context.documentGeneration == documentGeneration
@@ -1270,7 +1312,7 @@ public abstract class BotWebViewContainer extends FrameLayout implements Notific
     }
 
     private boolean isTrustedDocumentCurrent() {
-        if (webView == null) {
+        if (webView == null || bot && (documentLogin == null || !documentLogin.isCurrent())) {
             return false;
         }
         return !restrictBridgeToOrigin
@@ -2341,6 +2383,7 @@ public abstract class BotWebViewContainer extends FrameLayout implements Notific
                 }
                 if (!biometry.access_granted) {
                     Runnable[] cancel = new Runnable[] {() -> {
+                        if (!isRequestContextCurrent(requestContext)) return;
                         biometry.access_requested = true;
                         biometry.save();
                         notifyBiometryReceived(requestContext);
@@ -2354,12 +2397,14 @@ public abstract class BotWebViewContainer extends FrameLayout implements Notific
                         alert.setMessage(reason);
                     }
                     alert.setPositiveButton(getString(R.string.Allow), (di, w) -> {
+                        if (!isRequestContextCurrent(requestContext)) return;
                         if (cancel[0] != null) {
                             cancel[0] = null;
                         }
                         biometry.access_requested = true;
                         biometry.save();
                         biometry.requestToken(null, (status, token) -> {
+                            if (!isRequestContextCurrent(requestContext)) return;
                             if (status) {
                                 biometry.access_granted = true;
                                 biometry.save();
@@ -2368,6 +2413,7 @@ public abstract class BotWebViewContainer extends FrameLayout implements Notific
                         });
                     });
                     alert.setNegativeButton(getString(R.string.Cancel), (di, w) -> {
+                        if (!isRequestContextCurrent(requestContext)) return;
                         if (cancel[0] != null) {
                             cancel[0] = null;
                         }
@@ -2413,6 +2459,7 @@ public abstract class BotWebViewContainer extends FrameLayout implements Notific
                     return;
                 }
                 biometry.requestToken(reason, (status, token) -> {
+                    if (!isRequestContextCurrent(requestContext)) return;
                     if (status) {
                         biometry.access_granted = true;
                     }
@@ -2546,14 +2593,19 @@ public abstract class BotWebViewContainer extends FrameLayout implements Notific
                 }
 
                 AlertDialog progressDialog = new AlertDialog(parentActivity, AlertDialog.ALERT_TYPE_SPINNER);
+                final int storyAccount = currentAccount;
                 new HttpGetFileTask(file -> {
                     AndroidUtilities.runOnUIThread(() -> {
-                        if (file == null) {
+                        if (file == null || storyAccount != UserConfig.selectedAccount || !isRequestContextCurrent(requestContext)) {
                             progressDialog.dismissUnless(500);
                             return;
                         }
                         final int[] params = new int[AnimatedFileInfo.PARAM_NUM_COUNT];
                         Runnable open = () -> {
+                            if (storyAccount != UserConfig.selectedAccount || !isRequestContextCurrent(requestContext)) {
+                                progressDialog.dismissUnless(500);
+                                return;
+                            }
                             StoryEntry entry;
                             final boolean isVideo = params[AnimatedFileInfo.PARAM_NUM_DURATION] > 0;
                             if (isVideo) {
@@ -2566,8 +2618,8 @@ public abstract class BotWebViewContainer extends FrameLayout implements Notific
                                 if (theight > AndroidUtilities.getPhotoSize()) {
                                     theight = AndroidUtilities.getPhotoSize();
                                 }
-                                File thumb = StoryEntry.makeCacheFile(UserConfig.selectedAccount, "jpg");
-                                AnimatedFileDrawable drawable = new AnimatedFileDrawable(file, true, 0, 0, null, null, null, 0, UserConfig.selectedAccount, true, twidth, theight, null);
+                                File thumb = StoryEntry.makeCacheFile(storyAccount, "jpg");
+                                AnimatedFileDrawable drawable = new AnimatedFileDrawable(file, true, 0, 0, null, null, null, 0, storyAccount, true, twidth, theight, null);
                                 Bitmap thumbBitmap = drawable.getFirstFrame(null);
                                 drawable.recycle();
                                 if (thumbBitmap != null) {
@@ -2607,7 +2659,7 @@ public abstract class BotWebViewContainer extends FrameLayout implements Notific
                                 }
                                 entry.mediaEntities.add(entity);
                             }
-                            StoryRecorder.getInstance(parentActivity, UserConfig.selectedAccount)
+                            StoryRecorder.getInstance(parentActivity, storyAccount)
                                     .openRepost(null, entry);
                             progressDialog.dismissUnless(500);
                         };
@@ -2800,6 +2852,7 @@ public abstract class BotWebViewContainer extends FrameLayout implements Notific
                 locationRequestContext = requestContext;
                 if (!location.granted()) {
                     location.request((now, granted) -> {
+                        if (!isRequestContextCurrent(requestContext)) return;
                         if (delegate != null && now) {
                             delegate.onLocationGranted(granted);
                         }
@@ -2872,11 +2925,13 @@ public abstract class BotWebViewContainer extends FrameLayout implements Notific
                 req.file_name = file_name;
                 req.url = url;
                 ConnectionsManager.getInstance(currentAccount).sendRequest(req, (res, err) -> AndroidUtilities.runOnUIThread(() -> {
+                    if (!isRequestContextCurrent(requestContext)) return;
                     if (!(res instanceof TLRPC.TL_boolTrue)) {
                         notifyEvent(requestContext, "file_download_requested", obj("status", "cancelled"));
                         return;
                     }
                     BotDownloads.showAlert(getContext(), finalUrl, finalFileName, UserObject.getUserName(botUser), status -> {
+                        if (!isRequestContextCurrent(requestContext)) return;
                         if (!status) {
                             notifyEvent(requestContext, "file_download_requested", obj("status", "cancelled"));
                             return;
@@ -3324,6 +3379,7 @@ public abstract class BotWebViewContainer extends FrameLayout implements Notific
         }
         final String f_req_id = req_id;
         storage.showChooseStorage(getContext(), storages, selected -> {
+            if (!isRequestContextCurrent(requestContext)) return;
             if (selected == null) {
                 notifyEvent(requestContext, eventFail, obj("req_id", f_req_id, "error", "RESTORE_CANCELLED"));
                 return;
@@ -3412,7 +3468,7 @@ public abstract class BotWebViewContainer extends FrameLayout implements Notific
     }
 
     private void notifyBiometryReceived(WebRequestContext requestContext) {
-        if (botUser == null) {
+        if (botUser == null || !isRequestContextCurrent(requestContext)) {
             return;
         }
         createBiometry();
@@ -3948,7 +4004,7 @@ public abstract class BotWebViewContainer extends FrameLayout implements Notific
         }
     }
 
-    public static class MyWebView extends WebView {
+    public static class MyWebView extends AccountWebView {
         private final int tag = tags++;
         private boolean isPageLoaded;
         private Runnable whenPageLoaded;
@@ -3956,6 +4012,7 @@ public abstract class BotWebViewContainer extends FrameLayout implements Notific
 
         private String openedByUrl;
         private String currentUrl;
+        private BrowserHistory browserHistory;
         private BrowserHistory.Entry currentHistoryEntry;
 
         public MyWebView opener;
@@ -3991,9 +4048,15 @@ public abstract class BotWebViewContainer extends FrameLayout implements Notific
             FileLog.d("[webview] #" + tag + " " + s);
         }
 
-        public MyWebView(Context context, boolean bot, long botId) {
-            super(context);
+        boolean belongsTo(int account) {
+            return webLogin.account() == account && webLogin.owner() > 0 && canLoad();
+        }
+
+        public MyWebView(Context context, int account, boolean bot, long botId) {
+            super(context, account);
             this.bot = bot;
+            if (!canLoad()) return;
+            if (!bot) browserHistory = BrowserHistory.forAccount(account);
             d("created new webview " + this);
 
             setOnLongClickListener(new View.OnLongClickListener() {
@@ -4239,7 +4302,7 @@ public abstract class BotWebViewContainer extends FrameLayout implements Notific
                         currentHistoryEntry.time = System.currentTimeMillis();
                         currentHistoryEntry.url = magic2tonsite(getUrl());
                         currentHistoryEntry.meta = WebMetadataCache.WebMetadata.from(MyWebView.this);
-                        BrowserHistory.pushHistory(currentHistoryEntry);
+                        if (browserHistory != null) browserHistory.pushHistory(currentHistoryEntry);
                     }
                     d("doUpdateVisitedHistory " + url + " " + isReload);
                     if (botWebViewContainer != null) {
@@ -4682,6 +4745,7 @@ public abstract class BotWebViewContainer extends FrameLayout implements Notific
 
                 @Override
                 public boolean onCreateWindow(WebView view, boolean isDialog, boolean isUserGesture, Message resultMsg) {
+                    if (!belongsTo(UserConfig.selectedAccount)) return false;
                     d("onCreateWindow isDialog=" + isDialog + " isUserGesture=" + isUserGesture + " resultMsg=" + resultMsg);
                     final String fromUrl = getUrl();
                     if (MessagesController.getInstance(UserConfig.selectedAccount).isWebBrowserInAppEnabled()) {
@@ -4696,6 +4760,10 @@ public abstract class BotWebViewContainer extends FrameLayout implements Notific
                         articleViewer.open((String) null);
 
                         MyWebView newWebView = articleViewer.getLastWebView();
+                        if (newWebView == null || !newWebView.canLoad() || !newWebView.webLogin.equals(webLogin)) {
+                            articleViewer.close(true, true);
+                            return false;
+                        }
                         if (!TextUtils.isEmpty(fromUrl)) {
                             newWebView.urlFallback = fromUrl;
                         }
@@ -4712,6 +4780,10 @@ public abstract class BotWebViewContainer extends FrameLayout implements Notific
                         }
                     } else {
                         WebView newWebView = new WebView(view.getContext());
+                        if (!AccountWebViewProfile.attachChild(newWebView, view) || !belongsTo(UserConfig.selectedAccount)) {
+                            newWebView.destroy();
+                            return false;
+                        }
                         newWebView.setWebViewClient(new WebViewClient() {
                             @Override
                             public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
@@ -5034,6 +5106,7 @@ public abstract class BotWebViewContainer extends FrameLayout implements Notific
                                 final String filename = AndroidUtilities.escape(getFilename(url, contentDisposition, mimeType));
 
                                 final Runnable download = () -> {
+                                    if (!belongsTo(UserConfig.selectedAccount)) return;
                                     try {
                                         DownloadManager.Request request = new DownloadManager.Request(Uri.parse(url));
                                         request.setMimeType(mimeType);
@@ -5056,7 +5129,8 @@ public abstract class BotWebViewContainer extends FrameLayout implements Notific
                                         FileLog.e(e2);
                                     }
                                 };
-                                if (!DownloadController.getInstance(UserConfig.selectedAccount).canDownloadMedia(DownloadController.AUTODOWNLOAD_TYPE_DOCUMENT, contentLength)) {
+                                if (!belongsTo(UserConfig.selectedAccount)) return;
+                                if (!DownloadController.getInstance(webLogin.account()).canDownloadMedia(DownloadController.AUTODOWNLOAD_TYPE_DOCUMENT, contentLength)) {
                                     AlertDialog.Builder builder = new AlertDialog.Builder(getContext());
                                     builder.setTitle(getString(R.string.WebDownloadAlertTitle));
                                     builder.setMessage(AndroidUtilities.replaceTags(contentLength > 0 ? formatString(R.string.WebDownloadAlertInfoWithSize, filename, AndroidUtilities.formatFileSize(contentLength)) : formatString(R.string.WebDownloadAlertInfo, filename)));
@@ -5082,10 +5156,9 @@ public abstract class BotWebViewContainer extends FrameLayout implements Notific
         private void saveHistory() {
             if (bot) return;
             WebMetadataCache.WebMetadata meta = WebMetadataCache.WebMetadata.from(MyWebView.this);
-            WebMetadataCache.getInstance().save(meta);
             if (currentHistoryEntry != null && meta != null) {
                 currentHistoryEntry.meta = meta;
-                BrowserHistory.pushHistory(currentHistoryEntry);
+                if (browserHistory != null) browserHistory.pushHistory(currentHistoryEntry);
             }
         }
 
@@ -5264,6 +5337,7 @@ public abstract class BotWebViewContainer extends FrameLayout implements Notific
 
         @Override
         public void loadUrl(@NonNull String url) {
+            if (!canLoad()) return;
             if (currentSheet != null) {
                 currentSheet.dismiss();
                 currentSheet = null;
@@ -5285,6 +5359,7 @@ public abstract class BotWebViewContainer extends FrameLayout implements Notific
 
         @Override
         public void loadUrl(@NonNull String url, @NonNull Map<String, String> additionalHttpHeaders) {
+            if (!canLoad()) return;
             if (currentSheet != null) {
                 currentSheet.dismiss();
                 currentSheet = null;
@@ -5302,6 +5377,7 @@ public abstract class BotWebViewContainer extends FrameLayout implements Notific
         }
 
         public void loadUrl(String url, WebMetadataCache.WebMetadata meta) {
+            if (!canLoad()) return;
             if (currentSheet != null) {
                 currentSheet.dismiss();
                 currentSheet = null;
@@ -5321,7 +5397,7 @@ public abstract class BotWebViewContainer extends FrameLayout implements Notific
         public void checkCachedMetaProperties(String url) {
             if (bot) return;
             String domain = AndroidUtilities.getHostAuthority(url, true);
-            WebMetadataCache.WebMetadata meta = WebMetadataCache.getInstance().get(domain);
+            WebMetadataCache.WebMetadata meta = browserHistory == null ? null : browserHistory.metadataFor(domain);
             applyCachedMeta(meta);
         }
 
@@ -5363,7 +5439,8 @@ public abstract class BotWebViewContainer extends FrameLayout implements Notific
 
         @Override
         public void reload() {
-            CookieManager.getInstance().flush();
+            if (!canLoad()) return;
+            AccountWebViewProfile.flushCookies(this);
             d("reload");
             super.reload();
         }

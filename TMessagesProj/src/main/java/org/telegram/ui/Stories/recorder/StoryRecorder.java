@@ -2562,7 +2562,7 @@ public class StoryRecorder implements NotificationCenter.NotificationCenterDeleg
         captionEdit.setOnPeriodUpdate(period -> {
             if (outputEntry != null) {
                 outputEntry.period = period;
-                MessagesController.getGlobalMainSettings().edit().putInt("story_period", period).apply();
+                org.telegram.messenger.NativeAccountCache.ownerSettings(currentAccount).edit().putInt("story_period", period).apply();
 //                privacySelector.setStoryPeriod(period);
             }
         });

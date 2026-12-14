@@ -5,7 +5,7 @@
  *
  * Copyright Nikolai Kudashov, 2013-2018.
  *
- * Wegram changes recorded through 2026-12-10: built-in matte theme registration and retired-theme migration.
+ * Wegram changes recorded through 2026-12-11: built-in theme palettes, default selection and retired-theme migration.
  * See COPYRIGHT.md in the repository root for the development record.
  */
 
@@ -61,6 +61,8 @@ import android.hardware.SensorManager;
 import android.net.Uri;
 import android.os.Build;
 import android.os.SystemClock;
+import android.system.ErrnoException;
+import android.system.Os;
 import android.text.TextPaint;
 import android.text.TextUtils;
 import android.util.Base64;
@@ -129,6 +131,8 @@ import org.telegram.ui.Components.SendingFileDrawable;
 import org.telegram.ui.Components.StatusDrawable;
 import org.telegram.ui.Components.ThemeEditorView;
 import org.telegram.ui.Components.TypingDotsDrawable;
+import org.telegram.ui.Components.SizeNotifierFrameLayout;
+import org.telegram.ui.Components.WegramEdgeWallpaperDrawable;
 import org.telegram.ui.LaunchActivity;
 import org.telegram.ui.RoundVideoProgressShadow;
 import org.telegram.ui.ThemeActivity;
@@ -138,6 +142,7 @@ import org.telegram.utils.localization.WegramStrings;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
+import java.io.IOException;
 import java.io.InputStream;
 import java.lang.ref.WeakReference;
 import java.lang.reflect.Field;
@@ -1046,13 +1051,13 @@ public class Theme {
         }
     }
 
-    private static final String SOFT_COMFORT_THEME_KEY = "wegram_soft_comfort";
-    private static final String MIDNIGHT_SOFT_THEME_KEY = "wegram_midnight_soft";
-    private static final String TWILIGHT_ROSE_THEME_KEY = "wegram_twilight_rose";
-    private static final String FROSTED_GLACIER_THEME_KEY = "wegram_frosted_glacier";
-    private static final String MORNING_AMBER_THEME_KEY = "wegram_morning_amber";
-    private static final String SPRING_GREEN_THEME_KEY = "wegram_spring_green";
-    private static final String RETIRED_THEME_KEY = "wegram_crystal_glass";
+    private static final String AMBER_SKY_THEME_KEY = "wegram_amber_sky";
+    private static final String BOOK_PAVILION_THEME_KEY = "wegram_book_pavilion";
+    private static final String OBSIDIAN_GOLD_THEME_KEY = "wegram_obsidian_gold";
+    private static final String PISTACHIO_CHERRY_THEME_KEY = "wegram_pistachio_cherry";
+    private static final String APRICOT_ROSE_THEME_KEY = "wegram_apricot_rose";
+    private static final String MISTY_CELADON_THEME_KEY = "wegram_misty_celadon";
+    private static final String RETIRED_GLACIER_AMBER_THEME_KEY = "wegram_glacier_amber";
 
     public static class ThemeInfo implements NotificationCenter.NotificationCenterDelegate {
         public String name;
@@ -1266,18 +1271,18 @@ public class Theme {
                 return getString(R.string.ThemeDay);
             } else if ("Night".equals(name)) {
                 return getString(R.string.ThemeNight);
-            } else if (SOFT_COMFORT_THEME_KEY.equals(name)) {
-                return WegramStrings.getString(null, R.string.WgThemeSoftComfort);
-            } else if (MIDNIGHT_SOFT_THEME_KEY.equals(name)) {
-                return WegramStrings.getString(null, R.string.WgThemeMidnightSoft);
-            } else if (TWILIGHT_ROSE_THEME_KEY.equals(name)) {
-                return WegramStrings.getString(null, R.string.WgThemeTwilightRose);
-            } else if (FROSTED_GLACIER_THEME_KEY.equals(name)) {
-                return WegramStrings.getString(null, R.string.WgThemeFrostedGlacier);
-            } else if (MORNING_AMBER_THEME_KEY.equals(name)) {
-                return WegramStrings.getString(null, R.string.WgThemeMorningAmber);
-            } else if (SPRING_GREEN_THEME_KEY.equals(name)) {
-                return WegramStrings.getString(null, R.string.WgThemeSpringGreen);
+            } else if (AMBER_SKY_THEME_KEY.equals(name)) {
+                return WegramStrings.getString(null, R.string.WgThemeAmberSky);
+            } else if (BOOK_PAVILION_THEME_KEY.equals(name)) {
+                return WegramStrings.getString(null, R.string.WgThemeBookPavilion);
+            } else if (OBSIDIAN_GOLD_THEME_KEY.equals(name)) {
+                return WegramStrings.getString(null, R.string.WgThemeObsidianGold);
+            } else if (PISTACHIO_CHERRY_THEME_KEY.equals(name)) {
+                return WegramStrings.getString(null, R.string.WgThemePistachioCherry);
+            } else if (APRICOT_ROSE_THEME_KEY.equals(name)) {
+                return WegramStrings.getString(null, R.string.WgThemeApricotRose);
+            } else if (MISTY_CELADON_THEME_KEY.equals(name)) {
+                return WegramStrings.getString(null, R.string.WgThemeMistyCeladon);
             }
             return info != null ? info.title : name;
         }
@@ -1391,10 +1396,9 @@ public class Theme {
         }
 
         public boolean isWegramBuiltIn() {
-            return pathToFile == null && (SOFT_COMFORT_THEME_KEY.equals(name)
-                    || MIDNIGHT_SOFT_THEME_KEY.equals(name) || TWILIGHT_ROSE_THEME_KEY.equals(name)
-                    || FROSTED_GLACIER_THEME_KEY.equals(name) || MORNING_AMBER_THEME_KEY.equals(name)
-                    || SPRING_GREEN_THEME_KEY.equals(name));
+            return pathToFile == null && (AMBER_SKY_THEME_KEY.equals(name) || BOOK_PAVILION_THEME_KEY.equals(name)
+                    || OBSIDIAN_GOLD_THEME_KEY.equals(name) || PISTACHIO_CHERRY_THEME_KEY.equals(name)
+                    || APRICOT_ROSE_THEME_KEY.equals(name) || MISTY_CELADON_THEME_KEY.equals(name));
         }
 
         public int getPreviewSelectionColor() {
@@ -1872,6 +1876,17 @@ public class Theme {
 
         int getColor(int key);
 
+        /** A named theme supplying this provider's colors, when known. */
+        @Nullable
+        default ThemeInfo getEffectiveTheme() {
+            return null;
+        }
+
+        /** Whether this palette explicitly defines the key, independently of color fallbacks. */
+        default boolean hasThemeKey(int key) {
+            return false;
+        }
+
         default int getColorOrDefault(int key) {
             return getColor(key);
         }
@@ -1915,10 +1930,6 @@ public class Theme {
 
         default boolean usesAppThemeForInlineBotButtons() {
             return true;
-        }
-
-        default boolean usesAppMessageLinkPalette() {
-            return !isDark();
         }
 
         /**
@@ -2019,6 +2030,9 @@ public class Theme {
     private static ThemeInfo currentNightTheme;
     private static ThemeInfo currentDayTheme;
     private static ThemeInfo defaultTheme;
+    // The static initializer restores the selected built-in theme before the first frame.
+    private static final Object themeAssetCacheLock = new Object();
+    private static String themeAssetInstallStamp;
     private static ThemeInfo previousTheme;
     private static boolean changingWallpaper;
     private static boolean hasPreviousTheme;
@@ -2035,6 +2049,7 @@ public class Theme {
     private static Bitmap serviceBitmap;
     public static BitmapShader serviceBitmapShader;
     private static Matrix serviceBitmapMatrix;
+    private static WegramEdgeWallpaperDrawable serviceEdgeWallpaper;
     private static int serviceSelectedMessageColor;
     public static int serviceMessageColorBackup;
     public static int serviceSelectedMessageColorBackup;
@@ -3266,9 +3281,19 @@ public class Theme {
     public static final int key_wallet_out_commentBorder = colorsCount++;
     public static final int key_wallet_inputCurrency = colorsCount++;
 
-    public static final int key_wegram_inlineBotButtonBackground = colorsCount++;
-    public static final int key_wegram_inlineBotButtonText = colorsCount++;
-    public static final int key_wegram_inlineBotButtonBorder = colorsCount++;
+    public static final int key_chat_inlineBotButtonBackground = colorsCount++;
+    public static final int key_chat_inlineBotButtonText = colorsCount++;
+    public static final int key_chat_inlineBotButtonBorder = colorsCount++;
+    public static final int key_wegram_dialogListBackground = colorsCount++;
+    public static final int key_wegram_folderSelectedBackground = colorsCount++;
+    public static final int key_wegram_searchFieldBackground = colorsCount++;
+    public static final int key_wegram_settingsPageBackground = colorsCount++;
+    public static final int key_wegram_settingsCardBackground = colorsCount++;
+    public static final int key_wegram_settingsPrimaryText = colorsCount++;
+    public static final int key_wegram_settingsSecondaryText = colorsCount++;
+    public static final int key_wegram_folderSelectedText = colorsCount++;
+    public static final int key_wegram_contentTabSelectedBackground = colorsCount++;
+    public static final int key_wegram_dialogSendButtonForeground = colorsCount++;
 
     public static final String key_drawable_botInline = "drawableBotInline";
     public static final String key_drawable_botLink = "drawableBotLink";
@@ -3559,6 +3584,11 @@ public class Theme {
         fallbackKeys.put(key_glass_tabUnselected, Theme.key_windowBackgroundWhiteBlackText);
         fallbackKeys.put(key_actionBarDefaultTitle, key_windowBackgroundWhiteBlackText);
         fallbackKeys.put(key_telegram_color_dialogsLogo, key_windowBackgroundWhiteBlackText);
+        fallbackKeys.put(key_wegram_dialogListBackground, key_windowBackgroundWhite);
+        fallbackKeys.put(key_wegram_settingsPageBackground, key_windowBackgroundWhite);
+        fallbackKeys.put(key_wegram_settingsCardBackground, key_windowBackgroundWhite);
+        fallbackKeys.put(key_wegram_settingsPrimaryText, key_windowBackgroundWhiteBlackText);
+        fallbackKeys.put(key_wegram_settingsSecondaryText, key_windowBackgroundWhiteGrayText);
         fallbackKeys.put(key_profile_title, key_windowBackgroundWhiteBlackText);
         fallbackKeys.put(key_telegram_color, Theme.key_chat_messagePanelSend);
         fallbackKeys.put(key_telegram_color_text, Theme.key_windowBackgroundWhiteBlueText4);
@@ -3626,6 +3656,9 @@ public class Theme {
         }
 
         themeAccentExclusionKeys.add(key_chat_attachGalleryBackground);
+        themeAccentExclusionKeys.add(key_chat_inlineBotButtonBackground);
+        themeAccentExclusionKeys.add(key_chat_inlineBotButtonText);
+        themeAccentExclusionKeys.add(key_chat_inlineBotButtonBorder);
         themeAccentExclusionKeys.add(key_statisticChartLine_blue);
         themeAccentExclusionKeys.add(key_statisticChartLine_green);
         themeAccentExclusionKeys.add(key_statisticChartLine_red);
@@ -3864,18 +3897,18 @@ public class Theme {
         themes.add(themeInfo);
         themesDict.put("Night", themeInfo);
 
-        registerWegramTheme(themeConfig, SOFT_COMFORT_THEME_KEY, "soft_comfort.attheme", 7, false,
-                0xfffffdf9, 0xfffffefb, 0xfff5e6cc, 0xff3473a5);
-        registerWegramTheme(themeConfig, FROSTED_GLACIER_THEME_KEY, "frosted_glacier.attheme", 8, false,
-                0xfff2f9ff, 0xfffdfeff, 0xffdbedff, 0xff165b91);
-        registerWegramTheme(themeConfig, MORNING_AMBER_THEME_KEY, "morning_amber.attheme", 9, false,
-                0xfffff0e2, 0xfffffaf5, 0xfff6d5b5, 0xffff8728);
-        registerWegramTheme(themeConfig, SPRING_GREEN_THEME_KEY, "spring_green.attheme", 10, false,
-                0xffeaf5e7, 0xfffafcf8, 0xffcfe8c8, 0xff56c76d);
-        registerWegramTheme(themeConfig, MIDNIGHT_SOFT_THEME_KEY, "midnight_soft.attheme", 11, true,
-                0xff20262e, 0xff303740, 0xff354453, 0xff829cb7);
-        registerWegramTheme(themeConfig, TWILIGHT_ROSE_THEME_KEY, "twilight_rose.attheme", 12, true,
-                0xff25222a, 0xff39333e, 0xff493a49, 0xffb79ab3);
+        registerWegramTheme(themeConfig, AMBER_SKY_THEME_KEY, "amber_sky.attheme", 6, false,
+                0xffe0f2fe, 0xd1ffffff, 0xd9f0f9ff, 0xffc46e26);
+        registerWegramTheme(themeConfig, BOOK_PAVILION_THEME_KEY, "book_pavilion.attheme", 7, false,
+                0xfffbf1e3, 0xf0fffdf7, 0xffe9dfd0, 0xff9a673a);
+        registerWegramTheme(themeConfig, PISTACHIO_CHERRY_THEME_KEY, "pistachio_cherry.attheme", 8, false,
+                0xfff3f6ee, 0xffffffff, 0xffd5e3c3, 0xffb83b4b);
+        registerWegramTheme(themeConfig, APRICOT_ROSE_THEME_KEY, "apricot_rose.attheme", 9, false,
+                0xffede5ff, 0xd1ffffff, 0xd9fff6f3, 0xffee866e);
+        registerWegramTheme(themeConfig, OBSIDIAN_GOLD_THEME_KEY, "obsidian_gold.attheme", 10, true,
+                0xff13171e, 0xff252d38, 0xff354453, 0xfff2d28b);
+        registerWegramTheme(themeConfig, MISTY_CELADON_THEME_KEY, "misty_celadon.attheme", 11, true,
+                0xff526970, 0xff465e65, 0xff3e5b5b, 0xffb6dfd0);
 
         String themesString = themeConfig.getString("themes2", null);
 
@@ -3924,14 +3957,11 @@ public class Theme {
 
         ThemeInfo applyingTheme = null;
         SharedPreferences preferences = MessagesController.getGlobalMainSettings();
-        // A restored record for a missing file must not mask the retired built-in key.
-        ThemeInfo customTheme = themesDict.get(RETIRED_THEME_KEY);
-        if (customTheme == null || TextUtils.isEmpty(customTheme.pathToFile) || !new File(customTheme.pathToFile).isFile()) {
-            migrateRetiredTheme(preferences, "theme", FROSTED_GLACIER_THEME_KEY);
-            migrateRetiredTheme(preferences, "nighttheme", "Dark Blue");
-            migrateRetiredTheme(themeConfig, "lastDayTheme", FROSTED_GLACIER_THEME_KEY);
-            migrateRetiredTheme(themeConfig, "lastDarkTheme", "Dark Blue");
-        }
+        migrateRetiredTheme(preferences, "theme", themeConfig);
+        migrateRetiredTheme(preferences, "nighttheme", themeConfig);
+        migrateRetiredTheme(themeConfig, "lastDayTheme", themeConfig);
+        migrateRetiredTheme(themeConfig, "lastDarkTheme", themeConfig);
+        clearRetiredThemeAssetCache(themeConfig);
         try {
             final ThemeInfo themeDarkBlue = themesDict.get("Dark Blue");
 
@@ -3944,26 +3974,14 @@ public class Theme {
                 applyingTheme.currentAccentId = 9;
             } else if (theme != null) {
                 applyingTheme = themesDict.get(theme);
-                if (applyingTheme != null && !themeConfig.contains("lastDayTheme")) {
+                if (isThemeAvailable(applyingTheme) && !applyingTheme.isDark() && !themeConfig.contains("lastDayTheme")) {
                     SharedPreferences.Editor editor = themeConfig.edit();
                     editor.putString("lastDayTheme", applyingTheme.getKey());
                     editor.commit();
                 }
             }
 
-            theme = preferences.getString("nighttheme", null);
-            if ("Default".equals(theme)) {
-                applyingTheme = themesDict.get("Blue");
-                applyingTheme.currentAccentId = DEFALT_THEME_ACCENT_ID;
-            } else if ("Dark".equals(theme)) {
-                currentNightTheme = themeDarkBlue;
-                themeDarkBlue.currentAccentId = 9;
-            } else if (theme != null) {
-                ThemeInfo t = themesDict.get(theme);
-                if (t != null) {
-                    currentNightTheme = t;
-                }
-            }
+            currentNightTheme = resolveInitialNightTheme(preferences.getString("nighttheme", null), themeConfig);
 
             if (currentNightTheme != null && !themeConfig.contains("lastDarkTheme")) {
                 SharedPreferences.Editor editor = themeConfig.edit();
@@ -4153,19 +4171,18 @@ public class Theme {
         long legacyWallpaperId = hasLegacyWallpaperSettings ? preferences.getLong("selectedBackground2", 1000001) : 1000001;
         boolean hasLegacyWallpaperOverride = legacyWallpaperId == -1 || (legacyWallpaperId != -2 && legacyWallpaperId != 1000001
                 && preferences.getBoolean("overrideThemeWallpaper", false));
-        if (applyingTheme == null) {
+        if (!isThemeAvailable(applyingTheme)) {
             applyingTheme = defaultTheme;
-            if (!preferences.contains("theme")) {
-                ThemeInfo lastDay = themesDict.get(themeConfig.getString("lastDayTheme", null));
-                if (lastDay != null && !lastDay.isDark()) {
-                    applyingTheme = lastDay;
-                } else if (defaultTheme.currentAccentId == DEFALT_THEME_ACCENT_ID
-                        && defaultTheme.overrideWallpaper == null && !hasLegacyWallpaperOverride) {
-                    applyingTheme = themesDict.get(FROSTED_GLACIER_THEME_KEY);
-                    themeConfig.edit().putString("lastDayTheme", FROSTED_GLACIER_THEME_KEY).apply();
-                }
+            ThemeInfo lastDay = getRememberedThemeForMode(themeConfig, false);
+            if (lastDay != null) {
+                applyingTheme = lastDay;
+            } else if (defaultTheme.currentAccentId == DEFALT_THEME_ACCENT_ID
+                    && defaultTheme.overrideWallpaper == null && !hasLegacyWallpaperOverride) {
+                applyingTheme = getWegramDefaultTheme(false);
+                themeConfig.edit().putString("lastDayTheme", applyingTheme.getKey()).apply();
             }
         }
+        applyingTheme = restoreDayThemeForAutoMode(applyingTheme, themeConfig, preferences);
         currentDayTheme = applyingTheme;
 
         if (hasLegacyWallpaperSettings) {
@@ -4204,10 +4221,43 @@ public class Theme {
         AndroidUtilities.runOnUIThread(Theme::checkAutoNightThemeConditions);
     }
 
-    private static void migrateRetiredTheme(SharedPreferences preferences, String key, String replacement) {
-        if (RETIRED_THEME_KEY.equals(preferences.getString(key, null))) {
-            preferences.edit().putString(key, replacement).apply();
+    private static void migrateRetiredTheme(SharedPreferences preferences, String key, SharedPreferences themeConfig) {
+        String oldKey = preferences.getString(key, null);
+        if (oldKey == null) {
+            return;
         }
+        boolean oldDark;
+        switch (oldKey) {
+            case "wegram_midnight_soft":
+            case "wegram_twilight_rose":
+                oldDark = true;
+                break;
+            case "wegram_soft_comfort":
+            case "wegram_frosted_glacier":
+            case "wegram_morning_amber":
+            case "wegram_spring_green":
+            case "wegram_crystal_glass":
+            case RETIRED_GLACIER_AMBER_THEME_KEY:
+                oldDark = false;
+                break;
+            default:
+                return;
+        }
+        // Preserve a user theme restored under an old key when its file actually exists.
+        ThemeInfo customTheme = themesDict.get(oldKey);
+        if (customTheme != null && !TextUtils.isEmpty(customTheme.pathToFile) && new File(customTheme.pathToFile).isFile()) {
+            return;
+        }
+        boolean night = "nighttheme".equals(key) || "lastDarkTheme".equals(key) || "theme".equals(key) && oldDark;
+        ThemeInfo replacement = !night && RETIRED_GLACIER_AMBER_THEME_KEY.equals(oldKey)
+                ? getTheme(BOOK_PAVILION_THEME_KEY) : getWegramDefaultTheme(night);
+        String wallpaper = themeConfig.getString(oldKey + "_owp", null);
+        String destination = replacement.getKey() + "_owp";
+        if (!TextUtils.isEmpty(wallpaper) && !themeConfig.contains(destination)) {
+            themeConfig.edit().putString(destination, wallpaper).apply();
+            replacement.loadWallpapers(themeConfig);
+        }
+        preferences.edit().putString(key, replacement.getKey()).apply();
     }
 
     private static void registerWegramTheme(SharedPreferences themeConfig, String key, String asset,
@@ -5998,6 +6048,7 @@ public class Theme {
         applyCalculatedArticleCodeColors(currentColorsNoAccent, colors, currentTheme.isDark());
         shouldDrawGradientIcons = gradientIcons;
         currentColors = colors;
+        invalidateTheme();
         if (!messages) {
             boolean async = !(LaunchActivity.getLastFragment() instanceof ChatActivity);
             reloadWallpaper(async);
@@ -6335,49 +6386,128 @@ public class Theme {
     }
 
     public static boolean hasWegramLinkPalette() {
-        return currentTheme != null && currentTheme.isWegramBuiltIn();
+        return hasWegramLinkPalette(null);
     }
 
-    public static final int WEGRAM_MESSAGE_LINK_COLOR = 0xFF944400;
-
-    public static int getWegramMessageLinkColor(int originalColor, ResourcesProvider provider) {
-        return usesWegramMessageLinkPalette(provider) ? WEGRAM_MESSAGE_LINK_COLOR : originalColor;
+    public static boolean hasWegramLinkPalette(ResourcesProvider resourcesProvider) {
+        final ThemeInfo theme = getEffectiveTheme(resourcesProvider);
+        return theme != null && theme.isWegramBuiltIn();
     }
 
-    public static boolean usesWegramMessageLinkPalette(ResourcesProvider provider) {
-        // A per-chat theme can opt out of the app-wide palette.
-        return isFrostedGlacierActive()
-                && (provider == null || provider.usesAppMessageLinkPalette());
+    public static boolean isWegramMistyCeladon() {
+        return isWegramMistyCeladon(null);
     }
 
-    public static boolean hasWegramInlineBotButtonPalette(ResourcesProvider provider) {
-        final ThemeInfo theme = getActiveTheme();
-        return theme != null && (theme == getTheme(FROSTED_GLACIER_THEME_KEY)
-                 || theme == getTheme(MORNING_AMBER_THEME_KEY) || theme == getTheme(SPRING_GREEN_THEME_KEY))
-                && (provider == null || provider.usesAppThemeForInlineBotButtons());
+    public static boolean isWegramMistyCeladon(ResourcesProvider resourcesProvider) {
+        return isMistyCeladonTheme(getEffectiveTheme(resourcesProvider));
     }
 
-    public static int getButtonLabelColorKey(int key, ResourcesProvider provider) {
-        if (key == key_featuredStickers_addButton && isFrostedGlacierActive()
-                && (provider == null || provider.usesAppThemeForInlineBotButtons())) {
-            return key_windowBackgroundWhiteBlueButton;
+    private static boolean isMistyCeladonTheme(@Nullable ThemeInfo theme) {
+        return theme != null && theme.pathToFile == null && MISTY_CELADON_THEME_KEY.equals(theme.name);
+    }
+
+    public static boolean usesStandardInChatUnreadBadge() {
+        return usesStandardInChatUnreadBadge(null);
+    }
+
+    public static boolean usesStandardInChatUnreadBadge(ResourcesProvider resourcesProvider) {
+        final ThemeInfo theme = getEffectiveTheme(resourcesProvider);
+        return theme != null && theme.pathToFile == null
+                && (AMBER_SKY_THEME_KEY.equals(theme.name) || APRICOT_ROSE_THEME_KEY.equals(theme.name));
+    }
+
+    public record WegramPageBackground(String asset, int color) {
+        private static final WegramPageBackground AMBER_SKY = new WegramPageBackground("wegram_root_bg_amber_sky.jpg", 0xffddeff9);
+        private static final WegramPageBackground BOOK_PAVILION = new WegramPageBackground("wegram_root_bg_book_pavilion.jpg", 0xfff5f0dd);
+        private static final WegramPageBackground PISTACHIO_CHERRY = new WegramPageBackground("wegram_root_bg_pistachio_cherry.jpg", 0xffe6f0e8);
+        private static final WegramPageBackground APRICOT_ROSE = new WegramPageBackground("wegram_root_bg_apricot_rose.jpg", 0xffe9e8f6);
+        private static final WegramPageBackground OBSIDIAN_GOLD = new WegramPageBackground("wegram_root_bg_obsidian_gold.jpg", 0xff18171c);
+        private static final WegramPageBackground MISTY_CELADON = new WegramPageBackground("wegram_root_bg_misty_celadon.jpg", 0xff3d4f53);
+    }
+
+    @Nullable
+    public static WegramPageBackground getWegramPageBackground() {
+        return getWegramPageBackground(null);
+    }
+
+    @Nullable
+    public static WegramPageBackground getWegramPageBackground(@Nullable ResourcesProvider resourcesProvider) {
+        final ThemeInfo theme = getEffectiveTheme(resourcesProvider);
+        if (theme == null || theme.pathToFile != null || theme.assetName == null || theme.name == null) {
+            return null;
         }
-        return key;
+        return switch (theme.name) {
+            case AMBER_SKY_THEME_KEY -> WegramPageBackground.AMBER_SKY;
+            case BOOK_PAVILION_THEME_KEY -> WegramPageBackground.BOOK_PAVILION;
+            case PISTACHIO_CHERRY_THEME_KEY -> WegramPageBackground.PISTACHIO_CHERRY;
+            case APRICOT_ROSE_THEME_KEY -> WegramPageBackground.APRICOT_ROSE;
+            case OBSIDIAN_GOLD_THEME_KEY -> WegramPageBackground.OBSIDIAN_GOLD;
+            case MISTY_CELADON_THEME_KEY -> WegramPageBackground.MISTY_CELADON;
+            default -> null;
+        };
     }
 
-    private static boolean isFrostedGlacierActive() {
-        final ThemeInfo theme = getActiveTheme();
-        return theme != null && theme == getTheme(FROSTED_GLACIER_THEME_KEY);
+    @Nullable
+    public static String getWegramDialogsHeaderAsset() {
+        WegramPageBackground background = getWegramPageBackground();
+        return background == null ? null : background.asset();
+    }
+
+    public static ThemeInfo getWegramDefaultTheme(boolean night) {
+        return getTheme(night ? OBSIDIAN_GOLD_THEME_KEY : AMBER_SKY_THEME_KEY);
+    }
+
+    public static ThemeInfo getWegramThemeForMode(boolean night) {
+        SharedPreferences preferences = ApplicationLoader.applicationContext.getSharedPreferences("themeconfig", Activity.MODE_PRIVATE);
+        return resolveThemeForMode(null, preferences, night);
+    }
+
+    private static boolean isThemeAvailable(@Nullable ThemeInfo theme) {
+        return theme != null && (theme.pathToFile == null || new File(theme.pathToFile).isFile());
+    }
+
+    private static ThemeInfo getRememberedThemeForMode(SharedPreferences preferences, boolean night) {
+        ThemeInfo theme = getTheme(preferences.getString(night ? "lastDarkTheme" : "lastDayTheme", null));
+        return isThemeAvailable(theme) && theme.isDark() == night ? theme : null;
+    }
+
+    private static ThemeInfo resolveThemeForMode(@Nullable ThemeInfo preferred, SharedPreferences preferences, boolean night) {
+        if (isThemeAvailable(preferred) && preferred.isDark() == night) {
+            return preferred;
+        }
+        ThemeInfo remembered = getRememberedThemeForMode(preferences, night);
+        return remembered != null ? remembered : getWegramDefaultTheme(night);
+    }
+
+    private static ThemeInfo resolveInitialNightTheme(String savedTheme, SharedPreferences themeConfig) {
+        ThemeInfo preferred = getTheme(savedTheme);
+        if ("Dark".equals(savedTheme)) {
+            preferred = getTheme("Dark Blue");
+            if (preferred != null) {
+                preferred.currentAccentId = 9;
+            }
+        }
+        return resolveThemeForMode(preferred, themeConfig, true);
+    }
+
+    private static ThemeInfo restoreDayThemeForAutoMode(ThemeInfo dayTheme, SharedPreferences themeConfig, SharedPreferences preferences) {
+        if (selectedAutoNightType == AUTO_NIGHT_TYPE_NONE || dayTheme == null || !dayTheme.isDark()) {
+            return dayTheme;
+        }
+        // A manually selected dark theme can be stored in the native primary slot.
+        ThemeInfo rememberedDay = resolveThemeForMode(null, themeConfig, false);
+        preferences.edit().putString("theme", rememberedDay.getKey()).apply();
+        return rememberedDay;
     }
 
     public static ArrayList<ThemeInfo> getWegramBuiltInThemes() {
         ArrayList<ThemeInfo> result = new ArrayList<>(6);
-        result.add(getTheme(FROSTED_GLACIER_THEME_KEY));
-        result.add(getTheme(SOFT_COMFORT_THEME_KEY));
-        result.add(getTheme(MORNING_AMBER_THEME_KEY));
-        result.add(getTheme(SPRING_GREEN_THEME_KEY));
-        result.add(getTheme(MIDNIGHT_SOFT_THEME_KEY));
-        result.add(getTheme(TWILIGHT_ROSE_THEME_KEY));
+        result.add(getWegramDefaultTheme(false));
+        result.add(getTheme(BOOK_PAVILION_THEME_KEY));
+        result.add(getTheme(PISTACHIO_CHERRY_THEME_KEY));
+        result.add(getTheme(APRICOT_ROSE_THEME_KEY));
+        result.add(getWegramDefaultTheme(true));
+        result.add(getTheme(MISTY_CELADON_THEME_KEY));
         return result;
     }
 
@@ -6387,7 +6517,6 @@ public class Theme {
         if (theme.isDark()) {
             if (nightPicker) {
                 setCurrentNightTheme(theme);
-                saveAutoNightThemeConfig();
             } else {
                 currentNightTheme = theme;
                 if (selectedAutoNightType == AUTO_NIGHT_TYPE_NONE) {
@@ -6403,11 +6532,9 @@ public class Theme {
         }
         int autoChoice = needSwitchToTheme();
         if (autoChoice == 2 || (autoChoice == 0 && selectedAutoNightType != AUTO_NIGHT_TYPE_NONE && isCurrentThemeNight())) {
-            // The chosen light theme takes effect when the existing auto-night mode returns to day.
-            currentDayTheme = theme;
-            MessagesController.getGlobalMainSettings().edit().putString("theme", theme.getKey()).apply();
-            checkAutoNightThemeConditions();
-        } else if (currentTheme != theme) {
+            turnOffAutoNight(fragment);
+        }
+        if (currentTheme != theme || currentDayTheme != theme) {
             switchThemeWithReveal(theme, false, -1, from);
         }
     }
@@ -6426,6 +6553,11 @@ public class Theme {
 
     public static ThemeInfo getActiveTheme() {
         return currentTheme;
+    }
+
+    @Nullable
+    public static ThemeInfo getEffectiveTheme(@Nullable ResourcesProvider resourcesProvider) {
+        return resourcesProvider == null ? getActiveTheme() : resourcesProvider.getEffectiveTheme();
     }
 
     private static long getAutoNightSwitchThemeDelay() {
@@ -6485,6 +6617,7 @@ public class Theme {
     public static void setCurrentNightTheme(ThemeInfo theme) {
         boolean apply = currentTheme == currentNightTheme;
         currentNightTheme = theme;
+        saveAutoNightThemeConfig();
         if (apply) {
             applyDayNightThemeMaybe(true);
         }
@@ -6618,14 +6751,9 @@ public class Theme {
             }
         }
         cancelAutoNightThemeCallbacks();
-        if (selectedAutoNightType != AUTO_NIGHT_TYPE_NONE && currentDayTheme != null
-                && currentDayTheme.isWegramBuiltIn() && currentDayTheme.isDark()) {
-            // Manual dark selection uses the native primary theme key. When automation is
-            // enabled again, restore the user’s last light theme as the daytime half.
+        if (selectedAutoNightType != AUTO_NIGHT_TYPE_NONE && currentDayTheme != null && currentDayTheme.isDark()) {
             SharedPreferences prefs = ApplicationLoader.applicationContext.getSharedPreferences("themeconfig", Activity.MODE_PRIVATE);
-            ThemeInfo lastDay = getTheme(prefs.getString("lastDayTheme", null));
-            currentDayTheme = lastDay != null && !lastDay.isDark() ? lastDay : defaultTheme;
-            MessagesController.getGlobalMainSettings().edit().putString("theme", currentDayTheme.getKey()).apply();
+            currentDayTheme = restoreDayThemeForAutoMode(currentDayTheme, prefs, MessagesController.getGlobalMainSettings());
         }
         int switchToTheme = needSwitchToTheme();
         if (switchToTheme != 0) {
@@ -6642,9 +6770,7 @@ public class Theme {
         }
 
         if (night) {
-            if (currentNightTheme != null && currentTheme != currentNightTheme
-                    && (currentTheme == null || currentTheme.isDark() != currentNightTheme.isDark()
-                        || currentTheme.isWegramBuiltIn() || currentNightTheme.isWegramBuiltIn())) {
+            if (currentNightTheme != null && currentTheme != currentNightTheme) {
                 isInNigthMode = true;
                 lastThemeSwitchTime = SystemClock.elapsedRealtime();
                 switchingNightTheme = true;
@@ -6654,7 +6780,7 @@ public class Theme {
         } else {
             ThemeInfo dayTheme = currentDayTheme;
             if (dayTheme != null && dayTheme.isDark() && selectedAutoNightType != AUTO_NIGHT_TYPE_NONE && defaultTheme != null) {
-                dayTheme = defaultTheme;
+                dayTheme = getWegramThemeForMode(false);
             }
             if (currentTheme != dayTheme && (currentTheme == null || dayTheme != null && currentTheme.isDark() != dayTheme.isDark())) {
                 isInNigthMode = false;
@@ -6670,18 +6796,10 @@ public class Theme {
         if (themeInfo.pathToFile == null) {
             return false;
         }
-        boolean currentThemeDeleted = false;
-        if (currentTheme == themeInfo) {
-            applyTheme(defaultTheme, true, false, false);
-            currentThemeDeleted = true;
-        }
-        if (themeInfo == currentNightTheme) {
-            currentNightTheme = themesDict.get("Dark Blue");
-        }
-
         themeInfo.removeObservers();
         otherThemes.remove(themeInfo);
-        themesDict.remove(themeInfo.name);
+        themesDict.remove(themeInfo.getKey());
+        boolean currentThemeDeleted = restoreDefaultsForDeletedTheme(themeInfo);
         if (themeInfo.overrideWallpaper != null) {
             themeInfo.overrideWallpaper.delete();
         }
@@ -6690,6 +6808,29 @@ public class Theme {
         file.delete();
         saveOtherThemes(true);
         return currentThemeDeleted;
+    }
+
+    private static boolean restoreDefaultsForDeletedTheme(ThemeInfo theme) {
+        boolean wasDay = theme == currentDayTheme;
+        boolean wasNight = theme == currentNightTheme;
+        if (wasDay || wasNight) {
+            SharedPreferences.Editor editor = MessagesController.getGlobalMainSettings().edit();
+            if (wasDay) {
+                currentDayTheme = getWegramDefaultTheme(theme.isDark());
+                editor.putString("theme", currentDayTheme.getKey());
+            }
+            if (wasNight) {
+                currentNightTheme = getWegramDefaultTheme(true);
+                editor.putString("nighttheme", currentNightTheme.getKey());
+            }
+            editor.apply();
+        }
+        if (currentTheme != theme) {
+            return false;
+        }
+        boolean night = wasNight && !wasDay;
+        applyTheme(night ? currentNightTheme : getWegramDefaultTheme(theme.isDark()), true, false, night);
+        return true;
     }
 
     public static ThemeInfo createNewTheme(String name) {
@@ -6780,6 +6921,10 @@ public class Theme {
         if (useDefaultColors) {
             for (int i = 0; i < defaultColors.length; i++) {
                 int key = i;
+                if (key == key_chat_inlineBotButtonBackground || key == key_chat_inlineBotButtonText
+                        || key == key_chat_inlineBotButtonBorder) {
+                    continue;
+                }
                 int color = defaultColors[i];
                 if (wallpaperToSave instanceof BitmapDrawable || wallpaperLink != null) {
                     if (key_chat_wallpaper == key || key_chat_wallpaper_gradient_to1 == key || key_chat_wallpaper_gradient_to2 == key || key_chat_wallpaper_gradient_to3 == key) {
@@ -7034,23 +7179,14 @@ public class Theme {
                         ThemeInfo info = (ThemeInfo) object;
                         info.removeObservers();
                         otherThemes.remove(info);
-                        themesDict.remove(info.name);
+                        themesDict.remove(info.getKey());
+                        restoreDefaultsForDeletedTheme(info);
                         if (info.overrideWallpaper != null) {
                             info.overrideWallpaper.delete();
                         }
                         themes.remove(info);
                         File file = new File(info.pathToFile);
                         file.delete();
-                        boolean isNightTheme = false;
-                        if (currentDayTheme == info) {
-                            currentDayTheme = defaultTheme;
-                        } else if (currentNightTheme == info) {
-                            currentNightTheme = themesDict.get("Dark Blue");
-                            isNightTheme = true;
-                        }
-                        if (currentTheme == info) {
-                            applyTheme(isNightTheme ? currentNightTheme : currentDayTheme, true, false, isNightTheme);
-                        }
                     } else if (object instanceof ThemeAccent) {
                         ThemeAccent accent = (ThemeAccent) object;
                         if (deleteThemeAccent(accent.parentTheme, accent, false) && currentTheme == accent.parentTheme) {
@@ -7191,24 +7327,64 @@ public class Theme {
     }
 
     public static File getAssetFile(String assetName) {
-        File file = new File(ApplicationLoader.getFilesDirFixed(), assetName);
-        long size;
-        try {
-            InputStream stream = ApplicationLoader.applicationContext.getAssets().open(assetName);
-            size = stream.available();
-            stream.close();
-        } catch (Exception e) {
-            size = 0;
-            FileLog.e(e);
-        }
-        if (!file.exists() || size != 0 && file.length() != size) {
-            try (InputStream in = ApplicationLoader.applicationContext.getAssets().open(assetName)) {
-                AndroidUtilities.copyFile(in, file);
-            } catch (Exception e) {
+        Context context = ApplicationLoader.applicationContext;
+        File directory = new File(context.getCacheDir(), "built_in_themes");
+        File file = new File(directory, assetName);
+        synchronized (themeAssetCacheLock) {
+            if (themeAssetInstallStamp == null) {
+                File apk = new File(context.getPackageCodePath());
+                themeAssetInstallStamp = apk.getPath() + ':' + apk.lastModified() + ':' + apk.length();
+            }
+            SharedPreferences preferences = context.getSharedPreferences("theme_asset_cache", Context.MODE_PRIVATE);
+            if (file.isFile() && themeAssetInstallStamp.equals(preferences.getString(assetName, null))) {
+                return file;
+            }
+            File temporary = new File(directory, assetName + ".tmp");
+            try {
+                if (!directory.isDirectory() && !directory.mkdirs()) {
+                    throw new IOException("Could not create built-in theme cache");
+                }
+                try (InputStream in = context.getAssets().open(assetName);
+                     FileOutputStream out = new FileOutputStream(temporary)) {
+                    byte[] buffer = new byte[8192];
+                    for (int read; (read = in.read(buffer)) != -1; ) {
+                        out.write(buffer, 0, read);
+                    }
+                }
+                Os.rename(temporary.getAbsolutePath(), file.getAbsolutePath());
+                preferences.edit().putString(assetName, themeAssetInstallStamp).apply();
+            } catch (IOException | ErrnoException e) {
                 FileLog.e(e);
+            } finally {
+                temporary.delete();
+            }
+            return file;
+        }
+    }
+
+    private static void clearRetiredThemeAssetCache(SharedPreferences themeConfig) {
+        final String migration = "retired_builtin_theme_cache_cleaned";
+        if (themeConfig.getBoolean(migration, false)) {
+            return;
+        }
+        HashSet<File> importedFiles = new HashSet<>();
+        for (ThemeInfo theme : otherThemes) {
+            if (theme.pathToFile != null) {
+                importedFiles.add(new File(theme.pathToFile));
             }
         }
-        return file;
+        File directory = ApplicationLoader.getFilesDirFixed();
+        boolean cleaned = true;
+        for (String name : new String[]{"soft_comfort", "midnight_soft", "twilight_rose", "frosted_glacier",
+                "morning_amber", "spring_green", "glacier_amber"}) {
+            File file = new File(directory, name + ".attheme");
+            if (!importedFiles.contains(file) && file.isFile() && !file.delete()) {
+                cleaned = false;
+            }
+        }
+        if (cleaned) {
+            themeConfig.edit().putBoolean(migration, true).apply();
+        }
     }
 
     public static int getPreviewColor(SparseIntArray colors, int key) {
@@ -7227,7 +7403,7 @@ public class Theme {
             if (accent != null) {
                 checkIsDark(colors, accent.parentTheme);
             }
-            int wallpaperFileOffset = currentColorsNoAccent.get(key_wallpaperFileOffset, -1);
+            int wallpaperFileOffset = colors.get(key_wallpaperFileOffset, -1);
             Bitmap bitmap = Bitmaps.createBitmap(560, 678, Bitmap.Config.ARGB_8888);
             Canvas canvas = new Canvas(bitmap);
 
@@ -7516,7 +7692,8 @@ public class Theme {
                 for (int a = 0; a < read; a++) {
                     if (bytes[a] == '\n') {
                         int len = a - start + 1;
-                        String line = new String(bytes, start, len - 1);
+                        int lineEnd = a > start && bytes[a - 1] == '\r' ? a - 1 : a;
+                        String line = new String(bytes, start, lineEnd - start);
                         if (line.startsWith("WLS=")) {
                             if (wallpaperLink != null && wallpaperLink.length > 0) {
                                 wallpaperLink[0] = line.substring(4);
@@ -7542,6 +7719,9 @@ public class Theme {
                                 int keyFromString = ThemeColors.stringKeyToInt(key);
                                 if (keyFromString >= 0) {
                                     stringMap.put(keyFromString, value);
+                                } else if ("wegram_inlineBotButtonOutline".equals(key)
+                                        && stringMap.indexOfKey(key_chat_inlineBotButtonBorder) < 0) {
+                                    stringMap.put(key_chat_inlineBotButtonBorder, value);
                                 }
                             }
                         }
@@ -7893,8 +8073,7 @@ public class Theme {
         setDrawableColorByKey(dialogs_unmuteDrawable, key_chats_muteIcon);
         setDrawableColorByKey(dialogs_hiddenDrawable, key_chats_muteIcon);
 
-        setDrawableColorByKey(dialogs_mentionDrawable, isFrostedGlacierActive()
-                ? key_chats_mentionIcon : key_chats_unreadCounter);
+        setDrawableColorByKey(dialogs_mentionDrawable, key_chats_unreadCounter);
         setDrawableColorByKey(dialogs_reactionsMentionDrawable, key_dialogReactionMentionBackground);
         setDrawableColorByKey(dialogs_pollMentionDrawable, key_color_purple);
 
@@ -8540,31 +8719,47 @@ public class Theme {
         int x = viewPos[0];
         int y = viewPos[1];
         background.getLocationOnScreen(viewPos);
-        if (background instanceof ThemePreviewActivity.BackgroundView) {
-            if (serviceBitmap != null) {
+        int height = background.getMeasuredHeight();
+        if (background instanceof SizeNotifierFrameLayout layout && layout.getBackgroundImage() instanceof WegramEdgeWallpaperDrawable) {
+            x -= viewPos[0];
+            y -= layout.getBackgroundTranslationY();
+            height = layout.getBackgroundSizeY();
+        } else if (background instanceof ThemePreviewActivity.BackgroundView preview) {
+            if (preview.drawsWidthFittedWallpaper()) {
+                x -= viewPos[0];
+            } else if (serviceBitmap != null) {
                 float bitmapWidth = serviceBitmap.getWidth();
                 float bitmapHeight = serviceBitmap.getHeight();
                 float maxScale = Math.max(background.getMeasuredWidth() / bitmapWidth, background.getMeasuredHeight() / bitmapHeight);
                 float width = bitmapWidth * maxScale;
-                x += ((background.getMeasuredWidth() - width) / 2) -((ThemePreviewActivity.BackgroundView) background).tx;
+                x += ((background.getMeasuredWidth() - width) / 2) - preview.tx;
+                y -= preview.ty;
             } else {
-                x += -((ThemePreviewActivity.BackgroundView) background).tx;
+                x -= preview.tx;
+                y -= preview.ty;
             }
-            y += -((ThemePreviewActivity.BackgroundView) background).ty;
         }
         if (resourcesProvider != null) {
-            resourcesProvider.applyServiceShaderMatrix(background.getMeasuredWidth(), background.getMeasuredHeight(), x, y - viewPos[1]);
+            resourcesProvider.applyServiceShaderMatrix(background.getMeasuredWidth(), height, x, y - viewPos[1]);
         } else {
-            applyServiceShaderMatrix(background.getMeasuredWidth(), background.getMeasuredHeight(), x, y - viewPos[1]);
+            applyServiceShaderMatrix(background.getMeasuredWidth(), height, x, y - viewPos[1]);
         }
     }
 
     public static void applyServiceShaderMatrix(int w, int h, float translationX, float translationY) {
-        applyServiceShaderMatrix(serviceBitmap, serviceBitmapShader, serviceBitmapMatrix, w, h, translationX, translationY);
+        final Bitmap bitmap = serviceBitmap;
+        final BitmapShader shader = serviceBitmapShader;
+        final Matrix matrix = serviceBitmapMatrix;
+        final WegramEdgeWallpaperDrawable edgeWallpaper = serviceEdgeWallpaper;
+        if (edgeWallpaper != null && bitmap != null && shader != null && matrix != null && w > 0 && h > 0) {
+            edgeWallpaper.applyFittedShader(bitmap, shader, matrix, w, h, translationX, translationY);
+        } else {
+            applyServiceShaderMatrix(bitmap, shader, matrix, w, h, translationX, translationY);
+        }
     }
 
     public static void applyServiceShaderMatrix(Bitmap bitmap, BitmapShader shader, Matrix matrix, int w, int h, float translationX, float translationY) {
-        if (shader == null || matrix == null) {
+        if (bitmap == null || shader == null || matrix == null) {
             return;
         }
 
@@ -8626,6 +8821,8 @@ public class Theme {
         }
         Drawable drawable = wallpaperOverride != null ? wallpaperOverride : currentWallpaper;
         boolean drawServiceGradient = !compact && (drawable instanceof MotionBackgroundDrawable || drawable instanceof BitmapDrawable) && SharedConfig.getDevicePerformanceClass() != SharedConfig.PERFORMANCE_CLASS_LOW && LiteMode.isEnabled(LiteMode.FLAG_CHAT_BACKGROUND);
+        serviceEdgeWallpaper = drawServiceGradient && drawable instanceof WegramEdgeWallpaperDrawable edgeWallpaper
+                ? edgeWallpaper : null;
         if (drawServiceGradient) {
             Bitmap newBitmap = null;
             if (drawable instanceof MotionBackgroundDrawable) {
@@ -8798,6 +8995,7 @@ public class Theme {
         Drawable drawable = wallpaperOverride != null ? wallpaperOverride : currentWallpaper;
         boolean drawSelectedGradient = drawable instanceof MotionBackgroundDrawable && SharedConfig.getDevicePerformanceClass() != SharedConfig.PERFORMANCE_CLASS_LOW && selectedBackgroundColor == 0;
         if (drawSelectedGradient) {
+            serviceEdgeWallpaper = null;
             Bitmap newBitmap = ((MotionBackgroundDrawable) drawable).getBitmap();
             if (serviceBitmap != newBitmap) {
                 serviceBitmap = newBitmap;
@@ -8905,6 +9103,10 @@ public class Theme {
         return currentColors.indexOfKey(key) >= 0;
     }
 
+    public static boolean hasThemeKey(int key, @Nullable ResourcesProvider resourcesProvider) {
+        return resourcesProvider == null ? hasThemeKey(key) : resourcesProvider.hasThemeKey(key);
+    }
+
     public static void setAnimatingColor(boolean animating) {
         animatingColors = animating ? new SparseIntArray() : null;
     }
@@ -8941,8 +9143,17 @@ public class Theme {
         return getColor(key, null, true);
     }
 
+    private static int resolveWegramFallbackKey(int key, ResourcesProvider provider) {
+        if (key >= key_wegram_dialogListBackground && key <= key_wegram_settingsSecondaryText
+                && !provider.hasThemeKey(key)) {
+            return fallbackKeys.get(key, key);
+        }
+        return key;
+    }
+
     public static int getColor(int key, ResourcesProvider provider) {
         if (provider != null) {
+            key = resolveWegramFallbackKey(key, provider);
             if (provider.isCompactMode()) {
                 final Integer compactColor = getCompactColor(key, provider);
                 if (compactColor != null) {
@@ -8974,6 +9185,15 @@ public class Theme {
                 return compactColor;
             }
         }
+        return getColorWithoutCompactMapping(key, isDefault, ignoreAnimation);
+    }
+
+    /** Reads from the app palette after a provider has applied the dialog's own compact mode. */
+    public static int getColorWithoutCompactMapping(int key, boolean ignoreAnimation) {
+        return getColorWithoutCompactMapping(key, null, ignoreAnimation);
+    }
+
+    private static int getColorWithoutCompactMapping(int key, boolean[] isDefault, boolean ignoreAnimation) {
         if (!ignoreAnimation && animatingColors != null) {
             int index = animatingColors.indexOfKey(key);
             if (index >= 0) {
@@ -9061,7 +9281,10 @@ public class Theme {
             currentColors.put(key, color);
         }
 
-        if (key == key_chat_selectedBackground) {
+        if (key == key_chat_inlineBotButtonBackground || key == key_chat_inlineBotButtonText
+                || key == key_chat_inlineBotButtonBorder) {
+            invalidateTheme();
+        } else if (key == key_chat_selectedBackground) {
             applyChatMessageSelectedBackgroundColor();
         } else if (key == key_chat_serviceBackground || key == key_chat_serviceBackgroundSelected) {
             applyChatServiceMessageColor();
@@ -9176,9 +9399,10 @@ public class Theme {
         if (!isCompactMode(resourcesProvider) || key < 0 || key >= colorsCount) {
             return null;
         }
-        if (hasWegramLinkPalette() && (key == key_chat_outSiteNameText || key == key_chat_outForwardedNameText
+        final ThemeInfo theme = getEffectiveTheme(resourcesProvider);
+        if (theme != null && theme.isWegramBuiltIn() && (key == key_chat_outSiteNameText || key == key_chat_outForwardedNameText
                 || key == key_chat_outViaBotNameText || key == key_chat_outReplyNameText
-                || !currentTheme.isDark() && (key == key_chat_outPreviewInstantText || key == key_chat_outInstant
+                || (!theme.isDark() || isMistyCeladonTheme(theme)) && (key == key_chat_outPreviewInstantText || key == key_chat_outInstant
                 || key == key_chat_outInstantSelected))) {
             // Keep clickable text in the theme's link palette when compact mode is active.
             return null;
@@ -9401,6 +9625,7 @@ public class Theme {
         isCustomTheme = settings.isCustomTheme != null ? settings.isCustomTheme : isCustomTheme;
         patternIntensity = intensity;
         wallpaper = settings.wallpaper != null ? settings.wallpaper : wallpaper;
+        themedWallpaper = settings.themedWallpaper;
         Drawable drawable = settings.wallpaper;
         calcBackgroundColor(drawable, 1);
         applyChatServiceMessageColor();
@@ -9424,7 +9649,7 @@ public class Theme {
                 ? (int) (overrideWallpaper.intensity * 100)
                 : (int) (accent != null ? (accent.patternIntensity * 100) : currentTheme.patternIntensity);
 
-        int wallpaperFileOffset = currentColorsNoAccent.get(key_wallpaperFileOffset, -1);
+        int wallpaperFileOffset = currentColors.get(key_wallpaperFileOffset, -1);
         return createBackgroundDrawable(currentTheme, overrideWallpaper, currentColors, patternSlug, wallpaperLink, wallpaperFileOffset, intensity, prevoiusPhase, defaultTheme, false, false, wallpaperMotion, null, local);
     }
 
@@ -9512,8 +9737,15 @@ public class Theme {
                     }
                     Bitmap bitmap = loadScreenSizedBitmap(new FileInputStream(file), themedWallpaperFileOffset);
                     if (bitmap != null) {
-                        settings.wallpaper = settings.themedWallpaper = wallpaper = new BitmapDrawable(bitmap);
-                        wallpaper.setFilterBitmap(true);
+                        if (overrideWallpaper == null && currentTheme.pathToFile == null
+                                && (PISTACHIO_CHERRY_THEME_KEY.equals(currentTheme.name)
+                                    || MISTY_CELADON_THEME_KEY.equals(currentTheme.name))) {
+                            settings.wallpaper = settings.themedWallpaper = new WegramEdgeWallpaperDrawable(bitmap);
+                            settings.isWallpaperMotion = false;
+                        } else {
+                            settings.wallpaper = settings.themedWallpaper = new BitmapDrawable(bitmap);
+                        }
+                        settings.wallpaper.setFilterBitmap(true);
                         settings.isCustomTheme = true;
                     }
                 } catch (Throwable e) {

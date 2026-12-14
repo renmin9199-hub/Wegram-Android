@@ -36,6 +36,7 @@ import java.util.ArrayList;
 public class ChatsWidgetService extends RemoteViewsService {
     @Override
     public RemoteViewsFactory onGetViewFactory(Intent intent) {
+        ApplicationLoader.postInitApplication();
         return new ChatsRemoteViewsFactory(getApplicationContext(), intent);
     }
 }
@@ -50,22 +51,28 @@ class ChatsRemoteViewsFactory implements RemoteViewsService.RemoteViewsFactory {
     private RectF bitmapRect;
     private LongSparseArray<TLRPC.Dialog> dialogs = new LongSparseArray<>();
     private LongSparseArray<MessageObject> messageObjects = new LongSparseArray<>();
-    private boolean deleted;
+    private final SharedPreferences widgetPreferences;
+    private final long owner;
+    private final long session;
 
     public ChatsRemoteViewsFactory(Context context, Intent intent) {
         mContext = context;
         Theme.createDialogsResources(context);
         appWidgetId = intent.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, AppWidgetManager.INVALID_APPWIDGET_ID);
-        SharedPreferences preferences = context.getSharedPreferences("shortcut_widget", Activity.MODE_PRIVATE);
-        int accountId = preferences.getInt("account" + appWidgetId, -1);
-        if (accountId >= 0) {
+        widgetPreferences = context.getSharedPreferences("shortcut_widget", Activity.MODE_PRIVATE);
+        int accountId = widgetPreferences.getInt("account" + appWidgetId, -1);
+        if (UserConfig.isValidAccount(accountId)) {
             accountInstance = AccountInstance.getInstance(accountId);
+            UserConfig config = accountInstance.getUserConfig();
+            owner = config.getClientUserId();
+            session = config.getLocalDataSession(owner);
+        } else {
+            owner = 0;
+            session = 0;
         }
-        deleted = preferences.getBoolean("deleted" + appWidgetId, false) || accountInstance == null;
     }
 
     public void onCreate() {
-        ApplicationLoader.postInitApplication();
     }
 
     public void onDestroy() {
@@ -73,14 +80,14 @@ class ChatsRemoteViewsFactory implements RemoteViewsService.RemoteViewsFactory {
     }
 
     public int getCount() {
-        if (deleted) {
+        if (isLoggedOff()) {
             return 1;
         }
         return dids.size() + 1;
     }
 
     public RemoteViews getViewAt(int position) {
-        if (deleted) {
+        if (isLoggedOff()) {
             RemoteViews rv = new RemoteViews(mContext.getPackageName(), R.layout.widget_deleted);
             rv.setTextViewText(R.id.widget_deleted_text, LocaleController.getString(R.string.WidgetLoggedOff));
             return rv;
@@ -143,7 +150,7 @@ class ChatsRemoteViewsFactory implements RemoteViewsService.RemoteViewsFactory {
         try {
             Bitmap bitmap = null;
             if (photoPath != null) {
-                File path = FileLoader.getInstance(UserConfig.selectedAccount).getPathToAttach(photoPath, true);
+                File path = FileLoader.getInstance(accountInstance.getCurrentAccount()).getPathToAttach(photoPath, true);
                 bitmap = BitmapFactory.decodeFile(path.toString());
             }
 
@@ -362,7 +369,7 @@ class ChatsRemoteViewsFactory implements RemoteViewsService.RemoteViewsFactory {
 
         rv.setViewVisibility(R.id.shortcut_widget_item_divider, position == getCount() ? View.GONE : View.VISIBLE);
 
-        return rv;
+        return isLoggedOff() ? null : rv;
     }
 
     public RemoteViews getLoadingView() {
@@ -381,19 +388,33 @@ class ChatsRemoteViewsFactory implements RemoteViewsService.RemoteViewsFactory {
         return true;
     }
 
+    private boolean isLoggedOff() {
+        return session == 0 || widgetPreferences.getBoolean("deleted" + appWidgetId, false)
+                || widgetPreferences.getInt("account" + appWidgetId, -1) != accountInstance.getCurrentAccount()
+                || accountInstance.getUserConfig().getLocalDataSession(owner) != session;
+    }
+
     public void onDataSetChanged() {
         dids.clear();
+        dialogs.clear();
         messageObjects.clear();
-        if (accountInstance == null || !accountInstance.getUserConfig().isClientActivated()) {
+        if (isLoggedOff()) {
             return;
         }
         ArrayList<TLRPC.User> users = new ArrayList<>();
         ArrayList<TLRPC.Chat> chats = new ArrayList<>();
         LongSparseArray<TLRPC.Message> messages = new LongSparseArray<>();
         accountInstance.getMessagesStorage().getWidgetDialogs(appWidgetId, 0, dids, dialogs, messages, users, chats);
-        accountInstance.getMessagesController().putUsers(users, true);
-        accountInstance.getMessagesController().putChats(chats, true);
-        messageObjects.clear();
+        if (isLoggedOff() || !accountInstance.getUserConfig().runForLocalDataSession(owner, session, () -> {
+            MessagesController controller = accountInstance.getMessagesController();
+            controller.putUsers(users, true);
+            controller.putChats(chats, true);
+            return true;
+        })) {
+            dids.clear();
+            dialogs.clear();
+            return;
+        }
         for (int a = 0, N = messages.size(); a < N; a++) {
             MessageObject messageObject = new MessageObject(accountInstance.getCurrentAccount(), messages.valueAt(a), (LongSparseArray<TLRPC.User>) null, null, false, true);
             messageObjects.put(messages.keyAt(a), messageObject);

@@ -13,7 +13,6 @@ import android.net.Uri;
 import android.os.Build;
 import android.text.InputType;
 import android.view.View;
-import android.widget.EditText;
 import android.widget.LinearLayout;
 
 import org.telegram.messenger.AndroidUtilities;
@@ -21,6 +20,7 @@ import org.telegram.messenger.ApplicationLoader;
 import org.telegram.messenger.LocaleController;
 import org.telegram.messenger.R;
 import org.telegram.messenger.WegramDeveloperTools;
+import org.telegram.messenger.WegramPublicUpdateCheck;
 import org.telegram.messenger.WegramTestUpdatePackage;
 import org.telegram.messenger.WegramTestUpdatePackage.Failure;
 import org.telegram.messenger.WegramTestUpdatePackage.Operation;
@@ -29,13 +29,17 @@ import org.telegram.messenger.WegramTestUpdatePackage.Release;
 import org.telegram.messenger.WegramTestUpdatePackage.Verified;
 import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.ActionBar.Theme;
+import org.telegram.ui.ActionBar.ThemeBind;
 import org.telegram.ui.Components.AlertsCreator;
+import org.telegram.ui.Components.EditTextBoldCursor;
 import org.telegram.ui.Components.LayoutHelper;
+import org.telegram.ui.Components.RecyclerListView;
 import org.telegram.ui.Components.UItem;
 import org.telegram.ui.Components.UniversalAdapter;
 import org.telegram.ui.Components.UniversalFragment;
 
 import java.util.ArrayList;
+import java.util.function.Consumer;
 
 public final class WegramTestingUpdatesActivity extends UniversalFragment {
     private static final String PREFS = "wegram_test_updates";
@@ -44,11 +48,15 @@ public final class WegramTestingUpdatesActivity extends UniversalFragment {
     private static final int CONFIGURE = 2;
     private static final int IMPORT = 3;
     private static final int INSTALL = 4;
+    private static final int DOWNLOAD = 5;
     private static final int PICK_APK_REQUEST = 19746;
     private static final int INSTALL_APK_REQUEST = 19747;
 
     private final boolean publicBeta;
+    private final Consumer<WegramPublicUpdateCheck.Result> publicCheckListener = this::onPublicCheckResult;
     private boolean checkWhenVisible;
+    private boolean publicChecking;
+    private WegramPublicUpdateCheck.Result publicResult;
     private boolean showInstallerFailure;
     private AlertDialog progress;
     private Operation operation;
@@ -76,6 +84,31 @@ public final class WegramTestingUpdatesActivity extends UniversalFragment {
     }
 
     @Override
+    protected boolean useSimpleActionBar() {
+        return true;
+    }
+
+    @Override
+    public boolean isSupportEdgeToEdge() {
+        return true;
+    }
+
+    @Override
+    protected RecyclerListView getListViewForSimpleGlass() {
+        return listView;
+    }
+
+    @Override
+    public View createView(Context context) {
+        setHasOwnBackground(true);
+        View view = super.createView(context);
+        listView.adapter.setApplyBackground(false);
+        listView.setSections();
+        listView.setSectionsDrawBackground(true);
+        return view;
+    }
+
+    @Override
     protected CharSequence getTitle() {
         return text(publicBeta ? R.string.WgPublicUpdatesCheck : R.string.WgTestUpdatesTitle);
     }
@@ -85,27 +118,54 @@ public final class WegramTestingUpdatesActivity extends UniversalFragment {
         if (!isChannelEnabled(getContext())) {
             return;
         }
-        items.add(WegramSettingsRows.action(CHECK, text(publicBeta ? R.string.WgPublicUpdatesCheck : R.string.WgTestUpdatesCheck), null));
-        if (!publicBeta) {
+        items.add(WegramSettingsRows.action(CHECK, text(publicBeta ? R.string.WgPublicUpdatesCheck : R.string.WgTestUpdatesCheck), null)
+                .setEnabled(!publicChecking));
+        boolean hasTrailingShadow = false;
+        if (publicBeta) {
+            if (publicChecking) {
+                items.add(UItem.asShadow(text(R.string.WgPublicUpdatesChecking)));
+                hasTrailingShadow = true;
+            } else if (publicResult != null) {
+                Release release = publicResult.release();
+                if (release != null) {
+                    items.add(UItem.asShadow(text(R.string.WgPublicUpdatesAvailable)));
+                    hasTrailingShadow = true;
+                    if (prepared == null && installing == null) {
+                        items.add(WegramSettingsRows.action(DOWNLOAD, text(R.string.WgTestUpdatesDownload),
+                                format(R.string.WgTestUpdatesNamedBuild, release.versionName, release.versionCode)));
+                        hasTrailingShadow = false;
+                    }
+                } else if (publicResult.problem() != Problem.CANCELLED) {
+                    items.add(UItem.asShadow(text(error(publicResult.problem()))));
+                    hasTrailingShadow = true;
+                }
+            }
+        } else {
             items.add(WegramSettingsRows.action(CONFIGURE, text(R.string.WgTestUpdatesConfigure),
                     text(feed().isEmpty() ? R.string.WgTestUpdatesFeedUnset : R.string.WgTestUpdatesFeedSet)));
             items.add(WegramSettingsRows.action(IMPORT, text(R.string.WgTestUpdatesPick), text(R.string.WgTestUpdatesPickInfo)));
         }
-        if (prepared != null) {
+        if (prepared != null && !publicChecking) {
+            if (!hasTrailingShadow) {
+                items.add(UItem.asShadow(null));
+            }
             items.add(WegramSettingsRows.action(INSTALL, text(installTitle()), version(prepared)));
+            hasTrailingShadow = false;
+        }
+        if (!hasTrailingShadow) {
+            items.add(UItem.asShadow(null));
         }
     }
 
     @Override
     protected void onClick(UItem item, View view, int position, float x, float y) {
-        if (!isForeground() || operation != null || pickerOpen || installing != null) {
+        if (!isForeground() || publicChecking || operation != null || pickerOpen || installing != null) {
             return;
         }
         switch (item.id) {
             case CHECK: {
                 if (publicBeta) {
-                    checkWhenVisible = false;
-                    check(WegramTestUpdatePackage::checkPublicBeta);
+                    checkPublicUpdate();
                     break;
                 }
                 String address = feed();
@@ -131,6 +191,11 @@ public final class WegramTestingUpdatesActivity extends UniversalFragment {
                     askToInstall(prepared);
                 }
                 break;
+            case DOWNLOAD:
+                if (publicBeta && publicResult != null && publicResult.release() != null) {
+                    askToDownload(publicResult.release());
+                }
+                break;
         }
     }
 
@@ -142,10 +207,8 @@ public final class WegramTestingUpdatesActivity extends UniversalFragment {
     @Override
     public void onBecomeFullyVisible() {
         super.onBecomeFullyVisible();
-        if (checkWhenVisible && isForeground()) {
-            // Only navigation from the explicit Check for updates row arms this one-shot request.
-            checkWhenVisible = false;
-            check(WegramTestUpdatePackage::checkPublicBeta);
+        if (checkWhenVisible) {
+            checkPublicUpdate();
         }
         showInstallerFailureIfReady();
     }
@@ -153,6 +216,9 @@ public final class WegramTestingUpdatesActivity extends UniversalFragment {
     @Override
     public void onResume() {
         super.onResume();
+        if (publicBeta) {
+            refresh();
+        }
         showInstallerFailureIfReady();
     }
 
@@ -164,6 +230,9 @@ public final class WegramTestingUpdatesActivity extends UniversalFragment {
 
     @Override
     public void onFragmentDestroy() {
+        if (publicBeta) {
+            WegramPublicUpdateCheck.removeListener(publicCheckListener);
+        }
         cancelOperation();
         if (prepared != null) {
             prepared.file.delete();
@@ -240,11 +309,17 @@ public final class WegramTestingUpdatesActivity extends UniversalFragment {
         if (activity == null) {
             return;
         }
-        EditText address = new EditText(activity);
+        Theme.ResourcesProvider resources = getResourceProvider();
+        EditTextBoldCursor address = new EditTextBoldCursor(activity);
         address.setSingleLine(true);
+        address.setTextSize(16);
         address.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
-        address.setTextColor(getThemedColor(Theme.key_dialogTextBlack));
-        address.setHintTextColor(getThemedColor(Theme.key_dialogTextHint));
+        address.setBackground(Theme.createEditTextDrawable(activity,
+                Theme.getColor(Theme.key_dialogInputField, resources),
+                Theme.getColor(Theme.key_dialogInputFieldActivated, resources)));
+        ThemeBind.textColor(address, Theme.key_dialogTextBlack, resources);
+        ThemeBind.hintTextColor(address, Theme.key_dialogTextHint, resources);
+        ThemeBind.cursorColor(address, Theme.key_dialogTextBlack, resources);
         address.setHint("https://");
         address.setText(feed());
         address.setSelection(address.length());
@@ -255,7 +330,7 @@ public final class WegramTestingUpdatesActivity extends UniversalFragment {
                 .setTitle(text(R.string.WgTestUpdatesConfigure))
                 .setMessage(text(R.string.WgTestUpdatesFeedHelp))
                 .setView(content)
-                .setPositiveButton(text(R.string.Save), (unused, which) -> {
+                .setPositiveButton(LocaleController.getString(R.string.Save), (unused, which) -> {
                     if (!isForeground()) {
                         return;
                     }
@@ -267,7 +342,7 @@ public final class WegramTestingUpdatesActivity extends UniversalFragment {
                         message(error(failure.problem));
                     }
                 })
-                .setNegativeButton(text(R.string.Cancel), null)
+                .setNegativeButton(LocaleController.getString(R.string.Cancel), null)
                 .create();
         if (dialog.getWindow() != null) {
             dialog.getWindow().setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE);
@@ -292,20 +367,50 @@ public final class WegramTestingUpdatesActivity extends UniversalFragment {
         }
     }
 
+    private void checkPublicUpdate() {
+        if (publicChecking || !isForeground()) {
+            return;
+        }
+        checkWhenVisible = false;
+        publicChecking = true;
+        publicResult = null;
+        refresh();
+        WegramPublicUpdateCheck.request(getParentActivity(), publicCheckListener);
+    }
+
+    private void onPublicCheckResult(WegramPublicUpdateCheck.Result result) {
+        if (isFinished) {
+            return;
+        }
+        publicChecking = false;
+        publicResult = result;
+        // A failed check leaves the last verified download available for retry.
+        if (prepared != null && (result.problem() == Problem.NO_UPDATE
+                || result.release() != null && !prepared.matchesPublicRelease(result.release()))) {
+            prepared.file.delete();
+            prepared = null;
+        }
+        if (!isPaused()) {
+            refresh();
+        }
+    }
+
     private void check(Job<Release> job) {
-        perform(false, job, release -> {
-            showDialog(new AlertDialog.Builder(getParentActivity(), getResourceProvider())
-                    .setTitle(text(publicBeta ? R.string.WgPublicUpdatesAvailable : R.string.WgTestUpdatesAvailable))
-                    .setMessage(publicBeta ? format(R.string.WgTestUpdatesNamedBuild, release.versionName, release.versionCode)
-                            : format(R.string.WgTestUpdatesBuild, release.versionCode))
-                    .setPositiveButton(text(R.string.WgTestUpdatesDownload), (dialog, which) -> {
-                        if (isForeground()) {
-                            stage((context, active) -> WegramTestUpdatePackage.download(context, release, active));
-                        }
-                    })
-                    .setNegativeButton(text(R.string.Cancel), null)
-                    .create());
-        });
+        perform(false, job, this::askToDownload);
+    }
+
+    private void askToDownload(Release release) {
+        showDialog(new AlertDialog.Builder(getParentActivity(), getResourceProvider())
+                .setTitle(text(publicBeta ? R.string.WgPublicUpdatesAvailable : R.string.WgTestUpdatesAvailable))
+                .setMessage(publicBeta ? format(R.string.WgTestUpdatesNamedBuild, release.versionName, release.versionCode)
+                        : format(R.string.WgTestUpdatesBuild, release.versionCode))
+                .setPositiveButton(text(R.string.WgTestUpdatesDownload), (dialog, which) -> {
+                    if (isForeground()) {
+                        stage((context, active) -> WegramTestUpdatePackage.download(context, release, active));
+                    }
+                })
+                .setNegativeButton(LocaleController.getString(R.string.Cancel), null)
+                .create());
     }
 
     private void stage(Job<Verified> job) {
@@ -341,7 +446,7 @@ public final class WegramTestingUpdatesActivity extends UniversalFragment {
                 .setTitle(text(installTitle()))
                 .setMessage(version(candidate) + "\n\n" + text(R.string.WgTestUpdatesInstallInfo))
                 .setPositiveButton(text(R.string.WgTestUpdatesInstallButton), (dialog, which) -> launchInstaller(candidate))
-                .setNegativeButton(text(R.string.Cancel), null)
+                .setNegativeButton(LocaleController.getString(R.string.Cancel), null)
                 .create());
     }
 
@@ -412,7 +517,7 @@ public final class WegramTestingUpdatesActivity extends UniversalFragment {
         progress = new AlertDialog.Builder(activity, getResourceProvider())
                 .setMessage(text(apk ? R.string.WgTestUpdatesPreparing
                         : publicBeta ? R.string.WgPublicUpdatesChecking : R.string.WgTestUpdatesChecking))
-                .setNegativeButton(text(R.string.Cancel), (dialog, which) -> cancelOperation())
+                .setNegativeButton(LocaleController.getString(R.string.Cancel), (dialog, which) -> cancelOperation())
                 .create();
         if (showDialog(progress, true, dialog -> {
             if (operation == active) {
@@ -473,7 +578,7 @@ public final class WegramTestingUpdatesActivity extends UniversalFragment {
             showDialog(new AlertDialog.Builder(getParentActivity(), getResourceProvider())
                     .setTitle(getTitle())
                     .setMessage(text(text))
-                    .setPositiveButton(text(R.string.OK), null)
+                    .setPositiveButton(LocaleController.getString(R.string.OK), null)
                     .create());
         }
     }

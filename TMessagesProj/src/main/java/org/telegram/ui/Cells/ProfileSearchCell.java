@@ -68,6 +68,7 @@ import org.telegram.ui.Components.Premium.PremiumGradient;
 import org.telegram.ui.Components.RecyclerListView;
 import org.telegram.ui.Components.ScamDrawable;
 import org.telegram.ui.Components.Text;
+import org.telegram.ui.Components.WegramUnreadBadgeColors;
 import org.telegram.ui.FilterCreateActivity;
 import org.telegram.ui.NotificationsSettingsActivity;
 import org.telegram.ui.Stories.StoriesUtilities;
@@ -1078,11 +1079,28 @@ public class ProfileSearchCell extends BaseCell implements NotificationCenter.No
         if (countLayout != null) {
             final int x = countLeft - dp(5.5f);
             rect.set(x, countTop, x + countWidth + dp(11), countTop + dp(23));
-            canvas.drawRoundRect(rect, 11.5f * AndroidUtilities.density, 11.5f * AndroidUtilities.density, MessagesController.getInstance(currentAccount).isDialogMuted(dialog_id, 0) ? Theme.dialogs_countGrayPaint : Theme.dialogs_countPaint);
+            final boolean muted = MessagesController.getInstance(currentAccount).isDialogMuted(dialog_id, 0);
+            final boolean usePreset = WegramUnreadBadgeColors.usesPreset(resourcesProvider);
+            final Paint badgePaint = muted ? Theme.dialogs_countGrayPaint : Theme.dialogs_countPaint;
+            final TextPaint countPaint = countLayout.getPaint();
+            final int previousBadgeColor = badgePaint.getColor();
+            final int previousCountColor = countPaint.getColor();
+            if (usePreset) {
+                badgePaint.setColor(Theme.getColor(WegramUnreadBadgeColors.backgroundKey(muted), resourcesProvider));
+                countPaint.setColor(Theme.getColor(WegramUnreadBadgeColors.textKey(muted), resourcesProvider));
+            }
             canvas.save();
-            canvas.translate(countLeft, countTop + dp(4));
-            countLayout.draw(canvas);
-            canvas.restore();
+            try {
+                canvas.drawRoundRect(rect, 11.5f * AndroidUtilities.density, 11.5f * AndroidUtilities.density, badgePaint);
+                canvas.translate(countLeft, countTop + dp(4));
+                countLayout.draw(canvas);
+            } finally {
+                canvas.restore();
+                if (usePreset) {
+                    badgePaint.setColor(previousBadgeColor);
+                    countPaint.setColor(previousCountColor);
+                }
+            }
         }
 
         if (actionLayout != null) {
@@ -1281,6 +1299,10 @@ public class ProfileSearchCell extends BaseCell implements NotificationCenter.No
         colors.add(Theme.key_windowBackgroundWhiteGrayText);
         colors.add(Theme.key_chats_secretName);
         colors.add(Theme.key_chats_name);
+        colors.add(WegramUnreadBadgeColors.backgroundKey(false));
+        colors.add(WegramUnreadBadgeColors.backgroundKey(true));
+        colors.add(WegramUnreadBadgeColors.textKey(false));
+        colors.add(WegramUnreadBadgeColors.textKey(true));
         colors.add(Theme.key_windowBackgroundWhiteGrayText3);
         colors.add(Theme.key_windowBackgroundWhiteBlueText3);
     }

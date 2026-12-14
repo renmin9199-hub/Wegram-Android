@@ -561,6 +561,9 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
         if (currentAccount < 0 || currentAccount >= UserConfig.MAX_ACCOUNT_COUNT) {
             return false;
         }
+        if (activityMode == MODE_LOGIN) {
+            BackgroundConnectionPolicy.finishPendingLogout(currentAccount);
+        }
         getNotificationCenter().addWeakObserver(this, NotificationCenter.didUpdateConnectionState);
         getNotificationCenter().addWeakObserver(this, NotificationCenter.newSuggestionsAvailable);
         return super.onFragmentCreate();
@@ -1736,6 +1739,9 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
         UserConfig.getInstance(currentAccount).syncContacts = syncContacts;
         org.telegram.messenger.DownloadController.getInstance(currentAccount).prepareLogin(res.user.id);
         UserConfig.getInstance(currentAccount).setCurrentUser(res.user);
+        MessagesController loginController = MessagesController.getInstance(currentAccount);
+        loginController.secretWebpagePreview = UserConfig.getInstance(currentAccount).getSecretWebpagePreview();
+        loginController.loadUnreadOnlyFilters();
         UserConfig.getInstance(currentAccount).saveConfig(true);
         ConnectionsManager.getInstance(currentAccount).setPushConnectionEnabled(
                 BackgroundConnectionPolicy.shouldUseNativePushConnection(currentAccount));
@@ -1743,6 +1749,7 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
         ApplicationLoader.startPushService();
         MessagesStorage.getInstance(currentAccount).cleanup(true);
         org.telegram.messenger.DownloadController.getInstance(currentAccount).checkAutodownloadSettings();
+        org.telegram.messenger.DownloadController.getInstance(currentAccount).loadAutoDownloadConfig(true);
         ArrayList<TLRPC.User> users = new ArrayList<>();
         users.add(res.user);
         MessagesStorage.getInstance(currentAccount).putUsersAndChats(users, null, true, true);

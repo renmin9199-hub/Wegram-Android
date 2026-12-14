@@ -7,19 +7,16 @@
     <string name="WegramIntroAppLanguage">Use app language…</string>
     <string name="WegramIntroLightTheme">Switch to light theme</string>
     <string name="WegramIntroDarkTheme">Switch to dark theme</string>
-    <string name="WegramIntroGetStarted">Get started</string>
+    <string name="WegramIntroGetStarted">Start Messaging</string>
     <string name="WegramIntroPagePosition">Page %1$d of %2$d</string>
-    <string name="WegramIntroPage1Title">Sign in with up to %1$d accounts</string>
-    <string name="WegramIntroPage1Description">Background connections for up to %1$d accounts</string>
-    <string name="WegramIntroPage2Title">Replies &amp; menus</string>
-    <string name="WegramIntroPage2Description">Keyword quick replies\nEditor and message menu order</string>
-    <string name="WegramIntroPage3Title">Contacts &amp; chats</string>
-    <string name="WegramIntroPage3Description">Contact categories · Forwarding groups\nUnread chats first</string>
-    <string name="WegramIntroPage4Title">Group tools</string>
-    <string name="WegramIntroPage4Description">Open @huwei from group settings</string>
-    <string name="WegramIntroPage5Title">Channel assistant</string>
-    <string name="WegramIntroPage5Description">Open @chelp from channel settings</string>
-    <string name="WegramIntroPage6Title">6 custom themes</string>
-    <string name="WegramIntroPage6Description">Frosted Glacier · Soft Comfort\nMorning Amber and more</string>
+    <string name="WegramIntroPage1Title" translatable="false">Get What Matters Faster</string>
+    <string name="WegramIntroPage2Title" translatable="false">Manage Contacts &amp; Chats</string>
+    <string name="WegramIntroPage3Title" translatable="false">Faster Actions &amp; Replies</string>
+    <string name="WegramIntroPage4Title" translatable="false">Your Tools. Your Style.</string>
+    <!-- Screen reader equivalents for feature labels embedded in the illustrations. -->
+    <string name="WegramIntroPage1Alt" translatable="false">Prioritize unread chats and follow news by keyword. Use up to %1$d accounts with up to %2$d background connections.</string>
+    <string name="WegramIntroPage2Alt" translatable="false">Group contacts, search their chats and track pending replies. Filter spam from strangers and clear chats with deleted accounts.</string>
+    <string name="WegramIntroPage3Alt" translatable="false">Choose forwarding targets, customize and reorder message menu favorites, and insert saved replies by keyword.</string>
+    <string name="WegramIntroPage4Alt" translatable="false">Find @chelp and @huwei in Bot Box for channel, group and message management. Choose from six signature themes.</string>
     <string name="WegramApiMissing">This installation test build has no client API configuration. The developer must configure wegram’s own API ID and API Hash before Telegram login can be tested.</string>
 </resources>

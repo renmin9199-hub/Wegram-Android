@@ -1805,6 +1805,13 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
             public int getFillColor() {
                 return getThemedColor(Theme.key_dialogFloatingButton);
             }
+
+            @Override
+            public int getFilledIconColorKey() {
+                return Theme.hasThemeKey(Theme.key_wegram_dialogSendButtonForeground, resourcesProvider)
+                        && getFillColor() == Theme.getColor(Theme.key_dialogFloatingButton)
+                        ? Theme.key_wegram_dialogSendButtonForeground : super.getFilledIconColorKey();
+            }
         };
         writeButton.setCircleSize(dp(52), dp(38));
         writeButton.setCirclePadding(dp(1), dp(6));

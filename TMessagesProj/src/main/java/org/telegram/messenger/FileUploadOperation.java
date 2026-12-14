@@ -9,7 +9,6 @@
 package org.telegram.messenger;
 
 import android.annotation.SuppressLint;
-import android.app.Activity;
 import android.content.SharedPreferences;
 import android.util.Log;
 import android.util.SparseArray;
@@ -34,7 +33,8 @@ public class FileUploadOperation {
         private byte[] iv;
     }
 
-    private int currentAccount;
+    private final int currentAccount;
+    private final NativeAccountCache uploadSession;
     private boolean isLastPart;
     private boolean nextPartFirst;
     private int operationGuid;
@@ -100,6 +100,7 @@ public class FileUploadOperation {
 
     public FileUploadOperation(int instance, String location, boolean encrypted, long estimated, int type) {
         currentAccount = instance;
+        uploadSession = NativeAccountCache.get(instance);
         uploadingFilePath = location;
         isEncrypted = encrypted;
         estimatedSize = estimated;
@@ -123,7 +124,8 @@ public class FileUploadOperation {
         networkWorkLease = BackgroundConnectionPolicy.acquireWorkLease(currentAccount);
         AutoDeleteMediaTask.lockFile(uploadingFilePath);
         Utilities.stageQueue.postRunnable(() -> {
-            preferences = ApplicationLoader.applicationContext.getSharedPreferences("uploadinfo", Activity.MODE_PRIVATE);
+            if (!continueUpload()) return;
+            preferences = uploadSession.preferences("uploads");
             slowNetwork = ApplicationLoader.isConnectionSlow();
             if (BuildVars.LOGS_ENABLED) {
                 FileLog.d("start upload on slow network = " + slowNetwork);
@@ -158,6 +160,7 @@ public class FileUploadOperation {
             return;
         }
         Utilities.stageQueue.postRunnable(() -> {
+            if (!continueUpload()) return;
             if (slowNetwork != slow) {
                 slowNetwork = slow;
                 if (BuildVars.LOGS_ENABLED) {
@@ -199,6 +202,7 @@ public class FileUploadOperation {
         }
         state = 2;
         Utilities.stageQueue.postRunnable(() -> {
+            if (!uploadSession.current()) return;
             for (int a = 0; a < requestTokens.size(); a++) {
                 ConnectionsManager.getInstance(currentAccount).cancelRequest(requestTokens.valueAt(a), true);
             }
@@ -215,16 +219,15 @@ public class FileUploadOperation {
                 lease.close();
             }
         }
-        if (preferences == null) {
-            preferences = ApplicationLoader.applicationContext.getSharedPreferences("uploadinfo", Activity.MODE_PRIVATE);
-        }
-        preferences.edit().remove(fileKey + "_time").
+        if (preferences != null && fileKey != null) {
+            preferences.edit().remove(fileKey + "_time").
                 remove(fileKey + "_size").
                 remove(fileKey + "_uploaded").
                 remove(fileKey + "_id").
                 remove(fileKey + "_iv").
                 remove(fileKey + "_key").
-                remove(fileKey + "_ivc").commit();
+                remove(fileKey + "_ivc").apply();
+        }
         try {
             if (stream != null) {
                 stream.close();
@@ -238,6 +241,7 @@ public class FileUploadOperation {
 
     protected void checkNewDataAvailable(final long newAvailableSize, final long finalSize, final Float progress) {
         Utilities.stageQueue.postRunnable(() -> {
+            if (!continueUpload()) return;
             if (progress != null && estimatedSize != 0 && finalSize == 0) {
                 boolean needRecalculation = false;
                 if (progress > 0.75f && !recalculatedEstimatedSize[0]) {
@@ -268,7 +272,18 @@ public class FileUploadOperation {
         });
     }
 
+    // A retired operation owns its stream and work lease only. FileLoader retires its own queue.
+    private boolean continueUpload() {
+        if (state != 1) return false;
+        if (uploadSession.current()) return true;
+        state = 2;
+        operationGuid++;
+        cleanup();
+        return false;
+    }
+
     private void storeFileUploadInfo() {
+        if (!continueUpload() || preferences == null || fileKey == null) return;
         SharedPreferences.Editor editor = preferences.edit();
         editor.putInt(fileKey + "_time", uploadStartTime);
         editor.putLong(fileKey + "_size", totalFileSize);
@@ -299,7 +314,7 @@ public class FileUploadOperation {
     }
 
     private void startUploadRequest() {
-        if (state != 1) {
+        if (!continueUpload()) {
             return;
         }
 
@@ -365,7 +380,7 @@ public class FileUploadOperation {
                 calcTotalPartsCount();
                 readBuffer = new byte[uploadChunkSize];
 
-                fileKey = Utilities.MD5(uploadingFilePath + (isEncrypted ? "enc" : ""));
+                fileKey = Utilities.MD5((isEncrypted ? "encrypted:" : "plain:") + uploadingFilePath);
                 long fileSize = preferences.getLong(fileKey + "_size", 0);
                 uploadStartTime = (int)(System.currentTimeMillis() / 1000);
                 boolean rewrite = false;
@@ -593,8 +608,9 @@ public class FileUploadOperation {
         uploadRequestsPerConnection[requestConnectionNum]++;
         long time = System.currentTimeMillis();
         int[] requestToken = new int[1];
+        if (!continueUpload()) return;
         requestToken[0] = ConnectionsManager.getInstance(currentAccount).sendRequest(finalRequest, (response, error) -> {
-            if (currentOperationGuid != operationGuid) {
+            if (currentOperationGuid != operationGuid || !continueUpload()) {
                 return;
             }
             uploadRequestsPerConnection[requestConnectionNum]--;

@@ -86,6 +86,8 @@ import java.util.regex.Pattern;
 
 public class EmojiPacksAlert extends BottomSheet implements NotificationCenter.NotificationCenterDelegate {
 
+    private final WegramPackClone packClone = new WegramPackClone();
+
     private LongSparseArray<AnimatedEmojiDrawable> animatedEmojiDrawables;
 
     private BaseFragment fragment;
@@ -1260,6 +1262,9 @@ public class EmojiPacksAlert extends BottomSheet implements NotificationCenter.N
             contentView.hidePreviewEmoji();
         }
         super.dismiss();
+        if (isDismissed()) {
+            packClone.cancel();
+        }
         if (customEmojiPacks != null) {
             customEmojiPacks.recycle();
         }
@@ -1467,12 +1472,16 @@ public class EmojiPacksAlert extends BottomSheet implements NotificationCenter.N
             return;
         }
         TLRPC.TL_messages_stickerSet stickerSet = customEmojiPacks.stickerSets.get(0);
-        String stickersUrl;
-        if (stickerSet.set != null && stickerSet.set.emojis) {
-            stickersUrl = "https://" + MessagesController.getInstance(currentAccount).linkPrefix + "/addemoji/" + stickerSet.set.short_name;
-        } else {
-            stickersUrl = "https://" + MessagesController.getInstance(currentAccount).linkPrefix + "/addstickers/" + stickerSet.set.short_name;
+        if (stickerSet == null || stickerSet.set == null) {
+            return;
         }
+        if (id == WegramPackClone.MENU_ID) {
+            if (customEmojiPacks.stickerSets.size() == 1) {
+                packClone.open(this, fragment, currentAccount, stickerSet.set, this::onCloseByLink);
+            }
+            return;
+        }
+        String stickersUrl = WegramPackClone.exportLink(currentAccount, stickerSet.set);
         if (id == 1) {
             Context context = null;
             if (fragment != null) {
@@ -1730,7 +1739,11 @@ public class EmojiPacksAlert extends BottomSheet implements NotificationCenter.N
                 addView(optionsButton, LayoutHelper.createFrame(40, 40, Gravity.TOP | Gravity.RIGHT, 0, 5, 5 - backgroundPaddingLeft / AndroidUtilities.density, 0));
                 optionsButton.addSubItem(1, R.drawable.msg_share, LocaleController.getString(R.string.StickersShare));
                 optionsButton.addSubItem(2, R.drawable.msg_link, LocaleController.getString(R.string.CopyLink));
-                optionsButton.setOnClickListener(v -> optionsButton.toggleSubMenu());
+                WegramPackClone.addOption(optionsButton, true);
+                optionsButton.setOnClickListener(v -> {
+                    WegramPackClone.updateOption(optionsButton, fragment, currentAccount, set == null ? null : set.set);
+                    optionsButton.toggleSubMenu();
+                });
                 optionsButton.setDelegate(EmojiPacksAlert.this::onSubItemClick);
                 optionsButton.setContentDescription(LocaleController.getString(R.string.AccDescrMoreOptions));
             }

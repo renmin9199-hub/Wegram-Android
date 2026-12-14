@@ -182,6 +182,10 @@ public class SectionsScrollView extends ScrollView implements IBlur3Capture {
         for (int i = 0; i < layout.getChildCount(); ++i) {
             final View child = layout.getChildAt(i);
             if (child.getVisibility() != View.VISIBLE) continue;
+            if (!isSectionView(child)) {
+                children.add(child);
+                continue;
+            }
             if (child instanceof LinearLayout && ((LinearLayout) child).getOrientation() == LinearLayout.VERTICAL && x + child.getX() <= contentView.getPaddingLeft() && x + child.getX() + child.getWidth() >= contentView.getWidth() - contentView.getPaddingRight()) {
                 gatherChildren((LinearLayout) child, x + child.getX(), y + child.getY());
             } else {

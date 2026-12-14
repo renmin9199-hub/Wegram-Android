@@ -1,11 +1,10 @@
 package org.telegram.messenger.ringtone;
 
-import android.content.Context;
 import android.content.SharedPreferences;
 import android.text.TextUtils;
 
 import org.telegram.messenger.AndroidUtilities;
-import org.telegram.messenger.ApplicationLoader;
+import org.telegram.messenger.NativeAccountCache;
 import org.telegram.messenger.BuildVars;
 import org.telegram.messenger.FileLoader;
 import org.telegram.messenger.FileLog;
@@ -25,11 +24,9 @@ import java.util.HashSet;
 
 public class RingtoneDataStore {
 
-    private final long clientUserId;
-    String prefName = null;
-
-    private static volatile long queryHash;
-    private static volatile long lastReloadTimeMs;
+    private final NativeAccountCache session;
+    private volatile long queryHash;
+    private volatile long lastReloadTimeMs;
     private final int currentAccount;
     private int localIds;
 
@@ -42,7 +39,8 @@ public class RingtoneDataStore {
 
     public RingtoneDataStore(int currentAccount) {
         this.currentAccount = currentAccount;
-        this.clientUserId = UserConfig.getInstance(currentAccount).clientUserId;
+        session = NativeAccountCache.get(currentAccount);
+        if (!session.current()) return;
         SharedPreferences preferences = getSharedPreferences();
         try {
             queryHash = preferences.getLong("hash", 0);
@@ -56,11 +54,13 @@ public class RingtoneDataStore {
     }
 
     public void loadUserRingtones(boolean force) {
+        if (!session.current()) return;
         boolean needReload = force || System.currentTimeMillis() - lastReloadTimeMs > reloadTimeoutMs;
         TL_account.getSavedRingtones req = new TL_account.getSavedRingtones();
         req.hash = queryHash;
         if (needReload) {
             ConnectionsManager.getInstance(currentAccount).sendRequest(req, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
+                if (!session.current()) return;
                 if (response != null) {
                     if (response instanceof TL_account.TL_savedRingtonesNotModified) {
                         loadFromPrefs(true);
@@ -85,6 +85,7 @@ public class RingtoneDataStore {
     }
 
     private void loadFromPrefs(boolean notify) {
+        if (!session.current()) return;
         SharedPreferences preferences = getSharedPreferences();
         int count = preferences.getInt("count", 0);
         userRingtones.clear();
@@ -108,12 +109,14 @@ public class RingtoneDataStore {
         }
         if (notify) {
             AndroidUtilities.runOnUIThread(() -> {
+                if (!session.current()) return;
                 NotificationCenter.getInstance(currentAccount).postNotificationName(NotificationCenter.onUserRingtonesUpdated);
             });
         }
     }
 
     private void saveTones(ArrayList<TLRPC.Document> ringtones) {
+        if (!session.current()) return;
         if (!loaded) {
             loadFromPrefs(false);
             loaded = true;
@@ -126,8 +129,7 @@ public class RingtoneDataStore {
         }
         userRingtones.clear();
         SharedPreferences preferences = getSharedPreferences();
-        preferences.edit().clear().apply();
-        SharedPreferences.Editor editor = preferences.edit();
+        SharedPreferences.Editor editor = preferences.edit().clear();
         editor.putInt("count", ringtones.size());
 
         for (int i = 0; i < ringtones.size(); i++) {
@@ -150,23 +152,23 @@ public class RingtoneDataStore {
     }
 
     public void saveTones() {
+        if (!session.current()) return;
         SharedPreferences preferences = getSharedPreferences();
-        preferences.edit().clear().apply();
-        SharedPreferences.Editor editor = preferences.edit();
+        SharedPreferences.Editor editor = preferences.edit().clear();
 
         int count = 0;
         for (int i = 0; i < userRingtones.size(); i++) {
             if (userRingtones.get(i).uploading) {
                 continue;
             }
-            count++;
+            int savedIndex = count++;
             TLRPC.Document document = userRingtones.get(i).document;
             String localPath = userRingtones.get(i).localUri;
             SerializedData data = new SerializedData(document.getObjectSize());
             document.serializeToStream(data);
-            editor.putString("tone_document" + i, Utilities.bytesToHex(data.toByteArray()));
+            editor.putString("tone_document" + savedIndex, Utilities.bytesToHex(data.toByteArray()));
             if (localPath != null) {
-                editor.putString("tone_local_path" + i, localPath);
+                editor.putString("tone_local_path" + savedIndex, localPath);
             }
         }
 
@@ -177,13 +179,18 @@ public class RingtoneDataStore {
 
 
     private SharedPreferences getSharedPreferences() {
-        if (prefName == null) {
-            prefName = "ringtones_pref_" + clientUserId;
-        }
-        return ApplicationLoader.applicationContext.getSharedPreferences(prefName, Context.MODE_PRIVATE);
+        return session.preferences("ringtones");
+    }
+
+    public void cleanup() {
+        userRingtones.clear();
+        queryHash = lastReloadTimeMs = 0;
+        loaded = false;
+        localIds = 0;
     }
 
     public void addUploadingTone(String filePath) {
+        if (!session.current()) return;
         CachedTone cachedTone = new CachedTone();
         cachedTone.localUri = filePath;
         cachedTone.localId = localIds++;
@@ -192,6 +199,7 @@ public class RingtoneDataStore {
     }
 
     public void onRingtoneUploaded(String filePath, TLRPC.Document document, boolean error) {
+        if (!session.current()) return;
         boolean changed = false;
         if (error) {
             for (int i = 0; i < userRingtones.size(); i++) {
@@ -236,6 +244,7 @@ public class RingtoneDataStore {
     }
 
     public void checkRingtoneSoundsLoaded() {
+        if (!session.current()) return;
         if (!loaded) {
             loadFromPrefs(true);
             loaded = true;
@@ -259,6 +268,7 @@ public class RingtoneDataStore {
                     File file = FileLoader.getInstance(currentAccount).getPathToAttach(document);
                     if (file == null || !file.exists()) {
                         AndroidUtilities.runOnUIThread(() -> {
+                if (!session.current()) return;
                             FileLoader.getInstance(currentAccount).loadFile(document, document, FileLoader.PRIORITY_LOW, 0);
                         });
                     }
@@ -273,6 +283,7 @@ public class RingtoneDataStore {
     }
 
     public void remove(TLRPC.Document document) {
+        if (!session.current()) return;
         if (document == null) {
             return;
         }
@@ -293,6 +304,7 @@ public class RingtoneDataStore {
     }
 
     public void addTone(TLRPC.Document document) {
+        if (!session.current()) return;
         if (document == null || contains(document.id)) {
             return;
         }

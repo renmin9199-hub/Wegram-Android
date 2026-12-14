@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="WgLauncherIconClassic">Classic</string>
+    <string name="WgLauncherIconChineseRed">Chinese Red</string>
     <string name="WgLauncherIconWater">Water</string>
     <string name="WgLauncherIconLuxury">Luxury</string>
     <string name="WgLauncherIconViolet">Violet</string>

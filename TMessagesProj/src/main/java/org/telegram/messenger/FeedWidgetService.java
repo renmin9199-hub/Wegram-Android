@@ -134,7 +134,7 @@ class FeedRemoteViewsFactory implements RemoteViewsService.RemoteViewsFactory, N
     }
 
     public void onDataSetChanged() {
-        if (accountInstance == null || !accountInstance.getUserConfig().isClientActivated()) {
+        if (accountInstance == null || !UserConfig.isValidAccount(accountInstance.getCurrentAccount())) {
             messages.clear();
             return;
         }

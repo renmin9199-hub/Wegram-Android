@@ -1,4 +1,25 @@
-# 液态玻璃按钮覆盖清单
+# Wegram 按钮覆盖和设计规范
+
+## 精品主题普通内联按钮
+
+三项颜色分别由 `chat_inlineBotButtonBackground`、`chat_inlineBotButtonText` 和 `chat_inlineBotButtonBorder` 读取。颜色表使用 Android ARGB，`D9` 和 `E6` 分别约为 85% 和 90% 不透明度。普通按钮使用静态半透明底色，文字和单色功能图标使用同一前景色，沿原生四角在按钮内侧绘制 1 dp 细描边。
+
+| 主题 | 半透明底色 | 文字及单色图标 | 描边 |
+| --- | --- | --- | --- |
+| 琥珀晴蓝 | `#D9E0F2FE` | `#0369A1` | `#260369A1` |
+| 书香宝阁 | `#D9F7EFE2` | `#426B4F` | `#269A673A` |
+| 奶绿樱桃 | `#DDFDEFF2` | `#B8324A` | `#26B8324A` |
+| 薰草玫瑰 | `#D9F5F0FF` | `#A74735` | `#268F72BF` |
+| 烟雨青瓷 | `#ADB8E3D4` | `#153F3C` | `#59FFFFFF` |
+| 曜金商务 | `#E6303842` | `#F2D28B` | `#40F2D28B` |
+
+奶绿樱桃的壁纸存在局部深色区域，按钮底色使用约 87% 不透明度，以达到 4.5∶1。烟雨青瓷使用粉青釉色 `#B8E3D4`，底色不透明度约 68%，内侧白色描边不透明度约 35%。按自带柔雾山水壁纸的 RGB 下界合成，文字对比度至少为 4.90∶1。
+
+`BotInlineKeyboard` 从协议的 `bg_primary`、`bg_success` 和 `bg_danger` 读取语义样式。`BotButton` 优先绘制有语义样式的按钮，沿用原生背景、前景和反馈。普通按钮再读取显式配置的主题键。Premium 表情沿用原生渲染，多色表情保留自身颜色，支持跟随文字的单色表情使用对应按钮的前景色。底部机器人菜单、回复键盘、发送按钮和链接预览各自沿用原有调色路径。
+
+主题专项验收覆盖六款主题的普通、Primary、Success 和 Danger 按钮，以及混排、单色图标、Premium 表情和样式切换。普通文字以实际壁纸合成背景上的 4.5∶1 为对比度目标。宿主绘制测试、静态配色预览和 Android 登录态截图分别记录。
+
+## 历史专项记录
 
 专项审查起点为公开版 73759，提交 `d356cb04c7b5d9e2a63e0ea0682c6e8a1c3ceb10`。专项候选包含 73779 的滚动和头像按钮修正。73729 的截图为历史视觉参考。下面“73729 实拍基准”一栏保留历史来源，候选版本的实机证据与状态单独记录。
 
@@ -28,7 +49,7 @@
 | 聊天下跳、提及、回应、搜索翻页、频道辅助操作 | `ChatActivitySideControlsButtonsLayout`、`ChatActivityBlurredRoundButton`、`ChatActivityChannelButtonsLayout` | **接入**。共享圆形与频道操作胶囊。已有显式主操作颜色保持语义，提醒角标由原组件绘制 | 待相应真机页 |
 | 推荐文件夹、贴纸添加、邀请、加入群组通话、通用提交及进度 | `ProgressButton` 的显式按钮调用；`ButtonWithCounterView` 默认填充按钮 | **接入**。普通主操作适配公共 Drawable；文字式取消、显式语义填充及页面指定样式保留原样 | 待相应真机页 |
 | 确认弹窗、底部弹层、菜单行 | `AlertDialog` 四个操作位、`BottomSheet.BottomSheetCell`、`ActionBarMenuItem` | **接入／已符合**。独立确认按钮有共享底材，普通操作行使用原有反馈并由父弹层提供背景；保留危险文字色 | 待相应真机页 |
-| 内联机器人、消息旁操作、链接预览操作 | `BotButton`、`ChatMessageBotButtons`、`ChatMessageCell`、`ChatMessageLinkPreview` | **接入／语义变体**。普通按钮共用材质及原生四角，保持回调和加载；Primary、Success、Danger、推广操作保留语义色。链接操作文字继续使用琥珀橙 | 待相应真机页 |
+| 内联机器人、消息旁操作、链接预览操作 | `BotButton`、`ChatMessageBotButtons`、`ChatMessageCell`、`ChatMessageLinkPreview` | **接入／语义变体**。普通按钮共用材质及原生四角，保持回调和加载。Primary、Success、Danger、推广操作保留语义色 | 待相应真机页 |
 | 附件、图片视频编辑和媒体选择 | `ChatAttachAlert`、`GlassTabView`、`PhotoViewer`、`EditCoverButton`、`PhotoViewerCoverEditor`、`PhotoFilterView` | **接入／媒体变体**。独立操作和组合工具栏分别绘制，已跟踪的采样源保留，白色前景使用高对比度底材 | 待相应真机页 |
 
 清单按共享绘制入口和页面变体分组。截图状态记录实拍证据，完整版本验收应附候选版本、设备、主题、对应页面及截图。系统权限、系统键盘、外部网页、媒体内容、取景器快门和协议指定语义控件按宿主或原控件规则绘制。

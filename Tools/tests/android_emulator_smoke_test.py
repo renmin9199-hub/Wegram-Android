@@ -64,6 +64,15 @@ class SmokeTest(TestCase):
         with self.assertRaises(smoke.Unavailable):
             smoke.require_target(ARM_16K | {"linkerPageCompat": ""}, CANDIDATE, options())
 
+    def test_32_bit_native_images_are_eligible_for_basic_smoke(self):
+        for abi, kernel in (("armeabi-v7a", "armv7l"), ("x86", "i686")):
+            evidence = ARM_16K | {"kernelArch": kernel, "primaryAbi": abi, "supportedAbis": [abi], "pageSize": 4096}
+            info = CANDIDATE | {"nativeAbis": [abi]}
+            args = options(require_native_abi=abi, require_page_size=4096, require_no_16kb_compat=False)
+            smoke.require_target(evidence, info, args)
+            with self.assertRaises(smoke.Unavailable):
+                smoke.require_target(evidence | {"kernelArch": "x86_64"}, info, args)
+
     def test_dry_run_refuses_to_install_or_launch(self):
         device = mock_device()
         with patch.object(smoke, "Emulator", return_value=device), patch.object(smoke, "apk_info", return_value=CANDIDATE):

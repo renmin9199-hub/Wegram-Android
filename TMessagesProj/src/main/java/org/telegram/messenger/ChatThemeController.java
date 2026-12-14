@@ -48,8 +48,17 @@ public class ChatThemeController extends BaseController {
         private boolean completed;
     }
 
+    private final long owner;
+    private final long session;
+
+    private boolean currentSession() {
+        return session != 0 && getUserConfig().getLocalDataSession(owner) == session;
+    }
+
     private ChatThemeController(int num) {
         super(num);
+        owner = getUserConfig().getClientUserId();
+        session = getUserConfig().getLocalDataSession(owner);
         init();
     }
 
@@ -109,6 +118,7 @@ public class ChatThemeController extends BaseController {
     }
 
     public void requestAllChatThemes(final ResultCallback<List<EmojiThemes>> callback, boolean withDefault) {
+        if (!currentSession()) return;
         if (themesHash == 0 || lastReloadTimeMs == 0) {
             init();
         }
@@ -118,6 +128,7 @@ public class ChatThemeController extends BaseController {
             TL_account.getChatThemes request = new TL_account.getChatThemes();
             request.hash = themesHash;
             getConnectionsManager().sendRequestTyped(request, chatThemeQueue::postRunnable, (response, error) -> {
+                if (!currentSession()) return;
                 boolean isError = false;
                 final List<EmojiThemes> chatThemes;
                 if (response instanceof TL_account.TL_themes) {
@@ -127,7 +138,7 @@ public class ChatThemeController extends BaseController {
 
                     SharedPreferences.Editor editor = getSharedPreferences().edit();
                     editor.clear();
-                    editor.putLong("userId", getUserConfig().getClientUserId());
+                    editor.putLong("userId", owner);
                     editor.putLong("hash", themesHash);
                     editor.putLong("lastReload", lastReloadTimeMs);
                     editor.putInt("count", resp.themes.size());
@@ -176,7 +187,7 @@ public class ChatThemeController extends BaseController {
     }
 
     private SharedPreferences getEmojiSharedPreferences() {
-        return ApplicationLoader.applicationContext.getSharedPreferences("chatthemeconfig_emoji", Context.MODE_PRIVATE);
+        return WegramLocal.settings("native_settings", owner);
     }
 
     private List<EmojiThemes> getAllChatThemesFromPrefs() {
@@ -237,12 +248,27 @@ public class ChatThemeController extends BaseController {
 
     private static final ChatThemeController[] instances = new ChatThemeController[UserConfig.MAX_ACCOUNT_COUNT];
 
+    static void retire(int account) {
+        synchronized (ChatThemeController.class) {
+            instances[account] = null;
+        }
+        // Only legacy entries for this exact slot. "1_" must never match "10_".
+        SharedPreferences old = ApplicationLoader.applicationContext.getSharedPreferences("chatthemeconfig_emoji", Context.MODE_PRIVATE);
+        SharedPreferences.Editor clear = old.edit();
+        for (String key : old.getAll().keySet()) {
+            if (key.startsWith("chatTheme_" + account + "_") || key.startsWith("chatWallpaper_" + account + "_")) {
+                clear.remove(key);
+            }
+        }
+        clear.apply();
+    }
+
     public static ChatThemeController getInstance(int accountNum) {
         ChatThemeController local = instances[accountNum];
-        if (local == null) {
+        if (local == null || !local.currentSession()) {
             synchronized (ChatThemeController.class) {
                 local = instances[accountNum];
-                if (local == null) {
+                if (local == null || !local.currentSession()) {
                     local = new ChatThemeController(accountNum);
                     instances[accountNum] = local;
                 }
@@ -277,6 +303,7 @@ public class ChatThemeController extends BaseController {
     }
 
     private void setDialogTheme(final long dialogId, final @Nullable ThemeKey themeKey, final @Nullable TLRPC.ChatTheme theme, final boolean sendRequest) {
+        if (!currentSession()) return;
         ThemeKey oldKey = dialogEmoticonsMap.get(dialogId);
         if (ThemeKey.equals(oldKey, themeKey)) {
             return;
@@ -307,7 +334,7 @@ public class ChatThemeController extends BaseController {
         }
 
         getEmojiSharedPreferences().edit()
-                .putString("chatTheme_" + currentAccount + "_" + dialogId, themeKey != null ? themeKey.toSavedString() : null)
+                .putString("chatTheme_" + dialogId, themeKey != null ? themeKey.toSavedString() : null)
                 .apply();
 
         if (sendRequest) {
@@ -315,6 +342,7 @@ public class ChatThemeController extends BaseController {
             request.theme = ThemeKey.toInputTheme(themeKey);
             request.peer = getMessagesController().getInputPeer(dialogId);
             getConnectionsManager().sendRequestTyped(request, null, (updates, error) -> {
+                if (!currentSession()) return;
                 if (updates != null) {
                     getMessagesController().processUpdates(updates, false);
                 }
@@ -323,9 +351,10 @@ public class ChatThemeController extends BaseController {
     }
 
     public EmojiThemes getDialogTheme(long dialogId) {
+        if (!currentSession()) return null;
         ThemeKey themeKey = dialogEmoticonsMap.get(dialogId);
         if (themeKey == null) {
-            themeKey = ThemeKey.fromSavedString(getEmojiSharedPreferences().getString("chatTheme_" + currentAccount + "_" + dialogId, null));
+            themeKey = ThemeKey.fromSavedString(getEmojiSharedPreferences().getString("chatTheme_" + dialogId, null));
             dialogEmoticonsMap.put(dialogId, themeKey);
         }
         return getTheme(themeKey);
@@ -346,6 +375,7 @@ public class ChatThemeController extends BaseController {
     }
 
     public void saveChatWallpaper(long dialogId, TLRPC.WallPaper wallPaper) {
+        if (!currentSession()) return;
         if (wallPaper != null) {
             if (wallPaper.document == null) {
                 return;
@@ -355,16 +385,17 @@ public class ChatThemeController extends BaseController {
             String wallpaperString = Utilities.bytesToHex(data.toByteArray());
 
             getEmojiSharedPreferences().edit()
-                    .putString("chatWallpaper_" + currentAccount + "_" + dialogId, wallpaperString)
+                    .putString("chatWallpaper_" + dialogId, wallpaperString)
                     .apply();
         } else {
             getEmojiSharedPreferences().edit()
-                    .remove("chatWallpaper_" + currentAccount + "_" + dialogId)
+                    .remove("chatWallpaper_" + dialogId)
                     .apply();
         }
     }
 
     public TLRPC.WallPaper getDialogWallpaper(long dialogId) {
+        if (!currentSession()) return null;
         if (dialogId >= 0) {
             TLRPC.UserFull userFull = getMessagesController().getUserFull(dialogId);
             if (userFull != null) {
@@ -376,7 +407,7 @@ public class ChatThemeController extends BaseController {
                 return chatFull.wallpaper;
             }
         }
-        String wallpaperString = getEmojiSharedPreferences().getString("chatWallpaper_" + currentAccount + "_" + dialogId, null);
+        String wallpaperString = getEmojiSharedPreferences().getString("chatWallpaper_" + dialogId, null);
         if (wallpaperString != null) {
             SerializedData serializedData = new SerializedData(Utilities.hexToBytes(wallpaperString));
             try {
@@ -453,6 +484,7 @@ public class ChatThemeController extends BaseController {
     }
 
     public void processUpdate(TL_update.TL_updatePeerWallpaper update) {
+        if (!currentSession()) return;
         if (update.peer instanceof TLRPC.TL_peerUser) {
             TLRPC.UserFull userFull = getMessagesController().getUserFull(update.peer.user_id);
             if (userFull != null) {
@@ -572,6 +604,7 @@ public class ChatThemeController extends BaseController {
     }
 
     public int setWallpaperToPeer(long dialogId, String wallpaperLocalPath, Theme.OverrideWallpaperInfo wallpaperInfo, MessageObject serverWallpaper, Runnable callback) {
+        if (!currentSession()) return 0;
         TLRPC.TL_messages_setChatWallPaper req = new TLRPC.TL_messages_setChatWallPaper();
         if (dialogId >= 0) {
             TLRPC.User user = MessagesController.getInstance(currentAccount).getUser(dialogId);
@@ -663,6 +696,7 @@ public class ChatThemeController extends BaseController {
 
         boolean finalApplyOnRequest = applyOnRequest;
         return ConnectionsManager.getInstance(currentAccount).sendRequest(req, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
+            if (!currentSession()) return;
             if (response instanceof TLRPC.Updates) {
                 TLRPC.Updates res = (TLRPC.Updates) response;
                 TLRPC.UserFull userFull = null;

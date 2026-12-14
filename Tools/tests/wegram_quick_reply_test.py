@@ -234,7 +234,7 @@ STUBS = {
         public class TLRPC {
             public static class MessageEntity {
                 public int offset,length;
-                public String language;
+                public String language, url;
                 public static MessageEntity TLdeserialize(SerializedData data,int constructor,boolean fail){
                     if(constructor!=72)throw new IllegalArgumentException("entity constructor");
                     MessageEntity entity=new TL_messageEntityPre();entity.offset=data.readInt32(fail);
@@ -242,6 +242,8 @@ STUBS = {
                 }
             }
             public static class TL_messageEntityPre extends MessageEntity {}
+            public static class TL_inputMessageEntityMentionName extends MessageEntity {}
+            public static class TL_messageEntityTextUrl extends MessageEntity {}
             public static class TL_textWithEntities {
                 public static final int constructor=0x751f3146;
                 public String text="";
@@ -308,12 +310,32 @@ public class QuickReplyTest {
             originalTests();
             faultTests();
             capacityTests();
+            syncTests();
         } finally {
             java.lang.reflect.Field writer=QuickReplyStore.class.getDeclaredField("writer");
             writer.setAccessible(true);
             ((ExecutorService)writer.get(null)).shutdownNow();
         }
         System.out.println("PASS "+passes+" local quick reply storage, owner isolation, fault, formatting and trigger assertions (host with Android/TL doubles).");
+    }
+    static void syncTests() throws Exception {
+        long owner=905;
+        UserConfig.owners[5]=owner;
+        long session=QuickReplyStore.session(5,owner);
+        check(save(5,owner,0,"first","first","one","old"),"seed sync");
+        check(save(5,owner,0,"second","second","two","also"),"second sync");
+        var rows=QuickReplyStore.exportForSync(5,owner,session);
+        check(rows.length()==2 && QuickReplyStore.exportForSync(5,owner+1,session)==null,"sync owner");
+        for (var row:QuickReplyStore.list(5,owner)) check(delete(5,owner,row.id),"delete original");
+        check(save(5,owner,0,"local","FIRST","","local copy"),"conflict");
+        check(QuickReplyStore.canMergeForSync(5,owner,session,rows),"merge fits");
+        for(int i=0;i<2;i++) check(result(cb->QuickReplyStore.mergeForSync(5,owner,session,rows,cb))
+                ==WriteResult.SAVED,"merge snapshot");
+        var merged=QuickReplyStore.list(5,owner);
+        check(merged.size()==2 && merged.get(0).text.equals("local copy") && merged.get(1).text.equals("also"),"local wins");
+        UserConfig.generations[5]++;
+        check(result(cb->QuickReplyStore.mergeForSync(5,owner,session,rows,cb))==WriteResult.STALE,"stale merge");
+        check(!QuickReplyStore.canMergeForSync(5,owner,session+1,new org.json.JSONArray("[{}]")),"reject invalid library");
     }
     static void originalTests() throws Exception {
         long first=4_294_967_297L, second=8_589_934_591L;

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="WgCloneEmojiPack">克隆表情包</string>
+    <string name="WgCloneStickerPack">克隆贴纸包</string>
+    <string name="WgPackCloneUnavailable">无法打开表情包克隆机器人。</string>
+</resources>

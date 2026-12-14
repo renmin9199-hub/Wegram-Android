@@ -248,6 +248,7 @@ public final class SelectionTest {
 
 VALIDATION = """package org.telegram.ui;
 import java.util.*;
+import org.telegram.messenger.MessagesStorage;
 import org.telegram.messenger.MessagesStorage.TopicKey;
 
 final class TargetValidationTest {
@@ -265,17 +266,18 @@ final class TargetValidationTest {
 
     private final class Picker {
         final List<TopicKey> invalid = new ArrayList<>();
-        final List<TopicKey> removed = new ArrayList<>();
-        int removeCalls, checked;
+        final ArrayList<Long> selectedDialogs = new ArrayList<>();
+        final LinkedHashSet<TopicKey> forwardTopics = new LinkedHashSet<>();
+        final Map<Long, Boolean> checkboxes = new HashMap<>();
+        int refreshCalls, checked;
         int groupTargetError(TopicKey target, boolean hasComment, boolean hideSource) {
             if (!hasComment || !hideSource) throw new AssertionError("Must check the frozen comment and source flag");
             checked++;
             return invalid.contains(target) ? 5 : 0;
         }
-        void removeGroupTargets(List<TopicKey> targets) {
-            removeCalls++;
-            removed.addAll(targets);
-        }
+        void findAndUpdateCheckBox(long dialogId, boolean selected) { checkboxes.put(dialogId, selected); }
+        void refreshGroupSelection() { refreshCalls++; }
+        // REMOVE_TARGETS
     }
 
     final Picker picker = new Picker();
@@ -291,25 +293,30 @@ final class TargetValidationTest {
     // CHECK_TARGETS
 
     public static void main(String[] args) {
-        TopicKey first = TopicKey.of(-42, 1), stale = TopicKey.of(-42, 2), manual = TopicKey.of(53, 0);
-        var input = new ForwardingOptions.Snapshot(List.of(first, stale, manual), "note", true);
+        TopicKey first = TopicKey.of(-42, 1), stale = TopicKey.of(-42, 2);
+        TopicKey ordinary = TopicKey.of(54, 0), manual = TopicKey.of(53, 0);
+        var input = new ForwardingOptions.Snapshot(List.of(first, stale, ordinary, manual), "note", true);
         var check = new TargetValidationTest();
-        check.groupAdded.addAll(List.of(first, stale));
-        check.picker.invalid.add(stale);
+        check.groupAdded.addAll(List.of(first, stale, ordinary));
+        check.picker.invalid.addAll(List.of(stale, ordinary));
+        check.picker.selectedDialogs.addAll(List.of(-42L, 54L, 53L));
+        check.picker.forwardTopics.addAll(List.of(first, stale));
         check.loading = true;
-        if (!check.checkTargets(input).targets.isEmpty() || check.picker.removeCalls != 0) {
+        if (!check.checkTargets(input).targets.isEmpty() || check.picker.refreshCalls != 0) {
             throw new AssertionError("Wait for target resolution before sending or removing choices");
         }
         check.loading = false;
         var blocked = check.checkTargets(input);
         if (!blocked.targets.isEmpty() || !blocked.comment.equals("note") || !blocked.hideSource
-                || !check.picker.removed.equals(List.of(stale)) || check.picker.removeCalls != 1
-                || !check.groupAdded.equals(Set.of(first)) || check.picker.checked != 2
-                || !check.displayed.equals(List.of("-42/2 · blocked"))) {
-            throw new AssertionError("A partial restriction must abort the batch and remove only the unavailable choice");
+                || !check.picker.selectedDialogs.equals(List.of(-42L, 53L))
+                || !check.picker.forwardTopics.equals(Set.of(first))
+                || !check.picker.checkboxes.equals(Map.of(-42L, true, 54L, false))
+                || check.picker.refreshCalls != 1 || !check.groupAdded.equals(Set.of(first))
+                || check.picker.checked != 3 || !check.displayed.equals(List.of("-42/2 · blocked", "54/0 · blocked"))) {
+            throw new AssertionError("A partial restriction must deselect the unavailable chat and topic without unchecking a surviving topic");
         }
         var retry = new ForwardingOptions.Snapshot(List.of(first, manual), "note", true);
-        if (check.checkTargets(retry) != retry || check.picker.removeCalls != 1) {
+        if (check.checkTargets(retry) != retry || check.picker.refreshCalls != 1) {
             throw new AssertionError("A second, explicit submission keeps surviving group and manual choices");
         }
         System.out.println("PASS actual grouped-target check aborts the first batch, reports the reason, and preserves surviving choices.");
@@ -336,8 +343,13 @@ def main():
             forward_group = SOURCE.with_name("ForwardGroups.java").read_text(encoding="utf-8")
             start = forward_group.index("    ForwardingOptions.Snapshot checkTargets(")
             end = forward_group.index("    boolean readyToSend()", start)
-            files["org/telegram/ui/TargetValidationTest.java"] = VALIDATION.replace("// CHECK_TARGETS",
-                                                                                   forward_group[start:end])
+            dialogs = SOURCE.with_name("DialogsActivity.java").read_text(encoding="utf-8")
+            remove_start = dialogs.index("    void removeGroupTargets(")
+            remove_end = dialogs.index("    public void showForwardingIssue(", remove_start)
+            files["org/telegram/ui/TargetValidationTest.java"] = (
+                VALIDATION.replace("// CHECK_TARGETS", forward_group[start:end])
+                .replace("// REMOVE_TARGETS", dialogs[remove_start:remove_end])
+            )
         for relative, contents in files.items():
             path = temp / relative
             path.parent.mkdir(parents=True, exist_ok=True)

@@ -3305,10 +3305,7 @@ void ConnectionsManager::processRequestQueue(uint32_t connectionTypes, uint32_t 
 }
 
 Datacenter *ConnectionsManager::getDatacenterWithId(uint32_t datacenterId) {
-    if (datacenterId == DEFAULT_DATACENTER_ID) {
-        return datacenters[currentDatacenterId];
-    }
-    auto iter = datacenters.find(datacenterId);
+    auto iter = datacenters.find(datacenterId == DEFAULT_DATACENTER_ID ? currentDatacenterId : datacenterId);
     return iter != datacenters.end() ? iter->second : nullptr;
 }
 
@@ -3936,18 +3933,17 @@ void ConnectionsManager::init(uint32_t version, int32_t layer, int32_t apiId, st
     loadConfig();
 
     bool needLoadConfig = false;
-    if (!config->hasUnverifiedAccountBackend() && systemLangCode.compare(lastInitSystemLangcode) != 0) {
-        lastInitSystemLangcode = systemLangCode;
-        for (auto & datacenter : datacenters) {
-            datacenter.second->resetInitVersion();
-        }
-        needLoadConfig = true;
-        saveConfig();
-    }
-    if (!needLoadConfig && currentUserId != 0) {
-        Datacenter *datacenter = getDatacenterWithId(DEFAULT_DATACENTER_ID);
-        if (datacenter != nullptr && datacenter->lastInitVersion != currentVersion) {
+    if (!config->hasUnverifiedAccountBackend()) {
+        if (systemLangCode.compare(lastInitSystemLangcode) != 0) {
+            lastInitSystemLangcode = systemLangCode;
+            for (auto & datacenter : datacenters) {
+                datacenter.second->resetInitVersion();
+            }
             needLoadConfig = true;
+            saveConfig();
+        } else if (currentUserId != 0) {
+            Datacenter *datacenter = getDatacenterWithId(DEFAULT_DATACENTER_ID);
+            needLoadConfig = datacenter != nullptr && datacenter->lastInitVersion != currentVersion;
         }
     }
 
@@ -4026,7 +4022,7 @@ void ConnectionsManager::setLangCode(std::string langCode) {
 
 void ConnectionsManager::setRegId(std::string regId) {
     scheduleTask([&, regId] {
-        if (currentRegId == regId) {
+        if (currentRegId == regId || (config != nullptr && config->hasUnverifiedAccountBackend())) {
             return;
         }
         currentRegId = regId;
@@ -4043,7 +4039,7 @@ void ConnectionsManager::setRegId(std::string regId) {
 
 void ConnectionsManager::setSystemLangCode(std::string langCode) {
     scheduleTask([&, langCode] {
-        if (currentSystemLangCode == langCode) {
+        if (currentSystemLangCode == langCode || (config != nullptr && config->hasUnverifiedAccountBackend())) {
             return;
         }
         lastInitSystemLangcode = currentSystemLangCode = langCode;

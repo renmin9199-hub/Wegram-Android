@@ -1,0 +1,82 @@
+<?xml version="1.0" encoding="utf-8"?>
+<guide>
+    <feature id="managed_chats" category="chats" title="@string/WgShowManaged"
+        purpose="@string/WgGuideManagedChatsPurpose" entry="@string/WgGuideManagedChatsEntry" usage="@string/WgGuideManagedChatsUsage"
+        rules="@string/WgGuideManagedChatsRules" aliases="@string/WgGuideManagedChatsAliases" />
+    <feature id="unreplied" category="chats" title="@string/WgShowUnreplied"
+        purpose="@string/WgGuideUnrepliedPurpose" entry="@string/WgGuideUnrepliedEntry" usage="@string/WgGuideUnrepliedUsage"
+        rules="@string/WgGuideUnrepliedRules" aliases="@string/WgGuideUnrepliedAliases" />
+    <feature id="unread_first" category="chats" title="@string/WgUnreadFirst"
+        purpose="@string/WgGuideUnreadFirstPurpose" entry="@string/WgGuideUnreadFirstEntry" usage="@string/WgGuideUnreadFirstUsage"
+        rules="@string/WgGuideUnreadFirstRules" aliases="@string/WgGuideUnreadFirstAliases" />
+    <feature id="folder_show_unread" category="chats" title="@string/WgGuideFolderShowUnreadTitle"
+        purpose="@string/WgGuideFolderShowUnreadPurpose" entry="@string/WgGuideFolderShowUnreadEntry"
+        usage="@string/WgGuideFolderShowUnreadUsage" rules="@string/WgGuideFolderShowUnreadRules"
+        aliases="@string/WgGuideFolderShowUnreadAliases" />
+    <feature id="freeze_group_position" category="chats" title="@string/WgFreezeGroupPosition"
+        purpose="@string/WgGuideFreezeGroupPositionPurpose" entry="@string/WgGuideFreezeGroupPositionEntry" usage="@string/WgGuideFreezeGroupPositionUsage"
+        rules="@string/WgGuideFreezeGroupPositionRules" aliases="@string/WgGuideFreezeGroupPositionAliases" />
+    <feature id="local_dialog_categories" category="chats" title="@string/WgGuideLocalDialogCategoriesTitle"
+        purpose="@string/WgGuideLocalDialogCategoriesPurpose" entry="@string/WgGuideLocalDialogCategoriesEntry" usage="@string/WgGuideLocalDialogCategoriesUsage"
+        rules="@string/WgGuideLocalDialogCategoriesRules" aliases="@string/WgGuideLocalDialogCategoriesAliases" />
+    <feature id="disable_next_channel" category="chats" title="@string/WgDisableNextChannel"
+        purpose="@string/WgGuideDisableNextChannelPurpose" entry="@string/WgGuideDisableNextChannelEntry" usage="@string/WgGuideDisableNextChannelUsage"
+        rules="@string/WgGuideDisableNextChannelRules" aliases="@string/WgGuideDisableNextChannelAliases" />
+    <feature id="clear_deleted_accounts" category="chats" title="@string/WgClearDeletedAccounts"
+        purpose="@string/WgGuideClearDeletedAccountsPurpose" entry="@string/WgGuideClearDeletedAccountsEntry" usage="@string/WgGuideClearDeletedAccountsUsage"
+        rules="@string/WgGuideClearDeletedAccountsRules" aliases="@string/WgGuideClearDeletedAccountsAliases" />
+    <feature id="message_actions" category="messages" title="@string/WgSettingsAdjustMessageMenu"
+        purpose="@string/WgGuideMessageActionsPurpose" entry="@string/WgGuideMessageActionsEntry" usage="@string/WgGuideMessageActionsUsage"
+        rules="@string/WgGuideMessageActionsRules" aliases="@string/WgGuideMessageActionsAliases" action="message_menu" />
+    <feature id="input_editing" category="messages" title="@string/WgSettingsAdjustInputEditMenu"
+        purpose="@string/WgGuideInputEditingPurpose" entry="@string/WgGuideInputEditingEntry" usage="@string/WgGuideInputEditingUsage"
+        rules="@string/WgGuideInputEditingRules" aliases="@string/WgGuideInputEditingAliases" action="input_edit_menu" />
+    <feature id="composer_undo" category="messages" title="@string/WgInputUndo"
+        purpose="@string/WgGuideComposerUndoPurpose" entry="@string/WgGuideComposerUndoEntry" usage="@string/WgGuideComposerUndoUsage"
+        rules="@string/WgGuideComposerUndoRules" aliases="@string/WgGuideComposerUndoAliases" />
+    <feature id="plain_text_editing" category="messages" title="@string/WgInputPastePlain"
+        purpose="@string/WgGuidePlainTextEditingPurpose" entry="@string/WgGuidePlainTextEditingEntry" usage="@string/WgGuidePlainTextEditingUsage"
+        rules="@string/WgGuidePlainTextEditingRules" aliases="@string/WgGuidePlainTextEditingAliases" action="input_edit_menu" />
+    <feature id="keyword_quick_replies" category="messages" title="@string/WgSettingsConfigureQuickReplies"
+        purpose="@string/WgGuideKeywordQuickRepliesPurpose" entry="@string/WgGuideKeywordQuickRepliesEntry" usage="@string/WgGuideKeywordQuickRepliesUsage"
+        rules="@string/WgGuideKeywordQuickRepliesRules" aliases="@string/WgGuideKeywordQuickRepliesAliases" action="quick_replies" />
+    <feature id="forward_target_groups" category="messages" title="@string/WgSettingsConfigureForwardGroups"
+        purpose="@string/WgGuideForwardTargetGroupsPurpose" entry="@string/WgGuideForwardTargetGroupsEntry" usage="@string/WgGuideForwardTargetGroupsUsage"
+        rules="@string/WgGuideForwardTargetGroupsRules" aliases="@string/WgGuideForwardTargetGroupsAliases" action="forward_groups" />
+    <feature id="forward_without_source" category="messages" title="@string/WgForwardNoSource"
+        purpose="@string/WgGuideForwardWithoutSourcePurpose" entry="@string/WgGuideForwardWithoutSourceEntry" usage="@string/WgGuideForwardWithoutSourceUsage"
+        rules="@string/WgGuideForwardWithoutSourceRules" aliases="@string/WgGuideForwardWithoutSourceAliases" />
+    <feature id="forward_receipt" category="messages" title="@string/WgReceipt"
+        purpose="@string/WgGuideForwardReceiptPurpose" entry="@string/WgGuideForwardReceiptEntry" usage="@string/WgGuideForwardReceiptUsage"
+        rules="@string/WgGuideForwardReceiptRules" aliases="@string/WgGuideForwardReceiptAliases" />
+    <feature id="link_previews" category="messages" title="@string/WgTextLinkPreview"
+        purpose="@string/WgGuideLinkPreviewsPurpose" entry="@string/WgGuideLinkPreviewsEntry" usage="@string/WgGuideLinkPreviewsUsage"
+        rules="@string/WgGuideLinkPreviewsRules" aliases="@string/WgGuideLinkPreviewsAliases" />
+    <feature id="contact_folders" category="contacts" title="@string/WgContactFolders"
+        purpose="@string/WgGuideContactFoldersPurpose" entry="@string/WgGuideContactFoldersEntry" usage="@string/WgGuideContactFoldersUsage"
+        rules="@string/WgGuideContactFoldersRules" aliases="@string/WgGuideContactFoldersAliases" action="contact_folders" />
+    <feature id="contact_folder_backup" category="contacts" title="@string/WgContactFolderBackup"
+        purpose="@string/WgGuideContactFolderBackupPurpose" entry="@string/WgGuideContactFolderBackupEntry" usage="@string/WgGuideContactFolderBackupUsage"
+        rules="@string/WgGuideContactFolderBackupRules" aliases="@string/WgGuideContactFolderBackupAliases" action="contact_folders" />
+    <feature id="contact_history_search" category="contacts" title="@string/WgGuideContactHistorySearchTitle"
+        purpose="@string/WgGuideContactHistorySearchPurpose" entry="@string/WgGuideContactHistorySearchEntry" usage="@string/WgGuideContactHistorySearchUsage"
+        rules="@string/WgGuideContactHistorySearchRules" aliases="@string/WgGuideContactHistorySearchAliases" />
+    <feature id="channel_note" category="contacts" title="@string/WgNote"
+        purpose="@string/WgGuideChannelNotePurpose" entry="@string/WgGuideChannelNoteEntry" usage="@string/WgGuideChannelNoteUsage"
+        rules="@string/WgGuideChannelNoteRules" aliases="@string/WgGuideChannelNoteAliases" />
+    <feature id="profile_user_id" category="contacts" title="@string/WgShowUserId"
+        purpose="@string/WgGuideProfileUserIdPurpose" entry="@string/WgGuideProfileUserIdEntry" usage="@string/WgGuideProfileUserIdUsage"
+        rules="@string/WgGuideProfileUserIdRules" aliases="@string/WgGuideProfileUserIdAliases" />
+    <feature id="news_following" category="content" title="@string/WgNewsFollowingTitle"
+        purpose="@string/WgGuideNewsFollowingPurpose" entry="@string/WgGuideNewsFollowingEntry" usage="@string/WgGuideNewsFollowingUsage"
+        rules="@string/WgGuideNewsFollowingRules" aliases="@string/WgGuideNewsFollowingAliases" action="news_settings" />
+    <feature id="news_following_notifications" category="content" title="@string/WgNewsFollowingAlerts"
+        purpose="@string/WgGuideNewsFollowingNotificationsPurpose" entry="@string/WgGuideNewsFollowingNotificationsEntry" usage="@string/WgGuideNewsFollowingNotificationsUsage"
+        rules="@string/WgGuideNewsFollowingNotificationsRules" aliases="@string/WgGuideNewsFollowingNotificationsAliases" action="news_settings" />
+    <feature id="clone_stickers" category="content" title="@string/WgCloneStickerPack"
+        purpose="@string/WgGuideCloneStickersPurpose" entry="@string/WgGuideCloneStickersEntry" usage="@string/WgGuideCloneStickersUsage"
+        rules="@string/WgGuideCloneStickersRules" aliases="@string/WgGuideCloneStickersAliases" />
+    <feature id="clone_emoji" category="content" title="@string/WgCloneEmojiPack"
+        purpose="@string/WgGuideCloneEmojiPurpose" entry="@string/WgGuideCloneEmojiEntry" usage="@string/WgGuideCloneEmojiUsage"
+        rules="@string/WgGuideCloneEmojiRules" aliases="@string/WgGuideCloneEmojiAliases" />
+</guide>

@@ -8,13 +8,7 @@
 
 package org.telegram.messenger;
 
-import android.content.Context;
 import android.content.SharedPreferences;
-
-import org.telegram.messenger.utils.ImmutableByteArrayOutputStream;
-
-import java.io.File;
-import java.io.RandomAccessFile;
 
 public class StatsController extends BaseController {
 
@@ -33,7 +27,6 @@ public class StatsController extends BaseController {
     private static final int OLD_TYPES_COUNT = 7;
     private static final int TYPES_COUNT = 8;
 
-    private byte[] buffer = new byte[8];
 
     private long lastInternalStatsSaveTime;
     private long[][] sentBytes = new long[3][TYPES_COUNT];
@@ -42,90 +35,58 @@ public class StatsController extends BaseController {
     private int[][] receivedItems = new int[3][TYPES_COUNT];
     private long[] resetStatsDate = new long[3];
     private int[] callsTotalTime = new int[3];
-    private RandomAccessFile statsFile;
+    private final SharedPreferences counters;
     private static DispatchQueue2 statsSaveQueue = new DispatchQueue2("statsSaveQueue");
 
-    private static final ThreadLocal<Long> lastStatsSaveTime = new ThreadLocal<Long>() {
+    private final ThreadLocal<Long> lastStatsSaveTime = new ThreadLocal<Long>() {
         @Override
         protected Long initialValue() {
             return System.currentTimeMillis() - 1000;
         }
     };
 
-    private byte[] intToBytes(int value) {
-        buffer[0] = (byte) (value >>> 24);
-        buffer[1] = (byte) (value >>> 16);
-        buffer[2] = (byte) (value >>> 8);
-        buffer[3] = (byte) (value);
-        return buffer;
-    }
-
-    private int bytesToInt(byte[] bytes) {
-        return bytes[0] << 24 | (bytes[1] & 0xFF) << 16 | (bytes[2] & 0xFF) << 8 | (bytes[3] & 0xFF);
-    }
-
-    private byte[] longToBytes(long value) {
-        buffer[0] = (byte) (value >>> 56);
-        buffer[1] = (byte) (value >>> 48);
-        buffer[2] = (byte) (value >>> 40);
-        buffer[3] = (byte) (value >>> 32);
-        buffer[4] = (byte) (value >>> 24);
-        buffer[5] = (byte) (value >>> 16);
-        buffer[6] = (byte) (value >>> 8);
-        buffer[7] = (byte) (value);
-        return buffer;
-    }
-
-    private long bytesToLong(byte[] bytes) {
-        return ((long) bytes[0] & 0xFF) << 56 | ((long) bytes[1] & 0xFF) << 48 | ((long) bytes[2] & 0xFF) << 40 | ((long) bytes[3] & 0xFF) << 32 | ((long) bytes[4] & 0xFF) << 24 | ((long) bytes[5] & 0xFF) << 16 | ((long) bytes[6] & 0xFF) << 8 | ((long) bytes[7] & 0xFF);
-    }
-
-    ImmutableByteArrayOutputStream byteArrayOutputStream = new ImmutableByteArrayOutputStream();
-    private Runnable saveRunnable = new Runnable() {
+    private final Runnable saveRunnable = new Runnable() {
         @Override
         public void run() {
+            if (!login.isCurrent()) return;
             long newTime = System.currentTimeMillis();
-            if (Math.abs(newTime - lastInternalStatsSaveTime) < 2000) {
-                return;
-            }
+            if (Math.abs(newTime - lastInternalStatsSaveTime) < 2000) return;
             lastInternalStatsSaveTime = newTime;
-            try {
-                byteArrayOutputStream.reset();
-                for (int a = 0; a < 3; a++) {
-                    for (int b = 0; b < OLD_TYPES_COUNT; b++) {
-                        byteArrayOutputStream.write(longToBytes(sentBytes[a][b]), 0, 8);
-                        byteArrayOutputStream.write(longToBytes(receivedBytes[a][b]), 0, 8);
-                        byteArrayOutputStream.write(intToBytes(sentItems[a][b]), 0, 4);
-                        byteArrayOutputStream.write(intToBytes(receivedItems[a][b]), 0, 4);
-                    }
-                    byteArrayOutputStream.write(intToBytes(callsTotalTime[a]), 0, 4);
-                    byteArrayOutputStream.write(longToBytes(resetStatsDate[a]), 0, 8);
+            SharedPreferences.Editor edit = counters.edit();
+            for (int a = 0; a < 3; a++) {
+                edit.putInt("callsTotalTime" + a, callsTotalTime[a]);
+                edit.putLong("resetStatsDate" + a, resetStatsDate[a]);
+                for (int b = 0; b < TYPES_COUNT; b++) {
+                    edit.putLong("sentBytes" + a + "_" + b, sentBytes[a][b]);
+                    edit.putLong("receivedBytes" + a + "_" + b, receivedBytes[a][b]);
+                    edit.putInt("sentItems" + a + "_" + b, sentItems[a][b]);
+                    edit.putInt("receivedItems" + a + "_" + b, receivedItems[a][b]);
                 }
-                for (int b = OLD_TYPES_COUNT; b < TYPES_COUNT; ++b) {
-                    for (int a = 0; a < 3; ++a) {
-                        byteArrayOutputStream.write(longToBytes(sentBytes[a][b]), 0, 8);
-                        byteArrayOutputStream.write(longToBytes(receivedBytes[a][b]), 0, 8);
-                        byteArrayOutputStream.write(intToBytes(sentItems[a][b]), 0, 4);
-                        byteArrayOutputStream.write(intToBytes(receivedItems[a][b]), 0, 4);
-                    }
-                }
-                statsFile.seek(0);
-                statsFile.write(byteArrayOutputStream.buf, 0, byteArrayOutputStream.count());
-                statsFile.getFD().sync();
-            } catch (Exception ignore) {
-
             }
+            getUserConfig().runForLocalDataSession(login.owner(), login.generation(), () -> {
+                edit.apply();
+                return true;
+            });
         }
     };
 
     private static volatile StatsController[] Instance = new StatsController[UserConfig.MAX_ACCOUNT_COUNT];
 
+    private final LocalAccountSession login;
+
+    public static void retire(int account) {
+        synchronized (StatsController.class) {
+            Instance[account] = null;
+        }
+    }
+
     public static StatsController getInstance(int num) {
+        LocalAccountSession current = LocalAccountSession.capture(num);
         StatsController localInstance = Instance[num];
-        if (localInstance == null) {
+        if (localInstance == null || !localInstance.login.equals(current)) {
             synchronized (StatsController.class) {
                 localInstance = Instance[num];
-                if (localInstance == null) {
+                if (localInstance == null || !localInstance.login.equals(current)) {
                     Instance[num] = localInstance = new StatsController(num);
                 }
             }
@@ -135,64 +96,11 @@ public class StatsController extends BaseController {
 
     private StatsController(int account) {
         super(account);
-        File filesDir = ApplicationLoader.getFilesDirFixed();
-        if (account != 0) {
-            filesDir = new File(ApplicationLoader.getFilesDirFixed(), "account" + account + "/");
-            filesDir.mkdirs();
-        }
-
-        boolean needConvert = true;
-        try {
-            statsFile = new RandomAccessFile(new File(filesDir, "stats2.dat"), "rw");
-            if (statsFile.length() > 0) {
-                boolean save = false;
-                for (int a = 0; a < 3; a++) {
-                    for (int b = 0; b < OLD_TYPES_COUNT; b++) {
-                        statsFile.readFully(buffer, 0, 8);
-                        sentBytes[a][b] = bytesToLong(buffer);
-                        statsFile.readFully(buffer, 0, 8);
-                        receivedBytes[a][b] = bytesToLong(buffer);
-                        statsFile.readFully(buffer, 0, 4);
-                        sentItems[a][b] = bytesToInt(buffer);
-                        statsFile.readFully(buffer, 0, 4);
-                        receivedItems[a][b] = bytesToInt(buffer);
-                    }
-                    statsFile.readFully(buffer, 0, 4);
-                    callsTotalTime[a] = bytesToInt(buffer);
-                    statsFile.readFully(buffer, 0, 8);
-                    resetStatsDate[a] = bytesToLong(buffer);
-                    if (resetStatsDate[a] == 0) {
-                        save = true;
-                        resetStatsDate[a] = System.currentTimeMillis();
-                    }
-                }
-                for (int b = OLD_TYPES_COUNT; b < TYPES_COUNT; ++b) {
-                    for (int a = 0; a < 3; ++a) {
-                        statsFile.readFully(buffer, 0, 8);
-                        sentBytes[a][b] = bytesToLong(buffer);
-                        statsFile.readFully(buffer, 0, 8);
-                        receivedBytes[a][b] = bytesToLong(buffer);
-                        statsFile.readFully(buffer, 0, 4);
-                        sentItems[a][b] = bytesToInt(buffer);
-                        statsFile.readFully(buffer, 0, 4);
-                        receivedItems[a][b] = bytesToInt(buffer);
-                    }
-                }
-                if (save) {
-                    saveStats();
-                }
-                needConvert = false;
-            }
-        } catch (Exception ignore) {
-
-        }
-        if (needConvert) {
-            SharedPreferences sharedPreferences;
-            if (account == 0) {
-                sharedPreferences = ApplicationLoader.applicationContext.getSharedPreferences("stats", Context.MODE_PRIVATE);
-            } else {
-                sharedPreferences = ApplicationLoader.applicationContext.getSharedPreferences("stats" + account, Context.MODE_PRIVATE);
-            }
+        login = LocalAccountSession.capture(account);
+        // Neither stats2.dat nor the old stats preferences identify the account that produced them.
+        counters = NativeAccountCache.get(account).preferences("traffic");
+        if (login.isCurrent()) {
+            SharedPreferences sharedPreferences = counters;
             boolean save = false;
             for (int a = 0; a < 3; a++) {
                 callsTotalTime[a] = sharedPreferences.getInt("callsTotalTime" + a, 0);

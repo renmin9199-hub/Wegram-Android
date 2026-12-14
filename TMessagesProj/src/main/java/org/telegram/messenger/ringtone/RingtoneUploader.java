@@ -3,6 +3,7 @@ package org.telegram.messenger.ringtone;
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.FileLoader;
 import org.telegram.messenger.LocaleController;
+import org.telegram.messenger.LocalAccountSession;
 import org.telegram.messenger.MediaDataController;
 import org.telegram.messenger.MessagesController;
 import org.telegram.messenger.NotificationCenter;
@@ -19,9 +20,11 @@ public class RingtoneUploader implements NotificationCenter.NotificationCenterDe
     private int currentAccount;
     public final String filePath;
     private boolean canceled;
+    private final LocalAccountSession login;
 
     public RingtoneUploader(String filePath, int currentAccount) {
         this.currentAccount = currentAccount;
+        login = LocalAccountSession.capture(currentAccount);
         this.filePath = filePath;
         subscribe();
         FileLoader.getInstance(currentAccount).uploadFile(filePath, false, true, ConnectionsManager.FileTypeAudio);
@@ -29,6 +32,11 @@ public class RingtoneUploader implements NotificationCenter.NotificationCenterDe
 
     @Override
     public void didReceivedNotification(int id, int account, Object... args) {
+        if (canceled || account != currentAccount || !login.isCurrent()) return;
+        if (id == NotificationCenter.fileUploadFailed && filePath.equals(args[0])) {
+            error(null);
+            return;
+        }
         if (id == NotificationCenter.fileUploaded) {
             final String location = (String) args[0];
             if (canceled) {
@@ -47,6 +55,7 @@ public class RingtoneUploader implements NotificationCenter.NotificationCenterDe
                 }
                 ConnectionsManager.getInstance(currentAccount).sendRequest(req, (response, error) -> {
                     AndroidUtilities.runOnUIThread(() -> {
+                        if (canceled || !login.isCurrent()) return;
                         if (response != null) {
                             onComplete((TLRPC.Document) response);
                         } else {
@@ -73,18 +82,25 @@ public class RingtoneUploader implements NotificationCenter.NotificationCenterDe
         MediaDataController.getInstance(currentAccount).onRingtoneUploaded(filePath, document, false);
     }
 
-    public void cancel() {
+    public void retire() {
         canceled = true;
         unsubscribe();
+    }
+
+    public void cancel() {
+        retire();
+        if (!login.isCurrent()) return;
         FileLoader.getInstance(currentAccount).cancelFileUpload(filePath, false);
         MediaDataController.getInstance(currentAccount).onRingtoneUploaded(filePath, null, true);
     }
 
     public void error(TLRPC.TL_error error) {
         unsubscribe();
+        if (canceled || !login.isCurrent()) return;
         MediaDataController.getInstance(currentAccount).onRingtoneUploaded(filePath, null, true);
         if (error != null) {
             NotificationCenter.getInstance(currentAccount).doOnIdle(() -> {
+                if (canceled || !login.isCurrent()) return;
                 if (error.text.equals("RINGTONE_DURATION_TOO_LONG")) {
                     NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.showBulletin, Bulletin.TYPE_ERROR_SUBTITLE, LocaleController.formatString("TooLongError", R.string.TooLongError), LocaleController.formatString("ErrorRingtoneDurationTooLong", R.string.ErrorRingtoneDurationTooLong, MessagesController.getInstance(currentAccount).config.ringtoneDurationMax.get()));
                 } else if (error.text.equals("RINGTONE_SIZE_TOO_BIG")) {

@@ -1530,7 +1530,7 @@ public class TopicsSidePanel extends FrameLayout implements NotificationCenter.N
                 paint.setColor(getThemedColor(muted ? Theme.key_chats_unreadCounterMuted : Theme.key_chats_unreadCounter));
                 AndroidUtilities.rectTmp.set(right - w, dp(34), right, dp(34 + 23));
                 canvas.drawRoundRect(AndroidUtilities.rectTmp, dp(11.5f), dp(11.5f), paint);
-                int counterTextKey = muted && Theme.hasThemeKey(Theme.key_chats_unreadCounterMutedText)
+                int counterTextKey = muted && Theme.hasThemeKey(Theme.key_chats_unreadCounterMutedText, resourcesProvider)
                         ? Theme.key_chats_unreadCounterMutedText : Theme.key_chats_unreadCounterText;
                 counterPaint.setColor(getThemedColor(counterTextKey));
                 canvas.drawText(counter, AndroidUtilities.rectTmp.centerX() - counterPaint.measureText(counter) / 2f, AndroidUtilities.rectTmp.centerY() - (counterPaint.descent() + counterPaint.ascent()) / 2f, counterPaint);

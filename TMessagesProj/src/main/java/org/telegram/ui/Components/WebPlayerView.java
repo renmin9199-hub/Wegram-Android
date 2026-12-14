@@ -37,7 +37,6 @@ import android.view.ViewGroup;
 import android.view.ViewTreeObserver;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebSettings;
-import android.webkit.WebView;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 
@@ -60,6 +59,7 @@ import org.telegram.messenger.ImageLoader;
 import org.telegram.messenger.ImageLocation;
 import org.telegram.messenger.ImageReceiver;
 import org.telegram.messenger.R;
+import org.telegram.ui.web.AccountWebView;
 import org.telegram.messenger.Utilities;
 import org.telegram.tgnet.TLRPC;
 
@@ -100,7 +100,7 @@ public class WebPlayerView extends ViewGroup implements VideoPlayer.VideoPlayerD
     private int fragment_container_id = lastContainerId++;
 
     private VideoPlayer videoPlayer;
-    private WebView webView;
+    private AccountWebView webView;
     private String interfaceName;
     private AspectRatioFrameLayout aspectRatioFrameLayout;
     private TextureView textureView;
@@ -821,6 +821,11 @@ public class WebPlayerView extends ViewGroup implements VideoPlayer.VideoPlayerD
                             final String functionCodeFinal = functionCode;
                             try {
                                 AndroidUtilities.runOnUIThread(() -> {
+                                    if (!webView.canLoad()) {
+                                        result[0] = null;
+                                        countDownLatch.countDown();
+                                        return;
+                                    }
                                     if (Build.VERSION.SDK_INT >= 21) {
                                         webView.evaluateJavascript(functionCodeFinal, value -> {
                                             result[0] = result[0].replace(sig, "/signature/" + value.substring(1, value.length() - 1));
@@ -1546,7 +1551,7 @@ public class WebPlayerView extends ViewGroup implements VideoPlayer.VideoPlayerD
     }
 
     @SuppressLint({"SetJavaScriptEnabled", "AddJavascriptInterface"})
-    public WebPlayerView(Context context, boolean allowInline, boolean allowShare, WebPlayerViewDelegate webPlayerViewDelegate) {
+    public WebPlayerView(Context context, int account, boolean allowInline, boolean allowShare, WebPlayerViewDelegate webPlayerViewDelegate) {
         super(context);
         setWillNotDraw(false);
         delegate = webPlayerViewDelegate;
@@ -1573,7 +1578,7 @@ public class WebPlayerView extends ViewGroup implements VideoPlayer.VideoPlayerD
         addView(aspectRatioFrameLayout, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT, Gravity.CENTER));
 
         interfaceName = "JavaScriptInterface";
-        webView = new WebView(context) {
+        webView = new AccountWebView(context, account) {
             @Override
             protected void onAttachedToWindow() {
                 AndroidUtilities.checkAndroidTheme(context, true);

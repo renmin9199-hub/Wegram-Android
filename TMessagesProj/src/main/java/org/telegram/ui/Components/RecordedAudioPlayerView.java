@@ -564,6 +564,11 @@ public class RecordedAudioPlayerView extends View {
         return Theme.getColor(Theme.key_chat_messagePanelSend, resourcesProvider); // [VOICE-ONE-ACCENT] = the send button
     }
 
+    private boolean usesDarkWaveform() {
+        final Theme.ThemeInfo theme = Theme.getEffectiveTheme(resourcesProvider);
+        return theme != null && theme.isWegramBuiltIn() && theme.isDark();
+    }
+
     private float currentProgressFraction() {
         if (progressPressed) return holdProgress;
         if (player == null || player.getDuration() <= 0) return left;
@@ -713,8 +718,12 @@ public class RecordedAudioPlayerView extends View {
             return;
         }
         final int accent = accentColor();
-        final int handleColor = handleColorFor(accent);
-        final int barColor = androidx.core.graphics.ColorUtils.blendARGB(accent, 0xFFFFFFFF, 0.46f);
+        final boolean darkWaveform = usesDarkWaveform();
+        final int handleColor = darkWaveform
+                ? Theme.getColor(Theme.key_chat_recordedVoiceBackground, resourcesProvider) : handleColorFor(accent);
+        final int playedColor = darkWaveform
+                ? Theme.getColor(Theme.key_chat_messagePanelSendForeground, resourcesProvider) : 0xFFFFFFFF;
+        final int barColor = androidx.core.graphics.ColorUtils.blendARGB(accent, playedColor, darkWaveform ? 0.76f : 0.46f);
         trimT.set(trimming);
         final float press = playPressT.set(playPressed);
         final float handlePress = handlePressT.set(trimming);
@@ -813,7 +822,7 @@ public class RecordedAudioPlayerView extends View {
             if (t >= 1f) continue;
             final float h = lerp(minH, maxH, barNorm[i]);
             final float x = waveA + i * pitch + (pitch - barW) / 2f;
-            final int baseColor = fc <= played && !(fc < left) ? androidx.core.graphics.ColorUtils.blendARGB(barColor, 0xFFFFFFFF, playedVisible) : barColor;
+            final int baseColor = fc <= played && !(fc < left) ? androidx.core.graphics.ColorUtils.blendARGB(barColor, playedColor, playedVisible) : barColor;
             float hs, a;
             int color;
             if (target > 0) {
@@ -1073,6 +1082,8 @@ public class RecordedAudioPlayerView extends View {
         final int[] px = new int[w * h];
         bitmap.getPixels(px, 0, w, 0, 0, w, h);
         dustDark = isDarkTheme();
+        final int accent = accentColor();
+        final boolean darkWaveform = usesDarkWaveform();
         dustFromLeft = tx < w / 2f; // the front starts at the trash
         // [DICTATION] stardust from the strip's own pixels, weighted to the WAVEFORM: the bright bars get the dense dust,
         // the blue capsule only a sparse veil — so the waveform's shape is what visibly crumbles
@@ -1081,14 +1092,14 @@ public class RecordedAudioPlayerView extends View {
         for (int yy = 0; yy < h; yy += step) for (int xx = 0; xx < w; xx += step) {
             final int c = px[yy * w + xx];
             if ((c >>> 24) <= 60) continue;
-            if (isBarPixel(c)) candBar++; else candBg++;
+            if (isBarPixel(c, accent, darkWaveform)) candBar++; else candBg++;
         }
         final float keepBar = candBar > 1100 ? 1100f / candBar : 1f;
         final float keepBg = candBg > 0 ? Math.min(1f, 360f / candBg) : 0f;
         vacDust.clear();
         vacDust.suckDx = vacDust.suckDy = 0;
         vacDust.setDark(dustDark);
-        vacDust.tones = Stardust.tonesOf(accentColor(), dustDark); // [DUST-THEME]
+        vacDust.tones = Stardust.tonesOf(accent, dustDark); // [DUST-THEME]
         final float out = dustFromLeft ? 1f : -1f;
         final float dpx = AndroidUtilities.density;
         int n = 0, k = 0;
@@ -1097,7 +1108,7 @@ public class RecordedAudioPlayerView extends View {
                 final int c = px[yy * w + xx];
                 if ((c >>> 24) <= 60) continue;
                 k++;
-                if (hash01(k * 7 + 3) > (isBarPixel(c) ? keepBar : keepBg)) continue;
+                if (hash01(k * 7 + 3) > (isBarPixel(c, accent, darkWaveform) ? keepBar : keepBg)) continue;
                 final float fx = dustFromLeft ? xx / (float) w : 1f - xx / (float) w;
                 final float delay = (fx * 0.42f + hash01(k * 7 + 13) * 0.04f) * DUST_MS / 1000f; // born as the front passes
                 final float r1 = hash01(k * 7 + 11), r2 = hash01(k * 7 + 12);
@@ -1158,12 +1169,10 @@ public class RecordedAudioPlayerView extends View {
 
     private boolean dustDark;
 
-    /** A waveform bar pixel (bars are the accent blended 46 % to white: clearly brighter than the capsule). */
-    private boolean isBarPixel(int c) {
-        final int acc = accentColor();
+    private static boolean isBarPixel(int c, int acc, boolean darkWaveform) {
         final int lc = (android.graphics.Color.red(c) * 3 + android.graphics.Color.green(c) * 6 + android.graphics.Color.blue(c)) / 10;
         final int la = (android.graphics.Color.red(acc) * 3 + android.graphics.Color.green(acc) * 6 + android.graphics.Color.blue(acc)) / 10;
-        return lc > la + 40;
+        return darkWaveform ? lc < la - 40 : lc > la + 40;
     }
 
     private static float dpf(float v) {

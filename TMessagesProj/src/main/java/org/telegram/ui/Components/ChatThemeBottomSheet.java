@@ -791,7 +791,7 @@ public class ChatThemeBottomSheet extends BottomSheet implements NotificationCen
                     chatAttachButton.setBackground(Theme.createSimpleSelectorRoundRectDrawable(dp(0), getThemedColor(Theme.key_windowBackgroundWhite), ColorUtils.setAlphaComponent(getThemedColor(Theme.key_featuredStickers_addButton), (int) (0.3f * 255))));
                 }
                 if (chatAttachButtonText != null) {
-                    chatAttachButtonText.setTextColor(getThemedColor(Theme.getButtonLabelColorKey(Theme.key_featuredStickers_addButton, resourcesProvider)));
+                    chatAttachButtonText.setTextColor(getThemedColor(Theme.key_featuredStickers_addButton));
                 }
                 setBackgroundColor(lastSheetBackgroundColor = getThemedColor(Theme.key_dialogBackground));
             }
@@ -1424,7 +1424,9 @@ public class ChatThemeBottomSheet extends BottomSheet implements NotificationCen
                 }
             }
             selectedItemPosition = position;
-            notifyItemChanged(selectedItemPosition);
+            if (selectedItemPosition >= 0) {
+                notifyItemChanged(selectedItemPosition);
+            }
         }
 
         @Override

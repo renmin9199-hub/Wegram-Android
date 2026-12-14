@@ -43,12 +43,8 @@ public class HistoryFragment extends UniversalFragment {
     private final Runnable closeToTabs;
     private final Utilities.Callback<BrowserHistory.Entry> whenClicked;
 
-    private ArrayList<BrowserHistory.Entry> history = BrowserHistory.getHistory(loadedHistory -> {
-        history = loadedHistory;
-        if (listView.isAttachedToWindow()) {
-            listView.adapter.update(true);
-        }
-    });
+    private ArrayList<BrowserHistory.Entry> history;
+    private final BrowserHistory browserHistory;
     private final ArrayList<BrowserHistory.Entry> searchResults = new ArrayList<>();
     private boolean searchLoading;
 
@@ -73,8 +69,14 @@ public class HistoryFragment extends UniversalFragment {
         }
     }
 
-    public HistoryFragment(Runnable closeToTabs, Utilities.Callback<BrowserHistory.Entry> whenClicked) {
+    public HistoryFragment(BrowserHistory browserHistory, Runnable closeToTabs, Utilities.Callback<BrowserHistory.Entry> whenClicked) {
         super();
+        this.browserHistory = browserHistory;
+        setCurrentAccount(browserHistory.account());
+        history = browserHistory.getHistory(loadedHistory -> {
+            history = loadedHistory;
+            if (listView != null && listView.isAttachedToWindow()) listView.adapter.update(true);
+        });
         this.closeToTabs = closeToTabs;
         this.whenClicked = whenClicked;
     }
@@ -286,7 +288,7 @@ public class HistoryFragment extends UniversalFragment {
                 clickSelect(item, view);
             } else {
                 finishFragment();
-                whenClicked.run((BrowserHistory.Entry) item.object2);
+                if (browserHistory.isCurrent()) whenClicked.run((BrowserHistory.Entry) item.object2);
             }
         }
     }

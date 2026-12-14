@@ -42,6 +42,7 @@ import org.telegram.ui.Components.AvatarDrawable;
 import org.telegram.ui.Components.BackupImageView;
 import org.telegram.ui.Components.CubicBezierInterpolator;
 import org.telegram.ui.Components.LayoutHelper;
+import org.telegram.ui.Components.WegramUnreadBadgeColors;
 import org.telegram.ui.Components.Premium.PremiumGradient;
 import org.telegram.ui.Components.RLottieDrawable;
 import org.telegram.ui.Components.RLottieImageView;
@@ -71,6 +72,7 @@ public class GlassTabView extends FrameLayout implements MainTabsLayout.Tab, Fac
     private int colorSelectedText;
     private int colorDefault;
     private boolean usePremiumCounter;
+    private boolean unreadCounter;
 
     private TabAnimation tabAnimation;
     private TLRPC.TL_attachMenuBot tabAnimationBot;
@@ -205,7 +207,13 @@ public class GlassTabView extends FrameLayout implements MainTabsLayout.Tab, Fac
                 premiumStarDrawable.setBounds(x, y, x + dp(14), y + dp(14));
                 premiumStarDrawable.draw(canvas);
             } else {
-                paintCounterBackground.setColor(ColorUtils.blendARGB(Theme.getColor(Theme.key_telegram_color), Theme.getColor(Theme.key_fill_RedNormal), isHasCounterErrorAnimator.getFloatValue()));
+                final boolean usePreset = unreadCounter && WegramUnreadBadgeColors.usesPreset(resourcesProvider);
+                final int background = usePreset
+                        ? Theme.getColor(WegramUnreadBadgeColors.backgroundKey(false), resourcesProvider)
+                        : Theme.getColor(Theme.key_telegram_color);
+                paintCounterBackground.setColor(ColorUtils.blendARGB(background, Theme.getColor(Theme.key_fill_RedNormal), isHasCounterErrorAnimator.getFloatValue()));
+                counter.setTextColor(usePreset
+                        ? Theme.getColor(WegramUnreadBadgeColors.textKey(false), resourcesProvider) : Color.WHITE);
                 canvas.drawRoundRect(tmpRectF, rInner, rInner, paintCounterBackground);
                 counter.setBounds(tmpRectF);
                 counter.draw(canvas);
@@ -221,6 +229,18 @@ public class GlassTabView extends FrameLayout implements MainTabsLayout.Tab, Fac
     private Drawable premiumStarDrawable;
 
     public void setCounter(String text, boolean isError, boolean animated) {
+        setCounter(text, isError, animated, false);
+    }
+
+    public void setUnreadCounter(String text, boolean animated) {
+        setCounter(text, false, animated, true);
+    }
+
+    private void setCounter(String text, boolean isError, boolean animated, boolean unreadCounter) {
+        if (this.unreadCounter != unreadCounter) {
+            this.unreadCounter = unreadCounter;
+            invalidate();
+        }
         counter.setText(text, animated);
         isHasCounterAnimator.setValue(!TextUtils.isEmpty(text), animated);
         isHasCounterErrorAnimator.setValue(isError, animated);
@@ -271,6 +291,8 @@ public class GlassTabView extends FrameLayout implements MainTabsLayout.Tab, Fac
             colorSelected != Theme.getColor(Theme.key_glass_tabSelected, resourcesProvider) ||
             colorSelectedText != Theme.getColor(Theme.key_glass_tabSelectedText, resourcesProvider)) {
             updateColorsLottie();
+        } else if (unreadCounter) {
+            invalidate();
         }
     }
 
@@ -279,6 +301,10 @@ public class GlassTabView extends FrameLayout implements MainTabsLayout.Tab, Fac
         colors.add(Theme.key_glass_tabUnselected);
         colors.add(Theme.key_glass_tabSelected);
         colors.add(Theme.key_glass_tabSelectedText);
+        if (unreadCounter) {
+            colors.add(Theme.key_chats_unreadCounter);
+            colors.add(Theme.key_chats_unreadCounterText);
+        }
     }
 
     public void updateColorsLottie() {
