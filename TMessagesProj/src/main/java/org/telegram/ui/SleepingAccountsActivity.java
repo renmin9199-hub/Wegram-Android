@@ -327,6 +327,8 @@ public final class SleepingAccountsActivity extends UniversalFragment implements
                     setDrawRipple(pressed);
                 }
             };
+            connection.setColors(Theme.key_switchTrack, Theme.key_switchTrackChecked,
+                    Theme.key_windowBackgroundWhite, Theme.key_windowBackgroundWhite);
             connection.setFocusable(true);
             connection.setOnClickListener(view -> {
                 if (page != null) {

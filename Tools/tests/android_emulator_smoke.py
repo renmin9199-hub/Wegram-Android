@@ -235,13 +235,81 @@ def verify_installed_digest(device, package, digest):
     return values[0]
 
 
+def policy_default(table, rules):
+    # netd's policy ends in a catch-all unreachable rule. Without evidence
+    # of that boundary we cannot exclude a fallback to another route table.
+    for rule in rules.splitlines():
+        rule = " ".join(rule.split())
+        if re.fullmatch(r"\d+: from all unreachable", rule):
+            return "policy-only"
+        if not re.search(rf"\b(?:lookup|table) {re.escape(table)}(?: |$)", rule):
+            continue
+        if " not " in rule:
+            return "unknown"
+        # Interface-bound or already network-selected sockets are not the
+        # default path. fwmark 0x0/MASK *does* match an unbound socket.
+        if " oif " in rule or re.search(r"\biif (?!lo\b)", rule):
+            continue
+        mark = re.search(r"\bfwmark (0x[\da-fA-F]+|\d+)(?:/(0x[\da-fA-F]+|\d+))?(?: |$)", rule)
+        if mark and int(mark[1], 0) & int(mark[2] or "0xffffffff", 0) & 0x1ffff:
+            continue
+        return "default"
+    return "unknown"
+
+
+def guest_defaults(device, family, routes):
+    rules = None
+    for row in routes.splitlines():
+        route = re.match(r"^\s*(?:(\w+)\s+)?(?:default|0\.0\.0\.0/0|::/0)(?:\s|$)", row)
+        if not route:
+            continue
+        table = re.search(r"\btable\s+(\S+)", row)
+        table = table[1] if table else "main"
+        iface = re.search(r"\bdev\s+(\S+)", row)
+        iface = iface[1] if iface else None
+        if route[1] in ("unreachable", "blackhole", "prohibit", "throw"):
+            state = "discard"
+        elif route[1] not in (None, "unicast") or not iface:
+            state = "unknown"
+        elif iface in ("lo", "dummy0"):
+            # RouteController::configureDummyNetwork installs both default
+            # routes on Android's dummy interface even in airplane mode.
+            state = "sink"
+        elif table in ("main", "254"):
+            state = "default"
+        else:
+            if rules is None:
+                rules = device.text("shell", "ip", family, "rule", "show")
+            state = policy_default(table, rules)
+        yield {"family": family[-1], "table": table, "interface": iface, "state": state}
+
+
+def verify_offline(device, report):
+    # Wait out asynchronous radio transitions. Do not send external probes.
+    for attempt in range(10):
+        if attempt:
+            time.sleep(1)
+        airplane = device.text("shell", "cmd", "connectivity", "airplane-mode")
+        connectivity = device.text("shell", "dumpsys", "connectivity")
+        matches = re.findall(r"(?im)^[ \t]*Active default network:[ \t]*(.*)$", connectivity)
+        active = matches[0].strip().lower() if len(matches) == 1 else None
+        routes = {f: device.text("shell", "ip", f, "route", "show", "table", "all") for f in ("-4", "-6")}
+        defaults = [entry for f, rows in routes.items() for entry in guest_defaults(device, f, rows)]
+        loopback = bool(re.search(r"\bdev lo\b", routes["-4"]))
+        default = any(row["state"] in ("default", "unknown") for row in defaults)
+        report["offline"] = {"airplaneMode": airplane in ("enabled", "1"), "activeDefaultNetwork": active,
+                             "defaultRoute": default, "routes": defaults, "routingTableObserved": loopback,
+                             "attempt": attempt + 1}
+        if report["offline"]["airplaneMode"] and active in ("none", "null", "-1") and loopback and not default:
+            return
+    raise Unavailable("Offline mode could not be confirmed from radio and default network state.")
+
+
 def verify_lane(device, args, report, *, installed=False):
     evidence = report["emulator"]
     if evidence["avd"] != args.expected_avd or evidence["api"] != args.image.split(";")[1].split("-")[1]:
         raise Unavailable("Unexpected AVD name or API level.")
-    if device.text("shell", "settings", "get", "global", "airplane_mode_on") != "1" or (
-            device.text("shell", "settings", "get", "global", "wifi_on") not in {"0", "3"}):
-        raise Unavailable("Offline mode could not be confirmed.")
+    verify_offline(device, report)
     if installed:
         state = installed_runtime(device.text("shell", "dumpsys", "package", args.package), args.package)
         report["installedPackage"] = state

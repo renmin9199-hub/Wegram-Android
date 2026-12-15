@@ -2,6 +2,7 @@
 """Check registered palette keys and contrast on the presets' own surfaces."""
 
 import hashlib
+import json
 import math
 import re
 from pathlib import Path
@@ -11,6 +12,7 @@ from xml.etree import ElementTree
 REPO = Path(__file__).resolve().parents[2]
 MAIN = REPO / "TMessagesProj/src/main"
 UI = MAIN / "java/org/telegram/ui"
+EXTRA = json.loads((REPO / "Tools/themes/installed.json").read_text("utf-8"))
 
 
 def palette(filename, registered, embedded_wallpaper=False, wallpaper_sha256=None, wallpaper_size=None):
@@ -142,6 +144,8 @@ def check_page_backgrounds(themes):
     }
     registered = dict(re.findall(
         r'new WegramPageBackground\("wegram_root_bg_(\w+)\.jpg", 0xff([a-f0-9]{6})\)', themes))
+    assert not set(expected).intersection(item["id"] for item in EXTRA)
+    expected.update({item["id"]: item["footer"][1:].lower() for item in EXTRA})
     assert registered == expected, (registered, "page background footer colors")
     dimensions = (1920).to_bytes(2, "big") + (1080).to_bytes(2, "big")
     for name in expected:
@@ -149,7 +153,7 @@ def check_page_backgrounds(themes):
         image = (MAIN / "assets" / filename).read_bytes()
         assert image.startswith(b"\xff\xd8") and image.endswith(b"\xff\xd9"), filename
         assert re.search(rb"\xff[\xc0\xc2]\x00\x11\x08" + re.escape(dimensions), image), (filename, "1080×1920")
-    print("PASS six registered full-page JPEG backgrounds and solid footer colors")
+    print(f"PASS {len(expected)} registered full-page JPEG backgrounds and solid footer colors")
     return expected
 
 
@@ -512,7 +516,7 @@ def main():
         "getWegramDefaultTheme(false)", "getTheme(BOOK_PAVILION_THEME_KEY)",
         "getTheme(PISTACHIO_CHERRY_THEME_KEY)", "getTheme(APRICOT_ROSE_THEME_KEY)",
         "getWegramDefaultTheme(true)", "getTheme(MISTY_CELADON_THEME_KEY)",
-    ]
+    ] + [f'getTheme("wegram_{item["id"]}")' for item in EXTRA]
     assert "return getTheme(night ? OBSIDIAN_GOLD_THEME_KEY : AMBER_SKY_THEME_KEY);" in themes
     assert "applyingTheme = getWegramDefaultTheme(false);" in themes
     assert 'currentNightTheme = resolveInitialNightTheme(preferences.getString("nighttheme", null), themeConfig);' in themes

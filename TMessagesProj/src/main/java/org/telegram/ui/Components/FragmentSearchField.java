@@ -298,6 +298,12 @@ public class FragmentSearchField extends FrameLayout implements FactorAnimator.T
 
     private static int getArtworkSearchFillAlpha(Theme.WegramPageBackground artwork) {
         return switch (artwork.asset()) {
+            // BEGIN generated Wegram search
+            case "wegram_root_bg_dragon_rider.jpg" -> 204;
+            case "wegram_root_bg_misty_isle_whale.jpg" -> 193;
+            case "wegram_root_bg_starry_reverie.jpg" -> 204;
+            case "wegram_root_bg_silver_dunes.jpg" -> 135;
+            // END generated Wegram search
             case "wegram_root_bg_amber_sky.jpg" -> 51;
             case "wegram_root_bg_book_pavilion.jpg" -> 115;
             case "wegram_root_bg_pistachio_cherry.jpg" -> 179;

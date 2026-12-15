@@ -52,6 +52,52 @@ python -B Tools/tests/android_emulator_smoke.py --adb "$sdk\platform-tools\adb.e
 - 预先在专用模拟器准备合成测试身份和界面。JSON 步骤可按确切文案或资源 ID 点击、断言和截图，例如 `[{"op":"tap","by":"text","value":"QA Account B"},{"op":"assert","by":"text","value":"QA Account B"}]`。只有验证了具体界面或目标账户身份才能将对应场景记为通过。
 - ARM64、16 KB 专项同时启用 `--require-native-abi arm64-v8a --require-page-size 16384 --require-no-16kb-compat`，将运行证据与签名包静态检查分开记录。
 
+### 登录后的私有双客户端验收
+
+场景定义保存在 [acceptance_cases.json](../Tools/tests/acceptance_cases.json)。使用专用 ARM64 测试手机 A、B，分别保持登录。A 负责主要界面，B 仅参与已授权的两人私聊和未接通话测试。常规 UI 可在 4 KB 环境执行，专用 16 KB 运行结果另行记录。
+
+在源码目录外创建私有证据根目录 `$privateQA`。用 `$apk`、`$manifest` 指定现有 74409 或后续包含六项改动的官网签名包及同目录发布清单。预检脚本只查看元数据。设备初次准备阶段会再次用发布工具检查包名、版本、签名、原生库和摘要。以下示例中 `$sdk`、`$jdk`、`$emulator` 分别是 SDK 根目录、JDK 21 根目录和已有模拟器可执行文件。每次使用新的输出目录。
+
+```powershell
+$stamp = Get-Date -Format 'yyyyMMdd-HHmmss-fff'
+python -B Tools/tests/wegram_ui_preflight.py --sdk $sdk --emulator $emulator --apk $apk --output "$privateQA/environment-$stamp.json"
+python -B Tools/tests/wegram_ui_acceptance.py host --jdk $jdk --output "$privateQA/host-$stamp"
+$inputs = @('--sdk', $sdk, '--jdk', $jdk, '--apk', $apk, '--manifest', $manifest)
+python -B Tools/tests/wegram_ui_acceptance.py report @inputs --output "$privateQA/no-devices-$stamp"
+```
+
+只执行某一项的主机检查可在 `host` 后添加 `--case WG-05`。它按场景合并选取已有 JVM、SQLite 与源码检查，不会触发 Android 构建。设备缺失时 `report` 生成六项阻塞原因并返回 2。主机脚本测试另用 `run_wegram_regressions.py --suite private-ui`。这两个入口均不自动访问设备。
+
+连接方式参见下文的 USB、无线调试和回环转发设置。用本机私有 JSON 记录两台明确指定的序列号，结构为 `{"A":"<A 的序列号>","B":"<B 的序列号>"}`，禁止提交。ADB 在本机时选择 5037，已有 SSH 回环转发时选择 15037。
+
+```powershell
+$pair = @('--clients', "$privateQA/clients.private.json", '--port', '15037')
+python -B Tools/tests/wegram_ui_acceptance.py prepare @inputs @pair --output "$privateQA/prepare-$stamp"
+```
+
+仅 `prepare` 可以在两台设备验证独立性后安装或同签名升级，保留现有帐号和数据。同版本不同文件、较高版本、签名不符或无法认证的设备会阻塞。启动成功仅表示发出了应用启动命令。由用户在两台设备各自完成登录，验证码及二步验证留在设备上。已登录时继续使用，不重登。
+
+用户确认登录并进入目标页面后，先用 `observe` 读取本次 APK 的真实 UI 层级与原始截图。在私有目录中按观察结果指定唯一的联系人分类节点，例如 `{"by":"text","value":"<实际分类名>"}`。仅 `hold` 执行一次长按并采集视频，供逐帧复核。
+
+```powershell
+python -B Tools/tests/wegram_ui_acceptance.py observe @inputs @pair --logged-in --case WG-02 --client A --output "$privateQA/contacts-$stamp"
+python -B Tools/tests/wegram_ui_acceptance.py hold @inputs @pair --logged-in --case WG-02 --selector "$privateQA/folder.private.json" --output "$privateQA/hold-$stamp"
+```
+
+单帧或录像采集成功只代表取证完成。真实交互断言须与当前设备、控件和专用测试数据对应，不能凭预检、启动、主机测试或局部截图将状态改为 PASS。失败不得自动更新视觉基线。原始 UI、录屏、数据目录和账号映射仅留在受控环境，对外只提供脱敏证据。
+
+#### WG-05 双机通话证据复核
+
+在本机已有 Pillow 的 Python 环境中，可以离线重放本轮语音与视频的证据。该命令不会拨号、发消息或更改隐私设置。
+
+```powershell
+python -B Tools/tests/wegram_qa_pending.py "$privateQA" --output "$privateQA/pending-$stamp.json"
+```
+
+本轮采用中文 A 接收、英文 B 拨出的专用私聊。A 的 1216×2640 画面中，会话行只暴露边界。复核程序在已确认的私聊头图上取样，再将三个阶段的可见行与样本比较。需结合两端未接与取消记录、发送端已读回执、角标变化、测试回复送达共同判断。先核对 A 的全部聊天截图中该行的未读标识。若换机、改变密度、界面语言或更换头像，先重新验证定位依据。不得直接沿用旧证据判定新包。
+
+实机打开测试私聊时使用已核对的双方用户 ID 限定当前账号和目标会话，进入后再校验顶部名称和双方共有的测试消息。聊天列表可能随新消息重新排序，不能根据之前的列表位置点击或发送。
+
 ### 已签名候选 APK 的独立 16 KB 验收
 
 官网候选包复用现有签名文件。运行前从可信的 `release-manifest.json` 取该 APK 的 `apkSha256`。矩阵里的每个文件都有自己的摘要，Universal 在两种架构上分别执行。脚本不调用 Gradle，不重新签名，不连接 Telegram 帐号。以下命令在项目根目录执行。
@@ -160,6 +206,8 @@ python -B Tools/tests/build_telegram_test_dc.py --provision-api --serial $serial
 `PASS` 表示本层已运行并通过，`FAIL` 表示实测或可执行门禁发现问题，`PARTIAL` 表示设备、依赖、测试账号或部分证据缺失。源码选测入口的退出码为 0（通过或无相关用例）、1（测试失败）、2（依赖或范围待核对）。同时看报告中的 `status`，无匹配用例显示 `NOT_RUN`。本层结果只覆盖实际执行的场景。
 
 ## 维护功能指南
+
+新增臻选主题时先按 [主题制作规范](WEGRAM_THEME_STANDARD.md) 使用底版和配置生成资源，核对主题注册、名称和指南条目，再运行主题与功能指南选测。
 
 新增、修改或移除 Wegram 自研功能时，同步更新 [功能指南收录清单](WEGRAM_FEATURE_GUIDE.md)、对应指南条目的中英文说明、搜索关键词和版本可用性。沿用已有的功能 ID。功能入口、权限、账号范围或限制变动时，校对说明与当前代码一致。数据删除、授权和通知限制等必要提示继续放在操作现场。
 

@@ -1,0 +1,66 @@
+[
+  {
+    "id": "dragon_rider",
+    "order": 12,
+    "base": "obsidian_gold",
+    "footer": "#1A1116",
+    "shade": "#1A1116",
+    "preview": [
+      "#FF1A1116",
+      "#FF36272C",
+      "#FF7E303B",
+      "#FFE7A45E"
+    ],
+    "searchAlpha": 204,
+    "themeSha256": "46f66bcd16742e40426b34d953d9b91575be5caef8701de9beb3fcb1922b7a6a",
+    "pageSha256": "0264f86ae9f01e6fbc8cadb3e64f581ef99dbd165fa7a571a253495fdd384090"
+  },
+  {
+    "id": "misty_isle_whale",
+    "order": 13,
+    "base": "book_pavilion",
+    "footer": "#F6F9F8",
+    "shade": "#F6F9F8",
+    "preview": [
+      "#FFF6F9F8",
+      "#FFFFFDF8",
+      "#FFD6EAF0",
+      "#FF2D7289"
+    ],
+    "searchAlpha": 193,
+    "themeSha256": "f01428b27edfe363b995c2c1bddb90f90134d6aa7888c05e9783b4026f84778a",
+    "pageSha256": "45a69bcdcb5b6e7febd7cfa540a44df8fb4770d41c64e12e4ead465dbf423201"
+  },
+  {
+    "id": "starry_reverie",
+    "order": 14,
+    "base": "obsidian_gold",
+    "footer": "#0B1730",
+    "shade": "#0B1730",
+    "preview": [
+      "#FF0B1730",
+      "#FF1B2C48",
+      "#FF2A4669",
+      "#FFE7C77F"
+    ],
+    "searchAlpha": 204,
+    "themeSha256": "8c53e0958a27e0bc9a84d49335b28bfadab7b7811d48fd5cff7cc36b99487173",
+    "pageSha256": "89d3b32e1090b5e69687045019e61b1750db6e1780f472e21b5a7da893243d89"
+  },
+  {
+    "id": "silver_dunes",
+    "order": 15,
+    "base": "book_pavilion",
+    "footer": "#F5F6F8",
+    "shade": "#F5F6F8",
+    "preview": [
+      "#FFF5F6F8",
+      "#FFFFFFFF",
+      "#FFD9E0E7",
+      "#FF755822"
+    ],
+    "searchAlpha": 135,
+    "themeSha256": "a2bcfca8c1c4ff9458d94e16a53eae9809572359a1f814db18888b7787b7368e",
+    "pageSha256": "64a2bae9271a31ca49fd8d7ffe051c9c3bb991e291a9b9dbb3b51efaae7fb370"
+  }
+]

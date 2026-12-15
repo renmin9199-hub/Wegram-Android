@@ -13,7 +13,7 @@ THEME = REPO / "TMessagesProj/src/main/java/org/telegram/ui/ActionBar/Theme.java
 
 
 def production_method(source, name):
-    pattern = rf"^    (?:private|public) static \w+ {name}\([^\n]*\) \{{\n.*?^    \}}"
+    pattern = rf"^    (?:private|public) static \w+(?:<ThemeInfo>)? {name}\([^\n]*\) \{{\n.*?^    \}}"
     return re.search(pattern, source, re.M | re.S).group()
 
 
@@ -21,6 +21,8 @@ HARNESS = r'''
 import java.io.File;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.Map;
 
@@ -126,7 +128,7 @@ class ThemeMigrationCheck {
     static class ThemeInfo {
         final String name;
         final boolean dark;
-        int currentAccentId;
+        int currentAccentId, sortIndex;
         String pathToFile;
         String loadedWallpaper;
 
@@ -136,6 +138,7 @@ class ThemeMigrationCheck {
         }
         String getKey() { return name; }
         boolean isDark() { return dark; }
+        boolean isWegramBuiltIn() { return pathToFile == null && name.startsWith("wegram_"); }
 
         void loadWallpapers(SharedPreferences config) {
             loadedWallpaper = config.getString(name + "_owp", null);
@@ -155,6 +158,32 @@ class ThemeMigrationCheck {
 
     static void migrate(SharedPreferences settings, SharedPreferences config) {
         migrateBuiltInThemeSelections(settings, config);
+    }
+
+    static void checkPickerOrder() {
+        themesDict.clear();
+        @PICKER_REGISTRATIONS@
+        var picker = getWegramBuiltInThemes();
+        expect(Integer.toString(picker.size()), Integer.toString(themesDict.size()), "all presets");
+        var expected = new ArrayList<>(themesDict.values());
+        expected.sort(java.util.Comparator.comparing(ThemeInfo::isDark).thenComparingInt(t -> t.sortIndex));
+        for (int i = 0; i < expected.size(); i++) {
+            expect(picker.get(i).getKey(), expected.get(i).getKey(), "day before night at " + i);
+        }
+        var nativeNight = new ThemeInfo("Night", true);
+        nativeNight.sortIndex = 2;
+        var nativeDay = new ThemeInfo("Day", false);
+        nativeDay.sortIndex = 3;
+        var newerDay = new ThemeInfo("wegram_future_day", false);
+        newerDay.sortIndex = 1000;
+        picker.add(nativeDay);
+        picker.add(nativeNight);
+        picker.add(newerDay);
+        Collections.reverse(picker);
+        picker.sort(ThemeMigrationCheck::compareBuiltInThemes);
+        expect(picker.get(0).name, "Night", "native night keeps its index");
+        expect(picker.get(1).name, "Day", "native day keeps its index");
+        expect(picker.get(picker.indexOf(newerDay) + 1).name, OBSIDIAN_GOLD_THEME_KEY, "new day before first night");
     }
 
     static void checkGlacierUpgrade() {
@@ -332,7 +361,8 @@ class ThemeMigrationCheck {
         selectWegramTheme(study, false, new BaseFragment(), null);
         expect(currentTheme.getKey(), study.getKey(), "a manual day style applies during automatic day");
         expect(Integer.toString(selectedAutoNightType), "3", "automatic night remains scheduled during daytime");
-        System.out.println("PASS " + checks + " production theme migration and mode fallback checks");
+        checkPickerOrder();
+        System.out.println("PASS " + checks + " production theme migration, mode fallback and picker checks");
     }
 }
 '''
@@ -351,7 +381,16 @@ def main():
     constants = re.findall(r'^    private static final String (?:AMBER_SKY|OBSIDIAN_GOLD|BOOK_PAVILION|'
                            r'RETIRED_GLACIER_AMBER)_THEME_KEY = "[^"]+";', source, re.M)
     assert len(constants) == 4
+    constants.extend(re.findall(r'^    private static final String (?:PISTACHIO_CHERRY|APRICOT_ROSE|'
+                                r'MISTY_CELADON)_THEME_KEY = "[^"]+";', source, re.M))
+    registrations = re.findall(r'registerWegramTheme\(themeConfig, ([^,]+), "[^"]+\.attheme", (\d+), (true|false),', source)
+    assert len(registrations) >= 6
+    setup = "\n".join(f'themesDict.put({key}, new ThemeInfo({key}, {night})); themesDict.get({key}).sortIndex = {order};'
+                      for key, order, night in registrations)
+    browser = (THEME.parent.parent / "ThemeActivity.java").read_text(encoding="utf-8")
+    assert "Collections.sort(defaultThemes, Theme::compareBuiltInThemes);" in browser
     production = "\n\n".join(production_method(source, name) for name in (
+        "getWegramBuiltInThemes", "compareBuiltInThemes",
         "getWegramDefaultTheme", "getWegramThemeForMode", "isThemeAvailable", "getRememberedThemeForMode",
         "resolveThemeForMode", "resolveInitialNightTheme", "restoreDayThemeForAutoMode", "migrateRetiredTheme",
         "migrateBuiltInThemeSelections",
@@ -362,6 +401,7 @@ def main():
     assert migration < source.index("clearRetiredThemeAssetCache(themeConfig);", startup)
     assert migration < source.index("currentNightTheme = resolveInitialNightTheme(", startup)
     harness = HARNESS.replace("@CONSTANTS@", "\n".join(constants)).replace("@PRODUCTION@", production)
+    harness = harness.replace("@PICKER_REGISTRATIONS@", setup).replace("Theme::compareBuiltInThemes", "ThemeMigrationCheck::compareBuiltInThemes")
     with tempfile.TemporaryDirectory(prefix="wegram-theme-", dir=Path(__file__).parent) as directory:
         main_file = Path(directory) / "ThemeMigrationCheck.java"
         main_file.write_text(harness, encoding="utf-8")

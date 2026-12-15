@@ -945,6 +945,12 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
         private static int activeWidth;
 
         private enum Palette {
+            // BEGIN generated Wegram headerShades
+            EXTRA_DRAGON_RIDER(0x1A1116, 140, 170, 195, 182, 38, 0, 0),
+            EXTRA_MISTY_ISLE_WHALE(0xF6F9F8, ROW_SHADE_STOPS, 0, 0, 26, 119, 147, 142, 55, 0, 0),
+            EXTRA_STARRY_REVERIE(0x0B1730, 140, 170, 195, 182, 38, 0, 0),
+            EXTRA_SILVER_DUNES(0xF5F6F8, ROW_SHADE_STOPS, 0, 0, 26, 119, 147, 142, 55, 0, 0),
+            // END generated Wegram headerShades
             BOOK_PAVILION(0xFCF6E8, ROW_SHADE_STOPS, 0, 0, 26, 119, 147, 142, 55, 0, 0),
             PISTACHIO_CHERRY(0xFFFFFF, 120, 145, 204, 198, 110, 69, 0),
             LAVENDER_ROSE(0xF2EDFA, 0, 38, 188, 137, 26, 0, 0),
@@ -993,6 +999,12 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
             final String asset = Theme.getWegramDialogsHeaderAsset();
             if (asset == null) return;
             final Palette palette = switch (asset) {
+                // BEGIN generated Wegram headerLookup
+                case "wegram_root_bg_dragon_rider.jpg" -> Palette.EXTRA_DRAGON_RIDER;
+                case "wegram_root_bg_misty_isle_whale.jpg" -> Palette.EXTRA_MISTY_ISLE_WHALE;
+                case "wegram_root_bg_starry_reverie.jpg" -> Palette.EXTRA_STARRY_REVERIE;
+                case "wegram_root_bg_silver_dunes.jpg" -> Palette.EXTRA_SILVER_DUNES;
+                // END generated Wegram headerLookup
                 case "wegram_root_bg_book_pavilion.jpg" -> Palette.BOOK_PAVILION;
                 case PISTACHIO_CHERRY_ASSET -> Palette.PISTACHIO_CHERRY;
                 case "wegram_root_bg_apricot_rose.jpg" -> Palette.LAVENDER_ROSE;

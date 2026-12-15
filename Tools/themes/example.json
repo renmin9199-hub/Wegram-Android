@@ -1,0 +1,18 @@
+{
+  "id": "ocean_morning",
+  "base": "amber_sky",
+  "names": {
+    "zh": "海上清晨",
+    "zh-TW": "海上清晨",
+    "en": "Ocean Morning"
+  },
+  "page": "../../TMessagesProj/src/main/assets/wegram_root_bg_amber_sky.jpg",
+  "footer": "#DDEFF9",
+  "colors": {
+    "accent": "#086787",
+    "outgoing": "#DAE9FAFF",
+    "inline": "#E0DBF2FA",
+    "inlineText": "#15435B",
+    "inlineBorder": "#45FFFFFF"
+  }
+}

@@ -6,4 +6,8 @@
     <string name="WgThemePistachioCherry">奶綠櫻桃</string>
     <string name="WgThemeApricotRose">薰草玫瑰</string>
     <string name="WgThemeMistyCeladon">煙雨青瓷</string>
+    <string name="WgThemeDragonRider">御龍少年</string> <!-- wg-theme:dragon_rider:ccd38f8802ce5a87 -->
+    <string name="WgThemeMistyIsleWhale">霧嶼雲鯨</string> <!-- wg-theme:misty_isle_whale:490bab294db78d7b -->
+    <string name="WgThemeStarryReverie">梵夢星瀾</string> <!-- wg-theme:starry_reverie:b540935befe4f657 -->
+    <string name="WgThemeSilverDunes">漠浪晨砂</string> <!-- wg-theme:silver_dunes:9a64bdee9f099afa -->
 </resources>

@@ -1,5 +1,22 @@
 # Changelog
 
+<!-- wegram-release:74419 -->
+## 13.4.6 (74419)
+
+### English
+
+- Add four signature themes and group day themes before night themes. Keep your current selection.
+- Dismiss quick reply suggestions while typing and access forwarding groups from full-screen photos. Improve keyword matching and message menu customization.
+- Include missed calls in Unreplied once the chat is read. Keep contact tabs steady and use Telegram folders for groups and channels.
+- Improve account isolation, news recovery on reconnect and the readability of settings.
+
+### 中文
+
+- 新增御龙少年、雾屿云鲸、梵梦星澜和漠浪晨砂，日间主题排在夜间主题之前，保留当前选择。
+- 改进快捷回复候选关闭、关键词匹配和消息菜单自定义。全屏看图时可使用转发分组。
+- 私聊已读后，未接语音和视频来电计入待回复。优化联系人分类切换，群组和频道沿用 Telegram 原生文件夹。
+- 改进多账号数据隔离、新闻重连恢复和设置页可读性。
+
 <!-- wegram-release:74409 -->
 ## 13.4.6 (74409)
 

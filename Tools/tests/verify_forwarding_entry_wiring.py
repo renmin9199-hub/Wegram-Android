@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Static integration checks for the shared-media/search native forwarding entries.
+"""Static integration checks for native media, photo viewer and search forwarding entries.
 
 Checks production call expressions and guards. Does not execute Android UI,
 message delivery, payment dialogs, or the full Java classes.
@@ -50,8 +50,31 @@ def main():
         count+=1
         if not condition:
             raise AssertionError(label)
-    for name in ("SharedMediaLayout","SearchViewPager"):
+    viewer=(base/"PhotoViewer.java").read_text(encoding="utf-8-sig")
+    menu=viewer.split("else if (id == gallery_menu_send)",1)[1].split("else if (id == gallery_menu_paint)",1)[0]
+    single=menu.index("ForwardMediaPicker.forPhoto(currentAccount, msgs, parentChatActivity)")
+    check(menu.index("!shareLogin.isCurrent()") < single and menu.index("currentMessageObject.currentAccount != currentAccount") < single
+          and menu.index("currentAccount != UserConfig.selectedAccount") < single,"photo rejects stale or wrong-account sources")
+    check("switchToAccount(" not in menu and "SendMessagesHelper." not in menu,"viewer cannot rebind the account or bypass the guarded sender")
+    check(menu.index("msgs.add(currentMessageObject)") < menu.index("if (isChannel && msgs.size() <= 1)") < menu.index("showShareAlert(msgs)") < single,
+          "channel and album sheets remain distinct from the individual photo picker")
+    check(single < menu.index("presentFragment(fragment, false, true)") < menu.index("closePhoto(false, false)"),
+          "close viewer only after handing off to the native picker")
+    shared=(base/"Components/SharedMediaLayout.java").read_text(encoding="utf-8-sig")
+    check("ForwardMediaPicker.forSharedMedia(forwardingAccount, sourceMessages," in shared
+          and "profileActivity, this::clearForwardingSelection" in shared,"shared-media picker retains selection lifecycle")
+    for name in ("ForwardMediaPicker","SearchViewPager"):
         source=(base/"Components"/(name+".java")).read_text(encoding="utf-8-sig")
+        if name=="ForwardMediaPicker":
+            check("new ForwardMediaPicker(host, null, false).create(account, messages)" in block(source,"public static DialogsActivity forPhoto(")
+                  and "new ForwardMediaPicker(host, clearSelection, true).create(account, messages)" in block(source,"static DialogsActivity forSharedMedia("),
+                  "photo and shared media delegate to the same full picker without changing preview navigation")
+            check("if (closeChatsBeforePreview)" in source and "host instanceof ChatActivity" in source, "retain viewer chat and undo feedback")
+            check("fragment.getCurrentAccount() != snapshot.account" in source, "picker cannot send under a different account")
+        check('args.putBoolean("onlySelect", true)' in source and 'args.putInt("dialogsType", DialogsActivity.DIALOGS_TYPE_FORWARD)' in source
+              and "fragment.setCurrentAccount(forwardingAccount)" in source and "fragment.setDelegate(new DialogsActivity.DialogsActivityDelegate()" in source,
+              name+": full picker receives source account and group-aware delegate")
+        check("DialogsActivity.canForwardGroupContent(chat, sourceMessages)" in source, name+": media-specific group rights")
         helper=block(source,"private boolean sendSelectedForwarding(")
         preflight=block(source,"private boolean checkSelectedForwardingAllowed(")
         prepare=block(source,"public DialogsActivity.DialogsActivityDelegate prepareForSending(")
@@ -84,11 +107,12 @@ def main():
         check("ForumUtilities.applyTopic(chatActivity, target);" in helper,name+": preview target topic")
         check("chatActivity.showFieldPanelForForward(true, messages, snapshot.hideSource);" in helper,name+": preview preserves selected hide choice")
         check("if (!fragment.presentFragment(chatActivity, true)) return false;" in helper,name+": failed preview does not discard selection")
-        check("if (!snapshot.isSessionValid()) return false;" in preflight,name+": stale login blocked")
+        guard=("fragment.isFinished || fragment.getCurrentAccount() != snapshot.account || " if name=="ForwardMediaPicker" else "")
+        check("if ("+guard+"!snapshot.isSessionValid()) return false;" in preflight,name+": stale login blocked")
         check("ForwardingOptions.getRestriction(snapshot.account, messages, snapshot.hideSource)" in preflight,name+": native source restrictions retained")
         check("snapshot.hideSource && DialogObject.isEncryptedDialog(target.dialogId)" in preflight,name+": no hidden-copy fallback into secret chat")
         check("SendMessagesHelper.canSendMessageToChat(chat, message)" in preflight,name+": target media rights retained")
-        check("AlertsCreator.checkSlowMode(getContext(), snapshot.account" in preflight,name+": target slow mode retained")
+        check("AlertsCreator.checkSlowMode("+("fragment." if name=="ForwardMediaPicker" else "")+"getContext(), snapshot.account" in preflight,name+": target slow mode retained")
         check("public boolean supportsForwardingOptions() { return true; }" in source,name+": hide-source picker menu enabled")
         check("final ForwardingOptions.Snapshot sourceSession" in source,name+": login identity captured on opening picker")
         check("sourceSession.isSessionValid()" in entry,name+": direct selection validates original login")
@@ -97,6 +121,11 @@ def main():
         check("forwardingAccount, sourceMessages, scheduledTargets, scheduledComment" in prepare,name+": freezes the source, targets, and comment before date selection")
         print("PASS "+name+": actual 12 native arguments, preview handoff, account/session, schedule/price guards and target permissions")
     dialogs=(base/"DialogsActivity.java").read_text(encoding="utf-8-sig")
+    gate=block(dialogs,"private boolean canShowForwardGroups(")
+    check("delegate.supportsForwardingOptions()" in gate and "!groupEditor && !isReplyTo && !isQuote" in gate,
+          "groups remain opt-in for message delegates only")
+    check(re.search(r"if\s*\(canShowForwardGroups\(\)\)\s*\{\s*viewPage\.dialogsAdapter\.setForwardGroupsAction\(this::showTargetGroups\)",dialogs),
+          "active forwarding picker wires the groups row")
     menu=block(dialogs,"private boolean onSendLongClick(")
     prepare_call="delegate.prepareForSending(DialogsActivity.this, scheduledTargets, comment)"
     check(menu.index("final CharSequence comment = commentView.getFieldText()")<menu.index(prepare_call)<menu.index("AlertsCreator.createScheduleDatePickerDialog"),"schedule captures the actual editable spans before date picker")

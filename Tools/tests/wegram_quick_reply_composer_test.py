@@ -81,10 +81,39 @@ public class ComposerQuickReplyTest {
     }
 
     static class QuickReplyStore {
+        static class Reply {}
         static class Match {
             final int start, end;
             Match(int start, int end) { this.start = start; this.end = end; }
         }
+    }
+
+    static class QuickRepliesController { static class QuickReply {} }
+    static class TLRPC {
+        static class User { long id; }
+        static class Chat { long id; }
+    }
+    static class MediaDataController { static class KeywordResult { String keyword, emoji; } }
+
+    // One visible row. The store reuses its Reply while a cursor refresh replaces the result.
+    static class Adapter { public void notifyDataSetChanged() {} }
+    static class MentionsAdapter extends Adapter {
+        static class StickerResult { Object sticker; }
+        final ChatActivity chat = new ChatActivity();
+        final QuickReplyStore.Reply cached = new QuickReplyStore.Reply();
+        ChatActivity.LocalQuickReplyResults bound;
+        int lastItemCount = 1;
+        Object[] lastData = {cached};
+        final boolean USE_DIVIDERS = false;
+        MentionsAdapter delegate = this;
+        void onItemCountUpdate(int oldCount, int newCount) {}
+        int getItemCount() { return 1; }
+        Object getItem(int position) { return cached; }
+        void notifyItemChanged(int position) { bound = chat.visible; }
+        void notifyItemRangeInserted(int start, int count) { expect(count == 0, "unexpected insertion"); }
+        void notifyItemRangeRemoved(int start, int count) { expect(count == 0, "unexpected removal"); }
+        /* ITEMS_EQUAL */
+        /* NOTIFY_CHANGED */
     }
 
     static class ChatActivity {
@@ -107,7 +136,7 @@ public class ComposerQuickReplyTest {
         }
 
         LocalQuickReplyResults capture(long owner, int start, int end, String trigger) {
-            return new LocalQuickReplyResults(this, owner, new QuickReplyStore.Match(start, end), trigger, true);
+            return new LocalQuickReplyResults(this, owner, new QuickReplyStore.Match(start, end), trigger, trigger.startsWith("//"));
         }
     }
 
@@ -115,13 +144,40 @@ public class ComposerQuickReplyTest {
         if (!condition) throw new AssertionError(failure);
     }
 
+    static void checkRefreshedClose(String trigger) {
+        MentionsAdapter adapter = new MentionsAdapter();
+        ChatActivity chat = adapter.chat;
+        int end = 5 + trigger.length();
+        var old = adapter.bound = chat.capture(101, 5, end, trigger);
+        var current = chat.visible = chat.capture(101, 5, end, trigger);
+        adapter.notifyDataSetChanged();
+        chat.dismissLocalQuickReplies(old);
+        expect(chat.visible == current, "stale close callback must still be ignored");
+        chat.dismissLocalQuickReplies(adapter.bound);
+        expect(chat.visible == null, "close must bind the refreshed result for " + trigger);
+        expect(chat.filter(chat.capture(101, 5, end, trigger)) == null, "same trigger stays dismissed");
+        String edited = trigger.substring(0, trigger.length() - 1) + "x";
+        expect(chat.filter(chat.capture(101, 5, end, edited)) != null && chat.filter(current) != null,
+                "same-length trigger edit restores candidates and clears suppression for " + trigger);
+    }
+
     public static void main(String[] args) {
+        checkRefreshedClose("//wgqa74409");
+        checkRefreshedClose("wgkeyword74409");
+        System.out.println("PASS refreshed command and keyword close buttons, stale result rejection and suppression");
         Editor editor = new Editor("keep //test suffix");
         expect(editor.replaceComposerText(5, 11, "reply\n😀"), "replace composer range");
         expect(editor.getText().toString().equals("keep reply\n😀 suffix"), "preserve the leading and trailing draft");
         expect(editor.selection == 13 && editor.getText().replacements == 1, "caret follows the single in-place edit");
         expect(editor.composerHistory.opened == 1 && editor.composerHistory.closed == 1, "one native history batch");
         expect(editor.refreshedSpans == 1 && !editor.isProgrammaticComposerEdit(), "refresh spans and clear edit guard");
+
+        Editor mentioned = new Editor("保留 @某人 价格 后文");
+        int start = mentioned.getText().toString().indexOf("价格");
+        expect(mentioned.replaceComposerText(start, start + 2, "报价已发") &&
+                mentioned.getText().toString().equals("保留 @某人 报价已发 后文") &&
+                mentioned.selection == start + 4 && mentioned.sends == 0,
+                "keyword insertion keeps mention, prefix and suffix without sending");
 
         Editor trailing = new Editor("//test");
         expect(trailing.replaceComposerText(0, 6, "multiline response\n"), "insert trailing newline");
@@ -306,6 +362,11 @@ public class InlineQuickReplyTest {
         require(!adapter.hasInlineBotPriority("前缀 @gif //") && !adapter.hasInlineBotPriority("@-gif //")
                 && !adapter.hasInlineBotPriority("@gif　//"), "only the native leading ASCII username and space start inline mode");
         require(InlineBotQuery.parse("@somebot").query.isEmpty(), "native no-space bot suffix still requests an empty query");
+        var inlineKeyword = new ChatActivity.LocalQuickReplyResults(false);
+        inlineKeyword.match.start = 5;
+        require(adapter.handleLocalQuickReplyCommand("@gif 价格", inlineKeyword)
+                && adapter.localQuickReplyResults == null && Objects.equals(adapter.nativeQuery, "价格"),
+                "native inline search owns the full query even if it matches a local keyword");
         adapter.needBotContext = false;
         adapter.handleLocalQuickReplyCommand("@gif //", match);
         require(adapter.localQuickReplyResults == match, "contexts without inline search can still show local commands");
@@ -372,6 +433,8 @@ def main():
     assert enter_condition
     source = source.replace("/* INFER_ENTER */", enter_condition[0])
     source = source.replace("/* RESULTS */", block(chat, "public static final class LocalQuickReplyResults"))
+    source = source.replace("/* ITEMS_EQUAL */", block(adapter, "private boolean itemsEqual("))
+    source = source.replace("/* NOTIFY_CHANGED */", block(adapter, "public void notifyDataSetChanged()"))
     source = source.replace("/* DISMISS */", block(chat, "public void dismissLocalQuickReplies("))
     start = chat.index("if (result.sameTrigger(dismissedLocalReply))")
     source = source.replace("/* FILTER_DISMISSED */", chat[start:chat.index("return result;", start)+len("return result;")])

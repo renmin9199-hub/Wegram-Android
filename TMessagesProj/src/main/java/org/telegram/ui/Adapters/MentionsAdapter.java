@@ -426,7 +426,8 @@ public class MentionsAdapter extends RecyclerListView.SelectionAdapter implement
     }
 
     private boolean itemsEqual(Object a, Object b) {
-        if (a instanceof QuickRepliesController.QuickReply) {
+        // A cached local reply can belong to a new result. Rebind its close callback too.
+        if (a instanceof QuickRepliesController.QuickReply || a instanceof QuickReplyStore.Reply) {
             return false;
         }
         if (a == b) {

@@ -150,6 +150,7 @@ if [[ "$page_size" == 16384 ]]; then
     "${adb[@]}" shell setprop pm.16kb.app_compat.disabled true
 fi
 "${adb[@]}" shell cmd connectivity airplane-mode enable
+"${adb[@]}" shell svc data disable
 "${adb[@]}" shell svc wifi disable
 "${adb[@]}" shell input keyevent KEYCODE_WAKEUP
 "${adb[@]}" shell wm dismiss-keyguard

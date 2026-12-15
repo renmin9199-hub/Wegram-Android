@@ -152,8 +152,9 @@ SUITES = {
          "FeedItemCell.java",
          "Tools/tests/wegram_theme_palette_test.py", "Tools/tests/wegram_theme_migration_test.py",
          "Tools/tests/chat_tab_visibility_test.py", "Tools/tests/wegram_page_background_test.py",
-         "Tools/tests/WegramInlineButtonsFixture.java.in"),
-        (static("wegram_theme_palette_test.py"), Check("wegram_theme_migration_test.py", "bin"),
+          "Tools/themes/*", "TMessagesProj/src/main/assets/*.attheme", "Tools/tests/wegram_theme_builder_test.py",
+          "Tools/tests/WegramInlineButtonsFixture.java.in"),
+        (static("wegram_theme_palette_test.py"), static("wegram_theme_builder_test.py"), Check("wegram_theme_migration_test.py", "bin"),
          Check("wegram_inline_buttons_test.py", "bin"), Check("chat_tab_visibility_test.py"),
          Check("wegram_page_background_test.py", "bin")),
         "TMessagesProj/src/main/assets/book_pavilion.attheme"),
@@ -202,6 +203,14 @@ SUITES = {
         ("Tools/tests/android_emulator_smoke.py", "Tools/tests/run_github_android_emulator.sh",
          ".github/workflows/android-emulator-smoke.yml"),
         (Check("android_emulator_smoke_test.py", "none", "host_tool_simulation"),)),
+    "private-ui": Suite(
+        ("Tools/tests/acceptance_cases.json", "Tools/tests/wegram_ui_preflight.py",
+         "Tools/tests/wegram_ui_acceptance.py", "Tools/tests/wegram_qa_clients.py",
+         "Tools/tests/wegram_qa_capture.py", "Tools/tests/wegram_qa_pending.py", "Tools/tests/android_emulator_smoke.py"),
+        # Never connect to devices, install an APK or read credentials via --all.
+        tuple(Check(name, "none", "host_tool_simulation") for name in (
+            "test_wegram_ui_preflight.py", "test_wegram_qa_clients.py",
+            "test_wegram_qa_capture.py", "test_wegram_ui_acceptance.py"))),
     "test-dc-isolation": Suite(
         ("TMessagesProj/build.gradle", "TMessagesProj_App/build.gradle", "gradle/wegram.gradle",
          "BuildVars.java", "LoginActivity.java", "ProfileActivity.java", "AndroidManifest.xml",

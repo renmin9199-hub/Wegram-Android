@@ -1228,6 +1228,11 @@ def main():
     settings = (source / 'ui/NotificationsSettingsActivity.java').read_text(encoding='utf-8')
     settings_reset = settings.split('} else if (position == resetNotificationsRow) {', 1)[1].split('} else if (position == inappSoundRow)', 1)[0]
     assert settings_reset.index('BackgroundConnectionPolicy.resetNotificationSettings(currentAccount);') < settings_reset.index('ApplicationLoader.startPushService();') < settings_reset.index('adapter.notifyDataSetChanged();')
+    accounts = (source / 'ui/SleepingAccountsActivity.java').read_text(encoding='utf-8')
+    row = method(accounts, 'AccountRow(Context context, Theme.ResourcesProvider resourcesProvider)')
+    assert ('connection.setColors(Theme.key_switchTrack, Theme.key_switchTrackChecked, '
+            'Theme.key_windowBackgroundWhite, Theme.key_windowBackgroundWhite);') in ' '.join(row.split()), \
+        'Account connections must use the standard settings switch colors in both states'
     file_loader = method((messenger / 'FileLoader.java').read_text(encoding='utf-8'), 'static synchronized FileLoader getInstanceIfCreated(')
     generated = {
         'ApplicationLoader': application_source,

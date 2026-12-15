@@ -290,6 +290,7 @@ import org.telegram.ui.Components.RectOld;
 import org.telegram.ui.Components.RecyclerListView;
 import org.telegram.ui.Components.ScaleStateListAnimator;
 import org.telegram.ui.Components.SeekSpeedDrawable;
+import org.telegram.ui.Components.ForwardMediaPicker;
 import org.telegram.ui.Components.ShareAlert;
 import org.telegram.ui.Components.SizeNotifierFrameLayoutPhoto;
 import org.telegram.ui.Components.SpeedIconDrawable;
@@ -5302,7 +5303,9 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
                     prepareSegmentImage();
                     ContentPreviewViewer.getInstance().setStickerSetForCustomSticker(null);
                 } else if (id == gallery_menu_send) {
-                    if (currentMessageObject == null || !(parentActivity instanceof LaunchActivity)) {
+                    if (currentMessageObject == null || !(parentActivity instanceof LaunchActivity)
+                            || shareLogin == null || !shareLogin.isCurrent() || shareLogin.account() != currentAccount
+                            || currentAccount != UserConfig.selectedAccount || currentMessageObject.currentAccount != currentAccount) {
                         return;
                     }
                     boolean isChannel = false;
@@ -5313,7 +5316,6 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
                             isChannel = ChatObject.isChannelAndNotMegaGroup(chat);
                         }
                     }
-                    ((LaunchActivity) parentActivity).switchToAccount(currentMessageObject.currentAccount, true);
                     ArrayList<MessageObject> msgs = new ArrayList<>(1);
                     MessageObject.GroupedMessages group = parentChatActivity != null ? parentChatActivity.getGroup(currentMessageObject.getGroupId()) : null;
                     if (group != null) {
@@ -5360,60 +5362,10 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
                         }
                         dialog.setTextColor(getThemedColor(Theme.key_voipgroup_actionBarItems));
                     } else {
-                        Bundle args = new Bundle();
-                        args.putBoolean("onlySelect", true);
-                        args.putBoolean("canSelectTopics", true);
-                        args.putInt("dialogsType", DialogsActivity.DIALOGS_TYPE_FORWARD);
-                        DialogsActivity fragment = new DialogsActivity(args);
-                        final ArrayList<MessageObject> fmessages = new ArrayList<>();
-                        fmessages.add(currentMessageObject);
-                        final ChatActivity parentChatActivityFinal = parentChatActivity;
-                        fragment.setDelegate((fragment1, dids, message, param, notify, scheduleDate, scheduleRepeatPeriod, topicsFragment) -> {
-                            if (dids.size() > 1 || dids.get(0).dialogId == UserConfig.getInstance(currentAccount).getClientUserId() || message != null) {
-                                for (int a = 0; a < dids.size(); a++) {
-                                    long did = dids.get(a).dialogId;
-                                    if (message != null) {
-                                        SendMessagesHelper.getInstance(currentAccount).sendMessage(SendMessagesHelper.SendMessageParams.of(message.toString(), did, null, null, null, true, null, null, null, true, 0, 0, null, false));
-                                    }
-                                    SendMessagesHelper.getInstance(currentAccount).sendMessage(fmessages, did, false, false, true, 0, 0);
-                                }
-                                fragment1.finishFragment();
-                                if (parentChatActivityFinal != null) {
-                                    UndoView undoView = parentChatActivityFinal.getUndoView();
-                                    if (undoView != null) {
-                                        if (dids.size() == 1) {
-                                            undoView.showWithAction(dids.get(0).dialogId, UndoView.ACTION_FWD_MESSAGES, fmessages.size());
-                                        } else {
-                                            undoView.showWithAction(0, UndoView.ACTION_FWD_MESSAGES, fmessages.size(), dids.size(), null, null);
-                                        }
-                                    }
-                                }
-                            } else {
-                                MessagesStorage.TopicKey topicKey = dids.get(0);
-                                long did = topicKey.dialogId;
-                                Bundle args1 = new Bundle();
-                                args1.putBoolean("scrollToTopOnResume", true);
-                                if (DialogObject.isEncryptedDialog(did)) {
-                                    args1.putInt("enc_id", DialogObject.getEncryptedChatId(did));
-                                } else if (DialogObject.isUserDialog(did)) {
-                                    args1.putLong("user_id", did);
-                                } else {
-                                    args1.putLong("chat_id", -did);
-                                }
-                                ChatActivity chatActivity = new ChatActivity(args1);
-                                if (topicKey.topicId != 0) {
-                                    ForumUtilities.applyTopic(chatActivity, topicKey);
-                                }
-                                if (((LaunchActivity) parentActivity).presentFragment(chatActivity, true, false)) {
-                                    chatActivity.showFieldPanelForForward(true, fmessages);
-                                } else {
-                                    fragment1.finishFragment();
-                                }
-                            }
-                            return true;
-                        });
-                        ((LaunchActivity) parentActivity).presentFragment(fragment, false, true);
-                        closePhoto(false, false);
+                        DialogsActivity fragment = ForwardMediaPicker.forPhoto(currentAccount, msgs, parentChatActivity);
+                        if (((LaunchActivity) parentActivity).presentFragment(fragment, false, true)) {
+                            closePhoto(false, false);
+                        }
                     }
                 } else if (id == gallery_menu_paint) {
                     openCurrentPhotoInPaintModeForSelect();

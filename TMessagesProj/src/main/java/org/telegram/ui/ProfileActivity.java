@@ -1288,6 +1288,12 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
         }
         // Strengthen the small status text over artwork in the themes that need it.
         final float strength = switch (asset) {
+            // BEGIN generated Wegram profile
+            case "wegram_root_bg_dragon_rider.jpg" -> 0.0f;
+            case "wegram_root_bg_misty_isle_whale.jpg" -> 0.75f;
+            case "wegram_root_bg_starry_reverie.jpg" -> 0.0f;
+            case "wegram_root_bg_silver_dunes.jpg" -> 0.75f;
+            // END generated Wegram profile
             case "wegram_root_bg_amber_sky.jpg" -> .25f;
             case "wegram_root_bg_book_pavilion.jpg" -> .75f;
             case "wegram_root_bg_pistachio_cherry.jpg" -> .60f;

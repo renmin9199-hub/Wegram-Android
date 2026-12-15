@@ -1,6 +1,6 @@
 # Wegram 功能指南收录清单
 
-指南共收录 61 项。这里记录稳定 ID、功能名称、入口和额外的版本条件。具体用法、数据范围和权限限制由客户端随包加载。
+指南共收录 65 项。这里记录稳定 ID、功能名称、入口和额外的版本条件。具体用法、数据范围和权限限制由客户端随包加载。
 
 “共用”表示指南条目对官网 Beta 与 Google Play 都可见。功能本身仍受会话权限、账号状态或服务可用性影响。
 
@@ -105,6 +105,10 @@
 | `theme_lavender_rose` | 薰草玫瑰 / Lavender Rose | 设置 → 聊天设置 → 主题颜色。 | 共用 |
 | `theme_misty_celadon` | 烟雨青瓷 / Misty Celadon | 设置 → 聊天设置 → 主题颜色。 | 共用 |
 | `theme_obsidian_gold` | 曜金商务 / Obsidian Gold | 设置 → 聊天设置 → 主题颜色。 | 共用 |
+| `theme_dragon_rider` | 御龙少年 / Dragon Rider | 设置 → 聊天设置 → 主题颜色。 | 共用 <!-- wg-theme:dragon_rider:de1df778394e7d5c --> |
+| `theme_misty_isle_whale` | 雾屿云鲸 / Misty Isle Whale | 设置 → 聊天设置 → 主题颜色。 | 共用 <!-- wg-theme:misty_isle_whale:8a7a92c37cd67f36 --> |
+| `theme_starry_reverie` | 梵梦星澜 / Starry Reverie | 设置 → 聊天设置 → 主题颜色。 | 共用 <!-- wg-theme:starry_reverie:bdeeb2b5083942d6 --> |
+| `theme_silver_dunes` | 漠浪晨砂 / Silver Dunes | 设置 → 聊天设置 → 主题颜色。 | 共用 <!-- wg-theme:silver_dunes:0d76fac34fc2f8b1 --> |
 | `launcher_icons` | 应用图标 / App Icon | 设置 → 聊天设置 → 应用图标。 | 共用 |
 | `hide_own_birthday` | 隐藏生日填写提示 / Hide birthday setup prompt | 设置 → WE设置 → 显示与提醒。 | 共用 |
 | `hide_contact_birthdays` | 隐藏联系人生日提醒 / Hide contact birthday reminders | 设置 → WE设置 → 显示与提醒。 | 共用 |

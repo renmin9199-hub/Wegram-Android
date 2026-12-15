@@ -351,7 +351,7 @@ public class ForwardingRegression {
   check(options.snapshot(9,messages(),targets(),"  ").comment==null,"a normalized empty comment is not sent or counted");
  }
  public static void main(String[] args){
-  if(args.length>0&&args[0].equals("entry-bridges")){addedEntryCalls();System.out.println("PASS "+checks+" incremental assertions: actual SharedMediaLayout/SearchViewPager invocation expressions -> actual native fields/TL serializer; no Android/UI/network execution claimed.");return;}
+  if(args.length>0&&args[0].equals("entry-bridges")){addedEntryCalls();System.out.println("PASS "+checks+" incremental assertions: actual ForwardMediaPicker/SearchViewPager invocation expressions -> actual native fields/TL serializer; no Android/UI/network execution claimed.");return;}
   stateAndFreeze();restrictions();requestParameters();actualUiCalls();addedEntryCalls();richCommentRequests();
   System.out.println("PASS "+checks+" assertions: real forwarding snapshots/restrictions and extracted native request fields/TL serialization; no UI/device/network test claimed.");
  }
@@ -519,7 +519,7 @@ import java.util.*;public class ActualUiForwardCalls {
  }
 }"""
 
-    for component, method_name in (("SharedMediaLayout", "sharedMedia"), ("SearchViewPager", "search")):
+    for component, method_name in (("ForwardMediaPicker", "sharedMedia"), ("SearchViewPager", "search")):
         component_source = source("org/telegram/ui/Components/" + component + ".java")
         selected_call = call_expression(component_source, "sender.sendMessage(messages, did,")
         selected_comment = comment_invocations(component_source, "SendMessagesHelper.SendMessageParams params = SendMessagesHelper.SendMessageParams.of(snapshot.comment,", "sender.sendMessage(params);")

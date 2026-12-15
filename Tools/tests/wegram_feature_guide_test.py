@@ -3,6 +3,7 @@
 
 import argparse
 import csv
+import json
 from pathlib import Path
 import re
 import subprocess
@@ -98,7 +99,11 @@ def check_catalog(english, chinese, traditional_chinese, entries):
     assert by_id["website_updates"]["audience"] == "website"
     assert by_id["play_location_consent"]["audience"] == "play"
     assert not by_id["news_following"].get("audience")
-    assert sum(key.startswith("theme_") for key in by_id) == 6
+    extras = json.loads((REPO / "Tools/themes/installed.json").read_text("utf-8"))
+    expected = {"theme_" + name for name in ("amber_sky", "book_pavilion", "pistachio_cherry",
+                                             "lavender_rose", "misty_celadon", "obsidian_gold")}
+    expected.update("theme_" + row["id"] for row in extras)
+    assert {key for key in by_id if key.startswith("theme_")} == expected
     assert all(row.get("action") != "we_settings" for row in entries), "Only dedicated settings pages need a shortcut"
     assert by_id["news_following"]["action"] == "news_settings"
 

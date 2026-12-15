@@ -118,6 +118,53 @@ class SmokeTest(TestCase):
 
 
 class LaneTest(TestCase):
+    offline = ["enabled", "Active default network: none", "local 127.0.0.1 dev lo table local", ""]
+
+    def test_wait_for_guest_network_to_go_offline(self):
+        online = ["enabled", "Active default network: 103", "default via 10.0.2.2 dev wlan0", ""]
+        device = Mock()
+        report = {}
+        device.text.side_effect = online + self.offline
+        with patch.object(smoke.time, "sleep"):
+            smoke.verify_offline(device, report)
+            self.assertEqual(report["offline"]["attempt"], 2)
+            for state in (online, ["enabled", "", "", ""], self.offline[:3] + ["default dev eth0"],
+                          ["enabled", ""] + self.offline[2:], self.offline[:2] + ["", ""],
+                          ["enabled", "Active default network: none\nActive default network: 100"] + self.offline[2:],
+                          ["disabled"]+self.offline[1:], ["enabled", "Active default network: 104", "", ""]):
+                device.text.side_effect = state * 10
+                with self.assertRaises(smoke.Unavailable):
+                    smoke.verify_offline(device, report)
+
+    def test_netd_dummy_and_discard_routes_are_not_connectivity(self):
+        device, report = Mock(), {}
+        device.text.side_effect = self.offline[:2] + [
+            self.offline[2] + "\ndefault dev dummy0 table dummy0 proto static scope link\nblackhole default",
+            "unicast ::/0 dev dummy0 table 1003 proto static\nunreachable default dev lo table unspec"]
+        smoke.verify_offline(device, report)
+        self.assertFalse(report["offline"]["defaultRoute"])
+        self.assertEqual([r["state"] for r in report["offline"]["routes"]], ["sink", "discard"] * 2)
+
+    def test_named_table_requires_evidence_of_policy_isolation(self):
+        device, report = Mock(), {}
+        state = self.offline[:3] + ["default via fe80::1 dev wlan0 table wlan0 proto ra"]
+        marked = ("0: from all lookup local\n"
+                  "12000: from all fwmark 0x10066/0x1ffff iif lo lookup wlan0\n"
+                  "13000: from all iif lo oif wlan0 lookup wlan0\n"
+                  "15000: from all fwmark 0x66/0x1ffff iif lo lookup wlan0\n")
+        end = "32000: from all unreachable"
+        device.text.side_effect = state + [marked + end]
+        smoke.verify_offline(device, report)
+        device.text.assert_called_with("shell", "ip", "-6", "rule", "show")
+        self.assertEqual(report["offline"]["routes"][0]["state"], "policy-only")
+        with patch.object(smoke.time, "sleep"):
+            for rules in ("", marked, marked + "31000: from all fwmark 0x0/0xffff iif lo lookup wlan0\n" + end,
+                          "1000: from all lookup wlan0\n" + end, "900: not from all fwmark 0x66 lookup wlan0\n" + end):
+                device.text.side_effect = (state + [rules]) * 10
+                with self.subTest(rules=rules), self.assertRaises(smoke.Unavailable):
+                    smoke.verify_offline(device, report)
+                self.assertTrue(report["offline"]["defaultRoute"])
+
     def candidate(self):
         return options(lane="candidate", image="system-images;android-36;google_apis_ps16k;arm64-v8a",
                        expected_avd="wegram-candidate", expected_sha256="a"*64)
@@ -145,7 +192,7 @@ class LaneTest(TestCase):
         for abi, flags, expected in (("arm64-v8a", "0", None), ("arm64-v8a", "8", smoke.Failed),
                                      ("arm64-v8a", "", smoke.Unavailable), ("x86_64", "0", smoke.Unavailable)):
             device = Mock()
-            device.text.side_effect = ["1", "0", f"Packages:\n  Package [{args.package}] (01):\n    primaryCpuAbi={abi}\n    pageSizeCompat={flags}"]
+            device.text.side_effect = self.offline + [f"Packages:\n  Package [{args.package}] (01):\n    primaryCpuAbi={abi}\n    pageSizeCompat={flags}"]
             report = {"emulator": guest}
             if expected:
                 with self.assertRaises(expected):
@@ -206,8 +253,8 @@ class LaneTest(TestCase):
                 apk = CANDIDATE | {"sha256": args.expected_sha256, "signerSha256": ["d"*64]}
                 device.verify.return_value = ARM_16K | {"avd": args.expected_avd, "api": "36"}
                 dump = f"Packages:\n  Package [{args.package}] (01):\n    primaryCpuAbi=arm64-v8a\n    pageSizeCompat=0"
-                device.text.side_effect = ["1", "0", "package:/data/app/test/base.apk", args.expected_sha256,
-                                           "1", "0", dump, pid, "1", "0", dump]
+                device.text.side_effect = (self.offline + ["package:/data/app/test/base.apk", args.expected_sha256]
+                                           + self.offline + [dump, pid] + self.offline + [dump])
                 report = {"ui": []}
                 with patch.dict(sys.modules, release_common=Namespace(PACKAGE=args.package, SIGNER="d"*64)), \
                         patch.object(smoke, "apk_info", return_value=apk), patch.object(smoke, "ui_steps"), \

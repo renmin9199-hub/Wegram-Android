@@ -1284,6 +1284,12 @@ public class Theme {
             } else if (MISTY_CELADON_THEME_KEY.equals(name)) {
                 return WegramStrings.getString(null, R.string.WgThemeMistyCeladon);
             }
+            // BEGIN generated Wegram names
+            if ("wegram_dragon_rider".equals(name)) return WegramStrings.getString(null, R.string.WgThemeDragonRider);
+            if ("wegram_misty_isle_whale".equals(name)) return WegramStrings.getString(null, R.string.WgThemeMistyIsleWhale);
+            if ("wegram_starry_reverie".equals(name)) return WegramStrings.getString(null, R.string.WgThemeStarryReverie);
+            if ("wegram_silver_dunes".equals(name)) return WegramStrings.getString(null, R.string.WgThemeSilverDunes);
+            // END generated Wegram names
             return info != null ? info.title : name;
         }
 
@@ -1396,6 +1402,12 @@ public class Theme {
         }
 
         public boolean isWegramBuiltIn() {
+            // BEGIN generated Wegram membership
+            if (pathToFile == null && "wegram_dragon_rider".equals(name)) return true;
+            if (pathToFile == null && "wegram_misty_isle_whale".equals(name)) return true;
+            if (pathToFile == null && "wegram_starry_reverie".equals(name)) return true;
+            if (pathToFile == null && "wegram_silver_dunes".equals(name)) return true;
+            // END generated Wegram membership
             return pathToFile == null && (AMBER_SKY_THEME_KEY.equals(name) || BOOK_PAVILION_THEME_KEY.equals(name)
                     || OBSIDIAN_GOLD_THEME_KEY.equals(name) || PISTACHIO_CHERRY_THEME_KEY.equals(name)
                     || APRICOT_ROSE_THEME_KEY.equals(name) || MISTY_CELADON_THEME_KEY.equals(name));
@@ -3910,6 +3922,12 @@ public class Theme {
         registerWegramTheme(themeConfig, MISTY_CELADON_THEME_KEY, "misty_celadon.attheme", 11, true,
                 0xff526970, 0xff465e65, 0xff3e5b5b, 0xffb6dfd0);
 
+        // BEGIN generated Wegram registrations
+        registerWegramTheme(themeConfig, "wegram_dragon_rider", "dragon_rider.attheme", 12, true, 0xff1a1116, 0xff36272c, 0xff7e303b, 0xffe7a45e);
+        registerWegramTheme(themeConfig, "wegram_misty_isle_whale", "misty_isle_whale.attheme", 13, false, 0xfff6f9f8, 0xfffffdf8, 0xffd6eaf0, 0xff2d7289);
+        registerWegramTheme(themeConfig, "wegram_starry_reverie", "starry_reverie.attheme", 14, true, 0xff0b1730, 0xff1b2c48, 0xff2a4669, 0xffe7c77f);
+        registerWegramTheme(themeConfig, "wegram_silver_dunes", "silver_dunes.attheme", 15, false, 0xfff5f6f8, 0xffffffff, 0xffd9e0e7, 0xff755822);
+        // END generated Wegram registrations
         String themesString = themeConfig.getString("themes2", null);
 
         int remoteVersion = themeConfig.getInt("remote_version", 0);
@@ -6447,6 +6465,12 @@ public class Theme {
     }
 
     public record WegramPageBackground(String asset, int color) {
+        // BEGIN generated Wegram backgrounds
+        private static final WegramPageBackground EXTRA_DRAGON_RIDER = new WegramPageBackground("wegram_root_bg_dragon_rider.jpg", 0xff1a1116);
+        private static final WegramPageBackground EXTRA_MISTY_ISLE_WHALE = new WegramPageBackground("wegram_root_bg_misty_isle_whale.jpg", 0xfff6f9f8);
+        private static final WegramPageBackground EXTRA_STARRY_REVERIE = new WegramPageBackground("wegram_root_bg_starry_reverie.jpg", 0xff0b1730);
+        private static final WegramPageBackground EXTRA_SILVER_DUNES = new WegramPageBackground("wegram_root_bg_silver_dunes.jpg", 0xfff5f6f8);
+        // END generated Wegram backgrounds
         private static final WegramPageBackground AMBER_SKY = new WegramPageBackground("wegram_root_bg_amber_sky.jpg", 0xffddeff9);
         private static final WegramPageBackground BOOK_PAVILION = new WegramPageBackground("wegram_root_bg_book_pavilion.jpg", 0xfff5f0dd);
         private static final WegramPageBackground PISTACHIO_CHERRY = new WegramPageBackground("wegram_root_bg_pistachio_cherry.jpg", 0xffe6f0e8);
@@ -6473,6 +6497,12 @@ public class Theme {
             case APRICOT_ROSE_THEME_KEY -> WegramPageBackground.APRICOT_ROSE;
             case OBSIDIAN_GOLD_THEME_KEY -> WegramPageBackground.OBSIDIAN_GOLD;
             case MISTY_CELADON_THEME_KEY -> WegramPageBackground.MISTY_CELADON;
+            // BEGIN generated Wegram backgroundLookup
+            case "wegram_dragon_rider" -> WegramPageBackground.EXTRA_DRAGON_RIDER;
+            case "wegram_misty_isle_whale" -> WegramPageBackground.EXTRA_MISTY_ISLE_WHALE;
+            case "wegram_starry_reverie" -> WegramPageBackground.EXTRA_STARRY_REVERIE;
+            case "wegram_silver_dunes" -> WegramPageBackground.EXTRA_SILVER_DUNES;
+            // END generated Wegram backgroundLookup
             default -> null;
         };
     }
@@ -6530,6 +6560,12 @@ public class Theme {
         return rememberedDay;
     }
 
+    // Keep native presets in their original order and group Wegram night presets last.
+    public static int compareBuiltInThemes(ThemeInfo a, ThemeInfo b) {
+        int group = Boolean.compare(a.isWegramBuiltIn() && a.isDark(), b.isWegramBuiltIn() && b.isDark());
+        return group != 0 ? group : Integer.compare(a.sortIndex, b.sortIndex);
+    }
+
     public static ArrayList<ThemeInfo> getWegramBuiltInThemes() {
         ArrayList<ThemeInfo> result = new ArrayList<>(6);
         result.add(getWegramDefaultTheme(false));
@@ -6538,6 +6574,13 @@ public class Theme {
         result.add(getTheme(APRICOT_ROSE_THEME_KEY));
         result.add(getWegramDefaultTheme(true));
         result.add(getTheme(MISTY_CELADON_THEME_KEY));
+        // BEGIN generated Wegram picker
+        result.add(getTheme("wegram_dragon_rider"));
+        result.add(getTheme("wegram_misty_isle_whale"));
+        result.add(getTheme("wegram_starry_reverie"));
+        result.add(getTheme("wegram_silver_dunes"));
+        // END generated Wegram picker
+        Collections.sort(result, Theme::compareBuiltInThemes);
         return result;
     }
 

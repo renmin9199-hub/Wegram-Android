@@ -736,7 +736,7 @@ public class ThemeActivity extends BaseFragment implements NotificationCenter.No
                 defaultThemes.add(themeInfo);
             }
         }
-        Collections.sort(defaultThemes, (o1, o2) -> Integer.compare(o1.sortIndex, o2.sortIndex));
+        Collections.sort(defaultThemes, Theme::compareBuiltInThemes);
 
         if (currentType == THEME_TYPE_THEMES_BROWSER) {
             selectThemeHeaderRow = rowCount++; // TYPE_HEADER

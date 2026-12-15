@@ -6,4 +6,8 @@
     <string name="WgThemePistachioCherry">Pistachio Cherry</string>
     <string name="WgThemeApricotRose">Lavender Rose</string>
     <string name="WgThemeMistyCeladon">Misty Celadon</string>
+    <string name="WgThemeDragonRider">Dragon Rider</string> <!-- wg-theme:dragon_rider:267af7befe6cedd6 -->
+    <string name="WgThemeMistyIsleWhale">Misty Isle Whale</string> <!-- wg-theme:misty_isle_whale:df161b7c78fff4b0 -->
+    <string name="WgThemeStarryReverie">Starry Reverie</string> <!-- wg-theme:starry_reverie:0afa2e5c91d09f67 -->
+    <string name="WgThemeSilverDunes">Silver Dunes</string> <!-- wg-theme:silver_dunes:32360848b55bd008 -->
 </resources>
