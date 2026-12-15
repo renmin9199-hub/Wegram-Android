@@ -154,6 +154,27 @@ class LaneTest(TestCase):
                 smoke.verify_lane(device, args, report, installed=True)
                 self.assertEqual(report["compatMode"], "DISABLED")
 
+    def test_candidate_rejects_developer_build_and_diagnostics(self):
+        import sys
+        info = {"packageName": CANDIDATE["package"], "buildType": "release", "diagnosticEnabled": False}
+        args = self.candidate()
+        args.build_tools, args.java = Path("tools"), Path("java")
+        for fields in ({"buildType": "wegramDev"}, {"diagnosticEnabled": True}):
+            with patch.dict(sys.modules, apk_release=Namespace(inspect_apk=Mock(return_value=info | fields))), \
+                    patch.object(smoke, "native_abis", return_value=["arm64-v8a"]), self.assertRaises(smoke.Failed):
+                smoke.apk_info(args.apk, args)
+
+    def test_installed_bytes_must_match_even_for_same_version(self):
+        device = Mock()
+        path = "/data/app/~~example/app.wegram.android.beta-a/base.apk"
+        device.text.side_effect = ["package:"+path, "c"*64+"  "+path, "package:"+path, "d"*64+"  "+path,
+                                   "package:"+path+"\npackage:"+path]
+        self.assertEqual(smoke.verify_installed_digest(device, CANDIDATE["package"], "c"*64), "c"*64)
+        with self.assertRaises(smoke.Failed):
+            smoke.verify_installed_digest(device, CANDIDATE["package"], "c"*64)
+        with self.assertRaises(smoke.Unavailable):
+            smoke.verify_installed_digest(device, CANDIDATE["package"], "c"*64)
+
     def test_offline_checks_never_approve_account_or_other_builds(self):
         report = {"lane": "candidate", "status": "PASS", "candidate": {"sha256": "b"*64},
                   "emulator": ARM_16K, "installedPackage": {"processAbi": "arm64-v8a"}, "compatMode": "DISABLED",
@@ -170,6 +191,39 @@ class LaneTest(TestCase):
         self.assertEqual([s["value"] for s in steps if s.get("by") == "content-desc"],
                          [f"Page {i} of 4" for i in range(1,5)])
         self.assertEqual(sum(s["op"] == "screenshot" for s in steps), 4)
+
+    def test_complete_candidate_chain_and_failed_launch(self):
+        import sys
+        for pid in ("1234", "not a PID"):
+            with self.subTest(pid=pid), TemporaryDirectory() as folder:
+                device = mock_device()
+                args = self.candidate()
+                args.output = Path(folder)
+                args.apk = args.output / "fixture.apk"
+                args.apk.write_bytes(b"unit test only")
+                args.expected_sha256 = smoke.hashlib.sha256(args.apk.read_bytes()).hexdigest()
+                args.inspect_only = False
+                apk = CANDIDATE | {"sha256": args.expected_sha256, "signerSha256": ["d"*64]}
+                device.verify.return_value = ARM_16K | {"avd": args.expected_avd, "api": "36"}
+                dump = f"Packages:\n  Package [{args.package}] (01):\n    primaryCpuAbi=arm64-v8a\n    pageSizeCompat=0"
+                device.text.side_effect = ["1", "0", "package:/data/app/test/base.apk", args.expected_sha256,
+                                           "1", "0", dump, pid, "1", "0", dump]
+                report = {"ui": []}
+                with patch.dict(sys.modules, release_common=Namespace(PACKAGE=args.package, SIGNER="d"*64)), \
+                        patch.object(smoke, "apk_info", return_value=apk), patch.object(smoke, "ui_steps"), \
+                        patch.object(smoke, "Emulator", return_value=device):
+                    if pid.isdecimal():
+                        smoke.smoke(args, report)
+                        self.assertEqual(report["installedSha256"], args.expected_sha256)
+                        self.assertEqual(report["checks"]["installAndLaunch"], "PASS")
+                        self.assertEqual(report["checks"]["telegramLogin"], "UNVERIFIED")
+                        self.assertEqual(device.verify.call_count, 2)
+                    else:
+                        with self.assertRaises(smoke.Failed):
+                            smoke.smoke(args, report)
+                        device.screenshot.assert_called_with(args.output / "failure.png")
+                        self.assertNotEqual(report["checks"]["installAndLaunch"], "PASS")
+                    self.assertTrue((args.output / "new-crash-buffer.txt").exists())
 
 
 class InstalledRuntimeTest(TestCase):

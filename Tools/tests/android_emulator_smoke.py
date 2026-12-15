@@ -150,7 +150,26 @@ class Emulator:
         return self.text("logcat", "-b", "crash", "-d", "-t", "500", "-v", "epoch")
 
 
+def native_abis(apk):
+    with ZipFile(apk) as archive:
+        return sorted({entry.split("/")[1] for entry in archive.namelist()
+                       if re.fullmatch(r"lib/[^/]+/[^/]+\.so", entry)})
+
+
 def apk_info(apk, args):
+    if getattr(args, "lane", None) == "candidate":
+        # wegramDev shares the website certificate and application ID. Use the
+        # same production checks as release tooling, including the manifest and ELF.
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "release"))
+        from apk_release import inspect_apk
+        facts = inspect_apk(apk, args.build_tools, args.java, expected_abis=native_abis(apk))
+        if (facts["buildType"] != "release" or facts["diagnosticEnabled"]
+                or facts["packageName"] != args.package):
+            raise Failed("Use a signed website release without developer or diagnostic tools.")
+        return {"name": apk.name, "package": facts["packageName"], "versionCode": facts["versionCode"],
+                "versionName": facts["versionName"], "nativeAbis": facts["abis"], "sha256": facts["apkSha256"],
+                "signerSha256": [facts["signingCertificateSha256"]], "buildType": facts["buildType"],
+                "zipalign16KiB": facts["zipalign16KiB"]}
     suffix = ".exe" if os.name == "nt" else ""
     badging = output(run(args.build_tools / ("aapt2" + suffix), "dump", "badging", apk))
     package = re.search(r"(?m)^package: name='([^']+)' versionCode='(\d+)' versionName='([^']*)'", badging)
@@ -163,9 +182,7 @@ def apk_info(apk, args):
             r"(?im)^\s*A:\s+[^=\r\n]*\btestOnly\b[^=\r\n]*=(?:true|\(type 0x12\)0x(?:1|ffffffff))\s*$", manifest
         ):
             raise Failed("Test-only installation requires the isolated Test DC package and testOnly manifest flag.")
-    with ZipFile(apk) as archive:
-        abis = sorted({entry.split("/")[1] for entry in archive.namelist()
-                       if re.fullmatch(r"lib/[^/]+/[^/]+\.so", entry)})
+    abis = native_abis(apk)
     signatures = output(run(args.java, "-jar", args.build_tools / "lib/apksigner.jar",
                             "verify", "--print-certs", apk, timeout=90))
     certs = sorted(re.findall(r"(?im)^Signer #\d+ certificate SHA-256 digest:\s*([a-f0-9]{64})\s*$", signatures))
@@ -198,7 +215,6 @@ def require_target(evidence, info, args):
 
 def inspect_lane(args, candidate):
     if args.lane == "candidate":
-        sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "release"))
         from release_common import PACKAGE as website_package, SIGNER
         if candidate["package"] != website_package or candidate["signerSha256"] != [SIGNER]:
             raise Failed("Expected the signed website APK and its release certificate.")
@@ -206,6 +222,17 @@ def inspect_lane(args, candidate):
             raise Failed("APK SHA-256 differs from the supplied release digest.")
     if args.require_native_abi not in candidate["nativeAbis"]:
         raise Unavailable("APK lacks the native libraries for this lane. No translated execution is accepted.")
+
+
+def verify_installed_digest(device, package, digest):
+    installed = device.text("shell", "pm", "path", "--user", "0", package)
+    path = re.fullmatch(r"package:(/data/app/[a-zA-Z0-9._+/~=-]+/base\.apk)", installed)
+    if not path or ".." in path[1].split("/"):
+        raise Unavailable("Could not identify exactly one installed base APK.")
+    values = device.text("shell", "sha256sum", path[1], timeout=90).split()
+    if not values or values[0] != digest:
+        raise Failed("Installed APK differs from the inspected signed candidate.")
+    return values[0]
 
 
 def verify_lane(device, args, report, *, installed=False):
@@ -325,9 +352,13 @@ def smoke(args, report):
                       systemImage=args.image, compatMode="UNKNOWN", login="No credentials supplied. Offline smoke only.")
         with args.apk.open("rb") as artifact:
             report["apkSha256"] = hashlib.file_digest(artifact, "sha256").hexdigest()
+        if lane == "candidate" and report["apkSha256"] != args.expected_sha256.lower():
+            raise Failed("APK SHA-256 differs from the supplied release digest.")
     candidate = apk_info(args.apk, args)
     report["candidate"] = candidate
     if lane:
+        if report["apkSha256"] != candidate["sha256"]:
+            raise Failed("APK changed during inspection.")
         inspect_lane(args, candidate)
         report["preflight"] = "PASS"
         if args.inspect_only:
@@ -375,15 +406,17 @@ def smoke(args, report):
         report["installedAfter"] = device.version(args.package)
         if report["installedAfter"] != candidate["versionCode"]:
             raise Failed("Installed candidate version differs from the inspected APK.")
+        if lane == "candidate":
+            report["installedSha256"] = verify_installed_digest(device, args.package, candidate["sha256"])
         if lane:
             verify_lane(device, args, report, installed=True)
         report["candidateLaunch"] = device.launch(args.package)
-        checks["installAndLaunch"] = "PASS"
         ui_steps(device, after_steps, args.package, args.output, "candidate", report["ui"])
         device.screenshot(args.output / "candidate.png")
-        pid = device.text("shell", "pidof", args.package, check=False)
-        if not pid:
+        pid = device.text("shell", "pidof", args.package)
+        if not re.fullmatch(r"[1-9][0-9]*", pid):
             raise Failed("The installed candidate process is no longer running.")
+        checks["installAndLaunch"] = "PASS"
         if lane:
             checks["onboarding"] = "PASS"
             report["pid"] = pid
@@ -394,8 +427,6 @@ def smoke(args, report):
                 raise Unavailable("Emulator identity or page compatibility settings changed during the run.")
             verify_lane(device, args, report, installed=True)
             if lane == "testdc":
-                if not pid.isdecimal():
-                    raise Failed("Ambiguous Test DC PID.")
                 marker = device.text("logcat", "-d", "--pid=" + pid, "-s", "WegramTestDC:I")
                 forced = "WEGRAM_TEST_DC_ONLY_V1" in marker
                 report["nativeTestDcStartupMarker"] = forced
@@ -403,7 +434,12 @@ def smoke(args, report):
                     "WEGRAM_TEST_DC_ONLY_V1\n" if forced else "", encoding="utf-8")
                 if not forced:
                     raise Failed("Test DC startup marker was absent from the app process log.")
-    except Exception:
+    except Exception as error:
+        if isinstance(error, Failed):
+            if lane and "candidateLaunch" in report and "pid" not in report:
+                checks["onboarding"] = "FAIL"
+            if "candidateLaunch" not in report or report.get("installedAfter") is None:
+                checks["installAndLaunch"] = "FAIL"
         if lane:
             try:
                 device.screenshot(args.output / "failure.png")
@@ -417,11 +453,11 @@ def smoke(args, report):
             package = re.escape(args.package)
             if re.search(rf"(?:Process: {package}(?=,|:)|>>>\s+{package}(?=\s|:))", "\n".join(log)):
                 report["appCrash"] = True
+                checks["installAndLaunch"] = "FAIL"
             checks["crashBuffer"] = "FAIL" if report.get("appCrash") else "PASS"
         except (OSError, Failed, subprocess.TimeoutExpired):
             report["crashLog"] = "Unavailable"
     if report.get("appCrash"):
-        checks["installAndLaunch"] = "FAIL"
         raise Failed("The Android crash buffer contains a new crash for the package.")
     if report.get("crashLog"):
         raise Unavailable("Installation and launch completed. Crash evidence could not be collected.")
@@ -508,6 +544,8 @@ def main():
         report.update(status="PARTIAL", reason=str(error))
     except (BadZipFile, ElementTree.ParseError, Failed, OSError, ValueError, subprocess.TimeoutExpired) as error:
         report.update(status="FAIL", reason=str(error))
+    if report.get("appCrash"):
+        report["status"] = "FAIL"
     report["finishedUtc"] = datetime.now(timezone.utc).isoformat()
     if args.lane:
         report["screenshots"] = sorted(p.name for p in args.output.glob("*.png"))
