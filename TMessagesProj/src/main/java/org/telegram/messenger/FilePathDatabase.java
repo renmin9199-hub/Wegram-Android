@@ -434,6 +434,11 @@ public class FilePathDatabase {
         }
     }
 
+    void trimPaths() {
+        // LruCache is thread-safe. Unlike clear(), this never opens or deletes the index.
+        cache.evictAll();
+    }
+
     public void clear() {
         cache.evictAll();
         dirListingCache.clear();

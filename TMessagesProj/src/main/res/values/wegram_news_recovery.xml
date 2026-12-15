@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="WgNewsNetworkError">Could not load news. Check your connection and try again.</string>
+</resources>

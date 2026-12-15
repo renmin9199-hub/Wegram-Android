@@ -16,6 +16,7 @@ import org.telegram.tgnet.TLRPC;
 
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -36,7 +37,10 @@ public final class ForwardGroupTargets {
         String label(int resourceId);
     }
 
-    private static final long LOAD_TIMEOUT = 4_500;
+    private static final long LOAD_TIMEOUT = 12_000;
+    // Above 50, MessagesStorage.getUsersInternal may return the same partial
+    // in-memory user that triggered WgCheck instead of the complete stored row.
+    private static final int USER_READ_BATCH = 50;
 
     private final Picker picker;
     private final Map<TopicKey, Lookup> pending = new LinkedHashMap<>();
@@ -76,6 +80,7 @@ public final class ForwardGroupTargets {
         }
         final long batch = ++sequence;
         MessagesController controller = MessagesController.getInstance(picker.account());
+        ArrayList<Lookup> missing = new ArrayList<>();
         boolean changed = false;
         for (TopicKey saved : new LinkedHashSet<>(savedTargets)) {
             TopicKey original = TopicKey.of(saved.dialogId, saved.topicId);
@@ -103,68 +108,97 @@ public final class ForwardGroupTargets {
                     Lookup lookup = new Lookup(original, target, batch);
                     pending.put(target, lookup);
                     AndroidUtilities.runOnUIThread(lookup.timeout, LOAD_TIMEOUT);
-                    load(lookup, controller);
+                    missing.add(lookup);
                 }
             } else {
                 if (existing != null) forget(existing);
                 changed |= applyTarget(target, error);
             }
         }
+        if (!missing.isEmpty()) load(missing, controller);
         if (changed) picker.refresh();
         reportWhenReady();
     }
 
-    private void load(Lookup lookup, MessagesController controller) {
-        TopicKey target = lookup.resolved;
+    private void load(List<Lookup> lookups, MessagesController controller) {
+        // Share one storage task per selection. Permissions and manual overrides
+        // are still checked per target on the UI thread, in the original order.
+        LinkedHashSet<Long> chatIds = new LinkedHashSet<>(), userIds = new LinkedHashSet<>();
+        for (Lookup lookup : lookups) {
+            long id = lookup.resolved.dialogId;
+            if (DialogObject.isChatDialog(id)) chatIds.add(-id);
+            else if (DialogObject.isUserDialog(id)) userIds.add(id);
+        }
         MessagesStorage storage = MessagesStorage.getInstance(picker.account());
         storage.getStorageQueue().postRunnable(() -> {
-            TLRPC.Chat chat = DialogObject.isChatDialog(target.dialogId) ? storage.getChat(-target.dialogId) : null;
-            TLRPC.User user = DialogObject.isUserDialog(target.dialogId) ? storage.getUser(target.dialogId) : null;
-            AndroidUtilities.runOnUIThread(() -> {
-                if (!current(lookup)) return;
-                if (chat != null) controller.putChat(chat, true);
-                if (user != null) controller.putUser(user, true);
-                boolean knownTopicPeer = DialogObject.isChatDialog(target.dialogId)
-                        ? controller.getChat(-target.dialogId) != null
-                        : UserObject.isBotForum(controller.getUser(target.dialogId));
-                if (target.topicId != 0 && knownTopicPeer && picker.error(target) == R.string.WgCheck) {
-                    controller.getTopicsController().loadTopic(-target.dialogId, target.topicId, () -> resolve(lookup, false));
-                } else {
-                    resolve(lookup, false);
+            Map<Long, TLRPC.Chat> chats = new HashMap<>();
+            Map<Long, TLRPC.User> users = new HashMap<>();
+            if (!chatIds.isEmpty()) {
+                for (TLRPC.Chat chat : storage.getChats(new ArrayList<>(chatIds))) chats.put(-chat.id, chat);
+            }
+            if (!userIds.isEmpty()) {
+                ArrayList<Long> ids = new ArrayList<>(userIds);
+                for (int start = 0; start < ids.size(); start += USER_READ_BATCH) {
+                    int end = Math.min(start + USER_READ_BATCH, ids.size());
+                    for (TLRPC.User user : storage.getUsers(new ArrayList<>(ids.subList(start, end)))) {
+                        users.put(user.id, user);
+                    }
                 }
+            }
+            AndroidUtilities.runOnUIThread(() -> {
+                boolean changed = false;
+                for (Lookup lookup : lookups) {
+                    if (!current(lookup)) continue;
+                    TopicKey target = lookup.resolved;
+                    TLRPC.Chat chat = chats.remove(target.dialogId);
+                    TLRPC.User user = users.remove(target.dialogId);
+                    if (chat != null) controller.putChat(chat, true);
+                    if (user != null) controller.putUser(user, true);
+                    boolean knownTopicPeer = DialogObject.isChatDialog(target.dialogId)
+                            ? controller.getChat(-target.dialogId) != null
+                            : UserObject.isBotForum(controller.getUser(target.dialogId));
+                    if (target.topicId != 0 && knownTopicPeer && picker.error(target) == R.string.WgCheck) {
+                        controller.getTopicsController().loadTopic(-target.dialogId, target.topicId, () -> resolve(lookup, false));
+                    } else {
+                        changed |= resolveTarget(lookup, false);
+                    }
+                }
+                if (changed && picker.active()) picker.refresh();
+                reportWhenReady();
             });
         });
     }
 
     private void resolve(Lookup lookup, boolean timedOut) {
-        if (!current(lookup)) {
-            return;
-        }
+        if (!current(lookup)) return;
+        if (resolveTarget(lookup, timedOut)) picker.refresh();
+        reportWhenReady();
+    }
+
+    private boolean resolveTarget(Lookup lookup, boolean timedOut) {
         MessagesController controller = MessagesController.getInstance(picker.account());
         TopicKey target = migrated(controller, lookup.original);
         if (isOverridden(lookup, target) || picker.selected(target)) {
             forget(lookup);
-            reportWhenReady();
-            return;
+            return false;
         }
         if (!target.equals(lookup.resolved)) {
             Lookup other = pending.get(target);
             if (other != null && other != lookup) {
                 forget(lookup);
-                reportWhenReady();
-                return;
+                return false;
             }
             if (!timedOut && picker.error(target) == R.string.WgCheck) {
                 pending.remove(lookup.resolved);
                 lookup.resolved = target;
                 pending.put(target, lookup);
-                load(lookup, controller);
-                return;
+                load(Collections.singletonList(lookup), controller);
+                return false;
             }
         }
         forget(lookup);
-        if (applyTarget(target, picker.error(target))) picker.refresh();
-        reportWhenReady();
+        int error = picker.error(target);
+        return applyTarget(target, timedOut && error == R.string.WgCheck ? R.string.WgForwardCheckTimeout : error);
     }
 
     private boolean current(Lookup lookup) {

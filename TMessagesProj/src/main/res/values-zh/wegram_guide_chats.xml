@@ -9,7 +9,7 @@
     <string name="WgGuideUnrepliedPurpose">找出最新来信已经读过、仍需要手动回复的私聊。</string>
     <string name="WgGuideUnrepliedEntry">设置 → WE设置 → 聊天列表 → 显示「待回复」。</string>
     <string name="WgGuideUnrepliedUsage">打开「待回复」处理会话。无需回复时，长按会话，在更多菜单选择「无需回复」。长按「待回复」标签可确认标记当前全部为无需回复。</string>
-    <string name="WgGuideUnrepliedRules">有新未读消息时，会话先隐藏，读过后再判断是否待回复。手动回复后移出列表，自动回复不算。仅统计当前账号的普通私聊，排除机器人、收藏夹和已注销账号。</string>
+    <string name="WgGuideUnrepliedRules">有未读消息时，会话暂时隐藏。手动回复后移出列表，自动回复不算。拉黑对方会将会话移出「待回复」，解除拉黑不会恢复旧记录。之后，只有对方发来新消息且你已读，会话才会重新进入列表。仅统计当前账号的普通私聊，排除机器人、收藏夹和已注销账号。</string>
     <string name="WgGuideUnrepliedAliases">待回复 未回复 无需回复 自动回复 欢迎语 离开消息</string>
 
     <string name="WgGuideUnreadFirstPurpose">让有通知的未读会话和收到提及的会话在适用列表中靠前。</string>
@@ -21,13 +21,13 @@
     <string name="WgGuideFreezeGroupPositionPurpose">收到新消息时，让文件夹里的静音群组保持原有位置。</string>
     <string name="WgGuideFreezeGroupPositionEntry">聊天列表 → 长按「群组」或包含群组的文件夹 → 群组设置 → 位置静止。</string>
     <string name="WgGuideFreezeGroupPositionUsage">在需要的位置分别开启「位置静止」。</string>
-    <string name="WgGuideFreezeGroupPositionRules">仅让该文件夹内的静音群组保持位置。消息和未读计数照常更新，其他会话按原规则排序。开启未读优先时仍生效。</string>
+    <string name="WgGuideFreezeGroupPositionRules">仅该文件夹内的静音群组保持位置，开启未读优先时仍生效。有未读提及、未读回应、草稿，或最新消息由你发出时，群组可正常上移。</string>
     <string name="WgGuideFreezeGroupPositionAliases">群组位置静止 固定位置 静音群 文件夹 排序</string>
 
     <string name="WgGuideLocalDialogCategoriesTitle">本地群组及频道分类</string>
     <string name="WgGuideLocalDialogCategoriesPurpose">用本地文件夹分别查看群组和广播频道。</string>
-    <string name="WgGuideLocalDialogCategoriesEntry">聊天列表 → 「群组」或「频道」标签。长按标签打开文件夹操作。</string>
-    <string name="WgGuideLocalDialogCategoriesUsage">可重命名或调整本地文件夹顺序、将其中会话标为已读，或移除标签。群组文件夹菜单还可打开「群组设置」。</string>
+    <string name="WgGuideLocalDialogCategoriesEntry">在 WE 设置 → 聊天列表中开启「显示群组文件夹」或「显示频道文件夹」，即可显示或恢复标签。</string>
+    <string name="WgGuideLocalDialogCategoriesUsage">长按标签可重命名、排序、全部标为已读或移除，群组标签还可打开「群组设置」。长按会话选择置顶，只在当前本地文件夹生效，不影响「所有聊天」的置顶。</string>
     <string name="WgGuideLocalDialogCategoriesRules">本地文件夹按账号保存于本机。如果已有同类 Telegram 文件夹，Wegram 使用现有入口。移除本地文件夹后，会话仍可在聊天列表查看。</string>
     <string name="WgGuideLocalDialogCategoriesAliases">本地分类 群组 频道 文件夹 重命名 排序 全部已读</string>
 
@@ -69,12 +69,12 @@
 
     <string name="WgGuideKeywordQuickRepliesPurpose">复用预先保存的回复文本，减少重复输入。</string>
     <string name="WgGuideKeywordQuickRepliesEntry">设置 → WE设置 → 消息操作 → 设置关键词快捷回复。</string>
-    <string name="WgGuideKeywordQuickRepliesUsage">保存回复，填写命令并按需添加关键词。在输入框键入 // 加命令，或输入匹配的关键词。点建议插入草稿，检查后手动发送。</string>
+    <string name="WgGuideKeywordQuickRepliesUsage">保存回复时填写指令，可添加关键词。在输入框键入 // 加指令，或在开头、空格后输入关键词。点建议插入草稿，检查后手动发送。点 × 可关闭建议，换词后会再次提示。</string>
     <string name="WgGuideKeywordQuickRepliesRules">快捷回复按账号保存在本机，最多 1,000 条，库容量上限为 2 MB。</string>
     <string name="WgGuideKeywordQuickRepliesAliases">快捷回复 常用话术 命令 关键词 模板</string>
 
     <string name="WgGuideForwardTargetGroupsPurpose">保存常用转发或分享目标，一次选择多个聊天或话题。</string>
-    <string name="WgGuideForwardTargetGroupsEntry">设置 → WE设置 → 消息操作 → 设置转发目标组。受支持的转发和分享面板里也有「我的目标组」。</string>
+    <string name="WgGuideForwardTargetGroupsEntry">设置 → WE设置 → 消息操作 → 设置转发目标组。从媒体查看器或新闻页分享消息时，也可在分享面板使用「我的目标组」。</string>
     <string name="WgGuideForwardTargetGroupsUsage">新建目标组，填写名称，选择会话或论坛话题。转发时打开「我的目标组」选用，核对收件目标后再发送。</string>
     <string name="WgGuideForwardTargetGroupsRules">每个账号在本机最多保存 100 个目标组，每组最多 250 个目标。发送时仍需当前权限。同一论坛可选择整群或单独的话题。需在转发或分享面板确认后才会发送。</string>
     <string name="WgGuideForwardTargetGroupsAliases">批量转发 转发目标组 分享面板 论坛话题 多目标</string>
@@ -86,7 +86,7 @@
     <string name="WgGuideForwardWithoutSourceAliases">无来源转发 隐藏来源 匿名转发 原作者</string>
 
     <string name="WgGuideForwardReceiptPurpose">查看最近一次多目标转发中成功、失败和待确认的项目。</string>
-    <string name="WgGuideForwardReceiptEntry">支持的转发选择面板 → 我的目标组 → 最近一次多目标转发结果。有回执时会显示此项。</string>
+    <string name="WgGuideForwardReceiptEntry">转发或分享消息 → 我的目标组 → 最近一次多目标转发结果。有回执时会显示此项。</string>
     <string name="WgGuideForwardReceiptUsage">打开回执核对各目标。对待确认的项目可点「同步核对」。只对界面允许的失败项点「重试消息」。</string>
     <string name="WgGuideForwardReceiptRules">「待确认」不代表发送失败。再次发送前先核对，以免重复。</string>
     <string name="WgGuideForwardReceiptAliases">转发回执 转发结果 失败 待确认 同步核对 重试</string>
@@ -98,8 +98,8 @@
     <string name="WgGuideLinkPreviewsAliases">链接预览 网页卡片 URL 分享</string>
 
     <string name="WgGuideContactFoldersPurpose">用本地分类整理联系人和符合条件的私聊。</string>
-    <string name="WgGuideContactFoldersEntry">联系人 → 点击分类栏的「＋」，也可长按分类标签。</string>
-    <string name="WgGuideContactFoldersUsage">创建分类并添加成员。在联系人列表长按一个联系人，点「分配到分类」可修改归属。在管理页点击或长按分类可重命名、调整顺序、管理成员或删除。</string>
+    <string name="WgGuideContactFoldersEntry">联系人 → 点击分类栏的「＋」或长按分类标签。也可打开用户资料 → 右上角菜单 → 分配到分类。</string>
+    <string name="WgGuideContactFoldersUsage">创建分类并添加成员。长按单个联系人可修改分类。未加为联系人的成员，也可在分类内搜索后长按结果分配。管理页支持重命名、排序、调整成员或删除分类。</string>
     <string name="WgGuideContactFoldersRules">按账号存于本机。同一联系人可以加入多个分类。每个账号最多 250 个分类，单个分类最多 10,000 名成员，累计成员记录最多 50,000 条。</string>
     <string name="WgGuideContactFoldersAliases">联系人分类 联系人分组 私聊成员 分配到分类 管理成员</string>
 
@@ -118,7 +118,7 @@
 
     <string name="WgGuideChannelNotePurpose">给频道添加本地备注，便于在会话中辨认。</string>
     <string name="WgGuideChannelNoteEntry">打开广播频道资料 → 右上角菜单 → 设置备注。</string>
-    <string name="WgGuideChannelNoteUsage">填写备注并保存，可在分享面板用备注搜索能够发送到的频道。需要删除时，从同一入口清空并保存。</string>
+    <string name="WgGuideChannelNoteUsage">保存后，频道标题、频道资料和新闻卡片都会显示备注。可在聊天列表或分享面板中按备注搜索频道。清空后保存即可移除备注。</string>
     <string name="WgGuideChannelNoteRules">按账号保存在本机。频道的公开名称保持原样。</string>
     <string name="WgGuideChannelNoteAliases">频道备注 修改备注 本地别名 频道资料</string>
 

@@ -2036,12 +2036,14 @@ public class FilterTabsView extends FrameLayout {
         boolean changed = false;
         for (int a = 0, N = tabs.size(); a < N; a++) {
             Tab tab = tabs.get(a);
-            if (tab.counter == delegate.getTabCounter(tab.id) || delegate.getTabCounter(tab.id) < 0) {
+            int nextCounter = delegate.getTabCounter(tab.id);
+            if (tab.counter == nextCounter || nextCounter < 0) {
                 continue;
             }
             changed = true;
             int oldWidth = positionToWidth.get(a);
-            int width = tab.getWidth(true);
+            tab.counter = nextCounter;
+            int width = tab.getWidth(false);
             if (oldWidth != width || invalidated) {
                 invalidated = true;
                 requestLayout();
@@ -2068,12 +2070,14 @@ public class FilterTabsView extends FrameLayout {
             return;
         }
         Tab tab = tabs.get(position);
-        if (tab.counter == delegate.getTabCounter(tab.id) || delegate.getTabCounter(tab.id) < 0) {
+        int nextCounter = delegate.getTabCounter(tab.id);
+        if (tab.counter == nextCounter || nextCounter < 0) {
             return;
         }
         listView.invalidateViews();
         int oldWidth = positionToWidth.get(position);
-        int width = tab.getWidth(true);
+        tab.counter = nextCounter;
+        int width = tab.getWidth(false);
         if (oldWidth != width || invalidated) {
             invalidated = true;
             requestLayout();

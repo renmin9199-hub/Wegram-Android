@@ -8,7 +8,6 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 
 import org.telegram.messenger.AndroidUtilities;
-import org.telegram.messenger.ChatObject;
 import org.telegram.messenger.DialogObject;
 import org.telegram.messenger.LocaleController;
 import org.telegram.messenger.MessagesController;
@@ -22,6 +21,11 @@ import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.ActionBar.ThemeBind;
 import org.telegram.ui.Components.BulletinFactory;
 import org.telegram.ui.Components.EditTextBoldCursor;
+
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
 
 final class WegramDefaultFolders {
     static final int GROUPS_TAB_ID = Integer.MAX_VALUE - 1;
@@ -79,9 +83,79 @@ final class WegramDefaultFolders {
         return session != null && save(session, key(tabId, "position"), Integer.toString(position));
     }
 
-    static boolean remove(int account, int tabId) {
+    static boolean setVisible(int account, int tabId, boolean visible) {
         Session session = isLocalId(tabId) ? sessionFor(account) : null;
-        return session != null && save(session, key(tabId, "removed"), "1");
+        if (session == null || !isCurrent(session)) return false;
+        String removed = key(tabId, "removed");
+        if (!visible) return save(session, removed, "1");
+        preferences(session).edit().remove(removed).apply();
+        return true;
+    }
+
+    // The selector and All Chats share the native Dialog objects. Keep pins in a separate projection.
+    static final class Pins {
+        private final Session session;
+        private final String storageKey;
+        private final LinkedHashSet<Long> ids = new LinkedHashSet<>();
+
+        Pins(int account, int tabId) {
+            session = isLocalId(tabId) ? sessionFor(account) : null;
+            storageKey = key(tabId, "pins");
+            if (session == null) return;
+            String raw = preferences(session).getString(storageKey, "");
+            if (raw.isEmpty()) return;
+            for (String value : raw.split(",")) {
+                try {
+                    long id = Long.parseLong(value);
+                    if (DialogObject.isChatDialog(id)) ids.add(id);
+                } catch (NumberFormatException ignored) {
+                    // Ignore an invalid entry without losing the rest of the local order.
+                }
+            }
+        }
+
+        boolean contains(long id) {
+            return ids.contains(id) && session != null && isCurrent(session);
+        }
+
+        boolean setPinned(List<Long> selected, boolean pinned) {
+            if (session == null || !isCurrent(session)) return false;
+            LinkedHashSet<Long> updated = new LinkedHashSet<>();
+            if (pinned) {
+                for (long id : selected) {
+                    if (DialogObject.isChatDialog(id)) updated.add(id);
+                }
+            }
+            updated.addAll(ids);
+            if (!pinned) updated.removeAll(selected);
+            StringBuilder serialized = new StringBuilder();
+            for (long id : updated) {
+                if (serialized.length() > 0) serialized.append(',');
+                serialized.append(id);
+            }
+            if (!save(session, storageKey, serialized.toString())) return false;
+            ids.clear();
+            ids.addAll(updated);
+            return true;
+        }
+
+        ArrayList<TLRPC.Dialog> project(ArrayList<TLRPC.Dialog> rows) {
+            if (ids.isEmpty() || session == null || !isCurrent(session)) return rows;
+            HashMap<Long, TLRPC.Dialog> pins = new HashMap<>();
+            for (TLRPC.Dialog row : rows) {
+                if (ids.contains(row.id)) pins.put(row.id, row);
+            }
+            if (pins.isEmpty()) return rows;
+            ArrayList<TLRPC.Dialog> result = new ArrayList<>(rows.size());
+            for (long id : ids) {
+                TLRPC.Dialog row = pins.get(id);
+                if (row != null) result.add(row);
+            }
+            for (TLRPC.Dialog row : rows) {
+                if (!pins.containsKey(row.id)) result.add(row);
+            }
+            return result;
+        }
     }
 
     static void showRename(BaseFragment fragment, int tabId, Runnable onSave) {
@@ -220,13 +294,9 @@ final class WegramDefaultFolders {
     }
 
     static boolean matchesChat(TLRPC.Chat chat, int tabId) {
-        if (chat == null || ChatObject.isCommunity(chat)) {
-            return false;
-        }
-        if (isGroups(tabId)) {
-            return chat instanceof TLRPC.TL_chat || chat instanceof TLRPC.TL_chatForbidden || ChatObject.isMegagroup(chat);
-        }
-        return tabId == CHANNELS_TAB_ID && ChatObject.isChannelAndNotMegaGroup(chat);
+        int category = MessagesController.localChatCategory(chat);
+        return isGroups(tabId) ? category == MessagesController.DIALOG_FILTER_FLAG_GROUPS
+                : tabId == CHANNELS_TAB_ID && category == MessagesController.DIALOG_FILTER_FLAG_CHANNELS;
     }
 
     private static Session sessionFor(int account) {

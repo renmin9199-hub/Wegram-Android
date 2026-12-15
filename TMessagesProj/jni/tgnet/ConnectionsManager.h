@@ -127,6 +127,9 @@ private:
     Datacenter *getDatacenterWithId(uint32_t datacenterId);
     std::unique_ptr<TLObject> wrapInLayer(TLObject *object, Datacenter *datacenter, Request *baseRequest);
     void removeRequestFromGuid(int32_t requestToken);
+    void failLoginRequest(Request *request);
+    void clearLoginRequests(int32_t datacenterId);
+    void enqueueRequest(TLObject *object, std::unique_ptr<Request> request, bool immediate);
     bool cancelRequestInternal(int32_t token, int64_t messageId, bool notifyServer, bool removeFromClass, onRequestCancelDoneFunc onCancelled);
     int callEvents(int64_t now);
     int32_t sendRequestInternal(TLObject *object, onCompleteFunc onComplete, onQuickAckFunc onQuickAck, onRequestClearFunc onClear, uint32_t flags, uint32_t datacenterId, ConnectionType connetionType, bool immediate);
@@ -271,6 +274,7 @@ private:
     int *pipeFd = nullptr;
     NativeByteBuffer *networkBuffer = nullptr;
 
+    bool initialLoginPending = true;
     requestsList waitingLoginRequests;
     requestsList requestsQueue;
     requestsList runningRequests;

@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.content.DialogInterface;
 
 import org.telegram.messenger.AndroidUtilities;
+import org.telegram.messenger.ApplicationLoader;
 import org.telegram.messenger.MessagesStorage;
 import org.telegram.messenger.R;
 import org.telegram.messenger.WegramDeletedDialogsCleanup;
@@ -139,6 +140,10 @@ public final class WegramDeletedAccountsCleanup {
         Activity activity = visibleActivity(fragment);
         if (!canContinue() || activity == null) {
             finishRemoval();
+            return;
+        }
+        if (!ApplicationLoader.isNetworkOnline()) {
+            finish(text(R.string.WgDeleteOffline));
             return;
         }
         AlertDialog progress = new AlertDialog.Builder(activity, AlertDialog.ALERT_TYPE_LOADING, fragment.getResourceProvider())

@@ -14,6 +14,7 @@ class NativeMediaCheck {
     static int checks;
     static void check(boolean ok){checks++;if(!ok) throw new AssertionError("check " + checks);}
     static class UserConfig {
+        void migratePresentationSettings(long owner, long session, SharedPreferences settings) {}
         static final int MAX_ACCOUNT_COUNT=30;
         static UserConfig[] users=new UserConfig[30];
         static UserConfig getInstance(int a){if(users[a]==null)users[a]=new UserConfig();return users[a];}

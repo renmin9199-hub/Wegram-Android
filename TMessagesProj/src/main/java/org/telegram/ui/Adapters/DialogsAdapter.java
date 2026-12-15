@@ -43,6 +43,8 @@ import org.telegram.messenger.ContactsController;
 import org.telegram.messenger.DialogObject;
 import org.telegram.messenger.FileLog;
 import org.telegram.messenger.LocaleController;
+import org.telegram.messenger.MediaDataController;
+import org.telegram.messenger.MessageObject;
 import org.telegram.messenger.MessagesController;
 import org.telegram.messenger.R;
 import org.telegram.messenger.SharedConfig;
@@ -384,7 +386,7 @@ public class DialogsAdapter extends RecyclerListView.SelectionAdapter implements
                     MessagesController.DialogFilter filter = MessagesController.getInstance(currentAccount).selectedDialogFilter[dialogsType == 8 ? 1 : 0];
                     pinned = filter != null && filter.pinnedDialogs.indexOfKey(dialog.id) >= 0;
                 } else {
-                    pinned = dialog.pinned;
+                    pinned = listPinned(dialog);
                 }
                 isFolder = dialog.isFolder;
                 isForumCell = MessagesController.getInstance(currentAccount).isForum(dialog.id);
@@ -1150,7 +1152,7 @@ public class DialogsAdapter extends RecyclerListView.SelectionAdapter implements
                     } else {
                         cell.setCustomMessage(null);
                     }
-                    cell.setDialog(dialog, dialogsType, folderId);
+                    cell.setDialog(dialog, dialogsType, folderId, parentFragment.localPinOverride(dialogsType, dialog.id));
                     cell.checkHeight();
                     if (cell.collapsed != collapsedView) {
                         cell.collapsed = collapsedView;
@@ -1756,7 +1758,13 @@ public class DialogsAdapter extends RecyclerListView.SelectionAdapter implements
         return parentFragment.supportsUnreadFirst(dialogsType) && UnreadFirstSettings.isEnabled();
     }
 
+    private boolean listPinned(TLRPC.Dialog dialog) {
+        Boolean override = parentFragment.localPinOverride(dialogsType, dialog.id);
+        return override != null ? override : dialog.pinned;
+    }
+
     private ArrayList<TLRPC.Dialog> projectUnreadFirst(ArrayList<TLRPC.Dialog> nativeRows, boolean freeze) {
+        nativeRows = parentFragment.projectLocalPins(dialogsType, nativeRows);
         final boolean enabled = isUnreadFirstEnabled();
         if (!parentFragment.supportsUnreadFirst(dialogsType)) {
             unreadFirstProjection.reset();
@@ -1778,12 +1786,25 @@ public class DialogsAdapter extends RecyclerListView.SelectionAdapter implements
         MessagesController controller = MessagesController.getInstance(currentAccount);
         return unreadFirstProjection.project(nativeRows,
                 dialog -> controller.isPromoDialog(dialog.id, false)
-                        || (filter == null ? dialog.pinned : filter.pinnedDialogs.indexOfKey(dialog.id) >= 0),
+                        || (filter == null ? listPinned(dialog) : filter.pinnedDialogs.indexOfKey(dialog.id) >= 0),
                 dialog -> UnreadFirstOrder.tier(currentAccount, dialog), enabled, defer);
     }
 
     public ArrayList<TLRPC.Dialog> snapshotDialogsForFreeze(ArrayList<TLRPC.Dialog> nativeRows) {
         return new ArrayList<>(projectGroupPosition(projectUnreadFirst(nativeRows, true)));
+    }
+
+    private boolean freezeEligible(MessagesController controller, long dialogId) {
+        if (!DialogObject.isChatDialog(dialogId)) return false;
+        TLRPC.Chat chat = controller.getChat(-dialogId);
+        if (chat == null || ChatObject.isCommunity(chat) || ChatObject.isChannelAndNotMegaGroup(chat)
+                || !controller.isDialogMuted(dialogId, 0, chat)) return false;
+        TLRPC.Dialog dialog = controller.dialogs_dict.get(dialogId);
+        if (dialog == null || dialog.unread_mentions_count > 0 || dialog.unread_reactions_count > 0
+                || MediaDataController.getInstance(currentAccount).getDraft(dialogId, 0) != null) return false;
+        ArrayList<MessageObject> messages = controller.dialogMessage.get(dialogId);
+        MessageObject topMessage = messages == null || messages.isEmpty() ? null : messages.get(0);
+        return topMessage == null || !topMessage.isOut();
     }
 
     private ArrayList<TLRPC.Dialog> projectGroupPosition(ArrayList<TLRPC.Dialog> rows) {
@@ -1794,15 +1815,9 @@ public class DialogsAdapter extends RecyclerListView.SelectionAdapter implements
             return rows;
         }
         MessagesController controller = MessagesController.getInstance(currentAccount);
-        return WegramGroupPositionFreeze.project(rows, state, dialogId -> {
-            if (!DialogObject.isChatDialog(dialogId)) {
-                return false;
-            }
-            TLRPC.Chat chat = controller.getChat(-dialogId);
-            return chat != null && !ChatObject.isCommunity(chat) && !ChatObject.isChannelAndNotMegaGroup(chat)
-                    && controller.isDialogMuted(dialogId, 0, chat);
-        }, dialog -> controller.isPromoDialog(dialog.id, false)
-                || (filter == null ? dialog.pinned : filter.pinnedDialogs.indexOfKey(dialog.id) >= 0));
+        return WegramGroupPositionFreeze.project(rows, state, dialogId -> freezeEligible(controller, dialogId),
+                dialog -> controller.isPromoDialog(dialog.id, false)
+                        || (filter == null ? listPinned(dialog) : filter.pinnedDialogs.indexOfKey(dialog.id) >= 0));
     }
 
     private void updateItemList() {

@@ -23,6 +23,7 @@ import org.telegram.messenger.UserConfig;
 import org.telegram.tgnet.ConnectionsManager;
 import org.telegram.tgnet.TLRPC;
 import org.telegram.ui.ActionBar.BaseFragment;
+import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.ActionBar.BottomSheetTabs;
 import org.telegram.ui.Components.AlertsCreator;
 import org.telegram.ui.Components.BulletinFactory;
@@ -143,6 +144,17 @@ public final class ChelpEntry {
             }
         };
         AndroidUtilities.runOnUIThread(pending.timeout, RESOLVE_TIMEOUT_MS);
+        pending.showProgress = () -> {
+            BaseFragment origin = fragmentReference.get();
+            if (!canContinue(origin, pending)) return;
+            pending.progress = new AlertDialog(origin.getParentActivity(), AlertDialog.ALERT_TYPE_SPINNER, origin.getResourceProvider());
+            pending.progress.setOnCancelListener(dialog -> {
+                BaseFragment page = fragmentReference.get();
+                if (page != null && pendingOpens.get(page) == pending) cancel(page);
+            });
+            pending.progress.show();
+        };
+        AndroidUtilities.runOnUIThread(pending.showProgress, 250);
         return pending;
     }
 
@@ -205,6 +217,7 @@ public final class ChelpEntry {
                     return;
                 }
                 AndroidUtilities.cancelRunOnUIThread(pending.timeout);
+                hideProgress(pending);
                 if (service.mainApp) {
                     keepMiniAppOpenGuard(fragmentReference, pending);
                     controller.openApp(origin, bot, startParam, origin.getClassGuid(), null);
@@ -265,6 +278,7 @@ public final class ChelpEntry {
             }
             pending.requestId = 0;
             AndroidUtilities.cancelRunOnUIThread(pending.timeout);
+            hideProgress(pending);
             if (!canOpenService(page, pending, catalog, service)) {
                 return;
             }
@@ -364,11 +378,20 @@ public final class ChelpEntry {
         return true;
     }
 
+    private static void hideProgress(PendingOpen pending) {
+        AndroidUtilities.cancelRunOnUIThread(pending.showProgress);
+        if (pending.progress != null) {
+            pending.progress.dismiss();
+            pending.progress = null;
+        }
+    }
+
     @UiThread
     public static void cancel(BaseFragment fragment) {
         final PendingOpen pending = pendingOpens.remove(fragment);
         if (pending != null) {
             AndroidUtilities.cancelRunOnUIThread(pending.timeout);
+            hideProgress(pending);
             if (pending.catalogRequest != null) {
                 pending.catalogRequest.cancel();
             }
@@ -438,6 +461,8 @@ public final class ChelpEntry {
         WegramServiceDirectoryStore.Request catalogRequest;
         int requestId;
         Runnable timeout;
+        Runnable showProgress;
+        AlertDialog progress;
 
         PendingOpen(int account, long userId, long loginTime, String sessionId, BotTarget shortcut,
                     WegramServiceDirectory.Snapshot catalog, WegramServiceDirectory.Service service) {

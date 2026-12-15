@@ -127,6 +127,7 @@ public class WegramChecks {
   void findAndUpdateCheckBox(long d,boolean b){} void refreshGroupSelection(){}
  }
  static SharedPreferences prefs(){return WegramLocal.settings("menu",0);}
+ @MENU_IDS@
  @ARRANGE@
  @BOUNDARY@
  static class CharacterStyle {} interface ParagraphStyle{} interface NoCopySpan{}
@@ -381,14 +382,18 @@ def insert(key, file, markers):
 insert("LOCAL","messenger/WegramLocal",["public static long owner","public static String note","public static String title"])
 insert("NATIVE","messenger/ChatObject",["private static boolean isForbidden","public static boolean isNotInChat","public static boolean isCommunity(TLRPC.Chat","public static boolean isChannel(TLRPC.Chat","public static boolean isMegagroup(TLRPC.Chat","public static boolean isChannelAndNotMegaGroup(TLRPC.Chat","public static boolean hasAdminRights(TLRPC.Chat"])
 insert("SENDRIGHTS","ui/DialogsActivity",["public static boolean canForwardGroupContent"])
-insert("MATCH","ui/ManagedChatsActivity",["static boolean matches"])
+insert("MATCH","ui/ManagedChatsActivity",["static boolean matches("])
 constants = re.findall(r"(?:public|private) static final (?:int|String) (?:DEFAULT_|PRESET_|AUTODOWNLOAD_)\w+ = [^;]+;", source("messenger/DownloadController"))
 harness = harness.replace("@DOWNLOAD_CONSTANTS@", "\n".join(constants))
 insert("DOWNLOAD","messenger/DownloadController",["public static class Preset", "private static void refreshProfile", "public void loadAutoDownloadConfig", "public void savePresetToServer", "private void restorePresets", "private void writePresets","private int networkSwitches","static void migrateAccount","public void prepareLogin","public void rememberNetworkSwitches","public int getCurrentDownloadMask"])
 harness=harness.replace("DownloadController controller =", "Downloads controller =")
 insert("TOPIC","messenger/MessagesStorage",["public static class TopicKey"])
 insert("SELECTION","ui/DialogsActivity",["ArrayList<MessagesStorage.TopicKey> groupSelection","void addGroupTarget","void removeGroupTarget"])
-insert("ARRANGE","ui/WegramMenu",["static void arrange"])
+menu_ids = set(re.findall(r"OPTION_\w+", method("ui/WegramMenu", "static int preferenceId(")))
+declarations = re.findall(r"public final static int (OPTION_\w+) = (\d+);", source("ui/ChatActivity"))
+harness = harness.replace("@MENU_IDS@", "\n".join(
+    f"static final int {name} = {value};" for name, value in declarations if name in menu_ids))
+insert("ARRANGE","ui/WegramMenu",["static int preferenceId(", "static void arrange"])
 insert("BOUNDARY","ui/Components/ComposerHistory",["static int boundary"])
 insert("STATE","ui/Components/ComposerHistory",["private static final class State"])
 insert("HISTORY","ui/Components/ComposerHistory",[

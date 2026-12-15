@@ -151,39 +151,56 @@ public class BubbleActivity extends BasePermissionsActivity implements INavigati
             UserConfig.getInstance(intentAccount).saveConfig(false);
             return false;
         }
-        currentAccount = intent.getIntExtra("currentAccount", UserConfig.selectedAccount);
-        if (!UserConfig.isValidAccount(currentAccount) || NotificationAccountIdentity.isStale(intent)) {
+        final int account = intent.getIntExtra("currentAccount", UserConfig.selectedAccount);
+        if (!UserConfig.isValidAccount(account) || NotificationAccountIdentity.isStale(intent)) {
             finish();
             return false;
         }
         BaseFragment chatActivity = null;
+        long nextDialogId;
         if (intent.getAction() != null && intent.getAction().startsWith("com.tmessages.openchat")) {
             long chatId = intent.getLongExtra("chatId", 0);
             long userId = intent.getLongExtra("userId", 0);
             Bundle args = new Bundle();
             if (userId != 0) {
-                dialogId = userId;
+                nextDialogId = userId;
                 args.putLong("user_id", userId);
             } else {
-                dialogId = -chatId;
+                nextDialogId = -chatId;
                 args.putLong("chat_id", chatId);
             }
             chatActivity = new ChatActivity(args);
             chatActivity.setInBubbleMode(true);
-            chatActivity.setCurrentAccount(currentAccount);
-        }
-        if (chatActivity == null) {
+            chatActivity.setCurrentAccount(account);
+        } else {
             finish();
             return false;
         }
+        setBubbleTarget(account, nextDialogId);
         NotificationCenter.getInstance(currentAccount).postNotificationName(NotificationCenter.closeChats, dialogId);
         actionBarLayout.removeAllFragments();
         actionBarLayout.addFragmentToStack(chatActivity);
-        AccountInstance.getInstance(currentAccount).getNotificationsController().setOpenedInBubble(dialogId, true);
-        AccountInstance.getInstance(currentAccount).getConnectionsManager().setAppPaused(false, false);
         actionBarLayout.showLastFragment();
 
         return true;
+    }
+
+    // One resume per bubble lifetime on a given account, including repeated intents.
+    private void setBubbleTarget(int account, long dialog) {
+        if (currentAccount == account && dialogId == dialog) return;
+        boolean accountChanged = currentAccount != account;
+        if (currentAccount != -1) {
+            AccountInstance previous = AccountInstance.getInstance(currentAccount);
+            previous.getNotificationsController().setOpenedInBubble(dialogId, false);
+            if (accountChanged) previous.getConnectionsManager().setAppPaused(true, false);
+        }
+        currentAccount = account;
+        dialogId = dialog;
+        if (account != -1) {
+            AccountInstance next = AccountInstance.getInstance(account);
+            next.getNotificationsController().setOpenedInBubble(dialog, true);
+            if (accountChanged) next.getConnectionsManager().setAppPaused(false, false);
+        }
     }
 
     @Override
@@ -227,10 +244,7 @@ public class BubbleActivity extends BasePermissionsActivity implements INavigati
     @Override
     protected void onDestroy() {
         super.onDestroy();
-        if (currentAccount != -1) {
-            AccountInstance.getInstance(currentAccount).getNotificationsController().setOpenedInBubble(dialogId, false);
-            AccountInstance.getInstance(currentAccount).getConnectionsManager().setAppPaused(false, false);
-        }
+        setBubbleTarget(-1, 0);
         onFinish();
         instance = null;
     }

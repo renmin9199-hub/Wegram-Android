@@ -7,6 +7,7 @@ import android.content.Context;
 
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.BuildConfig;
+import org.telegram.messenger.LocalAccountSession;
 import org.telegram.messenger.MessagesController;
 import org.telegram.messenger.R;
 import org.telegram.messenger.UserConfig;
@@ -123,11 +124,14 @@ public class GramEarningsWithdraw {
     }
 
     private static void loadStatus(int currentAccount, Utilities.Callback2<TLRPC.TL_starsRevenueStatus, TLRPC.TL_error> done) {
+        final LocalAccountSession login = LocalAccountSession.capture(currentAccount);
         final TLRPC.TL_payments_getStarsRevenueStats req = new TLRPC.TL_payments_getStarsRevenueStats();
         req.ton = true;
         req.peer = new TLRPC.TL_inputPeerSelf();
-        ConnectionsManager.getInstance(currentAccount).sendRequest(req, (res, err) -> AndroidUtilities.runOnUIThread(() ->
-            done.run(res instanceof TLRPC.TL_payments_starsRevenueStats ? ((TLRPC.TL_payments_starsRevenueStats) res).status : null, err)));
+        ConnectionsManager.getInstance(currentAccount).sendRequest(req, (res, err) -> AndroidUtilities.runOnUIThread(() -> {
+            if (!login.isCurrent()) return;
+            done.run(res instanceof TLRPC.TL_payments_starsRevenueStats ? ((TLRPC.TL_payments_starsRevenueStats) res).status : null, err);
+        }));
     }
 
     // ===== Paying with Gram Earnings =====
@@ -145,19 +149,20 @@ public class GramEarningsWithdraw {
         if (BuildConfig.WEGRAM_PLAY_RELEASE) {
             return;
         }
+        final LocalAccountSession login = LocalAccountSession.capture(currentAccount);
         new AlertDialog.Builder(context, resourcesProvider)
             .setTitle(getString(R.string.GramEarningsUseTitle))
             .setMessage(AndroidUtilities.replaceTags(formatString(R.string.GramEarningsUseText, formatString(R.string.GiftOnchainGramAmount, GramWallet.formatGrams(available)))))
             .setNegativeButton(getString(R.string.Cancel), null)
             .setPositiveButton(getString(R.string.Proceed), (di, w) -> {
                 final BaseFragment host = LaunchActivity.getSafeLastFragment();
-                if (host == null) return;
+                if (!login.isCurrent() || host == null || host.getCurrentAccount() != currentAccount) return;
                 final TwoStepVerificationActivity passwordFragment = new TwoStepVerificationActivity();
-                passwordFragment.setDelegate(1, password -> withdraw(host, available, password, passwordFragment, null, () -> {
+                passwordFragment.setDelegate(1, password -> withdraw(login, host, available, password, passwordFragment, null, () -> {
                     if (setLoading != null) setLoading.run(true);
                     // over the gift sheet the purchase was started from, not on the screen under it
                     BulletinFactory.global().createSimpleBulletin(R.raw.contact_check, getString(R.string.GramEarningsUseMoving)).show();
-                    awaitWallet(currentAccount, needed, System.currentTimeMillis() + PURCHASE_WAIT_MS, 0, arrived -> {
+                    awaitWallet(login, needed, System.currentTimeMillis() + PURCHASE_WAIT_MS, 0, arrived -> {
                         if (setLoading != null) setLoading.run(false);
                         if (!arrived) {
                             BulletinFactory.global().createSimpleBulletin(R.raw.error, getString(R.string.GramEarningsUseLate)).setDuration(Bulletin.DURATION_PROLONG).show();
@@ -171,6 +176,7 @@ public class GramEarningsWithdraw {
                     });
                 }));
                 passwordFragment.preload(() -> {
+                    if (!login.isCurrent()) return;
                     // over a gift sheet: the password screen opens as a sheet above it
                     final BaseFragment.BottomSheetParams params = new BaseFragment.BottomSheetParams();
                     params.transitionFromLeft = true;
@@ -181,8 +187,9 @@ public class GramEarningsWithdraw {
             .show();
     }
 
-    private static void awaitWallet(int currentAccount, long needed, long deadline, int tick, Utilities.Callback<Boolean> done) {
-        final GramWallet wallet = GramWallet.getInstance(currentAccount);
+    private static void awaitWallet(LocalAccountSession login, long needed, long deadline, int tick, Utilities.Callback<Boolean> done) {
+        if (!login.isCurrent()) return;
+        final GramWallet wallet = GramWallet.getInstance(login.account());
         if (wallet.getBalance() >= needed) {
             done.run(true);
             return;
@@ -194,7 +201,7 @@ public class GramEarningsWithdraw {
         if (tick % 5 == 0) {
             wallet.invalidateState(); // the streaming usually reports the balance first
         }
-        AndroidUtilities.runOnUIThread(() -> awaitWallet(currentAccount, needed, deadline, tick + 1, done), 2000);
+        AndroidUtilities.runOnUIThread(() -> awaitWallet(login, needed, deadline, tick + 1, done), 2000);
     }
 
     /**
@@ -205,14 +212,18 @@ public class GramEarningsWithdraw {
      */
     public static void show(BaseFragment fragment, long amount, Utilities.Callback2<TLRPC.InputCheckPasswordSRP, TwoStepVerificationActivity> fallbackToFragment) {
         if (BuildConfig.WEGRAM_PLAY_RELEASE || fragment == null || fragment.getContext() == null) return;
+        final LocalAccountSession login = LocalAccountSession.capture(fragment.getCurrentAccount());
         new AlertDialog.Builder(fragment.getContext(), fragment.getResourceProvider())
             .setTitle(formatString(R.string.GramEarningsWithdrawTitle, GramWallet.formatGramsWithUnit(amount)))
             .setMessage(withIcons(getString(R.string.GramEarningsWithdrawText)))
             .setNegativeButton(getString(R.string.Cancel), null)
             .setPositiveButton(getString(R.string.GramEarningsWithdrawButton), (di, w) -> {
+                if (!login.isCurrent()) return;
                 final TwoStepVerificationActivity passwordFragment = new TwoStepVerificationActivity();
-                passwordFragment.setDelegate(1, password -> withdraw(fragment, amount, password, passwordFragment, fallbackToFragment, null));
-                passwordFragment.preload(() -> fragment.presentFragment(passwordFragment));
+                passwordFragment.setDelegate(1, password -> withdraw(login, fragment, amount, password, passwordFragment, fallbackToFragment, null));
+                passwordFragment.preload(() -> {
+                    if (login.isCurrent()) fragment.presentFragment(passwordFragment);
+                });
             })
             .show();
     }
@@ -221,15 +232,15 @@ public class GramEarningsWithdraw {
     private static final boolean[] withdrawing = new boolean[UserConfig.MAX_ACCOUNT_COUNT];
 
     /** @param onWithdrawn instead of the history animation and the toast: a purchase waits for the Grams */
-    private static void withdraw(BaseFragment fragment, long amount, TLRPC.InputCheckPasswordSRP password, TwoStepVerificationActivity passwordFragment,
+    private static void withdraw(LocalAccountSession login, BaseFragment fragment, long amount, TLRPC.InputCheckPasswordSRP password, TwoStepVerificationActivity passwordFragment,
                                  Utilities.Callback2<TLRPC.InputCheckPasswordSRP, TwoStepVerificationActivity> fallbackToFragment, Runnable onWithdrawn) {
         if (BuildConfig.WEGRAM_PLAY_RELEASE) {
             return;
         }
         final int currentAccount = fragment.getCurrentAccount();
-        if (withdrawing[currentAccount]) return;
+        if (!login.isCurrent() || login.account() != currentAccount || passwordFragment.getCurrentAccount() != currentAccount || withdrawing[currentAccount]) return;
         withdrawing[currentAccount] = true;
-        doWithdraw(fragment, amount, password, passwordFragment, fallbackToFragment, onWithdrawn);
+        doWithdraw(login, fragment, amount, password, passwordFragment, fallbackToFragment, onWithdrawn);
     }
 
     /**
@@ -252,22 +263,24 @@ public class GramEarningsWithdraw {
         return true;
     }
 
-    private static void doWithdraw(BaseFragment fragment, long amount, TLRPC.InputCheckPasswordSRP password, TwoStepVerificationActivity passwordFragment,
+    private static void doWithdraw(LocalAccountSession login, BaseFragment fragment, long amount, TLRPC.InputCheckPasswordSRP password, TwoStepVerificationActivity passwordFragment,
                                    Utilities.Callback2<TLRPC.InputCheckPasswordSRP, TwoStepVerificationActivity> fallbackToFragment, Runnable onWithdrawn) {
-        final int currentAccount = fragment.getCurrentAccount();
+        final int currentAccount = login.account();
         final ConnectionsManager connections = ConnectionsManager.getInstance(currentAccount);
         final TL_account.getTmpPassword tmpReq = new TL_account.getTmpPassword();
         tmpReq.password = password != null ? password : new TLRPC.TL_inputCheckPasswordEmpty();
         tmpReq.period = 60;
         connections.sendRequest(tmpReq, (tmpResponse, tmpError) -> AndroidUtilities.runOnUIThread(() -> {
+            if (!login.isCurrent()) return;
             if (tmpError != null) {
                 if ("SRP_ID_INVALID".equals(tmpError.text)) {
                     connections.sendRequest(new TL_account.getPassword(), (response2, error2) -> AndroidUtilities.runOnUIThread(() -> {
+                        if (!login.isCurrent()) return;
                         if (error2 == null) {
                             final TL_account.Password currentPassword = (TL_account.Password) response2;
                             passwordFragment.setCurrentPasswordInfo(null, currentPassword);
                             TwoStepVerificationActivity.initPasswordNewAlgo(currentPassword);
-                            doWithdraw(fragment, amount, passwordFragment.getNewSrpPassword(), passwordFragment, fallbackToFragment, onWithdrawn);
+                            doWithdraw(login, fragment, amount, passwordFragment.getNewSrpPassword(), passwordFragment, fallbackToFragment, onWithdrawn);
                         } else {
                             // or the password screen keeps its progress forever
                             withdrawing[currentAccount] = false;
@@ -301,6 +314,7 @@ public class GramEarningsWithdraw {
             req.peer = MessagesController.getInstance(currentAccount).getInputPeer(UserConfig.getInstance(currentAccount).getClientUserId());
             req.tmp_password = ((TL_account.tmpPassword) tmpResponse).tmp_password;
             connections.sendRequest(req, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
+                if (!login.isCurrent()) return;
                 withdrawing[currentAccount] = false;
                 final boolean featureDisabled = error != null && ("API_WITHDRAWAL_FEATURE_DISABLED".equals(error.text) || "FEATURE_DISABLED".equals(error.text));
                 if (featureDisabled && fallbackToFragment != null) {
@@ -409,6 +423,14 @@ public class GramEarningsWithdraw {
     private static final Tracked[] tracked = new Tracked[UserConfig.MAX_ACCOUNT_COUNT];
     @SuppressWarnings("unchecked")
     private static final java.util.HashSet<String>[] remembered = new java.util.HashSet[UserConfig.MAX_ACCOUNT_COUNT];
+
+    /** Called after the login has been invalidated. Both polling callbacks check tracked by identity. */
+    public static void retire(int account) {
+        withdrawing[account] = false;
+        tracked[account] = null;
+        remembered[account] = null;
+        MessagesController.getMainSettings(account).edit().remove(PREF_WALLET_WITHDRAWS).apply();
+    }
 
     private static void track(BaseFragment fragment, long amount) {
         final int account = fragment.getCurrentAccount();

@@ -312,8 +312,11 @@ public final class DeletedDialogCleanupFixture {
         reset();
         ApplicationLoader.online = false;
         start();
-        expect(WegramDeletedDialogsCleanup.Result.STOP, "offline cleanup stops before sending");
-        check(NETWORK.requests.isEmpty() && LOCAL.deletes == 0, "offline cleanup preserves local chat");
+        check(NETWORK.requests.size()==1 && LOCAL.deletes==0, "ongoing batch lets transport recover before local deletion");
+        ApplicationLoader.online = true;
+        NETWORK.requests.getFirst().acknowledge(0, 32);
+        advance(0);
+        expect(WegramDeletedDialogsCleanup.Result.REMOVED, "switching networks can complete after an acknowledgement");
 
         for (int code : new int[]{500, 420}) {
             reset();
@@ -352,6 +355,9 @@ def main():
     parser.add_argument("--jdk", type=Path, required=True)
     args = parser.parse_args()
     storage = source("MessagesStorage")
+    screen = (MESSENGER.parent / "ui/WegramDeletedAccountsCleanup.java").read_text(encoding="utf-8")
+    start = java_block(screen, "private void startRemoval(")
+    assert "!ApplicationLoader.isNetworkOnline()" in start and "WgDeleteOffline" in start
     check_scan_query(storage)
     print("PASS native scan SQL includes archived rows, unresolved users and the next page", flush=True)
 

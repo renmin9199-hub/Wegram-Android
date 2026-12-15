@@ -10,6 +10,7 @@ import android.text.TextUtils;
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.DialogObject;
 import org.telegram.messenger.LocaleController;
+import org.telegram.messenger.UserConfig;
 import org.telegram.messenger.R;
 import org.telegram.tgnet.TLRPC;
 import org.telegram.tgnet.tl.TL_feed;
@@ -41,6 +42,7 @@ public class NewsHiddenChannelsActivity extends UniversalFragment {
     private String nextOffset = "";
     private boolean loading, endReached, loaded;
     private int requestId;
+    private int requestGeneration;
     private Runnable searchRunnable;
     private String query;
     private org.telegram.ui.ActionBar.ActionBarMenuItem searchItem;
@@ -66,13 +68,12 @@ public class NewsHiddenChannelsActivity extends UniversalFragment {
         // the device's copy shows until the server answers
         hidden.addAll(NewsSettings.getHiddenChannels(currentAccount));
         count = hidden.size();
-        // after a restart the channel may only be in the local database
-        for (Long chatId : hidden) {
-            if (getMessagesController().getChat(chatId) != null) continue;
-            TLRPC.Chat chat = getMessagesStorage().getChatSync(chatId);
-            if (chat != null) getMessagesController().putChat(chat, true);
-        }
         load(true);
+        int initial = requestGeneration;
+        if (!hidden.isEmpty()) NewsSettings.loadCachedChannels(login, hidden, () -> {
+            if (initial == requestGeneration && !loaded && !isFinished && login.isCurrent()
+                    && currentAccount == UserConfig.selectedAccount && listView != null) listView.adapter.update(true);
+        });
         return super.onFragmentCreate();
     }
 
@@ -94,8 +95,9 @@ public class NewsHiddenChannelsActivity extends UniversalFragment {
         req.offset = nextOffset == null ? "" : nextOffset;
         req.limit = PAGE;
         final boolean first = TextUtils.isEmpty(req.offset);
+        final int generation = ++requestGeneration;
         requestId = getConnectionsManager().sendRequest(req, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
-            if (!login.isCurrent() || isFinished) return;
+            if (generation != requestGeneration || !login.isCurrent() || isFinished) return;
             requestId = 0;
             loading = false;
             if (!TextUtils.equals(q, TextUtils.isEmpty(query) ? null : query)) return;
@@ -171,6 +173,7 @@ public class NewsHiddenChannelsActivity extends UniversalFragment {
     private void setQuery(String text) {
         String q = TextUtils.isEmpty(text) ? null : text;
         if (TextUtils.equals(q, query)) return;
+        requestGeneration++;
         query = q;
         if (searchRunnable != null) AndroidUtilities.cancelRunOnUIThread(searchRunnable);
         searchRunnable = () -> {
@@ -182,6 +185,7 @@ public class NewsHiddenChannelsActivity extends UniversalFragment {
 
     @Override
     public void onFragmentDestroy() {
+        requestGeneration++;
         if (searchRunnable != null) AndroidUtilities.cancelRunOnUIThread(searchRunnable);
         if (requestId != 0) getConnectionsManager().cancelRequest(requestId, true);
         super.onFragmentDestroy();
@@ -208,7 +212,9 @@ public class NewsHiddenChannelsActivity extends UniversalFragment {
             // leaving after the last unhide: no empty state flash
             if (!leavingEmpty && loaded) items.add(UItem.asButton(-1, getString(R.string.NewsSettingsHiddenEmpty)).setEnabled(false));
         } else {
-            for (Long chatId : hidden) items.add(ChannelRow.of(chatId, this::showRowMenu));
+            for (Long chatId : hidden) {
+                if (getMessagesController().getChat(chatId) != null) items.add(ChannelRow.of(chatId, this::showRowMenu));
+            }
             if (hidden.isEmpty() && loaded && !loading) items.add(UItem.asButton(-1, getString(R.string.NoResult)).setEnabled(false));
             if (!endReached && loaded) items.add(UItem.asFlicker(-2, org.telegram.ui.Components.FlickerLoadingView.USERS_TYPE));
         }
@@ -228,6 +234,7 @@ public class NewsHiddenChannelsActivity extends UniversalFragment {
     }
 
     private void openChannel(long chatId) {
+        if (!login.isCurrent() || isFinished || currentAccount != UserConfig.selectedAccount) return;
         android.os.Bundle args = new android.os.Bundle();
         args.putLong("chat_id", chatId);
         if (getMessagesController().checkCanOpenChat(args, this)) presentFragment(new ChatActivity(args));
@@ -236,16 +243,15 @@ public class NewsHiddenChannelsActivity extends UniversalFragment {
     private boolean leavingEmpty;
 
     private void unhide(long chatId) {
+        if (!login.isCurrent() || isFinished || currentAccount != UserConfig.selectedAccount) return;
         final int index = hidden.indexOf(chatId);
         if (!hidden.remove(chatId)) return;
         count = Math.max(0, count - 1);
         if (count == 0) leavingEmpty = true;
-        if (!login.isCurrent() || isFinished) return;
         NewsSettings.setChannelHidden(currentAccount, chatId, false, error -> {
             if (error == null) return;
             // the server kept it hidden: back in the list (and on the device), with the error
-            NewsSettings.addHiddenChannel(currentAccount, chatId);
-            if (isFinishing() || hidden.contains(chatId)) {
+            if (isFinished || isFinishing() || hidden.contains(chatId)) {
                 BulletinFactory.showError(error);
                 return;
             }
@@ -268,10 +274,15 @@ public class NewsHiddenChannelsActivity extends UniversalFragment {
             final org.telegram.ui.ActionBar.BaseFragment previous = getParentLayout() != null && getParentLayout().getFragmentStack().size() > 1
                 ? getParentLayout().getFragmentStack().get(getParentLayout().getFragmentStack().size() - 2) : null;
             AndroidUtilities.runOnUIThread(() -> {
-                if (isFinishing()) return;
+                if (!login.isCurrent() || isFinished || isFinishing() || !leavingEmpty
+                        || currentAccount != UserConfig.selectedAccount) return;
                 finishFragment();
                 if (previous != null && toast != null) {
-                    AndroidUtilities.runOnUIThread(() -> BulletinFactory.of(previous).createSimpleBulletin(R.raw.news_thumb_up, toast).show(), 60);
+                    AndroidUtilities.runOnUIThread(() -> {
+                        if (login.isCurrent() && currentAccount == UserConfig.selectedAccount && previous.getParentActivity() != null) {
+                            BulletinFactory.of(previous).createSimpleBulletin(R.raw.news_thumb_up, toast).show();
+                        }
+                    }, 60);
                 }
             }, 300);
             return;
@@ -319,15 +330,11 @@ public class NewsHiddenChannelsActivity extends UniversalFragment {
                 if (click) menu.run(chatId, c);
                 return true;
             });
-            TLRPC.Chat chat = org.telegram.messenger.MessagesController.getInstance(UserConfig_currentAccount(listView)).getChat(chatId);
+            TLRPC.Chat chat = org.telegram.messenger.MessagesController.getInstance(adapter.currentAccount).getChat(chatId);
             CharSequence status = chat != null && chat.participants_count > 0
                 ? LocaleController.formatPluralStringComma("Subscribers", chat.participants_count)
                 : getString(R.string.ChannelPublic);
             cell.setData(chat, chat != null ? chat.title : "", status, divider);
-        }
-
-        private static int UserConfig_currentAccount(UniversalRecyclerView listView) {
-            return org.telegram.messenger.UserConfig.selectedAccount;
         }
 
         public static UItem of(long chatId, org.telegram.messenger.Utilities.Callback2<Long, View> menu) {

@@ -199,4 +199,15 @@ public final class WegramLocal {
         String prefix = length <= 10 ? note : note.substring(0, note.offsetByCodePoints(0, 9)) + "…";
         return prefix + " · " + chat.title;
     }
+
+    // Keep a late match visible without cutting a surrogate pair or shortening the query.
+    public static String noteSearchPrefix(String note, int match, int matchLength) {
+        int count = note.codePointCount(0, note.length());
+        if (count <= 10) return note;
+        int end = match + matchLength;
+        if (end <= note.offsetByCodePoints(0, 9)) return note.substring(0, note.offsetByCodePoints(0, 9)) + "…";
+        int available = note.codePointCount(match, note.length());
+        int limit = available <= 9 ? note.length() : Math.max(end, note.offsetByCodePoints(match, 8));
+        return (match > 0 ? "…" : "") + note.substring(match, limit) + (limit < note.length() ? "…" : "");
+    }
 }

@@ -81,6 +81,7 @@ public class TelegramMediaSession {
 
     private boolean chatsLoaded;
     private boolean loadingChats;
+    private long browseGeneration;
     private final ArrayList<Long> dialogs = new ArrayList<>();
     private final LongSparseArray<TLRPC.User> users = new LongSparseArray<>();
     private final LongSparseArray<TLRPC.Chat> chats = new LongSparseArray<>();
@@ -103,7 +104,7 @@ public class TelegramMediaSession {
         Intent activityIntent = new Intent(appContext, LaunchActivity.class);
         PendingIntent pi = PendingIntent.getActivity(
                 appContext, 99, activityIntent,
-                PendingIntent.FLAG_MUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+                PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
         session.setSessionActivity(pi);
 
         Bundle extras = new Bundle();
@@ -141,12 +142,34 @@ public class TelegramMediaSession {
         chats.clear();
         musicObjects.clear();
         musicQueues.clear();
+        invalidateBrowseRequests();
+    }
+
+    public static void onAppLocked() {
+        TelegramMediaSession active = peekInstance();
+        if (active != null) active.invalidateBrowseRequests();
+    }
+
+    private void invalidateBrowseRequests() {
+        // Complete detached browser requests with an empty result. Late reads
+        // must not publish into a later unlock or a different account's queue.
+        browseGeneration++;
+        loadingChats = false;
+        ArrayList<PendingBrowseRequest> browsers = new ArrayList<>(pendingBrowseRequests);
+        pendingBrowseRequests.clear();
+        ArrayList<Runnable> music = new ArrayList<>();
+        for (int i = 0; i < pendingMusicLoads.size(); i++) {
+            music.addAll(pendingMusicLoads.valueAt(i));
+        }
         pendingMusicLoads.clear();
         try {
             session.setQueue(null);
             session.setQueueTitle(null);
+            session.setMetadata(null);
         } catch (Throwable ignored) {
         }
+        for (PendingBrowseRequest request : browsers) request.callback.onResult(Collections.emptyList());
+        for (Runnable callback : music) callback.run();
     }
 
     public int getCurrentAccount() {
@@ -154,6 +177,7 @@ public class TelegramMediaSession {
     }
 
     public ArrayList<Long> getMusicDialogsSortedByVisibleOrder() {
+        if (isPasscodeLocked()) return new ArrayList<>();
         ArrayList<Long> sorted = new ArrayList<>(dialogs);
         ArrayList<TLRPC.Dialog> all = MessagesController.getInstance(currentAccount).getAllDialogs();
         final java.util.HashMap<Long, Integer> rank = new java.util.HashMap<>();
@@ -199,10 +223,10 @@ public class TelegramMediaSession {
     }
 
     public boolean isPasscodeLocked() {
+        if (SharedConfig.isWaitingForPasscodeEnter || SharedConfig.appLocked) return true;
         final int uptime = (int) (SystemClock.elapsedRealtime() / 1000);
         return SharedConfig.passcodeHash.length() > 0 && (
-                SharedConfig.appLocked
-                        || SharedConfig.autoLockIn != 0 && SharedConfig.lastPauseTime != 0 && (SharedConfig.lastPauseTime + SharedConfig.autoLockIn) <= uptime
+                SharedConfig.autoLockIn != 0 && SharedConfig.lastPauseTime != 0 && (SharedConfig.lastPauseTime + SharedConfig.autoLockIn) <= uptime
                         || uptime + 5 < SharedConfig.lastPauseTime
         );
     }
@@ -216,23 +240,23 @@ public class TelegramMediaSession {
     }
 
     public ArrayList<Long> getMusicDialogs() {
-        return dialogs;
+        return isPasscodeLocked() ? new ArrayList<>() : dialogs;
     }
 
     public TLRPC.User getMusicUser(long userId) {
-        return users.get(userId);
+        return isPasscodeLocked() ? null : users.get(userId);
     }
 
     public TLRPC.Chat getMusicChat(long chatId) {
-        return chats.get(chatId);
+        return isPasscodeLocked() ? null : chats.get(chatId);
     }
 
     public ArrayList<MessageObject> getMusicMessages(long dialogId) {
-        return musicObjects.get(dialogId);
+        return isPasscodeLocked() ? null : musicObjects.get(dialogId);
     }
 
     public Bitmap getRoundedAvatar(File path) {
-        return createRoundBitmap(path);
+        return isPasscodeLocked() ? null : createRoundBitmap(path);
     }
 
     public void ensureLoaded(Runnable onLoaded) {
@@ -258,6 +282,10 @@ public class TelegramMediaSession {
     private final ArrayList<PendingBrowseRequest> pendingBrowseRequests = new ArrayList<>();
 
     public void loadBrowseChildren(String parentMediaId, BrowseChildrenCallback callback) {
+        if (isPasscodeLocked()) {
+            callback.onResult(Collections.emptyList());
+            return;
+        }
         if (!chatsLoaded) {
             pendingBrowseRequests.add(new PendingBrowseRequest(parentMediaId, callback));
             loadChats();
@@ -266,7 +294,9 @@ public class TelegramMediaSession {
 
         long did = getDialogIdFromMediaId(parentMediaId);
         if (did != 0 && musicObjects.get(did) == null) {
-            loadMusicForDialog(did, () -> callback.onResult(loadChildrenSync(parentMediaId)));
+            long generation = browseGeneration;
+            loadMusicForDialog(did, () -> callback.onResult(generation == browseGeneration
+                    ? loadChildrenSync(parentMediaId) : Collections.emptyList()));
             return;
         }
 
@@ -278,6 +308,7 @@ public class TelegramMediaSession {
             return;
         }
         loadingChats = true;
+        final long generation = browseGeneration;
 
         final int account = currentAccount;
         MessagesStorage messagesStorage = MessagesStorage.getInstance(account);
@@ -322,7 +353,7 @@ public class TelegramMediaSession {
             }
 
             AndroidUtilities.runOnUIThread(() -> {
-                if (account != currentAccount) {
+                if (account != currentAccount || generation != browseGeneration) {
                     return;
                 }
                 dialogs.clear();
@@ -365,6 +396,7 @@ public class TelegramMediaSession {
             callbacks.add(onLoaded);
         }
         pendingMusicLoads.put(did, callbacks);
+        final long generation = browseGeneration;
 
         final int account = currentAccount;
         MessagesStorage messagesStorage = MessagesStorage.getInstance(account);
@@ -403,7 +435,7 @@ public class TelegramMediaSession {
             }
 
             AndroidUtilities.runOnUIThread(() -> {
-                if (account != currentAccount) {
+                if (account != currentAccount || generation != browseGeneration) {
                     return;
                 }
                 musicObjects.put(did, arrayList);
@@ -435,6 +467,7 @@ public class TelegramMediaSession {
     }
 
     private List<MediaBrowser.MediaItem> loadChildrenSync(String parentMediaId) {
+        if (isPasscodeLocked()) return Collections.emptyList();
         List<MediaBrowser.MediaItem> mediaItems = new ArrayList<>();
         if (MEDIA_ID_ROOT.equals(parentMediaId)) {
             for (int a = 0; a < dialogs.size(); a++) {
@@ -498,7 +531,7 @@ public class TelegramMediaSession {
     }
 
     private void applyQueueFor(long did) {
-        if (did == 0) return;
+        if (did == 0 || isPasscodeLocked()) return;
         ArrayList<MessageObject> arrayList = musicObjects.get(did);
         ArrayList<MediaSessionCompat.QueueItem> queueList = musicQueues.get(did);
         if (arrayList == null || arrayList.isEmpty() || queueList == null) return;
@@ -521,7 +554,7 @@ public class TelegramMediaSession {
     }
 
     public void publishMetadata(MessageObject messageObject, @Nullable AudioInfo audioInfo, @Nullable Bitmap albumArt) {
-        if (messageObject == null) return;
+        if (messageObject == null || isPasscodeLocked()) return;
         MediaMetadataCompat.Builder meta = new MediaMetadataCompat.Builder()
                 .putString(MediaMetadataCompat.METADATA_KEY_ALBUM_ARTIST, messageObject.getMusicAuthor())
                 .putString(MediaMetadataCompat.METADATA_KEY_ARTIST, messageObject.getMusicAuthor())
@@ -646,6 +679,7 @@ public class TelegramMediaSession {
 
         @Override
         public void onSkipToQueueItem(long queueId) {
+            if (isPasscodeLocked()) return;
             MediaController.getInstance().playMessageAtIndex((int) queueId);
         }
 
@@ -710,7 +744,7 @@ public class TelegramMediaSession {
 
         @Override
         public void onPlayFromMediaId(String mediaId, Bundle extras) {
-            if (TextUtils.isEmpty(mediaId)) return;
+            if (isPasscodeLocked() || TextUtils.isEmpty(mediaId)) return;
             String[] args = mediaId.split("_");
             if (args.length != 2) return;
             try {
@@ -718,7 +752,10 @@ public class TelegramMediaSession {
                 int id = Integer.parseInt(args[1]);
                 ArrayList<MessageObject> arrayList = musicObjects.get(did);
                 if (arrayList == null) {
-                    loadMusicForDialog(did, () -> onPlayFromMediaId(mediaId, extras));
+                    long generation = browseGeneration;
+                    loadMusicForDialog(did, () -> {
+                        if (generation == browseGeneration) onPlayFromMediaId(mediaId, extras);
+                    });
                     return;
                 }
                 ArrayList<MediaSessionCompat.QueueItem> queueList = musicQueues.get(did);
@@ -744,7 +781,7 @@ public class TelegramMediaSession {
 
         @Override
         public void onPlayFromSearch(String query, Bundle extras) {
-            if (query == null || query.length() == 0) return;
+            if (isPasscodeLocked() || query == null || query.length() == 0) return;
             String q = query.toLowerCase();
             for (int a = 0; a < dialogs.size(); a++) {
                 long did = dialogs.get(a);

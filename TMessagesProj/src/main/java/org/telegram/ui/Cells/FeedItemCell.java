@@ -689,7 +689,7 @@ public class FeedItemCell extends FrameLayout implements ItemOptions.ScrimView {
         int colorId = 0;
         if (peer instanceof TLRPC.Chat) {
             drawable.setInfo((TLRPC.Chat) peer);
-            name = ((TLRPC.Chat) peer).title;
+            name = org.telegram.messenger.WegramLocal.title(currentAccount, (TLRPC.Chat) peer);
             colorId = ChatObject.getColorId((TLRPC.Chat) peer);
         } else if (peer instanceof TLRPC.User) {
             drawable.setInfo((TLRPC.User) peer);

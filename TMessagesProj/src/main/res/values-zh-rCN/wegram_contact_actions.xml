@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="WgSearchInContactFolder">在当前分类内搜索</string>
+    <string name="WgContactProfileAssign">分配到分类</string>
+</resources>

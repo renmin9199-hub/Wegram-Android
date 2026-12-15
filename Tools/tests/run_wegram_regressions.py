@@ -43,14 +43,34 @@ def static(file):
 
 
 SUITES = {
+    "idle-lifecycle": Suite(
+        ("ConnectionsManager.cpp", "ConnectionsManager.h", "Tools/tests/WegramLoginQueueFixture.cpp.in",
+         "WidgetSandboxSession.java", "AppGlobalConfig.java", "BubbleActivity.java",
+         "FileLoader.java", "FilePathDatabase.java", "ApplicationLoader.java", "NewsTranslator.java"),
+        (Check("wegram_idle_lifecycle_test.py", "bin"),),
+        "Tools/tests/wegram_idle_lifecycle_test.py"),
+    "service-lifecycle": Suite(
+        ("VoIPService.java", "VoIPPreNotificationService.java", "MusicPlayerService.java", "FileLoader.java",
+         "FileStreamLoadOperation.java", "AnimatedFileDrawableStream.java", "FragmentContextView.java"),
+        (Check("foreground_service_stream_test.py", "bin"),),
+        "Tools/tests/foreground_service_stream_test.py"),
     "accounts": Suite(
         ("UserConfig.java", "BackgroundConnectionPolicy.java", "ApplicationLoader.java", "ConnectionsManager.java",
          "Notifications*.java", "PushListenerController.java", "FirebasePushState.java", "SleepingAccountsActivity.java",
          "AccountNotificationScope.java", "NotificationAccountIdentity.java", "LaunchActivity.java", "ScreenReceiver.java",
-         "MessagesController.java", "MessagesStorage.java", "LoginActivity.java", "AndroidManifest.xml",
+         "GiftAuctionController.java", "MemberRequestsController.java", "GramEarningsWithdraw.java", "LocalAccountSession.java",
+         "MusicBrowserService.java", "PackageValidator.java", "TelegramMediaSession.java", "ShareActivity.java", "WearAuthSheet.java",
+         "AndroidUtilities.java", "utilities.cpp", "FileUploadOperation.java", "MediaController.java", "Browser.java", "BotWebViewContainer.java",
+         "MessagesController.java", "MessagesStorage.java", "SendMessagesHelper.java", "SecretChatHelper.java",
+         "SimBindDiagnostics.java", "CacheFetcher.java", "LoginActivity.java", "AndroidManifest.xml",
          "Tools/tests/push_registration_integration_test.py"),
         (Check("background_connection_policy_test.py", "bin"), Check("notification_identity_test.py", "bin"),
          Check("notification_scope_projection_test.py", "bin"), Check("native_account_isolation_test.py", "bin"),
+         Check("native_slot_retirement_test.py", "bin"),
+         Check("wegram_request_session_test.py"), Check("wegram_send_session_test.py"),
+         Check("wegram_difference_session_test.py"), Check("wegram_cache_fetcher_session_test.py"),
+         Check("media_passcode_entry_test.py"), Check("wegram_share_boundary_test.py", "bin"),
+         Check("web_fallback_test.py"),
          Check("dormant_account_entry_points_test.py", "bin"), Check("push_registration_integration_test.py", "bin"),
          Check("firebase_push_state_test.py", "bin"))),
     "account-data": Suite(
@@ -58,13 +78,13 @@ SUITES = {
          "TwoStepVerificationActivity.java", "wegram_sync.xml", "WegramLocal.java", "LocalAccountSession.java",
          "WegramContactFolders.java", "ForwardGroupStore.java", "QuickReplyStore.java", "WegramNewsFollowing.java",
          "WegramPrivateChatProtectionStore.java", "UserConfig.java", "BrowserHistory.java", "WebActionBar.java",
-         "Bot*.java", "News*.java", "PhotoPickerActivity.java", "AddressBarList.java", "WegramSyncRulesFixture.java.in",
+         "Bot*.java", "News*.java", "Browser.java", "PhotoPickerActivity.java", "AddressBarList.java", "WegramSyncRulesFixture.java.in",
          "NativeAccountCache.java", "WegramDiagnosticRetention.java", "FileLog.java", "FileLoader.java",
          "FilePathDatabase.java", "AccountWebView*.java", "WebviewActivity.java", "ShareActivity.java",
          "FileLoadOperation.java", "AutoDeleteMediaTask.java", "GramWallet*.java", "WalletImportFragment.java",
          "PasswordRequest.java", "StoriesController.java", "DraftsController.java", "StoryEntry.java",
          "TranslateController.java", "StoriesStorage.java", "MessagesStorage.java"),
-        (Check("wegram_snapshot_test.py", "bin"), Check("wegram_saved_transfer_test.py", "bin"),
+        (Check("wegram_bot_storage_async_test.py"), Check("wegram_snapshot_test.py", "bin"), Check("wegram_saved_transfer_test.py", "bin"),
          Check("wegram_sync_data_test.py", "gson"), Check("wegram_bot_news_isolation_test.py"),
          Check("browser_history_isolation_test.py", "bin"), Check("wegram_lifetime_limits_test.py", "bin"),
          Check("native_media_session_test.py", "bin"), Check("media_retention_test.py", "bin"),
@@ -100,11 +120,12 @@ SUITES = {
         (Check("group_position_freeze_test.py"),),
         f"{MESSENGER}/WegramGroupPositionFreeze.java"),
     "news": Suite(
-        ("WegramNewsFollowing*.java", "WegramKeywordPersistence.java", "NewsActivity.java", "NewsSettingsActivity.java", "MainTabsActivity.java",
+        ("WegramNewsFollowing*.java", "WegramKeywordPersistence.java", "NewsActivity.java", "NewsSettings.java",
+         "ManagedChatsActivity.java", "NewsSettingsActivity.java", "MainTabsActivity.java",
          "MessagesController.java", "MessagesStorage.java", "NotificationsController.java", "DialogsActivity.java",
          "LaunchActivity.java", "ChatActivity.java", "CallLogActivity.java", "wegram_news_following*.xml",
          "Tools/tests/WegramNewsFollowingAlbumFixture.java.in"),
-        (Check("wegram_news_following_test.py", "bin", "host_sqlite_and_simulation"),),
+        (Check("wegram_news_following_test.py", "bin", "host_sqlite_and_simulation"), Check("wegram_news_recovery_test.py")),
         f"{MESSENGER}/WegramNewsFollowing.java"),
     "keywords": Suite(
         ("WegramKeyword*.java", "WegramPrivateChatProtectionStore.java", "WegramPrivateChatProtectionActivity.java",
@@ -139,8 +160,10 @@ SUITES = {
     "forwarding": Suite(
         ("Forward*.java", "LegacyForwardErrors.java", "AlertsCreator.java", "SendMessagesHelper.java", "ChatActivity.java",
          "ShareAlert.java", "DialogsActivity.java", "SharedMediaLayout.java", "SearchViewPager.java",
+         "ContactsActivity.java", "ProfileActivity.java", "PhotoViewer.java", "NewsActivity.java",
+         "FeedItemCell.java", "ProfileSearchCell.java", "DialogsSearchAdapter.java", "WegramLocal.java",
          "wegram_forwarding.xml"),
-        (static("verify_forwarding_entry_wiring.py"), Check("forwarding_options_test.py"),
+        (static("verify_forwarding_entry_wiring.py"), Check("forwarding_options_test.py"), Check("wegram_contact_share_test.py"),
          Check("forward_group_selection_test.py"), Check("forward_group_store_test.py"), Check("forward_receipt_test.py"),
          Check("forward_submission_test.py"), Check("forward_error_cleanup_test.py"), Check("wegram_paid_forward_quote_test.py"))),
     "public-updates": Suite(
@@ -151,9 +174,12 @@ SUITES = {
     "local-settings": Suite(
         ("WegramLocal.java", "WegramSettings*.java", "WegramChatPreferences.java", "WegramDisplayPreferences.java",
          "ManagedFolderPrefs.java", "InputMenuPreferences.java", "QuickReply*.java", "WegramContactFolders*.java",
+         "WegramDefaultFolders.java", "WegramMenu.java", "MentionsAdapter.java", "wegram_local_folder_actions.xml",
          "wegram_input_edit_menu.xml", "wegram_quick_replies.xml", "wegram_display_reminders.xml", "wegram_tools.xml"),
         (Check("wegram_chat_preferences_test.py"), Check("wegram_birthday_preferences_test.py"),
          Check("managed_folder_test.py"), Check("wegram_input_menu_test.py"), Check("wegram_quick_reply_test.py", "gson"),
+         Check("wegram_local_folder_actions_test.py"), Check("wegram_settings_test.py"),
+         Check("wegram_quick_reply_composer_test.py"),
          Check("wegram_contact_folder_membership_test.py"), Check("account_deletion_test.py", "repo"))),
     "appearance-upgrade": Suite(
         ("Theme.java", "LauncherIconController.java", "AppStartReceiver.java", "AndroidManifest.xml",
@@ -291,8 +317,12 @@ def execute(check, jdk, jars):
     except subprocess.TimeoutExpired as error:
         output = decode_output(error.stdout or b"")
         return dict(result, status="FAIL", detail="host process timed out", output=output)
-    return dict(result, status="PASS" if process.returncode == 0 else "FAIL", exit_code=process.returncode,
-                seconds=round(time.monotonic() - start, 2), output=decode_output(process.stdout).strip())
+    output = decode_output(process.stdout).strip()
+    status = "PASS" if process.returncode == 0 else "FAIL"
+    if status == "PASS" and any(line.startswith("PARTIAL:") for line in output.splitlines()):
+        status = "PARTIAL"
+    return dict(result, status=status, exit_code=process.returncode,
+                seconds=round(time.monotonic() - start, 2), output=output)
 
 
 def decode_output(raw):

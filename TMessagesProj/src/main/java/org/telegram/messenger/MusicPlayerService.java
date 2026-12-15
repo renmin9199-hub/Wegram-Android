@@ -354,6 +354,27 @@ public class MusicPlayerService extends Service implements NotificationCenter.No
     }
 
     @SuppressLint("NewApi")
+    private boolean publishPlaybackNotification(Notification notification, boolean playing) {
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && foregroundServiceIsStarted) {
+                ((NotificationManager) getSystemService(NOTIFICATION_SERVICE)).notify(ID_NOTIFICATION, notification);
+            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S || playing) {
+                startForeground(ID_NOTIFICATION, notification);
+                foregroundServiceIsStarted = true;
+            } else {
+                stopForeground(false);
+                foregroundServiceIsStarted = false;
+                ((NotificationManager) getSystemService(NOTIFICATION_SERVICE)).notify(ID_NOTIFICATION, notification);
+            }
+            return true;
+        } catch (SecurityException | IllegalStateException e) {
+            FileLog.e(e);
+            // A denied first promotion must not leave a background service pretending to be active.
+            if (!foregroundServiceIsStarted) stopSelf();
+            return false;
+        }
+    }
+
     private void createNotification(MessageObject messageObject, boolean forBitmap) {
         String contentTitle = messageObject.getMusicTitle();
         String contentText = messageObject.getMusicAuthor();
@@ -549,23 +570,7 @@ public class MusicPlayerService extends Service implements NotificationCenter.No
 
             notification = bldr.build();
 
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                if (!foregroundServiceIsStarted) {
-                    foregroundServiceIsStarted = true;
-                    startForeground(ID_NOTIFICATION, notification);
-                } else {
-                    NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
-                    nm.notify(ID_NOTIFICATION, notification);
-                }
-            } else {
-                if (isPlaying) {
-                    startForeground(ID_NOTIFICATION, notification);
-                } else {
-                    stopForeground(false);
-                    NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
-                    nm.notify(ID_NOTIFICATION, notification);
-                }
-            }
+            if (!publishPlaybackNotification(notification, isPlaying)) return;
 
         } else {
             RemoteViews simpleContentView = new RemoteViews(getApplicationContext().getPackageName(), R.layout.player_small_notification);
@@ -659,7 +664,7 @@ public class MusicPlayerService extends Service implements NotificationCenter.No
                 notification.bigContentView.setTextViewText(R.id.player_album_title, audioInfo != null && !TextUtils.isEmpty(audioInfo.getAlbum()) ? audioInfo.getAlbum() : "");
             }
             notification.flags |= Notification.FLAG_ONGOING_EVENT;
-            startForeground(ID_NOTIFICATION, notification);
+            if (!publishPlaybackNotification(notification, true)) return;
         }
 
         if (remoteControlClient != null) {

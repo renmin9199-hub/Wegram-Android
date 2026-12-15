@@ -158,6 +158,7 @@ import org.telegram.ui.bots.BotLocation;
 import org.telegram.ui.bots.BotSensors;
 import org.telegram.ui.bots.BotShareSheet;
 import org.telegram.ui.bots.BotStorage;
+import org.telegram.ui.bots.BotStorageQueue;
 import org.telegram.ui.bots.BotWebViewSheet;
 import org.telegram.ui.bots.ChatAttachAlertBotWebViewLayout;
 import org.telegram.ui.bots.SetupEmojiStatusSheet;
@@ -222,8 +223,6 @@ public abstract class BotWebViewContainer extends FrameLayout implements Notific
         if (location != null) location.unlisten(notifyLocationChecked);
         location = null;
         downloads = null;
-        storage = null;
-        secureStorage = null;
     }
 
     private void bindDocumentLogin(int account) {
@@ -257,13 +256,13 @@ public abstract class BotWebViewContainer extends FrameLayout implements Notific
 
     private BottomSheet cameraBottomSheet;
     private boolean hasQRPending;
+    private WebRequestContext qrPermissionRequest;
     private String lastQrText;
 
     private BotBiometry biometry;
     private BotLocation location;
     private BotDownloads downloads;
-    private BotStorage storage;
-    private BotStorage secureStorage;
+    private StorageClient storageClient;
     public final boolean bot;
 
     private BotSensors sensors;
@@ -384,7 +383,7 @@ public abstract class BotWebViewContainer extends FrameLayout implements Notific
         preserving = false;
         if (bot) {
             bindDocumentLogin(currentAccount);
-            documentGeneration++;
+            retireDocument();
             restrictBridgeToOrigin = sameOrigin;
             trustedOrigin = sameOrigin ? getOriginHost(url) : null;
         }
@@ -405,7 +404,7 @@ public abstract class BotWebViewContainer extends FrameLayout implements Notific
             "window.TelegramWebviewProxy={postEvent:function(eventType,eventData){" +
                     "window." + BOT_WEB_MESSAGE_BRIDGE + ".postMessage(JSON.stringify({eventType:eventType,eventData:eventData}));" +
                     "}};";
-    private long documentGeneration;
+    private volatile long documentGeneration;
     private boolean restrictBridgeToOrigin;
 
     private static final class WebRequestContext {
@@ -707,7 +706,7 @@ public abstract class BotWebViewContainer extends FrameLayout implements Notific
     }
 
     public void setState(boolean loaded, String url) {
-        d("setState(" + loaded + ", " + url + ")");
+        d("setState");
         isPageLoaded = loaded;
         mUrl = url;
         updateKeyboardFocusable();
@@ -727,7 +726,7 @@ public abstract class BotWebViewContainer extends FrameLayout implements Notific
 
     public void setBotUser(TLRPC.User botUser) {
         if (this.botUser != null && (botUser == null || botUser.id != this.botUser.id)) {
-            documentGeneration++;
+            retireDocument();
             resetBotState();
         }
         this.botUser = botUser;
@@ -790,7 +789,7 @@ public abstract class BotWebViewContainer extends FrameLayout implements Notific
             data.put("slug", slug);
             data.put("status", status);
             notifyEvent("invoice_closed", data);
-            FileLog.d("invoice_closed " + data);
+            FileLog.d("invoice_closed");
 
             if (!ignoreCurrentCheck && Objects.equals(currentPaymentSlug, slug)) {
                 currentPaymentSlug = null;
@@ -816,7 +815,18 @@ public abstract class BotWebViewContainer extends FrameLayout implements Notific
     }
 
     public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
-        if (requestCode == REQUEST_CODE_WEB_PERMISSION) {
+        if (requestCode == REQUEST_CODE_QR_CAMERA_PERMISSION && qrPermissionRequest != null) {
+            WebRequestContext request = qrPermissionRequest;
+            qrPermissionRequest = null;
+            if (!isAttachedToWindow() || parentActivity == null || !isRequestContextCurrent(request)) {
+                hasQRPending = false;
+            } else if (grantResults != null && grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
+                openQrScanActivity();
+            } else {
+                hasQRPending = false;
+                notifyEvent(request, "scan_qr_popup_closed", new JSONObject());
+            }
+        } else if (requestCode == REQUEST_CODE_WEB_PERMISSION) {
             if (onPermissionsRequestResultCallback != null) {
                 onPermissionsRequestResultCallback.run();
                 onPermissionsRequestResultCallback = null;
@@ -1091,7 +1101,7 @@ public abstract class BotWebViewContainer extends FrameLayout implements Notific
         final BrowserHistory pageHistory = bot ? null : BrowserHistory.forAccount(currentAccount);
         if (bot) {
             bindDocumentLogin(currentAccount);
-            documentGeneration++;
+            retireDocument();
             restrictBridgeToOrigin = sameOrigin;
             trustedOrigin = sameOrigin ? getOriginHost(url) : null;
             if (webView != null) {
@@ -1141,6 +1151,8 @@ public abstract class BotWebViewContainer extends FrameLayout implements Notific
     protected void onDetachedFromWindow() {
         super.onDetachedFromWindow();
         d("detached");
+        cancelPendingQrPermission();
+        if (storageClient != null && storageClient.chooser != null) storageClient.chooser.dismiss();
 
         NotificationCenter.getGlobalInstance().removeObserver(this, NotificationCenter.didSetNewTheme);
         NotificationCenter.getGlobalInstance().removeObserver(this, NotificationCenter.onActivityResultReceived);
@@ -1149,13 +1161,21 @@ public abstract class BotWebViewContainer extends FrameLayout implements Notific
         Bulletin.removeDelegate(this);
     }
 
+    private void cancelPendingQrPermission() {
+        if (qrPermissionRequest != null) {
+            qrPermissionRequest = null;
+            hasQRPending = false;
+        }
+    }
+
     private boolean preserving;
     public void preserveWebView() {
+        cancelPendingQrPermission();
         d("preserveWebView");
         preserving = true;
         if (bot) {
             notifyEvent("visibility_changed", obj("is_visible", false));
-            documentGeneration++;
+            retireDocument();
         }
         if (webView != null) {
             webView.setContainers(null, null);
@@ -1170,6 +1190,11 @@ public abstract class BotWebViewContainer extends FrameLayout implements Notific
     }
 
     public void destroyWebView() {
+        cancelPendingQrPermission();
+        if (bot) {
+            retireDocument();
+            documentLogin = null;
+        }
         d("destroyWebView preserving=" + preserving);
         if (webView != null) {
             if (webView.getParent() != null) {
@@ -1185,12 +1210,6 @@ public abstract class BotWebViewContainer extends FrameLayout implements Notific
             if (biometry != null) {
                 biometry = null;
             }
-            if (storage != null) {
-                storage = null;
-            }
-            if (secureStorage != null) {
-                secureStorage = null;
-            }
             if (location != null) {
                 location.unlisten(this.notifyLocationChecked);
                 location = null;
@@ -1200,6 +1219,7 @@ public abstract class BotWebViewContainer extends FrameLayout implements Notific
     }
 
     public void resetWebView() {
+        if (bot) retireDocument();
         webView = null;
     }
 
@@ -1386,7 +1406,7 @@ public abstract class BotWebViewContainer extends FrameLayout implements Notific
             }
         }
 
-        d("onWebEventReceived " + type + " " + data);
+        d("onWebEventReceived");
         switch (type) {
             case "actionBarColor":
             case "navigationBarColor": {
@@ -1428,7 +1448,7 @@ public abstract class BotWebViewContainer extends FrameLayout implements Notific
                 break;
             }
             case "siteName": {
-                d("siteName " + data);
+                d("siteName");
                 if (webView != null) {
                     webView.lastSiteName = data;
                     webView.saveHistory();
@@ -1436,7 +1456,7 @@ public abstract class BotWebViewContainer extends FrameLayout implements Notific
                 break;
             }
             case "oauth_request": {
-                d("oauth_request " + data);
+                d("oauth_request");
                 if (webView == null) return;
                 final String origin = getOriginHost();
                 if (TextUtils.isEmpty(origin)) return;
@@ -1698,6 +1718,7 @@ public abstract class BotWebViewContainer extends FrameLayout implements Notific
                 break;
             }
             case "web_app_close_scan_qr_popup": {
+                cancelPendingQrPermission();
                 if (hasQRPending && cameraBottomSheet != null) {
                     cameraBottomSheet.dismiss();
                 }
@@ -1714,27 +1735,15 @@ public abstract class BotWebViewContainer extends FrameLayout implements Notific
                     hasQRPending = true;
 
                     if (Build.VERSION.SDK_INT >= 23 && parentActivity.checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
-                        NotificationCenter.getGlobalInstance().addObserver(new NotificationCenter.NotificationCenterDelegate() {
-                            @Override
-                            public void didReceivedNotification(int id, int account, Object... args) {
-                                if (id == NotificationCenter.onRequestPermissionResultReceived) {
-                                    int requestCode = (int) args[0];
-                                    // String[] permissions = (String[]) args[1];
-                                    int[] grantResults = (int[]) args[2];
-
-                                    if (requestCode == REQUEST_CODE_QR_CAMERA_PERMISSION) {
-                                        NotificationCenter.getGlobalInstance().removeObserver(this, NotificationCenter.onRequestPermissionResultReceived);
-
-                                        if (grantResults[0] == PackageManager.PERMISSION_GRANTED) {
-                                            openQrScanActivity();
-                                        } else {
-                                            notifyEvent(requestContext, "scan_qr_popup_closed", new JSONObject());
-                                        }
-                                    }
-                                }
-                            }
-                        }, NotificationCenter.onRequestPermissionResultReceived);
-                        parentActivity.requestPermissions(new String[]{Manifest.permission.CAMERA}, REQUEST_CODE_QR_CAMERA_PERMISSION);
+                        // The attached container already observes permission results.
+                        qrPermissionRequest = requestContext;
+                        try {
+                            parentActivity.requestPermissions(new String[]{Manifest.permission.CAMERA}, REQUEST_CODE_QR_CAMERA_PERMISSION);
+                        } catch (RuntimeException e) {
+                            cancelPendingQrPermission();
+                            notifyEvent(requestContext, "scan_qr_popup_closed", new JSONObject());
+                            FileLog.e(e);
+                        }
                         return;
                     }
 
@@ -2995,46 +3004,16 @@ public abstract class BotWebViewContainer extends FrameLayout implements Notific
                 }
                 break;
             }
-            case "web_app_device_storage_save_key": {
-                if (botUser == null) return;
-                if (storage == null) storage = new BotStorage(getContext(), currentAccount, UserConfig.getInstance(currentAccount).getClientUserId(), botUser.id, false);
-                setStorageKey(requestContext, storage, eventData, "device_storage_key_saved", "device_storage_failed");
-                break;
-            }
-            case "web_app_device_storage_get_key": {
-                if (botUser == null) return;
-                if (storage == null) storage = new BotStorage(getContext(), currentAccount, UserConfig.getInstance(currentAccount).getClientUserId(), botUser.id, false);
-                getStorageKey(requestContext, storage, eventData, "device_storage_key_received", "device_storage_failed");
-                break;
-            }
-            case "web_app_device_storage_clear": {
-                if (botUser == null) return;
-                if (storage == null) storage = new BotStorage(getContext(), currentAccount, UserConfig.getInstance(currentAccount).getClientUserId(), botUser.id, false);
-                clearStorageKey(requestContext, storage, eventData, "device_storage_cleared", "device_storage_failed");
-                break;
-            }
-            case "web_app_secure_storage_save_key": {
-                if (botUser == null) return;
-                if (secureStorage == null) secureStorage = new BotStorage(getContext(), currentAccount, UserConfig.getInstance(currentAccount).getClientUserId(), botUser.id, true);
-                setStorageKey(requestContext, secureStorage, eventData, "secure_storage_key_saved", "secure_storage_failed");
-                break;
-            }
-            case "web_app_secure_storage_get_key": {
-                if (botUser == null) return;
-                if (secureStorage == null) secureStorage = new BotStorage(getContext(), currentAccount, UserConfig.getInstance(currentAccount).getClientUserId(), botUser.id, true);
-                getStorageKey(requestContext, secureStorage, eventData, "secure_storage_key_received", "secure_storage_failed");
-                break;
-            }
-            case "web_app_secure_storage_clear": {
-                if (botUser == null) return;
-                if (secureStorage == null) secureStorage = new BotStorage(getContext(), currentAccount, UserConfig.getInstance(currentAccount).getClientUserId(), botUser.id, true);
-                clearStorageKey(requestContext, secureStorage, eventData, "secure_storage_cleared", "secure_storage_cleared");
-                break;
-            }
+            case "web_app_device_storage_save_key":
+            case "web_app_device_storage_get_key":
+            case "web_app_device_storage_clear":
+            case "web_app_secure_storage_save_key":
+            case "web_app_secure_storage_get_key":
+            case "web_app_secure_storage_clear":
             case "web_app_secure_storage_restore_key": {
-                if (botUser == null) return;
-                if (secureStorage == null) secureStorage = new BotStorage(getContext(), currentAccount, UserConfig.getInstance(currentAccount).getClientUserId(), botUser.id, true);
-                restoreStorageKey(requestContext, secureStorage, eventData, "secure_storage_key_restored", "secure_storage_failed");
+                if (botUser == null || documentLogin == null || !documentLogin.isCurrent()) return;
+                if (storageClient == null) storageClient = new StorageClient(requestContext);
+                storageClient.submit(eventType, eventData);
                 break;
             }
             case "web_app_hide_keyboard": {
@@ -3263,160 +3242,68 @@ public abstract class BotWebViewContainer extends FrameLayout implements Notific
         }
     }
 
-    private void setStorageKey(WebRequestContext requestContext, BotStorage storage, String eventData, String eventSuccess, String eventFail) {
-        if (storage == null || botUser == null) return;
-        String req_id = "";
-        JSONObject o;
-        try {
-            o = new JSONObject(eventData);
-            req_id = o.getString("req_id");
-        } catch (Exception e) {
-            FileLog.e(e);
-            if (!TextUtils.isEmpty(req_id)) {
-                notifyEvent(requestContext, eventFail, obj("req_id", req_id, "error", "UNKNOWN_ERROR"));
-            }
-            return;
-        }
-        String key;
-        try {
-            key = o.optString("key");
-        } catch (Exception e) {
-            notifyEvent(requestContext, eventFail, obj("req_id", req_id, "error", "KEY_INVALID"));
-            return;
-        }
-        if (key == null) {
-            notifyEvent(requestContext, eventFail, obj("req_id", req_id, "error", "KEY_INVALID"));
-            return;
-        }
-        String value;
-        try {
-            value = o.optString("value");
-        } catch (Exception e) {
-            notifyEvent(requestContext, eventFail, obj("req_id", req_id, "error", "VALUE_INVALID"));
-            return;
-        }
-        try {
-            storage.setKey(key, value);
-        } catch (RuntimeException e) {
-            notifyEvent(requestContext, eventFail, obj("req_id", req_id, "error", e.getMessage()));
-            return;
-        }
-        notifyEvent(requestContext, eventSuccess, obj("req_id", req_id));
-    }
-
-    private void getStorageKey(WebRequestContext requestContext, BotStorage storage, String eventData, String eventSuccess, String eventFail) {
-        if (storage == null || botUser == null) return;
-        String req_id = "";
-        JSONObject o;
-        try {
-            o = new JSONObject(eventData);
-            req_id = o.getString("req_id");
-        } catch (Exception e) {
-            FileLog.e(e);
-            if (!TextUtils.isEmpty(req_id)) {
-                notifyEvent(requestContext, eventFail, obj("req_id", req_id, "error", "UNKNOWN_ERROR"));
-            }
-            return;
-        }
-        String key;
-        try {
-            key = o.optString("key");
-        } catch (Exception e) {
-            notifyEvent(requestContext, eventFail, obj("req_id", req_id, "error", "KEY_INVALID"));
-            return;
-        }
-        if (key == null) {
-            notifyEvent(requestContext, eventFail, obj("req_id", req_id, "error", "KEY_INVALID"));
-            return;
-        }
-        try {
-            Pair<String, Boolean> pair = storage.getKey(key);
-            if (storage.secured && pair.first == null) {
-                notifyEvent(requestContext, eventSuccess, obj("req_id", req_id, "value", pair.first, "can_restore", pair.second));
-            } else {
-                notifyEvent(requestContext, eventSuccess, obj("req_id", req_id, "value", pair.first));
-            }
-        } catch (RuntimeException e) {
-            notifyEvent(requestContext, eventFail, obj("req_id", req_id, "error", e.getMessage()));
+    private void retireDocument() {
+        documentGeneration++;
+        StorageClient previous = storageClient;
+        storageClient = null;
+        if (previous != null) {
+            BotStorageQueue.shared().cancel(previous);
+            if (previous.chooser != null) previous.chooser.dismiss();
         }
     }
 
-    private void restoreStorageKey(WebRequestContext requestContext, BotStorage storage, String eventData, String eventSuccess, String eventFail) {
-        if (storage == null || botUser == null) return;
-        String req_id = "";
-        JSONObject o;
-        try {
-            o = new JSONObject(eventData);
-            req_id = o.getString("req_id");
-        } catch (Exception e) {
-            FileLog.e(e);
-            if (!TextUtils.isEmpty(req_id)) {
-                notifyEvent(requestContext, eventFail, obj("req_id", req_id, "error", "UNKNOWN_ERROR"));
+    /** One bridge per document. The worker never reads a WebView or the selected account. */
+    private final class StorageClient implements BotStorageQueue.Client {
+        private final WebRequestContext context;
+        private final LocalAccountSession login = documentLogin;
+        private final long botId = botUser.id;
+        private BotStorage device, secure;
+        private BottomSheet chooser;
+
+        StorageClient(WebRequestContext context) {
+            this.context = context;
+        }
+
+        void submit(String type, String data) {
+            if (!isCurrent()) return;
+            boolean secured = type.startsWith("web_app_secure_storage_");
+            BotStorage store = secured ? secure : device;
+            if (store == null) {
+                store = new BotStorage(ApplicationLoader.applicationContext, login.account(), login.owner(), botId, secured);
+                if (secured) secure = store;
+                else device = store;
             }
-            return;
+            BotStorageQueue.shared().submit(this, login, store, type, data);
         }
-        String key;
-        try {
-            key = o.optString("key");
-        } catch (Exception e) {
-            notifyEvent(requestContext, eventFail, obj("req_id", req_id, "error", "KEY_INVALID"));
-            return;
+
+        @Override public boolean isCurrent() {
+            return storageClient == this && !preserving && webView != null && login.equals(documentLogin)
+                    && currentAccount == login.account() && botUser != null && botUser.id == botId
+                    && isRequestContextCurrent(context);
         }
-        if (key == null) {
-            notifyEvent(requestContext, eventFail, obj("req_id", req_id, "error", "KEY_INVALID"));
-            return;
+
+        @Override public void reply(String event, String json) {
+            // doOnIdle can run after a navigation or a slot change. Check again at delivery.
+            NotificationCenter.getInstance(login.account()).doOnIdle(() -> {
+                if (isCurrent() && context.webView.botWebViewContainer == BotWebViewContainer.this) {
+                    context.webView.evaluateJS("window.Telegram.WebView.receiveEvent('" + event + "', " + json + ");");
+                }
+            });
         }
-        final List<BotStorage.StorageConfig> storages;
-        try {
-            storages = storage.getStoragesWithKey(key);
-        } catch (Exception e) {
-            notifyEvent(requestContext, eventFail, obj("req_id", req_id, "error", e.getMessage()));
-            return;
-        }
-        if (storages.isEmpty()) {
-            notifyEvent(requestContext, eventFail, obj("req_id", req_id, "error", "RESTORE_UNAVAILABLE"));
-            return;
-        }
-        final String f_req_id = req_id;
-        storage.showChooseStorage(getContext(), storages, selected -> {
-            if (!isRequestContextCurrent(requestContext)) return;
-            if (selected == null) {
-                notifyEvent(requestContext, eventFail, obj("req_id", f_req_id, "error", "RESTORE_CANCELLED"));
+
+        @Override public void choose(List<BotStorage.StorageConfig> choices, java.util.function.Consumer<String> chosen) {
+            Activity activity = AndroidUtilities.findActivity(getContext());
+            if (!isCurrent() || !isAttachedToWindow() || UserConfig.selectedAccount != login.account()
+                    || activity == null || activity.isFinishing() || activity.isDestroyed()) {
+                chosen.accept(null);
                 return;
             }
-            final String restoredValue;
-            try {
-                storage.restoreFrom(selected);
-                restoredValue = storage.getKey(key).first;
-            } catch (Exception e) {
-                notifyEvent(requestContext, eventFail, obj("req_id", f_req_id, "error", e.getMessage()));
-                return;
-            }
-            notifyEvent(requestContext, eventSuccess, obj("req_id", f_req_id, "value", restoredValue));
-        });
-    }
-
-    private void clearStorageKey(WebRequestContext requestContext, BotStorage storage, String eventData, String eventSuccess, String eventFail) {
-        if (storage == null || botUser == null) return;
-        String req_id = "";
-        JSONObject o;
-        try {
-            o = new JSONObject(eventData);
-            req_id = o.getString("req_id");
-        } catch (Exception e) {
-            FileLog.e(e);
-            if (!TextUtils.isEmpty(req_id)) {
-                notifyEvent(requestContext, eventFail, obj("req_id", req_id, "error", "UNKNOWN_ERROR"));
-            }
-            return;
+            chooser = secure.showChooseStorage(getContext(), choices, selected -> {
+                chooser = null;
+                chosen.accept(isCurrent() && isAttachedToWindow() && UserConfig.selectedAccount == login.account()
+                        ? selected : null);
+            });
         }
-        try {
-            storage.clear();
-        } catch (RuntimeException e) {
-            notifyEvent(requestContext, eventFail, obj("req_id", req_id, "error", e.getMessage()));
-            return;
-        }
-        notifyEvent(requestContext, eventSuccess, obj("req_id", req_id));
     }
 
     private final Rect lastInsets = new Rect(0, 0, 0, 0);
@@ -3611,7 +3498,7 @@ public abstract class BotWebViewContainer extends FrameLayout implements Notific
     }
 
     public static class BotWebViewProxy {
-        public BotWebViewContainer container;
+        public volatile BotWebViewContainer container;
         public BotWebViewProxy(BotWebViewContainer container) {
             this.container = container;
         }
@@ -3622,14 +3509,16 @@ public abstract class BotWebViewContainer extends FrameLayout implements Notific
         @JavascriptInterface
         public void postEvent(String eventType, String eventData) {
             try {
-                if (container == null) {
+                final BotWebViewContainer target = container;
+                if (target == null) {
                     FileLog.d("webviewproxy.postEvent: no container");
                     return;
                 }
+                final long generation = target.documentGeneration;
                 AndroidUtilities.runOnUIThread(() -> {
                     try {
-                        if (container == null) return;
-                        container.onEventReceived(this, container.createRequestContext(), eventType, eventData);
+                        if (container != target || generation != target.documentGeneration) return;
+                        target.onEventReceived(this, target.createRequestContext(), eventType, eventData);
                     } catch (Exception e2) {
                         FileLog.e(e2);
                     }
@@ -4194,7 +4083,7 @@ public abstract class BotWebViewContainer extends FrameLayout implements Notific
                 @Nullable
                 @Override
                 public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
-                    d("shouldInterceptRequest " + (request == null ? null : request.getUrl()));
+                    d("shouldInterceptRequest");
                     if (request != null && isTonsite(request.getUrl())) {
                         d("proxying ton");
                         firstRequest = false;
@@ -4224,7 +4113,7 @@ public abstract class BotWebViewContainer extends FrameLayout implements Notific
                                     for (String val : e.getValue()) {
                                         if (val == null) continue;
                                         if (!("unsafe-none".equals(val.toLowerCase()) || "same-site".equals(val.toLowerCase()))) {
-                                            d("<!> dangerous header CORS policy: " + key + ": " + val + " from " + request.getMethod() + " " + request.getUrl());
+                                            d("Unexpected CORS policy");
                                             dangerousUrl = true;
                                             AndroidUtilities.runOnUIThread(() -> {
                                                 if (botWebViewContainer != null) {
@@ -4276,7 +4165,7 @@ public abstract class BotWebViewContainer extends FrameLayout implements Notific
                         MyWebView.this.whenPageLoaded = null;
                         callback.run();
                     }
-                    d("onPageCommitVisible " + url);
+                    d("onPageCommitVisible");
                     if (bot
                             && !WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)
                             && botWebViewContainer != null
@@ -4304,7 +4193,7 @@ public abstract class BotWebViewContainer extends FrameLayout implements Notific
                         currentHistoryEntry.meta = WebMetadataCache.WebMetadata.from(MyWebView.this);
                         if (browserHistory != null) browserHistory.pushHistory(currentHistoryEntry);
                     }
-                    d("doUpdateVisitedHistory " + url + " " + isReload);
+                    d("doUpdateVisitedHistory");
                     if (botWebViewContainer != null) {
                         botWebViewContainer.onURLChanged(dangerousUrl ? urlFallback : url, !canGoBack(), !canGoForward());
                     }
@@ -4314,7 +4203,7 @@ public abstract class BotWebViewContainer extends FrameLayout implements Notific
                 @Nullable
                 @Override
                 public WebResourceResponse shouldInterceptRequest(WebView view, String url) {
-                    d("shouldInterceptRequest " + url);
+                    d("shouldInterceptRequest");
                     if (isTonsite(url)) {
                         d("proxying ton");
                         return proxyTON("GET", url, null);
@@ -4383,7 +4272,7 @@ public abstract class BotWebViewContainer extends FrameLayout implements Notific
                     Uri uriNew = Uri.parse(url);
                     if (!bot) {
                         if (Browser.openInExternalApp(context, url, true)) {
-                            d("shouldOverrideUrlLoading("+url+") = true (openInExternalBrowser)");
+                            d("shouldOverrideUrlLoading: external browser");
                             if (!isPageLoaded && !canGoBack()) {
                                 if (botWebViewContainer.delegate != null) {
                                     botWebViewContainer.delegate.onInstantClose();
@@ -4397,17 +4286,21 @@ public abstract class BotWebViewContainer extends FrameLayout implements Notific
                         if (url.startsWith("intent://") || uriNew != null && uriNew.getScheme() != null && uriNew.getScheme().equalsIgnoreCase("intent")) {
                             try {
                                 final Intent intent = Intent.parseUri(uriNew.toString(), Intent.URI_INTENT_SCHEME);
-                                final String fallbackUrl = intent.getStringExtra("browser_fallback_url");
-                                if (!TextUtils.isEmpty(fallbackUrl)) {
-                                    loadUrl(fallbackUrl);
-                                    return true;
+                                Uri fallback = Browser.webFallback(intent);
+                                if (fallback != null) {
+                                    if (Browser.shouldUseExternalBrowserForCleartext(fallback)) {
+                                        Browser.openInExternalBrowser(context, Browser.withoutWebAuthTokens(fallback).toString(), false);
+                                    } else {
+                                        loadUrl(fallback.toString());
+                                    }
                                 }
-                            } catch (Exception e) {
-                                FileLog.e(e);
+                            } catch (Exception ignored) {
+                                d("Invalid browser fallback");
                             }
+                            return true;
                         }
                         if (uriNew != null && uriNew.getScheme() != null && !("https".equals(uriNew.getScheme()) || "http".equals(uriNew.getScheme()) || "tonsite".equals(uriNew.getScheme()))) {
-                            d("shouldOverrideUrlLoading("+url+") = true (browser open)");
+                            d("shouldOverrideUrlLoading: browser");
                             Browser.openUrl(getContext(), uriNew);
                             return true;
                         }
@@ -4432,13 +4325,13 @@ public abstract class BotWebViewContainer extends FrameLayout implements Notific
                             }
                             botWebViewContainerLocal.onOpenUri(uriNew);
                         }
-                        d("shouldOverrideUrlLoading("+url+") = true");
+                        d("shouldOverrideUrlLoading: handled");
                         return true;
                     }
                     if (uriNew != null) {
                         currentUrl = uriNew.toString();
                     }
-                    d("shouldOverrideUrlLoading("+url+") = false");
+                    d("shouldOverrideUrlLoading: continue");
                     return false;
                 }
 
@@ -4451,7 +4344,7 @@ public abstract class BotWebViewContainer extends FrameLayout implements Notific
                 @Override
                 public void onPageStarted(WebView view, String url, Bitmap favicon) {
                     if (bot && botWebViewContainer != null) {
-                        botWebViewContainer.documentGeneration++;
+                        botWebViewContainer.retireDocument();
                     }
                     if (botWebViewContainer == null || !botWebViewContainer.isVerifyingAge()) {
                         getSettings().setMediaPlaybackRequiresUserGesture(true);
@@ -4466,7 +4359,7 @@ public abstract class BotWebViewContainer extends FrameLayout implements Notific
                     lastActionBarColorGot = false;
                     lastBackgroundColorGot = false;
                     lastFaviconGot = false;
-                    d("onPageStarted " + url);
+                    d("onPageStarted");
                     if (botWebViewContainer != null && errorShown && (errorShownAt == null || !TextUtils.equals(errorShownAt, url))) {
                         AndroidUtilities.runOnUIThread(resetErrorRunnable, 40);
                     }
@@ -4519,7 +4412,7 @@ public abstract class BotWebViewContainer extends FrameLayout implements Notific
                 @Override
                 public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                        d("onReceivedError: " + error.getErrorCode() + " " + error.getDescription());
+                        d("onReceivedError" + ": " + error.getErrorCode());
                         if (botWebViewContainer != null && (request == null || request.isForMainFrame())) {
                             AndroidUtilities.cancelRunOnUIThread(resetErrorRunnable);
                             lastSiteName = null;
@@ -4538,7 +4431,7 @@ public abstract class BotWebViewContainer extends FrameLayout implements Notific
 
                 @Override
                 public void onReceivedError(WebView view, int errorCode, String description, String failingUrl) {
-                    d("onReceivedError: " + errorCode + " " + description + " url=" + failingUrl);
+                    d("onReceivedError" + ": " + errorCode);
                     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) {
                         if (botWebViewContainer != null) {
                             AndroidUtilities.cancelRunOnUIThread(resetErrorRunnable);
@@ -4559,7 +4452,7 @@ public abstract class BotWebViewContainer extends FrameLayout implements Notific
                 @Override
                 public void onReceivedHttpError(WebView view, WebResourceRequest request, WebResourceResponse errorResponse) {
                     super.onReceivedHttpError(view, request, errorResponse);
-                    d("onReceivedHttpError: statusCode=" + (errorResponse == null ? null : errorResponse.getStatusCode()) + " request=" + (request == null ? null : request.getUrl()));
+                    d("onReceivedHttpError" + ": " + (errorResponse == null ? null : errorResponse.getStatusCode()));
                     if (botWebViewContainer != null && (request == null || request.isForMainFrame()) && errorResponse != null && TextUtils.isEmpty(errorResponse.getMimeType())) {
                         AndroidUtilities.cancelRunOnUIThread(resetErrorRunnable);
                         lastSiteName = null;
@@ -4576,7 +4469,7 @@ public abstract class BotWebViewContainer extends FrameLayout implements Notific
 
                 @Override
                 public void onReceivedSslError(WebView view, SslErrorHandler handler, SslError error) {
-                    d("onReceivedSslError: error="+error+" url=" + (error == null ? null : error.getUrl()));
+                    d("onReceivedSslError");
                     handler.cancel();
                     super.onReceivedSslError(view, handler, error);
                 }
@@ -4726,7 +4619,7 @@ public abstract class BotWebViewContainer extends FrameLayout implements Notific
 
                 @Override
                 public void onReceivedTitle(WebView view, String title) {
-                    d("onReceivedTitle title=" + title);
+                    d("onReceivedTitle");
                     if (!errorShown) {
                         lastTitleGot = true;
                         lastTitle = title;
@@ -4739,7 +4632,7 @@ public abstract class BotWebViewContainer extends FrameLayout implements Notific
 
                 @Override
                 public void onReceivedTouchIconUrl(WebView view, String url, boolean precomposed) {
-                    d("onReceivedTouchIconUrl url=" + url + " precomposed=" + precomposed);
+                    d("onReceivedTouchIconUrl");
                     super.onReceivedTouchIconUrl(view, url, precomposed);
                 }
 
@@ -4937,7 +4830,7 @@ public abstract class BotWebViewContainer extends FrameLayout implements Notific
                         request.deny();
                         return;
                     }
-                    d("onPermissionRequest " + request);
+                    d("onPermissionRequest");
 
                     final String name = bot ? UserObject.getUserName(botWebViewContainer.botUser) : AndroidUtilities.getHostAuthority(getUrl());
                     String[] resources = request.getResources();
@@ -5097,7 +4990,7 @@ public abstract class BotWebViewContainer extends FrameLayout implements Notific
 
                     @Override
                     public void onDownloadStart(String url, String userAgent, String contentDisposition, String mimeType, long contentLength) {
-                        d("onDownloadStart " + url + " " + userAgent + " " + contentDisposition + " " + mimeType + " " + contentLength);
+                        d("onDownloadStart");
                         try {
                             if (url.startsWith("blob:")) {
                                 // we can't get blob binary from webview :(
@@ -5350,7 +5243,7 @@ public abstract class BotWebViewContainer extends FrameLayout implements Notific
 //            }
             url = tonsite2magic(url);
             currentUrl = url;
-            d("loadUrl " + url);
+            d("loadUrl");
             super.loadUrl(url);
             if (botWebViewContainer != null) {
                 botWebViewContainer.onURLChanged(dangerousUrl ? urlFallback : url, !canGoBack(), !canGoForward());
@@ -5369,7 +5262,7 @@ public abstract class BotWebViewContainer extends FrameLayout implements Notific
             openedByUrl = url;
             url = tonsite2magic(url);
             currentUrl = url;
-            d("loadUrl " + url + " " + additionalHttpHeaders);
+            d("loadUrl with headers");
             super.loadUrl(url, additionalHttpHeaders);
             if (botWebViewContainer != null) {
                 botWebViewContainer.onURLChanged(dangerousUrl ? urlFallback : url, !canGoBack(), !canGoForward());
@@ -5387,7 +5280,7 @@ public abstract class BotWebViewContainer extends FrameLayout implements Notific
             openedByUrl = url;
             url = tonsite2magic(url);
             currentUrl = url;
-            d("loadUrl " + url + " with cached meta");
+            d("loadUrl with cached metadata");
             super.loadUrl(url);
             if (botWebViewContainer != null) {
                 botWebViewContainer.onURLChanged(dangerousUrl ? urlFallback : url, !canGoBack(), !canGoForward());
@@ -5448,14 +5341,14 @@ public abstract class BotWebViewContainer extends FrameLayout implements Notific
         @Override
         public void loadData(@NonNull String data, @Nullable String mimeType, @Nullable String encoding) {
             openedByUrl = null;
-            d("loadData " + data + " " + mimeType + " " + encoding);
+            d("loadData");
             super.loadData(data, mimeType, encoding);
         }
 
         @Override
         public void loadDataWithBaseURL(@Nullable String baseUrl, @NonNull String data, @Nullable String mimeType, @Nullable String encoding, @Nullable String historyUrl) {
             openedByUrl = null;
-            d("loadDataWithBaseURL " + baseUrl + " " + data + " " + mimeType + " " + encoding + " " + historyUrl);
+            d("loadDataWithBaseURL");
             super.loadDataWithBaseURL(baseUrl, data, mimeType, encoding, historyUrl);
         }
 
@@ -5473,7 +5366,7 @@ public abstract class BotWebViewContainer extends FrameLayout implements Notific
 
         @Override
         public void postUrl(@NonNull String url, @NonNull byte[] postData) {
-            d("postUrl " + url + " " + postData);
+            d("postUrl");
             super.postUrl(url, postData);
         }
 

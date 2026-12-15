@@ -214,6 +214,8 @@ public class WebviewActivity extends BaseFragment {
         AndroidUtilities.checkAndroidTheme(context, true);
         webView = new AccountWebView(context, currentAccount);
         webView.getSettings().setJavaScriptEnabled(true);
+        webView.getSettings().setAllowFileAccess(false);
+        webView.getSettings().setAllowContentAccess(false);
         webView.getSettings().setDomStorageEnabled(true);
 
         fragmentView = new FrameLayout(context);
@@ -228,7 +230,8 @@ public class WebviewActivity extends BaseFragment {
         }
 
         if (Build.VERSION.SDK_INT >= 21) {
-            webView.getSettings().setMixedContentMode(WebSettings.MIXED_CONTENT_ALWAYS_ALLOW);
+            webView.getSettings().setMixedContentMode(org.telegram.messenger.BuildConfig.WEGRAM_PLAY_RELEASE
+                    ? WebSettings.MIXED_CONTENT_NEVER_ALLOW : WebSettings.MIXED_CONTENT_ALWAYS_ALLOW);
             webView.enableThirdPartyCookies(false);
             if (type == TYPE_GAME) {
                 webView.addJavascriptInterface(new TelegramWebviewProxy(), "TelegramWebviewProxy");

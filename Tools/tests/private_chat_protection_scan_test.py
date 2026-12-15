@@ -21,6 +21,7 @@ FRAGMENTS = (
     "private static long retryDeadline(",
     "private static void cancelRateLimitWake(",
     "private static void scheduleRateLimitWake(",
+    "private static void deferReadRetry(",
     "private static void drain(",
     "private static boolean isEnabled(",
     "private static boolean isIncoming(",
@@ -34,6 +35,9 @@ FRAGMENTS = (
     "private static boolean sessionMatches(",
     "private static boolean stillAllowed(",
     "private static Status authorityFailed(",
+    "private static void deleteHistoryPage(",
+    "private static void afterHistoryRemoval(",
+    "private static void blockAfterDelete(",
     "private static void send(Work work, TLObject request, Utilities.Callback<TLObject> completion)",
     "private static void send(Work work, TLObject request, Function",
     "private static Status interruptedStatus(",
@@ -119,6 +123,11 @@ FIXTURE = """
         void respond(Error error) { requests.getLast().accept(error == null ? new TLObject() : null, error); }
     }
     static final class TLRPC {
+        static class InputPeer {}
+        static class TL_contacts_block extends TLObject { InputPeer id; }
+        static class TL_boolTrue extends TLObject {}
+        static class TL_boolFalse extends TLObject {}
+        static class TL_messages_affectedHistory extends TLObject { int offset, pts, pts_count; }
         static class Peer { long user_id; }
         static final class TL_peerUser extends Peer {}
         static final class TL_peerChannel extends Peer {}
@@ -150,6 +159,13 @@ FIXTURE = """
         static long getDialogId(TLRPC.Message message) { return message.peer_id.user_id; }
     }
     static final class MessagesController {
+        static int cleared, blocked;
+        static TLObject makeDeleteHistoryRequest(TLRPC.InputPeer peer, int bound, boolean justClear, boolean revoke) {
+            check(bound == 100 && !justClear && !revoke, "keep original single-sided history bound");
+            return new TLObject();
+        }
+        void applyAcknowledgedDeletedPrivateDialogRemoval(long peer, int bound) { cleared++; }
+        void applyAcknowledgedPeerBlock(long peer) { blocked++; }
         static MessagesController getInstance(int account) { return nullSafeController; }
         static final MessagesController nullSafeController = new MessagesController();
         TLRPC.User getUser(long peer) { return null; }
@@ -180,6 +196,12 @@ FIXTURE = """
         }
     }
     static final class MessagesStorage {
+        static MessagesStorage getInstance(int account) { return slots[account]; }
+        Utilities.Callback<Boolean> removal;
+        void deleteAcknowledgedProtectedDialogIfUnchanged(long owner, long session, long peer, int bound) {
+            check(peer == 99 && bound == 100 && session == UserConfig.slots[0].session, "scope local deletion");
+        }
+        void checkDeletedPrivateDialogRemoved(long peer, Utilities.Callback<Boolean> callback) { removal = callback; }
         static final MessagesStorage[] slots = {new MessagesStorage(), new MessagesStorage()};
         static MessagesStorage getInstanceIfCreated(int account) { return slots[account]; }
         final List<Long> acknowledged = new ArrayList<>();
@@ -208,7 +230,15 @@ FIXTURE = """
         }
     }
     enum Status { PENDING, FAILED, SUCCESS, PARTIAL }
-    enum Action { DELETE_MESSAGES }
+    static class AndroidUtilities { static void runOnUIThread(Runnable r) { r.run(); } }
+    static class WegramUnreplied {
+        static void historyRemoved(int account, long owner, long session, long peer, int bound) {
+            check(peer == 99 && bound == 100, "unreplied history stays bounded");
+        }
+    }
+    static void applyPts(Key key, int pts, int count) {}
+    static TLRPC.InputPeer getPeer(Work work) { return new TLRPC.InputPeer(); }
+    enum Action { DELETE_MESSAGES, DELETE_CHAT, BLOCK_AND_DELETE_CHAT }
     record Match() {}
     record HistoryEntry(long peer, int msg, int date, String name, String username, Action action,
                         Match match, Status status, long attempt) {}
@@ -357,6 +387,79 @@ FIXTURE = """
                 "inexact late responses cannot authorize deletion");
     }
 
+    static void testRetryAndRemoval() {
+        var storage = MessagesStorage.slots[0];
+        var network = ConnectionsManager.managers[0];
+        storage.loading = null;
+        changeForeground(0, false);
+        storage.reply(row(90, 120, 0, false, true));
+        pump();
+        int loads = storage.loads;
+        now += RPC_TIMEOUT_MS;
+        pump();
+        check(storage.loads == loads + 1 && storage.cursor == 0, "missing user retried while still online");
+        storage.reply(row(90, 120, 0, false, true));
+        pump();
+        now += RPC_TIMEOUT_MS * 2;
+        pump();
+        check(storage.loads == loads + 1, "no infinite retry of unresolved user");
+        wakeInbox(0);
+        pump();
+        storage.reply(row(91, 120, 0, false, false));
+        pump();
+        send(active, new TLObject(), raw -> new HashSet<>(), ignored -> { throw new AssertionError("timeout"); });
+        pump();
+        now += RPC_TIMEOUT_MS;
+        pump();
+        now += RPC_TIMEOUT_MS;
+        pump();
+        check(storage.loading != null && storage.cursor == 0, "read-only timeout gets one rescan");
+        storage.reply();
+        pump();
+        for (boolean block : new boolean[]{false, true}) {
+            for (boolean removed : new boolean[]{false, true}) {
+                snapshots[0].settings.action = block ? Action.BLOCK_AND_DELETE_CHAT : Action.DELETE_CHAT;
+                wakeInbox(0);
+                pump();
+                storage.reply(row(100, 120, 0, false, false));
+                pump();
+                int prior = receipts.size(), cleared = MessagesController.cleared, blocked = MessagesController.blocked;
+                int sent = network.requests.size();
+                active.maxMessageId = 100;
+                active.reserved = true;
+                storage.removal = null;
+                deleteHistoryPage(active);
+                pump();
+                var firstPage = new TLRPC.TL_messages_affectedHistory();
+                firstPage.offset = 1;
+                network.requests.getLast().accept(firstPage, null);
+                pump();
+                check(storage.removal == null && receipts.size() == prior, "incomplete page cannot remove local data");
+                now += REQUEST_GAP_MS;
+                pump();
+                network.requests.getLast().accept(new TLRPC.TL_messages_affectedHistory(), null);
+                pump();
+                check(receipts.size() == prior && storage.removal != null, "wait for local confirmation");
+                storage.removal.run(removed);
+                pump();
+                check(MessagesController.cleared == cleared + (removed ? 1 : 0), "preserve the newer dialog");
+                if (block) {
+                    check(receipts.size() == prior, "wait for block confirmation");
+                    now += REQUEST_GAP_MS;
+                    pump();
+                    network.requests.getLast().accept(new TLRPC.TL_boolTrue(), null);
+                    pump();
+                }
+                check(MessagesController.blocked == blocked + (block ? 1 : 0), "block result respected");
+                check(receipts.size() == prior + 1 && receipts.getLast().status == (removed ? Status.SUCCESS : Status.PARTIAL),
+                        "newer messages prevent a full success, even after blocking");
+                check(network.requests.size() == sent + (block ? 3 : 2), "no extra destructive request");
+                now += REQUEST_GAP_MS;
+                pump();
+            }
+        }
+    }
+
     public static void main(String[] args) {
         checkOfficialReplyProvenance();
         var first = MessagesStorage.slots[0];
@@ -456,6 +559,7 @@ FIXTURE = """
         snapshots[1].settings.enabled = true;
         onPolicyChanged(1);
         check(other.cleanup.size() == 2, "enabled settings changes do not discard pending rows");
+        testRetryAndRemoval();
         System.out.println("PASS " + checks + " anti-spam scan and official reply provenance assertions");
     }
 }
@@ -523,6 +627,26 @@ def check_inbox_retention(storage_source):
         assert db.execute("SELECT owner, COUNT(*) FROM wegram_private_chat_inbox GROUP BY owner"
                           ).fetchall() == [(12, bound + 3)], "disable cleanup only discards its owner's pending references"
         assert db.execute("SELECT COUNT(*) FROM messages_v2").fetchone() == (2,), "retention does not delete any message"
+        bounded = java_block(storage, "private void removeAcknowledgedProtectedHistory(")
+        select = sql(re.search(r'database\.queryFinalized\((.*?),\s*did, after, bound, batchSize\)', bounded, re.S)[1])
+        batch = int(re.search(r'batchSize = (\d+)', bounded)[1])
+        assert 'markMessagesAsDeletedInternal(did, ids, false, 0, 0)' in bounded
+        assert 'updateDialogsWithDeletedMessagesInternal(did, 0, ids, null)' in bounded
+        assert 'getLocalDataSession(owner) != session' in bounded
+        deletion = java_block(storage, "private void deleteDialog(long did, int messagesOnly, long expectedOwner")
+        assert deletion.index("if (!requireDeletedUser)") < deletion.index("removeAcknowledgedProtectedHistory(") < deletion.index("SAVEPOINT")
+        db.executemany("INSERT INTO messages_v2 VALUES (77, ?, 0)", ((mid,) for mid in range(1, 602)))
+        db.executemany("INSERT INTO messages_v2 VALUES (?, ?, 1)", [(77, -4), (77, 0), (78, 600)])
+        after, seen = 0, []
+        while ids := [mid for mid, in db.execute(select, (77, after, 600, batch))]:
+            assert len(ids) <= batch and ids[0] > after
+            after = ids[-1]
+            seen.extend(ids)
+            db.executemany("DELETE FROM messages_v2 WHERE uid = 77 AND mid = ?", ((mid,) for mid in ids))
+        assert seen == list(range(1, 601))
+        assert db.execute("SELECT uid,mid FROM messages_v2 WHERE uid IN (77,78) ORDER BY uid,mid").fetchall() == [
+            (77, -4), (77, 0), (77, 601), (78, 600)]
+    print("PASS bounded history selection across batches, pending sends, new messages and other dialogs")
     print("PASS production anti-spam inbox capacity, upgrade, disable cleanup and owner isolation")
 
 

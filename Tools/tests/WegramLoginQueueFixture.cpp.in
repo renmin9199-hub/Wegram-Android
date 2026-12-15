@@ -1,0 +1,145 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Isolate the actual tgnet queue methods. The task runner executes in FIFO order,
+// with fixed-size lists instead of libc++ and no sockets, key storage or RPC.
+using int32_t = __INT32_TYPE__;
+using int64_t = __INT64_TYPE__;
+using uint32_t = __UINT32_TYPE__;
+constexpr uint32_t DEFAULT_DATACENTER_ID = 0x7fffffff, RequestFlagWithoutLogin = 8;
+#define LOGS_ENABLED false
+#define DEBUG_D(...) ((void)0)
+#define CHECK(ok) do { if (!(ok)) return __LINE__; } while (false)
+extern "C" void *memset(void *dst, int c, __SIZE_TYPE__ n) {
+    for (__SIZE_TYPE__ i = 0; i < n; ++i) static_cast<unsigned char *>(dst)[i] = c;
+    return dst;
+}
+
+struct TLObject {};
+struct TL_error { int code; };
+struct Request {
+    int requestToken;
+    uint32_t datacenterId = DEFAULT_DATACENTER_ID;
+    uint32_t requestFlags = 0;
+    int messageId = 0, errors = 0, errorDC = 0;
+    void *onCompleteRequestCallback = this;
+    TLObject *rawRequest = nullptr;
+    int rpcRequest = 0;
+    void onComplete(void *, TL_error *error, int, int, int, int dc) {
+        if (error->code != -1000) __builtin_trap();
+        ++errors;
+        errorDC = dc;
+    }
+};
+namespace std {
+template<typename T> struct unique_ptr {
+    T *ptr;
+    T *get() { return ptr; }
+    T *operator->() { return ptr; }
+};
+template<typename T> T move(T &item) { return item; }
+}
+struct requestsList {
+    using Entry = std::unique_ptr<Request>;
+    Entry entries[10];
+    int count = 0;
+    Entry *begin() { return entries; }
+    Entry *end() { return entries + count; }
+    bool empty() { return !count; }
+    void push_back(Entry item) {
+        if (count == 10) __builtin_trap();
+        entries[count++] = item;
+    }
+    Entry *erase(Entry *it) {
+        --count;
+        for (auto *next = it; next != end(); ++next) next->ptr = (next + 1)->ptr;
+        return it;
+    }
+    void splice(Entry *, requestsList &other) {
+        for (auto entry : other) push_back(entry);
+        other.count = 0;
+    }
+};
+struct Datacenter {
+    Datacenter *createPushConnection() { return this; }
+    void setSessionId(int) {}
+};
+struct ConnectionsManager {
+    requestsList requestsQueue, waitingLoginRequests, runningRequests;
+    int currentDatacenterId = 2, pushSessionId = 0, dispatches = 0, registrations = 0, configs = 0;
+    int cancelled = 0, removed = 0;
+    int64_t currentUserId = 0;
+    bool initialLoginPending = true, engineMode = false, pushConnectionEnabled = true;
+    struct Tokens {
+        int token = 0;
+        bool erase(int value) { if (value != token) return false; token = 0; return true; }
+    } tokensToBeCancelled;
+    struct Config { bool unverified = false; bool hasUnverifiedAccountBackend() { return unverified; } };
+    Config state, *config = &state;
+    template<typename F> void scheduleTask(F task) { task(); }
+    Datacenter *getDatacenterWithId(uint32_t) { return nullptr; }
+    int wrapInLayer(TLObject *, Datacenter *, Request *) { return 0; }
+    void sendPing(Datacenter *, bool) {}
+    void registerForInternalPushUpdates() { ++registrations; }
+    void updateDcSettings(int, bool, bool) { ++configs; }
+    void engineApplyPause() {}
+    void engineCancelRequest(Request *) { ++cancelled; }
+    void removeRequestFromGuid(int32_t) { ++removed; }
+    void processRequestQueue(int, int) { ++dispatches; }
+    void clearLoginRequests(int32_t);
+    void failLoginRequest(Request *);
+    void enqueueRequest(TLObject *, std::unique_ptr<Request>, bool);
+    void setUserId(int64_t);
+    void submit(Request &request) { enqueueRequest(nullptr, {&request}, true); }
+};
+@METHODS@
+
+extern "C" int checkLoginQueue() {
+    constexpr int64_t a = 9000000001LL, b = a + 4294967296LL;
+    ConnectionsManager c;
+    Request first{1}, other{2, 4}, login{3, 2, RequestFlagWithoutLogin}, queued{4}, running{5};
+    c.submit(first);
+    c.submit(other);
+    c.submit(login);
+    CHECK(c.waitingLoginRequests.count == 2 && c.requestsQueue.count == 1 && c.dispatches == 1);
+    c.clearLoginRequests(2);
+    CHECK(first.errors == 1 && first.errorDC == 2 && !other.errors && !login.errors);
+    CHECK(c.waitingLoginRequests.count == 1 && c.requestsQueue.count == 1);
+    c.clearLoginRequests(-1); // first phone login clears the old attempt before sending the code
+    CHECK(other.errors == 1 && other.errorDC == 4 && c.waitingLoginRequests.empty());
+    c.submit(queued);
+    CHECK(c.waitingLoginRequests.count == 1 && !queued.errors);
+    c.setUserId(a);
+    CHECK(c.waitingLoginRequests.empty() && c.requestsQueue.count == 2 && c.dispatches == 2);
+    CHECK(c.configs == 1 && !c.registrations && !c.initialLoginPending);
+    c.setUserId(a);
+    CHECK(c.configs == 1 && c.registrations == 1 && !queued.errors);
+    c.engineMode = true;
+    c.runningRequests.push_back({&running});
+    c.clearLoginRequests(-1);
+    c.currentUserId = 0; // native logout; 401 may also reset the ID before cleanup
+    CHECK(c.cancelled == 1 && c.runningRequests.empty() && c.requestsQueue.count == 1);
+    CHECK(queued.errors == 1 && running.errors == 1 && !login.errors);
+    Request late{6}, code{7, 2, RequestFlagWithoutLogin}, cancelled{8};
+    c.submit(late);
+    c.submit(code);
+    c.tokensToBeCancelled.token = cancelled.requestToken;
+    c.submit(cancelled);
+    CHECK(late.errors == 1 && !code.errors && !cancelled.errors && !c.tokensToBeCancelled.token);
+    CHECK(c.waitingLoginRequests.empty() && c.requestsQueue.count == 2 && c.removed == 6);
+    c.setUserId(b);
+    CHECK(c.currentUserId == b && c.configs == 2 && c.requestsQueue.count == 2 && c.dispatches == 3);
+    Request current{9}, another{10}, afterLogout{11};
+    c.submit(current);
+    CHECK(c.requestsQueue.count == 3);
+    c.setUserId(a); // direct replacement with the same low 32 bits
+    CHECK(current.errors == 1 && c.configs == 3 && c.registrations == 1);
+    c.submit(another);
+    c.setUserId(0);
+    c.submit(afterLogout);
+    c.setUserId(a); // logging into the same user is still a new session
+    CHECK(another.errors == 1 && afterLogout.errors == 1 && c.waitingLoginRequests.empty());
+    CHECK(c.requestsQueue.count == 2 && !login.errors && !code.errors && late.errors == 1);
+    c.state.unverified = true;
+    c.setUserId(b);
+    CHECK(c.configs == 4);
+    return 0;
+}

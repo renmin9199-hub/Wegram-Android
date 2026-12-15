@@ -679,6 +679,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
     private int wegramUserIdRow = -1;
     private int wegramProfileAccount;
     private long wegramProfileOwner;
+    private long wegramProfileSession;
     private int notificationsDividerRow;
     private int notificationsRow;
     private int bizHoursRow;
@@ -2580,6 +2581,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
         userId = arguments.getLong("user_id", 0);
         wegramProfileAccount = currentAccount;
         wegramProfileOwner = getUserConfig().getClientUserId();
+        wegramProfileSession = getUserConfig().getLocalDataSession(wegramProfileOwner);
         chatId = arguments.getLong("chat_id", 0);
         topicId = arguments.getLong("topic_id", 0);
         saved = arguments.getBoolean("saved", false);
@@ -3321,7 +3323,12 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                             BulletinFactory.createSaveToGalleryBulletin(ProfileActivity.this, isVideo, null).show();
                         });
                     }
+                } else if (id == 8912) {
+                    if (canAssignProfileContact(getMessagesController().getUser(userId))) {
+                        WegramContactFoldersActivity.showAssignment(ProfileActivity.this, userId, null);
+                    }
                 } else if (id == 8911) {
+                    if (!sameWegramProfileLogin()) return;
                     final TLRPC.Chat channel = getMessagesController().getChat(chatId);
                     final long owner = org.telegram.messenger.WegramLocal.owner(currentAccount);
                     if (owner == 0 || !ChatObject.isChannelAndNotMegaGroup(channel) || channel.monoforum) return;
@@ -11634,6 +11641,17 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
         return chatId != 0;
     }
 
+    private boolean sameWegramProfileLogin() {
+        return !isFinished && currentAccount == wegramProfileAccount && currentAccount == UserConfig.selectedAccount
+                && wegramProfileOwner > 0 && wegramProfileSession != 0
+                && getUserConfig().getLocalDataSession(wegramProfileOwner) == wegramProfileSession;
+    }
+
+    private boolean canAssignProfileContact(TLRPC.User user) {
+        return sameWegramProfileLogin() && user != null && user.id == userId && userId > 0 && userId != wegramProfileOwner
+                && !UserObject.isUserSelf(user) && !UserObject.isDeleted(user) && !user.bot;
+    }
+
     private long visibleWegramUserId() {
         if (userId <= 0) {
             return 0;
@@ -12888,7 +12906,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                 } else if (ChatObject.isMonoForum(chat)) {
                     title = getString(R.string.ChatMessageSuggestions);
                 } else if (chat.title != null) {
-                    title = chat.title;
+                    title = org.telegram.messenger.WegramLocal.title(currentAccount, chat);
                 }
                 if (title != null) {
                     try {
@@ -13271,6 +13289,9 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                     otherItem.addSubItem(block_contact, !userBlocked ? R.drawable.msg_block : R.drawable.msg_block, !userBlocked ? LocaleController.getString(R.string.BlockContact) : LocaleController.getString(R.string.Unblock));
                     otherItem.addSubItem(edit_contact, R.drawable.msg_edit, LocaleController.getString(R.string.EditContact));
                     otherItem.addSubItem(delete_contact, R.drawable.msg_delete, LocaleController.getString(R.string.DeleteContact));
+                }
+                if (canAssignProfileContact(user)) {
+                    otherItem.addSubItem(8912, R.drawable.msg_folders, WegramUi.text(getContext(), R.string.WgContactProfileAssign));
                 }
                 if (!UserObject.isDeleted(user) && !isBot && currentEncryptedChat == null && !userBlocked && userId != 333000 && userId != 777000 && userId != 42777) {
                     if (!BuildVars.IS_BILLING_UNAVAILABLE && !user.self && !user.bot && !MessagesController.isSupportUser(user) && !getMessagesController().premiumPurchaseBlocked()) {

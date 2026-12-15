@@ -34,6 +34,7 @@ import java.util.Enumeration;
 import java.util.HashSet;
 import java.util.Locale;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 
@@ -56,7 +57,7 @@ public final class WegramTestUpdatePackage {
     }
 
     public enum Problem {
-        FEED, IO, TOO_LARGE, CHECKSUM, PACKAGE, SIGNATURE, VERSION, NO_UPDATE, CANCELLED, INCOMPATIBLE_DEVICE
+        FEED, IO, TOO_LARGE, CHECKSUM, PACKAGE, SIGNATURE, VERSION, NO_UPDATE, CANCELLED, INCOMPATIBLE_DEVICE, STORAGE
     }
 
     private enum RedirectPolicy {
@@ -98,6 +99,7 @@ public final class WegramTestUpdatePackage {
         public final long versionCode;
         public final String versionName;
         private final Release source;
+        private boolean handedToInstaller;
 
         private Verified(File file, long versionCode, String versionName, Release source) {
             this.file = file;
@@ -112,6 +114,16 @@ public final class WegramTestUpdatePackage {
                     && source.size == latest.size && source.sha256.equals(latest.sha256)
                     && source.signerSha256.equals(latest.signerSha256);
         }
+
+        public void markHandedToInstaller() {
+            handedToInstaller = true;
+        }
+
+        public void discardUnused() {
+            // Some installers return RESULT_CANCELED before they have opened the URI.
+            // Once shared, leave cleanup to the existing expiry sweep.
+            if (!handedToInstaller) file.delete();
+        }
     }
 
     public static final class Operation {
@@ -119,7 +131,7 @@ public final class WegramTestUpdatePackage {
         private final long deadline;
         private final Network network;
         private volatile boolean cancelled;
-        private volatile HttpsURLConnection connection;
+        private final AtomicReference<HttpsURLConnection> connection = new AtomicReference<>();
 
         public Operation(boolean apk) {
             this(apk, null);
@@ -130,13 +142,17 @@ public final class WegramTestUpdatePackage {
             deadline = SystemClock.elapsedRealtime() + (apk ? APK_TIMEOUT : FEED_TIMEOUT);
         }
 
-        public void cancel() {
+        public synchronized void cancel() {
+            if (cancelled) return;
             cancelled = true;
-            fileCancellation.cancel();
-            HttpsURLConnection active = connection;
-            if (active != null) {
-                active.disconnect();
-            }
+            HttpsURLConnection active = connection.getAndSet(null);
+            // Disconnect and provider cancellation can both perform blocking I/O.
+            Utilities.externalNetworkQueue.postRunnable(() -> {
+                try {
+                    fileCancellation.cancel();
+                } catch (RuntimeException ignored) {}
+                closeConnection(active);
+            });
         }
 
         private void check() throws Failure {
@@ -285,6 +301,11 @@ public final class WegramTestUpdatePackage {
             if (release.isPublicBeta() && !isPublicBetaAvailable(context)) {
                 throw new Failure(Problem.PACKAGE);
             }
+            operation.check();
+            cleanupExpiredFiles(context);
+            if (context.getFilesDir().getUsableSpace() < release.size) {
+                throw new Failure(Problem.STORAGE);
+            }
             connection = open(release.apk, APK_MIME, release.isPublicBeta() ? RedirectPolicy.PUBLIC_RELEASE_ASSET
                     : RedirectPolicy.ANY_HTTPS, operation);
             long length = contentLength(connection);
@@ -339,7 +360,7 @@ public final class WegramTestUpdatePackage {
             connection.setRequestProperty("Accept", accept);
             connection.setRequestProperty("Accept-Encoding", "identity");
             connection.setRequestProperty("Cache-Control", "no-cache");
-            operation.connection = connection;
+            operation.connection.set(connection);
             boolean keep = false;
             try {
                 operation.check();
@@ -413,12 +434,16 @@ public final class WegramTestUpdatePackage {
     }
 
     private static void disconnect(HttpsURLConnection connection, Operation operation) {
-        if (connection != null) {
-            connection.disconnect();
-            if (operation.connection == connection) {
-                operation.connection = null;
-            }
+        if (connection != null && operation.connection.compareAndSet(connection, null)) {
+            closeConnection(connection);
         }
+    }
+
+    private static void closeConnection(HttpsURLConnection connection) {
+        if (connection == null) return;
+        try {
+            connection.disconnect();
+        } catch (RuntimeException ignored) {}
     }
 
     private static Verified stage(Context context, InputStream stream, Release release, Operation operation)
@@ -428,7 +453,7 @@ public final class WegramTestUpdatePackage {
         if (!directory.isDirectory() && !directory.mkdirs() && !directory.isDirectory()) {
             throw new Failure(Problem.IO);
         }
-        cleanupExpiredFiles(context);
+        if (release == null) cleanupExpiredFiles(context);
         File stage = File.createTempFile("update-", ".apk", directory);
         try {
             streamToFile(stream, stage, release, operation);

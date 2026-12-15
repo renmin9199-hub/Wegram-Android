@@ -5,4 +5,5 @@
     <string name="WegramForwardingUnavailable">這些訊息不允許轉傳。</string>
     <string name="WegramForwardingPartial">部分訊息或目標未能送出。再次轉傳前，請先查看目標對話或轉傳回執。</string>
     <string name="WegramHideSourceUnavailable">這些訊息或此目標不支援隱藏來源。</string>
+    <string name="WgForwardCheckTimeout">對話或話題驗證逾時，請重試。</string>
 </resources>

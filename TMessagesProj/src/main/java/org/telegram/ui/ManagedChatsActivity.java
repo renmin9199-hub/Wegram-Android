@@ -10,19 +10,23 @@ import android.view.ViewGroup;
 import android.widget.AbsListView;
 import android.widget.*;
 import org.telegram.messenger.*;
+import org.telegram.tgnet.ConnectionsManager;
 import org.telegram.tgnet.TLRPC;
 import org.telegram.ui.ActionBar.*;
 import org.telegram.ui.Cells.DialogCell;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 
 public final class ManagedChatsActivity extends BaseFragment implements NotificationCenter.NotificationCenterDelegate {
     private final DialogsActivity origin;
     private final ArrayList<TLRPC.Dialog> rows = new ArrayList<>();
     private final long[] requestedOffset = {Long.MIN_VALUE, Long.MIN_VALUE};
     private final int[] cachedCount = {-1, -1};
-    private final long owner;
+    private final LocalAccountSession login;
+    private boolean scanPending;
+    private String query = "";
     private boolean counting;
     private int type, role;
     private BaseAdapter adapter;
@@ -40,12 +44,13 @@ public final class ManagedChatsActivity extends BaseFragment implements Notifica
     public ManagedChatsActivity(DialogsActivity origin) {
         this.origin = origin;
         setCurrentAccount(origin.getCurrentAccount());
-        owner = WegramLocal.owner(currentAccount);
+        login = LocalAccountSession.capture(currentAccount);
     }
     @Override
     public boolean onFragmentCreate() {
         observers = getNotificationCenter().createObserversGroup(this)
                 .add(NotificationCenter.dialogsNeedReload)
+                .add(NotificationCenter.didUpdateConnectionState)
                 .add(NotificationCenter.updateInterfaces)
                 .add(NotificationCenter.chatInfoDidLoad)
                 .add(NotificationCenter.updateMentionsCount)
@@ -84,6 +89,17 @@ public final class ManagedChatsActivity extends BaseFragment implements Notifica
         actionBar.setActionBarMenuOnItemClick(new ActionBar.ActionBarMenuOnItemClick() {
             @Override public void onItemClick(int id) { if (id == -1) finishFragment(); }
         });
+        query = "";
+        ActionBarMenuItem search = actionBar.createMenu().addItem(0, R.drawable.outline_header_search);
+        search.setIsSearchField(true).setActionBarMenuItemSearchListener(new ActionBarMenuItem.ActionBarMenuItemSearchListener() {
+            @Override public void onTextChanged(EditText input) {
+                setQuery(input.getText().toString());
+            }
+            @Override public void onSearchCollapse() {
+                setQuery("");
+            }
+        });
+        search.setSearchFieldHint(LocaleController.getString(R.string.Search));
         Theme.ResourcesProvider resources = getResourceProvider();
         LinearLayout root = new LinearLayout(c);
         root.setOrientation(LinearLayout.VERTICAL);
@@ -174,7 +190,8 @@ public final class ManagedChatsActivity extends BaseFragment implements Notifica
             Bundle args = new Bundle();
             args.putLong("chat_id", -id);
             if (getMessagesController().checkCanOpenChat(args, this)) {
-                ChatActivity chat = new ChatActivity(args);
+                BaseFragment chat = ChatObject.isForum(getMessagesController().getChat(-id))
+                        ? new TopicsFragment(args) : new ChatActivity(args);
                 chat.setCurrentAccount(currentAccount);
                 presentFragment(chat);
             }
@@ -182,11 +199,7 @@ public final class ManagedChatsActivity extends BaseFragment implements Notifica
         status = WegramUi.button(this,R.string.WgLoading);
         status.setGravity(Gravity.CENTER);
         root.addView(status,-1,AndroidUtilities.dp(44));
-        status.setOnClickListener(v -> {
-            requestedOffset[0] = requestedOffset[1] = Long.MIN_VALUE;
-            readCacheCounts();
-            requestRefresh();
-        });
+        status.setOnClickListener(v -> retryScan());
         fragmentView=root;
         readCacheCounts();
         refresh();
@@ -209,7 +222,35 @@ public final class ManagedChatsActivity extends BaseFragment implements Notifica
     }
     @Override
     public void didReceivedNotification(int id, int account, Object... args) {
+        if (id == NotificationCenter.didUpdateConnectionState) {
+            if (account == currentAccount && scanPending && isCurrentOwner()
+                    && getConnectionsManager().getConnectionState() == ConnectionsManager.ConnectionStateConnected) {
+                retryScan();
+            }
+            return;
+        }
         requestRefresh();
+    }
+
+    private void retryScan() {
+        if (!isCurrentOwner()) return;
+        requestedOffset[0] = requestedOffset[1] = Long.MIN_VALUE;
+        readCacheCounts();
+        requestRefresh();
+    }
+
+    private void setQuery(String value) {
+        String next = value.trim().toLowerCase(Locale.ROOT);
+        if (next.equals(query)) return;
+        query = next;
+        requestRefresh();
+    }
+
+    private static boolean matchesQuery(TLRPC.Chat chat, String query) {
+        if (query.isEmpty()) return true;
+        if (chat.title != null && chat.title.toLowerCase(Locale.ROOT).contains(query)) return true;
+        String username = ChatObject.getPublicUsername(chat);
+        return username != null && ("@" + username).toLowerCase(Locale.ROOT).contains(query);
     }
 
     @Override
@@ -229,7 +270,7 @@ public final class ManagedChatsActivity extends BaseFragment implements Notifica
     }
 
     private boolean isCurrentOwner() {
-        return owner != 0 && owner == WegramLocal.owner(currentAccount)
+        return login.isCurrent()
                 && currentAccount == UserConfig.selectedAccount && !isFinished;
     }
 
@@ -278,8 +319,9 @@ public final class ManagedChatsActivity extends BaseFragment implements Notifica
     }
 
     private void addIfManaged(ArrayList<TLRPC.Dialog> managed, HashSet<Long> included, TLRPC.Dialog dialog) {
-        if (dialog != null && DialogObject.isChatDialog(dialog.id)
-                && matches(getMessagesController().getChat(-dialog.id), type, role) && included.add(dialog.id)) {
+        if (dialog == null || !DialogObject.isChatDialog(dialog.id)) return;
+        TLRPC.Chat chat = getMessagesController().getChat(-dialog.id);
+        if (matches(chat, type, role) && matchesQuery(chat, query) && included.add(dialog.id)) {
             managed.add(dialog);
         }
     }
@@ -358,6 +400,7 @@ public final class ManagedChatsActivity extends BaseFragment implements Notifica
         counting = true;
         MessagesStorage storage = getMessagesStorage();
         storage.getStorageQueue().postRunnable(() -> {
+            if (!login.isCurrent()) return;
             int[] counts = {0, 0};
             try {
                 org.telegram.SQLite.SQLiteCursor cursor = storage.getDatabase().queryFinalized(
@@ -367,7 +410,7 @@ public final class ManagedChatsActivity extends BaseFragment implements Notifica
             } catch (Exception error) { FileLog.e(error); counts[0] = counts[1] = -1; }
             AndroidUtilities.runOnUIThread(() -> {
                 counting = false;
-                if (isFinished || owner != WegramLocal.owner(currentAccount)) return;
+                if (isFinished || !login.isCurrent()) return;
                 System.arraycopy(counts, 0, cachedCount, 0, 2);
                 requestRefresh();
             });
@@ -412,6 +455,7 @@ public final class ManagedChatsActivity extends BaseFragment implements Notifica
             }
             loading |= getMessagesController().isLoadingDialogs(f);
         }
+        scanPending = pending;
         status.setVisibility(pending || rows.isEmpty()?View.VISIBLE:View.GONE);
         status.setText(WegramUi.text(getContext(),pending?(loading?R.string.WgLoading:R.string.WgUnknown):R.string.WgEmpty));
     }

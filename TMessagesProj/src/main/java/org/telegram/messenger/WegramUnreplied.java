@@ -90,6 +90,7 @@ public final class WegramUnreplied {
         final int account;
         final long owner, session, version;
         final int since;
+        private LinkedHashMap<Long, Integer> automaticTops;
 
         private DialogPage(int account, long owner, long session, long version, int since) {
             this.account = account;
@@ -101,6 +102,64 @@ public final class WegramUnreplied {
 
         boolean current() {
             return WegramUnrepliedStore.isTrackingVersion(account, owner, session, version);
+        }
+
+        private synchronized void rememberTop(long peer, int id, boolean automated) {
+            if (automaticTops == null) {
+                if (!automated) return;
+                automaticTops = new LinkedHashMap<>();
+            }
+            if (automaticTops.getOrDefault(peer, 0) > id) return;
+            if (!automated) {
+                automaticTops.remove(peer);
+            } else {
+                automaticTops.put(peer, id);
+                if (automaticTops.size() > MAX_HYDRATED_DIALOGS) {
+                    automaticTops.remove(automaticTops.keySet().iterator().next());
+                }
+            }
+        }
+
+        synchronized int automaticTop(long peer) {
+            return automaticTops == null ? 0 : automaticTops.getOrDefault(peer, 0);
+        }
+
+        // A reset replaces the local history with just the top. Reuse an ordinary
+        // getHistory response only when it reaches that exact automatic message
+        // or starts immediately before it. Private message IDs need not be consecutive.
+        void acceptHistory(long peer, int top, TLRPC.messages_Messages history, boolean immediatelyBefore) {
+            if (since <= 0 || top <= 0 || top != automaticTop(peer) || !current() || history.inexact
+                    || !(history instanceof TLRPC.TL_messages_messages || history instanceof TLRPC.TL_messages_messagesSlice)
+                    || !eligibleUser(owner, peer, MessagesController.getInstance(account).getUser(peer))) return;
+            int previous = top;
+            boolean anchored = immediatelyBefore;
+            for (TLRPC.Message message : history.messages) {
+                if (!(message instanceof TLRPC.TL_message) || message.id <= 0 || message.send_state != 0
+                        || MessageObject.isEphemeralMessageId(message.id) || !(message.peer_id instanceof TLRPC.TL_peerUser)
+                        || MessageObject.getDialogId(message) != peer) return;
+                boolean automatic = WegramPrivateChatSenderHistory.classify(message, true)
+                        == WegramPrivateChatSenderHistory.Evidence.AUTOMATED;
+                if (!anchored) {
+                    if (message.id != top || !automatic) return;
+                    anchored = true;
+                    continue;
+                }
+                if (message.id >= previous) return;
+                previous = message.id;
+                if (automatic) continue;
+                WegramUnrepliedStore.Event event = incoming(message, peer)
+                        ? WegramUnrepliedStore.Event.incoming(peer, message.id, message.date)
+                        : WegramUnrepliedStore.Event.manualOutgoing(peer, message);
+                if (event == null || message.date <= 0 || automaticTop(peer) != top) return;
+                rememberTop(peer, top, false);
+                if (message.date >= since) {
+                    WegramUnrepliedStore.recordEvents(account, owner, session, version, Collections.singletonList(event), null);
+                } else if (message.out) {
+                    WegramUnrepliedStore.recordDialogPage(account, owner, session, version,
+                            Collections.emptyList(), Collections.singletonList(event));
+                }
+                return;
+            }
         }
 
         void accept(List<TLRPC.Dialog> dialogs, List<TLRPC.Message> messages, List<TLRPC.User> users) {
@@ -123,6 +182,10 @@ public final class WegramUnreplied {
                 TLRPC.User user = people.get(peer);
                 if (user == null || user.min) user = MessagesController.getInstance(account).getUser(peer);
                 if (!eligibleUser(owner, peer, user)) continue;
+                if (since > 0 && message.date >= since) {
+                    rememberTop(peer, message.id, WegramPrivateChatSenderHistory.classify(message, true)
+                            == WegramPrivateChatSenderHistory.Evidence.AUTOMATED);
+                }
                 WegramUnrepliedStore.Event event = incoming(message, peer)
                         ? WegramUnrepliedStore.Event.incoming(peer, message.id, message.date)
                         : WegramUnrepliedStore.Event.manualOutgoing(peer, message);
@@ -140,32 +203,79 @@ public final class WegramUnreplied {
         long owner = config.getClientUserId();
         long session = config.getLocalDataSession(owner);
         long version = WegramUnrepliedStore.trackingVersion(account, owner, session);
-        return version == WegramUnrepliedStore.NO_TRACKING ? null : new DialogPage(account, owner, session, version, since);
+        if (version == WegramUnrepliedStore.NO_TRACKING) return null;
+        int logout = WegramUnrepliedStore.logoutDate(owner);
+        if (logout > 0 && (since <= 0 || logout < since)) since = logout;
+        return new DialogPage(account, owner, session, version, since);
     }
 
-    static void incomingAccepted(int account, long owner, long session, long peer, int id, int date) {
+    static void observeBatch(int account, long owner, long session, List<TLRPC.Message> messages, boolean full) {
         long version = WegramUnrepliedStore.trackingVersion(account, owner, session);
-        if (version == WegramUnrepliedStore.NO_TRACKING
-                || !MessagesStorage.isOrdinaryPrivateDialog(owner, peer)) {
-            return;
+        if (version == WegramUnrepliedStore.NO_TRACKING) return;
+        // Keep both watermarks: a later incoming can be deleted, and a prior
+        // manual response must still prevent the older incoming from returning.
+        Map<Long, TLRPC.Message> incoming = new HashMap<>(), outgoing = new HashMap<>();
+        for (TLRPC.Message message : messages) {
+            if (!(message instanceof TLRPC.TL_message) || message.id <= 0
+                    || !(message.peer_id instanceof TLRPC.TL_peerUser) || MessageObject.isEphemeralMessageId(message.id)) continue;
+            long peer = MessageObject.getDialogId(message);
+            if (!MessagesStorage.isOrdinaryPrivateDialog(owner, peer)) continue;
+            if (message.out) {
+                if (!full || message.peer_id.user_id != peer || WegramPrivateChatSenderHistory.classify(message, true)
+                        != WegramPrivateChatSenderHistory.Evidence.MANUAL) continue;
+            } else if (!incoming(message, peer)) continue;
+            Map<Long, TLRPC.Message> target = message.out ? outgoing : incoming;
+            TLRPC.Message previous = target.get(peer);
+            if (previous == null || previous.id < message.id) target.put(peer, message);
         }
+        if (!incoming.isEmpty() || !outgoing.isEmpty()) {
+            recordObserved(account, owner, session, version, incoming, outgoing);
+        }
+        if (!full) checkCompactOutgoing(account, owner, session, version, messages);
+    }
+
+    private static void recordObserved(int account, long owner, long session, long version,
+                                       Map<Long, TLRPC.Message> incoming, Map<Long, TLRPC.Message> outgoing) {
         MessagesController controller = MessagesController.getInstance(account);
-        TLRPC.User cached = controller.getUser(peer);
-        if (eligibleUser(owner, peer, cached)) {
-            WegramUnrepliedStore.recordEvents(account, owner, session, version,
-                    Collections.singletonList(WegramUnrepliedStore.Event.incoming(peer, id, date)), null);
-        } else if (cached == null || cached.min) {
-            Utilities.globalQueue.postRunnable(() -> {
-                if (!WegramUnrepliedStore.isTrackingVersion(account, owner, session, version)) {
-                    return;
+        Set<Long> peers = new HashSet<>(incoming.keySet());
+        peers.addAll(outgoing.keySet());
+        ArrayList<Long> missing = new ArrayList<>();
+        for (long peer : peers) {
+            TLRPC.User user = controller.getUser(peer);
+            if (user == null || user.min) missing.add(peer);
+        }
+        MessagesStorage storage = MessagesStorage.getInstance(account);
+        Runnable collect = () -> {
+            if (!WegramUnrepliedStore.isTrackingVersion(account, owner, session, version)) return;
+            Map<Long, TLRPC.User> stored = new HashMap<>();
+            if (!missing.isEmpty()) {
+                ArrayList<TLRPC.User> users = new ArrayList<>();
+                try {
+                    // Avoid the storage helper's cache-only shortcut for lists over 50:
+                    // a cached min user still requires the complete row.
+                    for (int i = 0; i < missing.size(); i += 50) {
+                        if (!WegramUnrepliedStore.isTrackingVersion(account, owner, session, version)) return;
+                        storage.getUsersInternal(new ArrayList<>(missing.subList(i, Math.min(i + 50, missing.size()))), users);
+                    }
+                } catch (Exception error) {
+                    FileLog.e(error);
                 }
-                TLRPC.User user = MessagesStorage.getInstance(account).getUserSync(peer);
-                TLRPC.User current = controller.getUser(peer);
-                if (eligibleUser(owner, peer, current != null && !current.min ? current : user)) {
-                    WegramUnrepliedStore.recordEvents(account, owner, session, version,
-                            Collections.singletonList(WegramUnrepliedStore.Event.incoming(peer, id, date)), null);
-                }
-            });
+                for (TLRPC.User user : users) stored.put(user.id, user);
+            }
+            List<WegramUnrepliedStore.Event> events = new ArrayList<>();
+            for (long peer : peers) {
+                TLRPC.User user = controller.getUser(peer);
+                if (!eligibleUser(owner, peer, user != null && !user.min ? user : stored.get(peer))) continue;
+                TLRPC.Message in = incoming.get(peer), out = outgoing.get(peer);
+                if (in != null) events.add(WegramUnrepliedStore.Event.incoming(peer, in.id, in.date));
+                if (out != null) events.add(WegramUnrepliedStore.Event.manualOutgoing(peer, out));
+            }
+            WegramUnrepliedStore.recordEvents(account, owner, session, version, events, null);
+        };
+        if (missing.isEmpty() || Thread.currentThread() == storage.getStorageQueue()) {
+            collect.run();
+        } else {
+            storage.getStorageQueue().postRunnable(collect);
         }
     }
 
@@ -189,8 +299,7 @@ public final class WegramUnreplied {
             checkCompactOutgoing(account, owner, session, version, messages);
             return;
         }
-        MessagesController controller = MessagesController.getInstance(account);
-        ArrayList<WegramUnrepliedStore.Event> events = new ArrayList<>();
+        Map<Long, TLRPC.Message> outgoing = new HashMap<>();
         for (TLRPC.Message message : messages) {
             if (!(message instanceof TLRPC.TL_message) || !message.out || message.id <= 0
                     || MessageObject.isEphemeralMessageId(message.id)
@@ -201,27 +310,13 @@ public final class WegramUnreplied {
             if (message.peer_id.user_id != peer || !MessagesStorage.isOrdinaryPrivateDialog(owner, peer)) {
                 continue;
             }
-            WegramUnrepliedStore.Event event = WegramUnrepliedStore.Event.manualOutgoing(peer, message);
-            if (event == null) {
-                continue;
-            }
-            TLRPC.User user = controller.getUser(peer);
-            if (eligibleUser(owner, peer, user)) {
-                events.add(event);
-            } else if (user == null || user.min) {
-                Utilities.globalQueue.postRunnable(() -> {
-                    if (!WegramUnrepliedStore.isTrackingVersion(account, owner, session, version)) {
-                        return;
-                    }
-                    TLRPC.User stored = MessagesStorage.getInstance(account).getUserSync(peer);
-                    TLRPC.User current = controller.getUser(peer);
-                    if (eligibleUser(owner, peer, current != null && !current.min ? current : stored)) {
-                        WegramUnrepliedStore.recordEvents(account, owner, session, version, Collections.singletonList(event), null);
-                    }
-                });
-            }
+            if (WegramPrivateChatSenderHistory.classify(message, true) != WegramPrivateChatSenderHistory.Evidence.MANUAL) continue;
+            TLRPC.Message previous = outgoing.get(peer);
+            if (previous == null || message.id > previous.id) outgoing.put(peer, message);
         }
-        WegramUnrepliedStore.recordEvents(account, owner, session, version, events, null);
+        if (!outgoing.isEmpty()) {
+            recordObserved(account, owner, session, version, Collections.emptyMap(), outgoing);
+        }
     }
 
     static void checkCompactOutgoing(int account, long owner, long session, long version, List<TLRPC.Message> messages) {
@@ -243,7 +338,7 @@ public final class WegramUnreplied {
         }
         if (candidates.isEmpty()) return;
         // Earlier inbound updates are accepted on the native storage queue. A missing user
-        // adds a lookup on globalQueue before the inbound event reaches the tracking store.
+        // may need a batched lookup on the account storage queue before the event reaches the tracking store.
         // Follow both queues in order so a quick reply cannot overtake that event.
         MessagesStorage.getInstance(account).getStorageQueue().postRunnable(() -> {
             if (!WegramUnrepliedStore.isTrackingVersion(account, owner, session, version)) return;
@@ -755,7 +850,12 @@ public final class WegramUnreplied {
     private static LocalDialog localDialog(int account, WegramUnrepliedStore.Pending pending) {
         if (hydration == null || hydration.account != account || pending == null || UserConfig.selectedAccount != account
                 || !WegramUnrepliedStore.isTrackingVersion(account, hydration.owner, hydration.session, hydration.version)) return null;
-        LocalDialog result = hydration.dialogs.get(pending.peerId);
+        return localDialog(hydration, pending);
+    }
+
+    private static LocalDialog localDialog(Hydration state, WegramUnrepliedStore.Pending pending) {
+        if (state == null) return null;
+        LocalDialog result = state.dialogs.get(pending.peerId);
         return result != null && result.pendingMessageId == pending.messageId ? result : null;
     }
 
@@ -806,14 +906,18 @@ public final class WegramUnreplied {
         if (snapshot == null) return 0;
         long owner = UserConfig.getInstance(account).getClientUserId();
         MessagesController controller = MessagesController.getInstance(account);
+        Hydration state = hydration;
+        if (state != null && (state.account != account || state.owner != owner
+                || !WegramUnrepliedStore.isTrackingVersion(account, owner, state.session, state.version))) state = null;
         int count = 0;
         for (WegramUnrepliedStore.Pending pending : snapshot.pending) {
-            if (!eligibleUser(owner, pending.peerId, controller.getUser(pending.peerId))) {
+            if (controller.blockePeers.indexOfKey(pending.peerId) >= 0
+                    || !eligibleUser(owner, pending.peerId, controller.getUser(pending.peerId))) {
                 continue;
             }
             TLRPC.Dialog dialog = controller.dialogs_dict.get(pending.peerId);
             if (dialog == null) {
-                LocalDialog local = localDialog(account, pending);
+                LocalDialog local = localDialog(state, pending);
                 if (local == null) continue;
                 dialog = local.dialog;
             }

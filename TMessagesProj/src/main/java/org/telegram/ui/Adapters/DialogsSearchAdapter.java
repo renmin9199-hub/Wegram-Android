@@ -309,6 +309,7 @@ public class DialogsSearchAdapter extends RecyclerListView.SelectionAdapter {
     public DialogsSearchAdapter(Context context, DialogsActivity dialogsActivity, int messagesSearch, int type, DefaultItemAnimator itemAnimator, boolean allowGlobalSearch, Theme.ResourcesProvider resourcesProvider) {
         this.itemAnimator = itemAnimator;
         this.dialogsActivity = dialogsActivity;
+        if (dialogsActivity != null) currentAccount = dialogsActivity.getCurrentAccount();
         this.resourcesProvider = resourcesProvider;
         searchAdapterHelper = new SearchAdapterHelper(false) {
             @Override
@@ -1626,7 +1627,7 @@ public class DialogsSearchAdapter extends RecyclerListView.SelectionAdapter {
         View view;
         switch (viewType) {
             case VIEW_TYPE_PROFILE_CELL:
-                view = new ProfileSearchCell(mContext).showPremiumBlock(dialogsType == DialogsActivity.DIALOGS_TYPE_FORWARD);
+                view = new ProfileSearchCell(mContext, currentAccount, resourcesProvider).showPremiumBlock(dialogsType == DialogsActivity.DIALOGS_TYPE_FORWARD);
                 break;
             case VIEW_TYPE_GRAY_SECTION:
                 view = new GraySectionCell(mContext);
@@ -1697,7 +1698,7 @@ public class DialogsSearchAdapter extends RecyclerListView.SelectionAdapter {
                 innerListView = horizontalListView;
                 break;
             case VIEW_TYPE_INVITE_CONTACT_CELL:
-                view = new ProfileSearchCell(mContext);
+                view = new ProfileSearchCell(mContext, currentAccount, resourcesProvider);
                 break;
             case VIEW_TYPE_EMPTY_RESULT:
                 view = messagesEmptyLayout = new EmptyLayout(mContext, resourcesProvider, () -> {
@@ -1845,7 +1846,7 @@ public class DialogsSearchAdapter extends RecyclerListView.SelectionAdapter {
                                 nameSearch = chat.title;
                             }
                         }
-                        if (nameSearch != null && (index = AndroidUtilities.indexOfIgnoreCase(nameSearch, foundUserName)) != -1) {
+                        if (!(name instanceof MessagesStorage.ChannelNoteTitle) && nameSearch != null && (index = AndroidUtilities.indexOfIgnoreCase(nameSearch, foundUserName)) != -1) {
                             SpannableStringBuilder spannableStringBuilder = new SpannableStringBuilder(nameSearch);
                             spannableStringBuilder.setSpan(new ForegroundColorSpanThemable(Theme.key_windowBackgroundWhiteBlueText4), index, index + foundUserName.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
                             name = spannableStringBuilder;

@@ -15,7 +15,7 @@ public final class UnrepliedLiveFixture {
     static Process sqlite;
     static BufferedReader sqliteOutput;
     static PrintWriter sqliteInput;
-    static int seeded, pendingQueries;
+    static int seeded, pendingQueries, transactions, userQueries;
 
     static final class Context {
         File getDatabasePath(String name) { return new File(name); }
@@ -60,7 +60,7 @@ public final class UnrepliedLiveFixture {
                 throw new UncheckedIOException(error);
             }
         }
-        void beginTransaction() { query("BEGIN"); success = false; }
+        void beginTransaction() { transactions++; query("BEGIN"); success = false; }
         void setTransactionSuccessful() { success = true; }
         void endTransaction() { query(success ? "COMMIT" : "ROLLBACK"); }
         void execSQL(String query, Object... args) { query(query, args); }
@@ -111,7 +111,7 @@ public final class UnrepliedLiveFixture {
     }
     static final class Utilities {
         interface Callback<T> { void run(T value); }
-        static final class Queue {
+        static final class Queue extends Thread {
             final ArrayDeque<Runnable> tasks;
             Queue(ArrayDeque<Runnable> tasks) { this.tasks = tasks; }
             void postRunnable(Runnable work) { tasks.addLast(work); }
@@ -139,7 +139,11 @@ public final class UnrepliedLiveFixture {
             return getLocalDataSession(user) == generation && check.getAsBoolean();
         }
     }
+    /* PRODUCTION_SESSION */
     static final class TLRPC {
+        static final class TL_contacts_block { Object id; }
+        static final class TL_contacts_unblock { Object id; }
+        static final class TL_boolTrue {}
         static class Peer { long user_id, chat_id, channel_id; }
         static final class TL_peerUser extends Peer {
             TL_peerUser(long id) { user_id = id; }
@@ -154,6 +158,12 @@ public final class UnrepliedLiveFixture {
         static final class TL_message extends Message {}
         static final class TL_messageEmpty extends Message {}
         static final class TL_messageService extends Message {}
+        static class messages_Messages {
+            boolean inexact;
+            final List<Message> messages = new ArrayList<>();
+        }
+        static final class TL_messages_messages extends messages_Messages {}
+        static final class TL_messages_messagesSlice extends messages_Messages {}
         static class User { long id; boolean min, bot, deleted; }
         static final class TL_userEmpty extends User {}
         static final class Dialog { long id; int top_message, unread_count; boolean unread_mark; Peer peer; }
@@ -198,8 +208,36 @@ public final class UnrepliedLiveFixture {
     }
     static final class MessagesController {
         static final int UPDATE_MASK_READ_DIALOG_MESSAGE = 256, UPDATE_MASK_NEW_MESSAGE = 2048;
-        static final MessagesController[] controllers = { new MessagesController(), new MessagesController() };
+        static final MessagesController[] controllers = { new MessagesController(0), new MessagesController(1) };
+        final int currentAccount;
+        int totalBlockedCount;
+        long blockChanges;
+        int serverTime;
+        final Map<Long, Object> pendingPeerBlocks = new HashMap<>();
+        final ArrayDeque<java.util.function.BiConsumer<Object,Object>> responses = new ArrayDeque<>();
+        MessagesController(int account) { currentAccount = account; }
+        UserConfig getUserConfig() { return UserConfig.getInstance(currentAccount); }
+        NotificationCenter getNotificationCenter() { return NotificationCenter.getInstance(currentAccount); }
+        MessagesController getMediaDataController() { return this; }
+        MessagesController getConnectionsManager() { return this; }
+        int getCurrentTime() { return serverTime; }
+        Object getInputPeer(Object peer) { return peer; }
+        TLRPC.Chat getChat(long id) { return null; }
+        void removeInline(long id) {}
+        void removePeer(long id) {}
+        void sendRequest(Object req, java.util.function.BiConsumer<Object,Object> callback) { responses.addLast(callback); }
+        void acknowledge(boolean ok) {
+            responses.removeFirst().accept(ok ? new TLRPC.TL_boolTrue() : null, ok ? null : new Object());
+            drain();
+        }
+        /* PRODUCTION_BLOCK_METHODS */
         final Map<Long, TLRPC.User> users = new HashMap<>();
+        static final class Blocks extends HashSet<Long> {
+            int indexOfKey(long peer) { return contains(peer) ? 0 : -1; }
+            void put(long peer, int flag) { add(peer); }
+            void delete(long peer) { remove(peer); }
+        }
+        final Blocks blockePeers = new Blocks();
         final Map<Long, TLRPC.Dialog> dialogs_dict = new HashMap<>();
         final Map<Long, List<MessageObject>> dialogMessage = new HashMap<>();
         static MessagesController getInstance(int account) { return controllers[account]; }
@@ -219,6 +257,13 @@ public final class UnrepliedLiveFixture {
         int getDialogReadMax(boolean out,long peer){return 0;}
         static boolean isOrdinaryPrivateDialog(long owner, long peer) { return peer > 0 && peer != owner; }
         TLRPC.User getUserSync(long peer) { return storedUsers.getOrDefault(peer, MessagesController.getInstance(account).getUser(peer)); }
+        void getUsersInternal(ArrayList<Long> peers, ArrayList<TLRPC.User> result) {
+            userQueries++;
+            for (long peer : peers) {
+                var user = getUserSync(peer);
+                if (user != null) result.add(user);
+            }
+        }
         void loadWegramUnrepliedDetails(long owner, long session, long version, ArrayList<Long> peers,
                                         Utilities.Callback<TLRPC.messages_Dialogs> callback) {
             NATIVE.addLast(() -> {
@@ -243,11 +288,12 @@ public final class UnrepliedLiveFixture {
     }
     static final class NotificationCenter {
         static final int wegramUnrepliedChanged = 1;
+        static final int blockedUsersDidLoad = 2;
         final int account;
         NotificationCenter(int account) { this.account = account; }
         static NotificationCenter getInstance(int account) { return new NotificationCenter(account); }
         void postNotificationName(int name, Object... args) {
-            DialogsActivity.activities[account].unrepliedChanged(args);
+            if (name == wegramUnrepliedChanged) DialogsActivity.activities[account].unrepliedChanged(args);
         }
     }
     static class View {
@@ -413,10 +459,81 @@ public final class UnrepliedLiveFixture {
         page(gap,message(24,true),24);
         page(gap,message(22,false),22);
         require(!WegramUnrepliedStore.snapshot(0).contains(PEER),"a stale replay cannot revive a resolved row");
+        WegramUnrepliedStore.noteLogout(OWNER, 1_700_000_028);
         UserConfig.configs[0]=new UserConfig(OWNER,9);
         page(gap,message(25,false),25);
         resume(0);
         require(!WegramUnrepliedStore.snapshot(0).contains(PEER),"previous login page ignored");
+        require(WegramUnreplied.capturePage(1, 0).since == 0, "other owner has no logout gap");
+        var returned = WegramUnreplied.capturePage(0, 0);
+        page(returned, message(27, false), 27);
+        require(!WegramUnrepliedStore.snapshot(0).contains(PEER), "relogin does not import older history");
+        page(returned, message(28, false), 28);
+        require(WegramUnrepliedStore.snapshot(0).get(PEER).messageId == 28, "late native page after empty login cache");
+        // Native dialog publication follows the response, just as in processLoadedDialogs.
+        addNativeDialog(0);
+        var dialog = MessagesController.getInstance(0).dialogs_dict.get(PEER);
+        dialog.top_message = 28;
+        dialog.unread_count = 1;
+        require(WegramUnreplied.visibleCount(0) == 0, "unread return stays hidden");
+        dialog.unread_count = 0;
+        require(WegramUnreplied.visibleCount(0) == 1, "read return can be dismissed");
+        WegramUnrepliedStore.clearPeer(0, OWNER, 9, WegramUnrepliedStore.snapshot(0), PEER, null);
+        drain();
+        require(!WegramUnrepliedStore.snapshot(0).contains(PEER), "marked as no reply needed");
+        page(WegramUnreplied.capturePage(0, 0), message(28, false), 28);
+        require(!WegramUnrepliedStore.snapshot(0).contains(PEER), "no-reply-needed watermark survives replays");
+    }
+
+    static TLRPC.messages_Messages history(TLRPC.Message... rows) {
+        var response = new TLRPC.TL_messages_messagesSlice();
+        response.messages.addAll(Arrays.asList(rows));
+        return response;
+    }
+
+    static void behindAutomation() {
+        var gap = WegramUnreplied.capturePage(0, 1_700_000_028);
+        var bot = message(36, true);
+        bot.via_business_bot_id = 51;
+        var away = message(39, true);
+        away.offline = true;
+        page(gap, away, 39);
+        require(gap.automaticTop(PEER) == 39, "automatic top recorded without declaring a pending reply");
+        var incomplete = history(away, message(32, false));
+        incomplete.inexact = true;
+        gap.acceptHistory(PEER, 39, incomplete, false);
+        gap.acceptHistory(PEER, 39, history(message(32, false)), false);
+        gap.acceptHistory(PEER, 39, history(away, new TLRPC.TL_messageService(), message(32, false)), false);
+        var foreign = message(32, false);
+        foreign.peer_id = foreign.from_id = new TLRPC.TL_peerUser(PEER + 1);
+        gap.acceptHistory(PEER, 39, history(away, foreign), false);
+        drain();
+        require(!WegramUnrepliedStore.snapshot(0).contains(PEER), "reject inexact, unanchored, interrupted and foreign histories");
+        gap.acceptHistory(PEER, 39, history(away, bot, message(32, false)), false);
+        drain();
+        require(WegramUnrepliedStore.snapshot(0).get(PEER).messageId == 32, "recover real incoming behind two automations");
+        require(gap.automaticTop(PEER) == 0, "completed anchor retired");
+        var newer = message(46, true);
+        newer.offline = true;
+        page(gap, newer, 46);
+        gap.acceptHistory(PEER, 46, history(message(44, true), message(40, false)), true);
+        drain();
+        require(!WegramUnrepliedStore.snapshot(0).contains(PEER), "manual reply before automatic top closes pending row");
+        var recent = message(53, true);
+        recent.offline = true;
+        page(gap, recent, 53);
+        var earlier = message(52, false);
+        earlier.date = 1_700_000_027;
+        gap.acceptHistory(PEER, 53, history(recent, earlier), false);
+        drain();
+        require(!WegramUnrepliedStore.snapshot(0).contains(PEER), "date gate uses incoming, not automated send time");
+        page(gap, recent, 53);
+        UserConfig.configs[0] = new UserConfig(OWNER, 8);
+        gap.acceptHistory(PEER, 53, history(recent, message(52, false)), false);
+        resume(0);
+        require(!WegramUnrepliedStore.snapshot(0).contains(PEER), "stale history cannot update a different session");
+        UserConfig.configs[0] = new UserConfig(OWNER, 9);
+        resume(0);
     }
     static void boundedDetails() {
         var events=new ArrayList<WegramUnrepliedStore.Event>();
@@ -439,6 +556,67 @@ public final class UnrepliedLiveFixture {
         require(WegramUnreplied.localDialog(0,1500)!=null,"next peer enters when an older item is removed");
         UserConfig.configs[0]=new UserConfig(OWNER,10);
         require(WegramUnreplied.localDialog(0,1001)==null,"stale cached details do not cross logins");
+    }
+    static void blockAndReturn() {
+        var controller = MessagesController.getInstance(0);
+        var dialog = controller.dialogs_dict.get(PEER);
+        var user = controller.users.remove(PEER);
+        MessagesStorage.getInstance(0).storedUsers.put(PEER, user);
+        List<TLRPC.Message> batch = new ArrayList<>();
+        for (int i = 3000; i >= 60; i--) batch.add(message(i, false));
+        batch.add(message(122, true));
+        int before = transactions, reads = userQueries;
+        WegramPrivateChatProtection.observe(0, batch, true, false);
+        drain();
+        require(transactions == before + 1 && userQueries == reads + 1, "one cold user query and one commit per burst");
+        controller.putUser(user, false);
+        dialog.top_message = 3000;
+        require(WegramUnrepliedStore.snapshot(0).get(PEER).messageId == 3000, "burst keeps newest incoming");
+        require(WegramUnreplied.visibleCount(0) == 1, "read before block");
+        controller.serverTime = 1_700_003_005;
+        controller.blockPeer(PEER);
+        require(WegramUnreplied.visibleCount(0) == 0, "hide immediately while the block is submitted");
+        controller.acknowledge(false);
+        require(WegramUnreplied.visibleCount(0) == 1, "failed block keeps pending row");
+        dialog.unread_count = 1;
+        dialog.top_message = 3001;
+        controller.blockPeer(PEER);
+        var block = new WegramUnrepliedStore.Block(PEER, 3001, 1_700_003_005);
+        controller.acknowledge(true);
+        require(!WegramUnrepliedStore.snapshot(0).contains(PEER), "acknowledged block dismissed hidden row");
+        controller.unblockPeer(PEER, null);
+        controller.acknowledge(true);
+        dialog.unread_count = 0;
+        resume(0);
+        require(!WegramUnrepliedStore.snapshot(0).contains(PEER), "unblock does not resurrect a hidden row");
+        observe(0, message(3000, false));
+        observe(0, message(3003, false));
+        require(!WegramUnrepliedStore.snapshot(0).contains(PEER), "late pre-block delivery ignored");
+        dialog.top_message = 3006;
+        dialog.unread_count = 1;
+        observe(0, message(3006, false));
+        require(WegramUnreplied.visibleCount(0) == 0, "new incoming still unread");
+        dialog.unread_count = 0;
+        require(WegramUnreplied.visibleCount(0) == 1, "only new read incoming can return");
+        WegramUnrepliedStore.dismissBlocked(0, OWNER, 8, List.of(block));
+        drain();
+        require(WegramUnreplied.visibleCount(0) == 1, "old session cannot suppress new login");
+        controller.blockPeer(PEER);
+        controller.unblockPeer(PEER, null);
+        drain();
+        dialog.top_message = 3010;
+        observe(0, message(3010, false));
+        controller.acknowledge(true);
+        controller.acknowledge(true);
+        require(WegramUnreplied.visibleCount(0) == 1, "late block callback cannot remove new post-unblock message");
+        UserConfig.selectedAccount = 1;
+        controller.applyAcknowledgedPeerBlock(PEER);
+        drain();
+        UserConfig.selectedAccount = 0;
+        resume(0);
+        require(!WegramUnrepliedStore.snapshot(0).contains(PEER), "background block persists for the right owner");
+        controller.unblockPeer(PEER, null);
+        controller.acknowledge(true);
     }
     static void fairBudget(){
         var budget=new WegramUnreplied.ProofBudget();
@@ -573,8 +751,15 @@ public final class UnrepliedLiveFixture {
         require(remaining(new TL_update.TL_updateReadHistoryInbox(23,-1,0))==-1,"push without count is inconclusive");
         require(remaining(new TL_update.TL_updateReadHistoryInbox(23,0,0))==0,"getPeerDialogs reload count is authoritative");
         resetAndPagination();
+        behindAutomation();
+        blockAndReturn();
         fairBudget();
         boundedDetails();
+        require(WegramUnrepliedStore.setVisible(0, OWNER, 10, false), "disable");
+        WegramUnrepliedStore.noteLogout(OWNER, 1_700_000_080);
+        require(WegramUnrepliedStore.logoutDate(OWNER) == 0, "disabled owner keeps no gap boundary");
+        require(WegramUnrepliedStore.setVisible(0, OWNER, 10, true)
+                && WegramUnreplied.capturePage(0, 0).since == 0, "no previous gap after re-enable");
         System.out.println("PASS live observation, SQLite, initialized resume, badges, and account isolation");
     }
     public static void main(String[] args) throws IOException, InterruptedException {

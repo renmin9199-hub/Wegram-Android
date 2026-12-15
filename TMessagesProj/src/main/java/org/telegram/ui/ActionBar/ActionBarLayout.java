@@ -827,21 +827,25 @@ public class ActionBarLayout extends FrameLayout implements INavigationLayout, F
         return isLayersLayout;
     }
 
+    private final Runnable tabsInvalidate = this::invalidate;
+    private final Runnable tabsRelayout = this::relayout;
+
     @Override
     public void setFragmentStack(List<BaseFragment> stack) {
         this.fragmentsStack = stack;
 
         if (bottomSheetTabs != null) {
-            bottomSheetTabs.stopListening(this::invalidate, this::relayout);
+            bottomSheetTabs.stopListening(tabsInvalidate, tabsRelayout);
             AndroidUtilities.removeFromParent(bottomSheetTabs);
             bottomSheetTabs = null;
+            bottomSheetTabsClip = null;
         }
 
         LayoutParams layoutParams;
         if (main) {
             bottomSheetTabs = new BottomSheetTabs(parentActivity, this);
             bottomSheetTabsClip = new BottomSheetTabs.ClipTools(bottomSheetTabs);
-            bottomSheetTabs.listen(this::invalidate, this::relayout);
+            bottomSheetTabs.listen(tabsInvalidate, tabsRelayout);
             layoutParams = new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(68 + 8));
             layoutParams.gravity = Gravity.BOTTOM | Gravity.FILL_HORIZONTAL;
             addView(bottomSheetTabs, layoutParams);

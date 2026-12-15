@@ -87,6 +87,19 @@ public class GroupPositionTest {
         checkOrder(state, new long[]{PIN, -1, 6, 7}, PIN, -1L, 6L, 7L);
         muted.add(-1L);
 
+        // A newly muted or newly visible group cannot replace an ordinary chat in an old gap.
+        state.reset();
+        checkOrder(state, new long[]{1, -1}, 1L, -1L);
+        checkOrder(state, new long[]{-2, -1, 1}, -2L, 1L, -1L);
+        checkOrder(state, new long[]{-1, -2, 1}, -2L, 1L, -1L);
+        state.reset();
+        checkOrder(state, new long[]{1, 2, -1}, 1L, 2L, -1L);
+        checkOrder(state, new long[]{-2, -1, PIN, 1, 2}, -2L, 1L, PIN, 2L, -1L);
+        // Preserve new groups' native order when enough ordinary rows remain.
+        state.reset();
+        checkOrder(state, new long[]{1, -1, 2}, 1L, -1L, 2L);
+        checkOrder(state, new long[]{1, -2, -1, 2}, 1L, -2L, -1L, 2L);
+
         state.reset();
         ArrayList<TLRPC.Dialog> sample = rows(1, 2, -1, 3, -2, 4, -3, PIN, PROMO);
         List<TLRPC.Dialog> displayed = project(sample, state, ELIGIBLE, FIXED);

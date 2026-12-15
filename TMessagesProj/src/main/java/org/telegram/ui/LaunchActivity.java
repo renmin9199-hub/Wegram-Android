@@ -127,6 +127,7 @@ import org.telegram.messenger.MediaDataController;
 import org.telegram.messenger.MessageObject;
 import org.telegram.messenger.MessagesController;
 import org.telegram.messenger.MessagesStorage;
+import org.telegram.messenger.LocalAccountSession;
 import org.telegram.messenger.NotificationCenter;
 import org.telegram.messenger.NotificationAccountIdentity;
 import org.telegram.messenger.NotificationsController;
@@ -154,7 +155,6 @@ import org.telegram.messenger.video.VideoAds;
 import org.telegram.messenger.voip.CallAudioDevice;
 import org.telegram.messenger.voip.VideoCapturerDevice;
 import org.telegram.messenger.voip.VoIPGroupNotification;
-import org.telegram.messenger.voip.VoIPPendingCall;
 import org.telegram.messenger.voip.VoIPPreNotificationService;
 import org.telegram.messenger.voip.VoIPService;
 import org.telegram.tgnet.ConnectionsManager;
@@ -1478,6 +1478,8 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
             selectAnimatedEmojiDialog = null;
         }
         SharedConfig.appLocked = true;
+        org.telegram.messenger.TelegramMediaSession.onAppLocked();
+        WearAuthSheet.onAppLocked();
         if (SecretMediaViewer.hasInstance() && SecretMediaViewer.getInstance().isVisible()) {
             SecretMediaViewer.getInstance().closePhoto(false, false);
         } else if (PhotoViewer.hasInstance() && PhotoViewer.getInstance().isVisible()) {
@@ -1588,6 +1590,59 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
         return 0;
     }
 
+    private static boolean isContactDataUri(Uri data) {
+        if (data == null || !"content".equals(data.getScheme())
+                || !ContactsContract.AUTHORITY.equals(data.getAuthority())) return false;
+        List<String> path = data.getPathSegments();
+        return path.size() == 2 && "data".equals(path.get(0)) && PushAccountRouter.parseUserId(path.get(1)) > 0;
+    }
+
+    private static boolean matchesMessageAccount(String accountUserId, long owner) {
+        return accountUserId == null || (owner > 0 && PushAccountRouter.parseUserId(accountUserId) == owner);
+    }
+
+    private void confirmContactCall(int account, long userId, boolean video) {
+        BaseFragment fragment = actionBarLayout.getLastFragment();
+        if (fragment == null || fragment.getCurrentAccount() != account) return;
+        TLRPC.User user = fragment.getMessagesController().getUser(userId);
+        if (user != null) {
+            AlertsCreator.createCallDialogAlert(fragment, user, video);
+            return;
+        }
+        // A cold launch can precede the in-memory contacts list. Resolve locally, then
+        // re-check the same unlocked session before presenting the normal call prompt.
+        LocalAccountSession session = LocalAccountSession.capture(account);
+        MessagesStorage storage = fragment.getMessagesStorage();
+        storage.getStorageQueue().postRunnable(() -> {
+            TLRPC.User cached = storage.getUser(userId);
+            AndroidUtilities.runOnUIThread(() -> {
+                if (cached == null || isFinishing() || isDestroyed() || !session.isCurrent()
+                        || UserConfig.selectedAccount != account || fragment != actionBarLayout.getLastFragment()
+                        || fragment.getCurrentAccount() != account || SharedConfig.appLocked
+                        || SharedConfig.isWaitingForPasscodeEnter || AndroidUtilities.needShowPasscode(false)) return;
+                AlertsCreator.createCallDialogAlert(fragment, cached, video);
+            });
+        });
+    }
+
+    private void confirmContactAccount(int account, Uri contact) {
+        UserConfig config = UserConfig.getAccountForDisplay(account);
+        TLRPC.User owner = config.getCurrentUser();
+        if (owner == null || isFinishing() || isDestroyed()) return;
+        Intent verified = new Intent(Intent.ACTION_VIEW, contact);
+        NotificationAccountIdentity.attach(verified, account);
+        new AlertDialog.Builder(this)
+                .setTitle(LocaleController.getString(R.string.Account))
+                .setMessage(UserObject.getUserName(owner))
+                .setPositiveButton(LocaleController.getString(R.string.AccountSwitch), (dialog, which) -> {
+                    if (!isFinishing() && !isDestroyed() && NotificationAccountIdentity.isCurrent(verified, account)) {
+                        handleIntent(verified, true, false, false);
+                    }
+                })
+                .setNegativeButton(LocaleController.getString(R.string.Cancel), null)
+                .show();
+    }
+
     @SuppressLint("Range")
     private boolean handleIntent(Intent intent, boolean isNew, boolean restore, boolean fromPassword, Browser.Progress progress, boolean rebuildFragments, boolean openedTelegram) {
         if (intent == null) {
@@ -1673,7 +1728,6 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
         boolean showCallLog = false;
         boolean audioCallUser = false;
         boolean videoCallUser = false;
-        boolean needCallAlert = false;
         boolean newContact = false;
         boolean newContactAlert = false;
         boolean scanQr = false;
@@ -1712,7 +1766,7 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
                     if (type != null && type.equals(ContactsContract.Contacts.CONTENT_VCARD_TYPE)) {
                         try {
                             Uri uri = (Uri) intent.getExtras().get(Intent.EXTRA_STREAM);
-                            if (uri != null) {
+                            if (!AndroidUtilities.isUnsafeShareUri(uri)) {
                                 contactsToSend = AndroidUtilities.loadVCardFromStream(uri, currentAccount, false, null, null);
                                 if (contactsToSend.size() > 5) {
                                     contactsToSend = null;
@@ -1756,7 +1810,7 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
                             }
                             Uri uri = (Uri) parcelable;
                             if (uri != null) {
-                                if (AndroidUtilities.isInternalUri(uri)) {
+                                if (AndroidUtilities.isUnsafeShareUri(uri)) {
                                     error = true;
                                 }
                             }
@@ -1772,7 +1826,7 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
                                     String originalPath = uri.toString();
                                     if (dialogId == 0 && originalPath != null) {
                                         if (BuildVars.LOGS_ENABLED) {
-                                            FileLog.d("export path = " + originalPath);
+                                            FileLog.d("Checking shared document");
                                         }
                                         Set<String> exportUris = MessagesController.getInstance(intentAccount[0]).config.exportUri.get();
                                         String fileName = FileLoader.fixFileName(MediaController.getFileName(uri));
@@ -1834,6 +1888,14 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
                 } else if ("org.telegram.messenger.CREATE_STICKER_PACK".equals(intent.getAction())) {
                     try {
                         importingStickers = intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM);
+                        if (importingStickers == null) return false;
+                        for (Parcelable sticker : importingStickers) {
+                            if (!(sticker instanceof Uri) || AndroidUtilities.isUnsafeShareUri((Uri) sticker)) {
+                                importingStickers = null;
+                                Toast.makeText(this, LocaleController.getString(R.string.UnsupportedContent), Toast.LENGTH_SHORT).show();
+                                return false;
+                            }
+                        }
                         importingStickersEmoji = intent.getStringArrayListExtra("STICKER_EMOJIS");
                         importingStickersSoftware = intent.getStringExtra("IMPORTER");
                     } catch (Throwable e) {
@@ -1855,7 +1917,7 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
                                 }
                                 Uri uri = (Uri) parcelable;
                                 if (uri != null) {
-                                    if (AndroidUtilities.isInternalUri(uri)) {
+                                    if (AndroidUtilities.isUnsafeShareUri(uri)) {
                                         uris.remove(a);
                                         a--;
                                     }
@@ -1908,7 +1970,7 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
                                     }
 
                                     if (BuildVars.LOGS_ENABLED) {
-                                        FileLog.d("export path = " + originalPath);
+                                        FileLog.d("Checking shared document");
                                     }
                                     if (dialogId == 0 && originalPath != null && exportingChatUri == null) {
                                         boolean ok = false;
@@ -2647,15 +2709,11 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
                                                 push_msg_id = Integer.parseInt(msgID);
                                             } catch (NumberFormatException ignore) {}
                                         }
-                                        if (accountUserID != null) {
-                                            int account = PushAccountRouter.findAccount(accountUserID);
-                                            if (account >= 0) {
-                                                intentAccount[0] = account;
-                                                switchToAccount(account, true);
-                                            } else {
-                                                push_user_id = push_chat_id = 0;
-                                                push_msg_id = 0;
-                                            }
+                                        // Only the verified intent identity above may choose a different slot.
+                                        // A URL may qualify the target, never override the resolved login.
+                                        if (!matchesMessageAccount(accountUserID, UserConfig.getInstance(intentAccount[0]).getClientUserId())) {
+                                            push_user_id = push_chat_id = 0;
+                                            push_msg_id = 0;
                                         }
                                     } else if (url.startsWith("tg:passport") || url.startsWith("tg://passport") || url.startsWith("tg:secureid")) {
                                         url = url.replace("tg:passport", "tg://telegram.org").replace("tg://passport", "tg://telegram.org").replace("tg:secureid", "tg://telegram.org");
@@ -2751,7 +2809,6 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
                                                         audioCallUser = true;
                                                     }
 
-                                                    needCallAlert = true;
                                                 }
                                             } else {
                                                 final Intent copyIntent = new Intent(intent);
@@ -2928,31 +2985,30 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
                                 } else {
                                     runLinkRequest(intentAccount[0], username, group, sticker, emoji, botUser, botChat, botChannel, botChatAdminParams, message, contactToken, folderSlug, text, hasUrl, messageId, channelId, threadId, commentId, game, auth, lang, unsupportedUrl, code, login, wallPaper, inputInvoiceSlug, uniqueGiftSlug, theme, voicechat, videochat, livestream, 0, videoTimestamp, setAsAttachBot, attachMenuBotToOpen, attachMenuBotChoose, botAppMaybe, startApp, progress, forceNotInternalForApps, storyId, liveStory, storyAlbumId, giftCollectionId, auctionSlug, stargiftPreviewSlug, isBoost, chatLinkSlug, botCompact, botFullscreen, openedTelegram, openProfile, forceRequest, referrer, taskId, openDirect, optionId);
                                 }
-                            } else {
-                                try (Cursor cursor = getContentResolver().query(intent.getData(), null, null, null, null)) {
-                                    if (cursor != null) {
-                                        if (cursor.moveToFirst()) {
-                                            long userId = cursor.getLong(cursor.getColumnIndex(ContactsContract.Data.DATA4));
-                                            String owner = cursor.getString(cursor.getColumnIndex(ContactsContract.RawContacts.ACCOUNT_NAME));
-                                            int account = PushAccountRouter.findAccount(owner);
-                                            if (account >= 0 || TextUtils.isEmpty(owner)) {
-                                                if (account >= 0) {
-                                                    intentAccount[0] = account;
-                                                    switchToAccount(account, true);
-                                                }
-                                                NotificationCenter.getInstance(intentAccount[0]).postNotificationName(NotificationCenter.closeChats);
-                                                push_user_id = userId;
-                                                String mimeType = cursor.getString(cursor.getColumnIndex(ContactsContract.Data.MIMETYPE));
-                                                if (TextUtils.equals(mimeType, ContactsController.getContactMimeType("call"))) {
-                                                    audioCallUser = true;
-                                                } else if (TextUtils.equals(mimeType, ContactsController.getContactMimeType("call.video"))) {
-                                                    videoCallUser = true;
-                                                }
-                                            }
-                                        }
+                            } else if (isContactDataUri(data)) {
+                                Uri row = android.content.ContentUris.withAppendedId(ContactsContract.Data.CONTENT_URI,
+                                        PushAccountRouter.parseUserId(data.getLastPathSegment()));
+                                String[] columns = {ContactsContract.RawContacts.ACCOUNT_TYPE, ContactsContract.RawContacts.ACCOUNT_NAME,
+                                        ContactsContract.Data.MIMETYPE, ContactsContract.Data.DATA4};
+                                try (Cursor cursor = getContentResolver().query(row, columns, null, null, null)) {
+                                    if (cursor == null || !cursor.moveToFirst()
+                                            || !ContactsController.getSystemAccountType().equals(cursor.getString(0))) return false;
+                                    String mimeType = cursor.getString(2);
+                                    audioCallUser = ContactsController.getContactMimeType("call").equals(mimeType);
+                                    videoCallUser = ContactsController.getContactMimeType("call.video").equals(mimeType);
+                                    if (!audioCallUser && !videoCallUser && !ContactsController.getContactMimeType("profile").equals(mimeType)) return false;
+                                    long userId = PushAccountRouter.parseUserId(cursor.getString(3));
+                                    int account = PushAccountRouter.findAccount(cursor.getString(1));
+                                    if (account < 0 || userId == 0) return false;
+                                    if (account != intentAccount[0]) {
+                                        if (trustedAccount) return false;
+                                        confirmContactAccount(account, row);
+                                        return true;
                                     }
+                                    NotificationCenter.getInstance(account).postNotificationName(NotificationCenter.closeChats);
+                                    push_user_id = userId;
                                 } catch (Exception e) {
-                                    FileLog.e(e);
+                                    FileLog.e("Could not read the selected contact");
                                 }
                             }
                         }
@@ -3071,14 +3127,7 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
                 openStories(push_story_dids, true);
             } else if (push_user_id != 0) {
                 if (audioCallUser || videoCallUser) {
-                    if (needCallAlert) {
-                        final BaseFragment lastFragment = actionBarLayout.getLastFragment();
-                        if (lastFragment != null) {
-                            AlertsCreator.createCallDialogAlert(lastFragment, lastFragment.getMessagesController().getUser(push_user_id), videoCallUser);
-                        }
-                    } else {
-                        VoIPPendingCall.startOrSchedule(this, push_user_id, videoCallUser, AccountInstance.getInstance(intentAccount[0]));
-                    }
+                    confirmContactCall(intentAccount[0], push_user_id, videoCallUser);
                 } else {
                     Bundle args = new Bundle();
                     args.putLong("user_id", push_user_id);

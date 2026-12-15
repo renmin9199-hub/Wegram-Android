@@ -3957,10 +3957,7 @@ public class Theme {
 
         ThemeInfo applyingTheme = null;
         SharedPreferences preferences = MessagesController.getGlobalMainSettings();
-        migrateRetiredTheme(preferences, "theme", themeConfig);
-        migrateRetiredTheme(preferences, "nighttheme", themeConfig);
-        migrateRetiredTheme(themeConfig, "lastDayTheme", themeConfig);
-        migrateRetiredTheme(themeConfig, "lastDarkTheme", themeConfig);
+        migrateBuiltInThemeSelections(preferences, themeConfig);
         clearRetiredThemeAssetCache(themeConfig);
         try {
             final ThemeInfo themeDarkBlue = themesDict.get("Dark Blue");
@@ -4219,6 +4216,39 @@ public class Theme {
         }
         applyTheme(applyingTheme, false, false, switchToTheme == 2);
         AndroidUtilities.runOnUIThread(Theme::checkAutoNightThemeConditions);
+    }
+
+    private static void migrateBuiltInThemeSelections(SharedPreferences preferences, SharedPreferences themeConfig) {
+        String primary = preferences.getString("theme", null);
+        String day = themeConfig.getString("lastDayTheme", null);
+        migrateRetiredTheme(preferences, "theme", themeConfig);
+        migrateRetiredTheme(preferences, "nighttheme", themeConfig);
+        migrateRetiredTheme(themeConfig, "lastDayTheme", themeConfig);
+        migrateRetiredTheme(themeConfig, "lastDarkTheme", themeConfig);
+
+        // 74309 seeded Dark Blue in history even without a night selection. 74389
+        // already translated the implicit day key, leaving that night default behind.
+        boolean glacier = "wegram_frosted_glacier".equals(primary != null ? primary : day);
+        boolean partial = primary == null && AMBER_SKY_THEME_KEY.equals(day)
+                && themeConfig.getBoolean("retired_builtin_theme_cache_cleaned", false);
+        if ((!glacier && !partial) || preferences.contains("nighttheme")
+                || !"Dark Blue".equals(themeConfig.getString("lastDarkTheme", null))
+                || !AMBER_SKY_THEME_KEY.equals(preferences.getString("theme", themeConfig.getString("lastDayTheme", null)))) {
+            return;
+        }
+        // Keep imported themes and any evidence of a customized official night theme.
+        if (getWegramDefaultTheme(false).pathToFile != null || getWegramDefaultTheme(true).pathToFile != null
+                || getTheme("Dark Blue").pathToFile != null || themeConfig.contains("lastDarkCustomThemeAccentId")
+                || themeConfig.contains("accent_current_darkblue.attheme") || themeConfig.contains("accents_darkblue.attheme")
+                || themeConfig.contains("accent_for_darkblue.attheme")) {
+            return;
+        }
+        for (String key : themeConfig.getAll().keySet()) {
+            if (key.startsWith("Dark Blue_") && key.endsWith("_owp")) {
+                return;
+            }
+        }
+        themeConfig.edit().putString("lastDarkTheme", OBSIDIAN_GOLD_THEME_KEY).apply();
     }
 
     private static void migrateRetiredTheme(SharedPreferences preferences, String key, SharedPreferences themeConfig) {

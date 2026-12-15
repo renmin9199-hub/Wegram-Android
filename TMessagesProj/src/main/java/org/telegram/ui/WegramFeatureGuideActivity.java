@@ -193,7 +193,7 @@ final class WegramFeatureGuideActivity extends UniversalFragment implements Noti
         Theme.ResourcesProvider provider = getResourceProvider();
         TextCell cell = new TextCell(context, provider);
         int selector = Theme.key_settings_listSelector;
-        ThemeBind.selectorBackground(cell, Theme.createSelectorDrawable(Theme.getColor(selector, provider)),
+        ThemeBind.selectorBackground(cell, Theme.createSelectorDrawable(Theme.getColor(selector, provider), Theme.RIPPLE_MASK_ALL),
                 null, ThemeBind.of(selector), provider);
         return cell;
     }

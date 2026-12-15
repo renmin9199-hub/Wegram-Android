@@ -30,9 +30,11 @@ public final class WegramPublicUpdateCheck extends JobService {
 
     private static final class Request {
         final Operation operation;
+        final Network network;
         final ArrayList<Consumer<Result>> listeners = new ArrayList<>();
 
         Request(Network network) {
+            this.network = network;
             operation = new Operation(false, network);
         }
     }
@@ -41,21 +43,31 @@ public final class WegramPublicUpdateCheck extends JobService {
     private static Request current;
     private Consumer<Result> jobListener;
 
+    @SuppressWarnings("deprecation")
     static void schedule(Context context) {
-        if (!WegramTestUpdatePackage.isPublicBetaAvailable(context) || !WegramTestUpdatePackage.supportsPublicBetaAbi()) {
-            return;
-        }
+        boolean enabled = WegramTestUpdatePackage.isPublicBetaAvailable(context)
+                && WegramTestUpdatePackage.supportsPublicBetaAbi();
         try {
             JobScheduler scheduler = context.getSystemService(JobScheduler.class);
             if (scheduler == null) {
                 return;
             }
+            ComponentName service = new ComponentName(context, WegramPublicUpdateCheck.class);
             for (JobInfo pending : scheduler.getAllPendingJobs()) {
                 if (pending.getId() == JOB_ID) {
-                    return;
+                    if (!service.equals(pending.getService())) return;
+                    if (!enabled) {
+                        scheduler.cancel(JOB_ID);
+                        return;
+                    }
+                    if (pending.isPeriodic() && pending.getIntervalMillis() == INTERVAL_MS && pending.isPersisted()
+                            && pending.getNetworkType() == JobInfo.NETWORK_TYPE_ANY
+                            && (Build.VERSION.SDK_INT < 26 || pending.isRequireBatteryNotLow())) return;
+                    break; // Replace a stale schedule with the same ID.
                 }
             }
-            JobInfo.Builder job = new JobInfo.Builder(JOB_ID, new ComponentName(context, WegramPublicUpdateCheck.class))
+            if (!enabled) return;
+            JobInfo.Builder job = new JobInfo.Builder(JOB_ID, service)
                     .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
                     .setPeriodic(INTERVAL_MS)
                     .setPersisted(true);
@@ -70,7 +82,8 @@ public final class WegramPublicUpdateCheck extends JobService {
 
     @Override
     public boolean onStartJob(JobParameters params) {
-        if (!WegramTestUpdatePackage.isPublicBetaAvailable(this) || !WegramTestUpdatePackage.supportsPublicBetaAbi()) {
+        if (current != null || !WegramTestUpdatePackage.isPublicBetaAvailable(this)
+                || !WegramTestUpdatePackage.supportsPublicBetaAbi()) {
             return false;
         }
         final Network network = Build.VERSION.SDK_INT >= 28 ? params.getNetwork() : null;
@@ -89,9 +102,34 @@ public final class WegramPublicUpdateCheck extends JobService {
 
     @Override
     public boolean onStopJob(JobParameters params) {
-        removeListener(jobListener);
+        Consumer<Result> stopped = jobListener;
         jobListener = null;
+        if (current != null && current.listeners.remove(stopped)) {
+            // A joined UI check must not keep using the stopped job's network.
+            restartOn(null);
+        }
         return false;
+    }
+
+    @Override
+    public void onNetworkChanged(JobParameters params) {
+        if (jobListener == null || current == null || !current.listeners.contains(jobListener)) return;
+        Network network = params.getNetwork();
+        if (network == null) {
+            onStopJob(params);
+            jobFinished(params, false);
+        } else if (!network.equals(current.network)) {
+            restartOn(network);
+        }
+    }
+
+    private void restartOn(Network network) {
+        Request previous = current;
+        current = null;
+        previous.operation.cancel();
+        for (Consumer<Result> listener : previous.listeners) {
+            request(getApplicationContext(), network, listener);
+        }
     }
 
     public static void request(Context context, Consumer<Result> listener) {

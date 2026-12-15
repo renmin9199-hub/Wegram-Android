@@ -15,6 +15,11 @@ def java(name):
 
 
 class SelectionTest(unittest.TestCase):
+    def test_stability_regressions_follow_their_entry_points(self):
+        self.assertEqual(selection([java("MusicPlayerService")]), (["service-lifecycle"], []))
+        self.assertEqual(selection(["TMessagesProj/src/main/java/org/telegram/ui/BubbleActivity.java"]),
+                         (["idle-lifecycle"], []))
+
     def test_small_change_only_selects_related_suite(self):
         self.assertEqual(selection([java("UnreadFirstProjection")]), (["unread-first"], []))
 

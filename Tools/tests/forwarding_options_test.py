@@ -559,7 +559,11 @@ import java.util.*;public class ActualUiForwardCalls {
             resource = args.base_root / "TMessagesProj/src/main/res" / locale / "wegram_forwarding.xml"
         elements = ET.fromstring(resource.read_text(encoding="utf-8-sig")).findall("string")
         keys = {entry.attrib["name"] for entry in elements}
-        assert len(keys) == len(elements) == 5, "Duplicate/missing forwarding strings: " + locale
+        assert len(keys) == len(elements), "Duplicate forwarding strings: " + locale
+        assert keys == {
+            "WegramHideForwardSource", "WegramHideForwardSourceInfo", "WegramForwardingUnavailable",
+            "WegramForwardingPartial", "WegramHideSourceUnavailable", "WgForwardCheckTimeout",
+        }, "Unexpected forwarding resource keys: " + locale
         assert all("".join(entry.itertext()).strip() for entry in elements), "Empty forwarding string: " + locale
         if resource_keys is None:
             resource_keys = keys

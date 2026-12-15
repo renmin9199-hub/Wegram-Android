@@ -110,6 +110,14 @@ def evidence_manifest(repo, git_tool, evidence_path, facts, channel, *, architec
     return manifest
 
 
+def github_asset_inventory(manifest):
+    """Exactly the signed, release-approved APKs, in release order."""
+    return {'releaseTag': manifest['releaseTag'], 'assets': [
+        {'fileName': item['apkFileName'], 'size': item['apkSize'], 'sha256': item['apkSha256']}
+        for item in [manifest, *manifest.get('architectureDownloads', [])]
+    ]}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     modes = parser.add_subparsers(dest='mode', required=True)
@@ -165,11 +173,7 @@ def main():
             if args.release_notes_out:
                 args.release_notes_out.write_text(format_release_notes(manifest), encoding='utf-8', newline='\n')
             if args.github_assets_out:
-                assets = [manifest, *manifest.get('architectureDownloads', [])]
-                write_json(args.github_assets_out, {'releaseTag': manifest['releaseTag'], 'assets': [
-                    {'fileName': item['apkFileName'], 'size': item['apkSize'], 'sha256': item['apkSha256']}
-                    for item in assets
-                ]})
+                write_json(args.github_assets_out, github_asset_inventory(manifest))
     except (ValueError, OSError, KeyError, TypeError, IndexError, BadZipFile) as error:
         print(f"FAIL: {error}", file=sys.stderr)
         return 1

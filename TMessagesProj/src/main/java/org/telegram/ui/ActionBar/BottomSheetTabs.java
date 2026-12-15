@@ -275,6 +275,7 @@ public class BottomSheetTabs extends FrameLayout {
         if (currentAccount != account) {
             currentAccount = account;
 
+            updateMultipleTitle();
             updateVisibility(false);
             invalidate();
         }
@@ -377,6 +378,8 @@ public class BottomSheetTabs extends FrameLayout {
         CharSequence title = null;
         for (int i = 0; i < tabDrawables.size(); ++i) {
             TabDrawable drawable = tabDrawables.get(i);
+            // Tabs survive recreation. Drawable keeps its callback weakly.
+            drawable.closeRipple.setCallback(this);
 
             if (tabs.size() > 1 && drawable.position == 0) {
                 title = LocaleController.formatPluralString("BotMoreTabs", tabs.size() - 1, drawable.tab.getTitle());
@@ -750,7 +753,6 @@ public class BottomSheetTabs extends FrameLayout {
     public static class TabDrawable {
 
         public final WebTabData tab;
-        public final View parentView;
 
         private int position;
         public int index;
@@ -777,8 +779,12 @@ public class BottomSheetTabs extends FrameLayout {
         private final Text title;
         private Text overrideTitle;
 
+        private void invalidateParent() {
+            Drawable.Callback callback = closeRipple.getCallback();
+            if (callback instanceof View) ((View) callback).invalidate();
+        }
+
         public TabDrawable(View view, WebTabData tab) {
-            parentView = view;
             this.tab = tab;
             closeRipple.setCallback(view);
 
@@ -786,8 +792,8 @@ public class BottomSheetTabs extends FrameLayout {
             iconPaint.setStrokeJoin(Paint.Join.ROUND);
             iconPaint.setStrokeCap(Paint.Cap.ROUND);
 
-            animatedPosition = new AnimatedFloat(view, 320, CubicBezierInterpolator.EASE_OUT_QUINT);
-            animatedAlpha = new AnimatedFloat(view, 320, CubicBezierInterpolator.EASE_OUT_QUINT);
+            animatedPosition = new AnimatedFloat(this::invalidateParent, 320, CubicBezierInterpolator.EASE_OUT_QUINT);
+            animatedAlpha = new AnimatedFloat(this::invalidateParent, 320, CubicBezierInterpolator.EASE_OUT_QUINT);
 
             this.favicon = tab.favicon;
             CharSequence title = Emoji.replaceEmoji(tab.getTitle(), getTextPaint().getFontMetricsInt(), false);

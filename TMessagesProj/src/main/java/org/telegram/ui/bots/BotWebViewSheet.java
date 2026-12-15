@@ -793,13 +793,8 @@ public class BotWebViewSheet extends Dialog implements NotificationCenter.Notifi
                             if (MessagesController.getInstance(currentAccount).checkCanOpenChat(args1, lastFragment)) {
                                 overlayActionBarLayoutDialog.dismiss();
 
-                                dismissed = true;
-                                AndroidUtilities.cancelRunOnUIThread(pollRunnable);
-
+                                beginDismiss();
                                 webViewContainer.destroyWebView();
-                                NotificationCenter.getInstance(currentAccount).removeObserver(BotWebViewSheet.this, NotificationCenter.webViewResultSent);
-                                NotificationCenter.getGlobalInstance().removeObserver(BotWebViewSheet.this, NotificationCenter.didSetNewTheme);
-                                NotificationCenter.getInstance(currentAccount).removeObserver(BotWebViewSheet.this, NotificationCenter.botDownloadsUpdate);
                                 if (!superDismissed) {
                                     BotWebViewSheet.super.dismiss();
                                     superDismissed = true;
@@ -2176,6 +2171,15 @@ public class BotWebViewSheet extends Dialog implements NotificationCenter.Notifi
     }
 
     private boolean superDismissed = false;
+    private void beginDismiss() {
+        dismissed = true;
+        activeSheets.remove(this);
+        AndroidUtilities.cancelRunOnUIThread(pollRunnable);
+        NotificationCenter.getInstance(currentAccount).removeObserver(this, NotificationCenter.webViewResultSent);
+        NotificationCenter.getInstance(currentAccount).removeObserver(this, NotificationCenter.botDownloadsUpdate);
+        NotificationCenter.getGlobalInstance().removeObserver(this, NotificationCenter.didSetNewTheme);
+    }
+
     public void dismiss(boolean intoTabs, Runnable callback) {
         if (dismissed) {
             return;
@@ -2184,13 +2188,8 @@ public class BotWebViewSheet extends Dialog implements NotificationCenter.Notifi
             intoTabs = false;
         }
 
-        dismissed = true;
+        beginDismiss();
         setOpen(false);
-        AndroidUtilities.cancelRunOnUIThread(pollRunnable);
-
-        NotificationCenter.getInstance(currentAccount).removeObserver(this, NotificationCenter.webViewResultSent);
-        NotificationCenter.getInstance(currentAccount).removeObserver(this, NotificationCenter.botDownloadsUpdate);
-        NotificationCenter.getGlobalInstance().removeObserver(this, NotificationCenter.didSetNewTheme);
 
         if (intoTabs && (LaunchActivity.instance == null || LaunchActivity.instance.getBottomSheetTabsOverlay() == null)) {
             intoTabs = false;
@@ -2216,7 +2215,6 @@ public class BotWebViewSheet extends Dialog implements NotificationCenter.Notifi
                 }
             });
         }
-        activeSheets.remove(this);
     }
 
     public BulletinFactory getBulletinFactory() {

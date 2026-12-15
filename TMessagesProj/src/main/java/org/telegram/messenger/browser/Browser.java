@@ -511,10 +511,8 @@ public class Browser {
                     if (!openInExternalApp(context, uri.toString(), allowIntent)) {
                         if (uri != null && uri.getScheme() != null && uri.getScheme().equalsIgnoreCase("intent")) {
                             final Intent intent = Intent.parseUri(uri.toString(), Intent.URI_INTENT_SCHEME);
-                            final String fallbackUrl = intent.getStringExtra("browser_fallback_url");
-                            if (!TextUtils.isEmpty(fallbackUrl)) {
-                                uri = Uri.parse(fallbackUrl);
-                            }
+                            uri = webFallback(intent);
+                            if (uri == null) return;
                         }
                         openInTelegramBrowser(context, uri.toString(), inCaseLoading);
                     }
@@ -556,6 +554,20 @@ public class Browser {
         intent.putExtra(LaunchActivity.EXTRA_FORCE_REQUEST, forceRequest);
         activity.onNewIntent(intent, progress);
         return true;
+    }
+
+    /** Fallbacks from a web link are destinations, not arbitrary WebView commands. */
+    public static Uri webFallback(Intent intent) {
+        String raw = intent.getStringExtra("browser_fallback_url");
+        if (TextUtils.isEmpty(raw)) return null;
+        try {
+            java.net.URI parsed = new java.net.URI(raw);
+            if (!"https".equalsIgnoreCase(parsed.getScheme()) && !"http".equalsIgnoreCase(parsed.getScheme())) return null;
+            if (parsed.getHost() == null || parsed.getRawUserInfo() != null || parsed.getPort() > 65535) return null;
+            return Uri.parse(raw).normalizeScheme();
+        } catch (java.net.URISyntaxException invalid) {
+            return null;
+        }
     }
 
     public static boolean shouldUseExternalBrowserForCleartext(Uri uri) {
@@ -735,7 +747,7 @@ public class Browser {
             }
             if (BuildVars.LOGS_ENABLED) {
                 for (int a = 0; a < allActivities.size(); a++) {
-                    FileLog.d("device has " + allActivities.get(a).activityInfo.packageName + " to open " + url);
+                    FileLog.d("device has a browser handler");
                 }
             }
         } catch (Exception ignore) {}

@@ -38,6 +38,8 @@ public final class WegramPrivateChatProtectionStore {
     private static final String RECEIPTS = "receipts";
     private static final AtomicReferenceArray<Snapshot> cache = new AtomicReferenceArray<>(UserConfig.MAX_ACCOUNT_COUNT);
     private static final AtomicReferenceArray<Login> warmRequests = new AtomicReferenceArray<>(UserConfig.MAX_ACCOUNT_COUNT);
+    private record CaptureGate(long owner, long session, String policy, int enabledAt) {}
+    private static final AtomicReferenceArray<CaptureGate> captureGates = new AtomicReferenceArray<>(UserConfig.MAX_ACCOUNT_COUNT);
     private static final WegramKeywordPersistence.ReadFence<Snapshot> policyWrite = new WegramKeywordPersistence.ReadFence<>();
 
     public enum Action { DELETE_MESSAGES, DELETE_CHAT, BLOCK_AND_DELETE_CHAT }
@@ -263,6 +265,7 @@ public final class WegramPrivateChatProtectionStore {
     }
 
     public static void invalidate(int account) {
+        captureGates.set(account, null);
         cache.set(account, null);
         warmRequests.set(account, null);
     }
@@ -298,10 +301,20 @@ public final class WegramPrivateChatProtectionStore {
                 String value = WegramLocal.settings(SECTION, owner).getString(POLICY, null);
                 if (stamp != fence.current()) continue;
                 if (value == null) return 0;
+                // SharedPreferences reuses its immutable String until the policy changes.
+                // Keep this check inside the write fence, including for background accounts.
+                CaptureGate gate = captureGates.get(account);
+                if (gate != null && gate.owner == owner && gate.session == session && gate.policy == value) {
+                    return login.current() ? gate.enabledAt : 0;
+                }
                 JSONObject policy = new JSONObject(value);
-                return login.current() && policy.getBoolean("enabled")
+                int enabledAt = policy.getBoolean("enabled")
                         && (!policy.getString("name_rules").trim().isEmpty() || !policy.getString("message_rules").trim().isEmpty())
                         ? policy.getInt("enabled_at") : 0;
+                if (!login.current()) return 0;
+                if (stamp != fence.current()) continue;
+                captureGates.set(account, new CaptureGate(owner, session, value, enabledAt));
+                return enabledAt;
             }
             return -1;
         } catch (JSONException | RuntimeException e) {
@@ -536,6 +549,7 @@ public final class WegramPrivateChatProtectionStore {
     private static boolean publish(Login login, Snapshot snapshot) {
         if (!login.current()) return false;
         cache.set(login.account, snapshot);
+        captureGates.set(login.account, null);
         if (login.current()) return true;
         cache.compareAndSet(login.account, snapshot, null);
         return false;

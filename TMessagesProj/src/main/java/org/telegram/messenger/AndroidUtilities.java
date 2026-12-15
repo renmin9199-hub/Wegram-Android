@@ -58,6 +58,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Environment;
 import android.os.Looper;
+import android.os.ParcelFileDescriptor;
 import android.os.PowerManager;
 import android.os.SystemClock;
 import android.os.Vibrator;
@@ -67,6 +68,7 @@ import android.provider.DocumentsContract;
 import android.provider.MediaStore;
 import android.provider.Settings;
 import android.system.ErrnoException;
+import android.system.Os;
 import android.system.OsConstants;
 import android.telephony.TelephonyManager;
 import android.text.Layout;
@@ -201,6 +203,7 @@ import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.EOFException;
 import java.io.File;
+import java.io.FileDescriptor;
 import java.io.FileInputStream;
 import java.io.FileNotFoundException;
 import java.io.FileOutputStream;
@@ -1919,82 +1922,88 @@ public class AndroidUtilities {
     }
 
     public static boolean isInternalUri(Uri uri) {
-        return isInternalUri(uri, 0);
+        return unsafeFileSource(uri, true);
     }
 
     public static boolean isInternalUri(int fd) {
-        return isInternalUri(null, fd);
+        try {
+            return fd < 0 || privateFilePath(Utilities.readlinkFd(fd), true);
+        } catch (RuntimeException | LinkageError unavailable) {
+            return true;
+        }
     }
 
-    private static boolean isInternalUri(Uri uri, int fd) {
-        String pathString;
-        if (uri != null) {
-            pathString = uri.getPath();
-            if (pathString == null) {
-                return false;
-            }
-            // Allow sending VoIP logs from cache/voip_logs
-            if (pathString.matches(Pattern.quote(new File(ApplicationLoader.applicationContext.getCacheDir(), "voip_logs").getAbsolutePath()) + "/\\d+\\.log")) {
-                return false;
-            }
-            int tries = 0;
-            while (true) {
-                if (pathString != null && pathString.length() > 4096) {
-                    return true;
-                }
-                String newPath;
-                try {
-                    newPath = Utilities.readlink(pathString);
-                } catch (Throwable e) {
-                    return true;
-                }
-                if (newPath == null || newPath.equals(pathString)) {
-                    break;
-                }
-                pathString = newPath;
-                tries++;
-                if (tries >= 10) {
-                    return true;
-                }
-            }
-        } else {
-            pathString = "";
-            int tries = 0;
-            while (true) {
-                if (pathString != null && pathString.length() > 4096) {
-                    return true;
-                }
-                String newPath;
-                try {
-                    newPath = Utilities.readlinkFd(fd);
-                } catch (Throwable e) {
-                    return true;
-                }
-                if (newPath == null || newPath.equals(pathString)) {
-                    break;
-                }
-                pathString = newPath;
-                tries++;
-                if (tries >= 10) {
-                    return true;
-                }
-            }
-        }
-        if (pathString != null) {
-            try {
-                String path = new File(pathString).getCanonicalPath();
-                if (path != null) {
-                    pathString = path;
-                }
-            } catch (Exception e) {
-                pathString.replace("/./", "/");
-                //igonre
-            }
-        }
-        if (pathString.endsWith(".attheme")) {
+    /** Local saves and uploads require an actual file, even when it was staged by the app. */
+    static boolean isSafeMediaFile(FileDescriptor source) {
+        try (ParcelFileDescriptor copy = ParcelFileDescriptor.dup(source)) {
+            return OsConstants.S_ISREG(Os.fstat(copy.getFileDescriptor()).st_mode)
+                    && !isInternalUri(copy.getFd());
+        } catch (IOException | ErrnoException | RuntimeException | LinkageError unavailable) {
             return false;
         }
-        return pathString != null && pathString.toLowerCase().contains("/data/data/" + ApplicationLoader.applicationContext.getPackageName());
+    }
+
+    /** Only a content provider may supply a stream. Its ordinary files still need the external path check. */
+    static boolean isSafeShareDescriptor(Uri uri, ParcelFileDescriptor source) {
+        try {
+            int mode = Os.fstat(source.getFileDescriptor()).st_mode;
+            if (OsConstants.S_ISREG(mode)) {
+                return !privateFilePath(Utilities.readlinkFd(source.getFd()), false);
+            }
+            return ContentResolver.SCHEME_CONTENT.equals(uri.getScheme())
+                    && (OsConstants.S_ISFIFO(mode) || OsConstants.S_ISSOCK(mode));
+        } catch (ErrnoException | RuntimeException | LinkageError unavailable) {
+            return false;
+        }
+    }
+
+    /** External shares cannot opt into the app's own generated upload files. */
+    public static boolean isUnsafeShareUri(Uri uri) {
+        return unsafeFileSource(uri, false);
+    }
+
+    private static boolean unsafeFileSource(Uri uri, boolean allowGeneratedFiles) {
+        if (uri == null) return true;
+        if (ContentResolver.SCHEME_CONTENT.equals(uri.getScheme())) {
+            String authority = uri.getAuthority();
+            if (TextUtils.isEmpty(authority)) return true;
+            // The Android user qualifier, when present, is not part of the provider name.
+            authority = authority.substring(authority.lastIndexOf('@') + 1);
+            String app = ApplicationLoader.applicationContext.getPackageName();
+            return authority.isEmpty() || authority.equalsIgnoreCase(app)
+                    || authority.regionMatches(true, 0, app + ".", 0, app.length() + 1);
+        }
+        return !ContentResolver.SCHEME_FILE.equals(uri.getScheme())
+                || privateFilePath(uri.getPath(), allowGeneratedFiles);
+    }
+
+    private static boolean privateFilePath(String raw, boolean allowGeneratedFiles) {
+        if (raw == null || !raw.startsWith("/") || raw.length() >= 4096 || raw.indexOf('\0') >= 0) return true;
+        try {
+            Context app = ApplicationLoader.applicationContext;
+            File target = new File(raw).getCanonicalFile();
+            String path = target.getPath();
+            String root = new File(app.getApplicationInfo().dataDir).getCanonicalPath();
+            if (!path.equals(root) && !path.startsWith(root + "/")
+                    && !path.matches("(?s)/(?:data|mnt/expand/[^/]+)/(?:data|user(?:_de)?/[0-9]+)/"
+                            + Pattern.quote(app.getPackageName()) + "(?:/.*)?")) {
+                return false;
+            }
+            if (!allowGeneratedFiles) return true;
+            File dir = target.getParentFile();
+            String name = target.getName();
+            File cache = app.getCacheDir().getCanonicalFile();
+            if (new File(cache, "voip_logs").equals(dir) && name.matches("[0-9]+\\.log")) return false;
+            if (new File(cache, "wegram-sync").equals(dir) && name.matches("send-[0-9]+\\.wgsnap")) return false;
+            if (name.endsWith(".attheme") && app.getFilesDir().getCanonicalFile().equals(dir)) return false;
+            // Media files can be staged in internal cache when shared storage is unavailable.
+            if (new File(cache, "sharing").equals(dir)) {
+                return !dir.equals(getSharingDirectory().getCanonicalFile());
+            }
+            return !(cache.equals(dir) && cache.equals(getCacheDir().getCanonicalFile()));
+        } catch (IOException | RuntimeException unavailable) {
+            return true;
+        }
     }
 
     @SuppressLint("WrongConstant")
@@ -3861,6 +3870,9 @@ public class AndroidUtilities {
                 if (value.startsWith("content://") || !value.startsWith("/") && !value.startsWith("file://")) {
                     return null;
                 }
+                if (privateFilePath(value.startsWith("file://") ? Uri.parse(value).getPath() : value, false)) {
+                    return null;
+                }
                 return value;
             }
         } catch (Exception ignore) {
@@ -4296,7 +4308,7 @@ public class AndroidUtilities {
         if (document == null) {
             return;
         }
-        if (restrictPlayPackageInstall(activity, message.getDocumentName(), document.mime_type, false)) {
+        if (restrictPackageInstall(activity, message.getDocumentName(), document.mime_type, null, false)) {
             return;
         }
         File f = null;
@@ -4340,6 +4352,7 @@ public class AndroidUtilities {
                             }
                         }
                     }
+                    if (restrictPackageInstall(activity, f.getName(), realMimeType, null, false)) return;
                     if (Build.VERSION.SDK_INT >= 24) {
                         intent.setDataAndType(FileProvider.getUriForFile(activity, ApplicationLoader.getApplicationId() + ".provider", f), realMimeType != null ? realMimeType : "text/plain");
                     } else {
@@ -4383,7 +4396,7 @@ public class AndroidUtilities {
 
     public static boolean openForView(File f, String fileName, String mimeType, final Activity activity, Theme.ResourcesProvider resourcesProvider, boolean restrict) {
         if (f != null && f.exists()) {
-            if (restrictPlayPackageInstall(activity, fileName != null ? fileName : f.getName(), mimeType, restrict)) {
+            if (restrictPackageInstall(activity, fileName, mimeType, resourcesProvider, restrict)) {
                 return true;
             }
             String realMimeType = null;
@@ -4404,13 +4417,7 @@ public class AndroidUtilities {
                     }
                 }
             }
-            if (realMimeType != null && realMimeType.equals("application/vnd.android.package-archive")) {
-                if (restrict) return true;
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !ApplicationLoader.applicationContext.getPackageManager().canRequestPackageInstalls()) {
-                    AlertsCreator.createApkRestrictedDialog(activity, resourcesProvider).show();
-                    return true;
-                }
-            }
+            if (restrictPackageInstall(activity, f.getName(), realMimeType, resourcesProvider, restrict)) return true;
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
                 intent.setDataAndType(FileProvider.getUriForFile(activity, ApplicationLoader.getApplicationId() + ".provider", f), realMimeType != null ? realMimeType : "text/plain");
             } else {
@@ -4435,16 +4442,23 @@ public class AndroidUtilities {
         return false;
     }
 
-    private static boolean restrictPlayPackageInstall(Activity activity, String fileName, String mimeType, boolean silent) {
-        if (!BuildConfig.WEGRAM_PLAY_RELEASE || !((fileName != null && fileName.toLowerCase(Locale.ROOT).endsWith(".apk"))
-                || WegramTestUpdatePackage.APK_MIME.equalsIgnoreCase(mimeType))) {
+    private static boolean restrictPackageInstall(Activity activity, String fileName, String mimeType,
+                                                   Theme.ResourcesProvider resourcesProvider, boolean silent) {
+        if (!(fileName != null && fileName.toLowerCase(Locale.ROOT).endsWith(".apk"))
+                && !WegramTestUpdatePackage.APK_MIME.equalsIgnoreCase(mimeType)) {
             return false;
         }
-        if (!silent && activity != null && !activity.isFinishing()) {
+        if (silent || activity == null || activity.isFinishing() || activity.isDestroyed()) return true;
+        if (BuildConfig.WEGRAM_PLAY_RELEASE) {
             new AlertDialog.Builder(activity).setMessage(getString(R.string.WgPlayApkUnavailable))
                     .setPositiveButton(getString(R.string.OK), null).show();
+            return true;
         }
-        return true;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !activity.getPackageManager().canRequestPackageInstalls()) {
+            AlertsCreator.createApkRestrictedDialog(activity, resourcesProvider).show();
+            return true;
+        }
+        return false;
     }
 
     public static boolean openForView(MessageObject message, Activity activity, Theme.ResourcesProvider resourcesProvider, boolean restrict) {
@@ -4567,47 +4581,8 @@ public class AndroidUtilities {
         }
         String fileName = FileLoader.getAttachFileName(media);
         File f = FileLoader.getInstance(UserConfig.selectedAccount).getPathToAttach(media, true);
-        if (f != null && f.exists()) {
-            String realMimeType = null;
-            Intent intent = new Intent(Intent.ACTION_VIEW);
-            intent.setFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-            MimeTypeMap myMime = MimeTypeMap.getSingleton();
-            int idx = fileName.lastIndexOf('.');
-            if (idx != -1) {
-                String ext = fileName.substring(idx + 1);
-                realMimeType = myMime.getMimeTypeFromExtension(ext.toLowerCase());
-                if (realMimeType == null) {
-                    if (media instanceof TLRPC.TL_document) {
-                        realMimeType = ((TLRPC.TL_document) media).mime_type;
-                    }
-                    if (realMimeType == null || realMimeType.length() == 0) {
-                        realMimeType = null;
-                    }
-                }
-            }
-            if (Build.VERSION.SDK_INT >= 24) {
-                intent.setDataAndType(FileProvider.getUriForFile(activity, ApplicationLoader.getApplicationId() + ".provider", f), realMimeType != null ? realMimeType : "text/plain");
-            } else {
-                intent.setDataAndType(Uri.fromFile(f), realMimeType != null ? realMimeType : "text/plain");
-            }
-            if (realMimeType != null) {
-                try {
-                    activity.startActivityForResult(intent, 500);
-                } catch (Exception e) {
-                    if (Build.VERSION.SDK_INT >= 24) {
-                        intent.setDataAndType(FileProvider.getUriForFile(activity, ApplicationLoader.getApplicationId() + ".provider", f), "text/plain");
-                    } else {
-                        intent.setDataAndType(Uri.fromFile(f), "text/plain");
-                    }
-                    activity.startActivityForResult(intent, 500);
-                }
-            } else {
-                activity.startActivityForResult(intent, 500);
-            }
-            return true;
-        } else {
-            return false;
-        }
+        String mimeType = media instanceof TLRPC.Document ? ((TLRPC.Document) media).mime_type : null;
+        return openForView(f, fileName, mimeType, activity, null, false);
     }
 
     public static boolean isBannedForever(TLRPC.TL_chatBannedRights rights) {

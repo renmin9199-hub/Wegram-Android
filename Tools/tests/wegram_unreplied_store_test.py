@@ -16,8 +16,36 @@ SQL_NAMES = (
     "CREATE_PEERS", "CREATE_PENDING_INDEX", "CREATE_INITIALIZED", "INSERT_PEER", "UPDATE_INCOMING",
     "UPDATE_RESOLVED", "UPDATE_SEEN", "RETRACT_INCOMING", "RECONCILE_PREVIOUS", "SELECT_PENDING",
     "SELECT_INITIALIZED", "INSERT_INITIALIZED", "CREATE_OUTGOING", "INSERT_OUTGOING", "SELECT_OUTGOING",
-    "PRUNE_OUTGOING", "DELETE_OUTGOING",
+    "PRUNE_OUTGOING", "DELETE_OUTGOING", "ADD_BLOCK_DATE", "DISMISS_BLOCKED",
 )
+
+
+def test_block_migration(sql):
+    # Use the pre-v3 layout, including pending and manually dismissed peers.
+    legacy = sql["CREATE_PEERS"].replace("blocked_before INTEGER NOT NULL DEFAULT 0, ", "")
+    assert "blocked_before" not in legacy
+    for version in (1, 2):
+        with sqlite3.connect(":memory:") as db:
+            db.execute(legacy)
+            db.execute(sql["CREATE_PENDING_INDEX"])
+            db.execute(sql["CREATE_INITIALIZED"])
+            if version == 2:
+                db.execute(sql["CREATE_OUTGOING"])
+            for owner in (FIRST_OWNER, SECOND_OWNER):
+                db.execute("INSERT INTO unreplied_peer (owner_id,peer_id,incoming_id,incoming_date) VALUES (?,?,?,?)",
+                           (owner, SHARED_PEER, 20, MESSAGE_TIME))
+            if version == 1:
+                db.execute(sql["CREATE_OUTGOING"])
+            db.execute(sql["ADD_BLOCK_DATE"])
+            db.execute(sql["DISMISS_BLOCKED"], (22, MESSAGE_TIME + 5, FIRST_OWNER, SHARED_PEER))
+            def pending(owner):
+                return db.execute(sql["SELECT_PENDING"], (owner,)).fetchall()
+            assert not pending(FIRST_OWNER) and pending(SECOND_OWNER) == [(SHARED_PEER, 20, MESSAGE_TIME)]
+            for mid, delta in ((22, 5), (23, 2), (24, 5)):
+                db.execute(sql["UPDATE_INCOMING"], (mid, MESSAGE_TIME + delta, FIRST_OWNER, SHARED_PEER, mid, mid))
+                assert bool(pending(FIRST_OWNER)) == (mid == 24)
+            db.execute(sql["DISMISS_BLOCKED"], (0, 0, FIRST_OWNER, SHARED_PEER))
+            assert not pending(FIRST_OWNER)
 
 
 def test_outgoing_recovery(sql):
@@ -31,7 +59,7 @@ def test_outgoing_recovery(sql):
                 original.execute(sql["UPDATE_INCOMING"], (10, MESSAGE_TIME, owner, SHARED_PEER, 10, 10))
         original.close()
 
-        # Upgrade an on-disk v1 store, then save a seeded proof with its initialization marker.
+        # Reopen the database with the outgoing journal, then save the initialization marker.
         with sqlite3.connect(path) as upgraded:
             upgraded.execute(sql["CREATE_OUTGOING"])
             upgraded.execute(sql["INSERT_INITIALIZED"], (FIRST_OWNER,))
@@ -101,6 +129,7 @@ def main():
         db.rollback()
         assert pending(FIRST_OWNER) == [(SHARED_PEER, 16, MESSAGE_TIME + 4)]
         assert pending(SECOND_OWNER) == [(SHARED_PEER, 12, MESSAGE_TIME + 1)]
+    test_block_migration(sql)
     test_outgoing_recovery(sql)
     print("PASS production Unreplied SQL: watermarks, retraction, rollback, owner isolation and bounded outgoing restart recovery")
 

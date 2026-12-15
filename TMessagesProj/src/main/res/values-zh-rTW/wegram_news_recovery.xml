@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="WgNewsNetworkError">新聞載入失敗，請檢查網路連線後重試。</string>
+</resources>

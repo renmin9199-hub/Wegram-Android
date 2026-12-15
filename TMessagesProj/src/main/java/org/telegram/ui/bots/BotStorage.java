@@ -149,7 +149,11 @@ public class BotStorage {
                 final StorageConfig newConfig = new StorageConfig();
                 newConfig.storage_id = id;
                 newConfig.user_id = user_id;
-                newConfig.user_name = DialogObject.getName(UserConfig.getInstance(account).getCurrentUser());
+                TLRPC.User owner = UserConfig.getInstance(account).getCurrentUser();
+                if (owner == null || owner.id != user_id || !login.isCurrent()) {
+                    throw new IllegalStateException("STORAGE_UNAVAILABLE");
+                }
+                newConfig.user_name = DialogObject.getName(owner);
                 newConfig.created_at = newConfig.edited_at = System.currentTimeMillis();
                 config.put(id, newConfig);
                 saveConfig(config);
@@ -527,7 +531,7 @@ public class BotStorage {
         }
     }
 
-    public void showChooseStorage(Context context, List<StorageConfig> storages, Utilities.Callback<String> whenDone) {
+    public BottomSheet showChooseStorage(Context context, List<StorageConfig> storages, Utilities.Callback<String> whenDone) {
         final BaseFragment lastFragment = LaunchActivity.getSafeLastFragment();
         final Theme.ResourcesProvider resourcesProvider = lastFragment != null ? lastFragment.getResourceProvider() : null;
         final String[] selected = new String[1];
@@ -648,6 +652,7 @@ public class BotStorage {
             }
         });
         sheet.show();
+        return sheet;
     }
 
 }

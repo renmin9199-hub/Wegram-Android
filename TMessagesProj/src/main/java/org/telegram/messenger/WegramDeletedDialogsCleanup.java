@@ -111,7 +111,7 @@ public final class WegramDeletedDialogsCleanup {
         }
 
         void start() {
-            if (!canContinue() || !ApplicationLoader.isNetworkOnline()) {
+            if (!canContinue()) {
                 finish(Result.STOP);
                 return;
             }
@@ -159,7 +159,7 @@ public final class WegramDeletedDialogsCleanup {
         }
 
         void sendPage() {
-            if (!canContinue() || !ApplicationLoader.isNetworkOnline()) {
+            if (!canContinue()) {
                 finish(Result.STOP);
                 return;
             }
@@ -187,7 +187,7 @@ public final class WegramDeletedDialogsCleanup {
                     boolean shouldStop = error != null && (error.code == 401 || error.code == 420);
                     AndroidUtilities.runOnUIThread(() -> {
                         requestId = 0;
-                        finish(shouldStop || !canContinue() || !ApplicationLoader.isNetworkOnline() ? Result.STOP : Result.RETRY);
+                        finish(shouldStop || !canContinue() ? Result.STOP : Result.RETRY);
                     });
                     return;
                 }

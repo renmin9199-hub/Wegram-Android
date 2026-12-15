@@ -94,8 +94,14 @@ def main():
     assert "SQLiteDatabase.openReadOnly(data.getCanonicalPath())" in lookup
     assert "reader.close()" in lookup and '"PRAGMA data_version"' in lookup
     assert "FileLoader.getInstance(" not in lookup and "MessagesStorage.getInstance(" not in lookup
-    assert "openReadOnlyDatabase(fileName)" in sqlite
+    assert "openReadOnlyDatabase(fileName, ApplicationLoader.getFilesDirFixed().getPath())" in sqlite
+    assert "private static native long openReadOnlyDatabase(String fileName, String tempDir)" in sqlite
+    temp = extract(native, "static bool initTempDirectory(")
+    assert "std::call_once(" in temp and "sqlite3_free(sqlite3_temp_directory)" not in native
+    writer = extract(native, "JNIEXPORT jlong Java_org_telegram_SQLite_SQLiteDatabase_opendb(")
+    assert writer.index("initTempDirectory(env, tempDir)") < writer.index("sqlite3_open(")
     opener = extract(native, "JNIEXPORT jlong Java_org_telegram_SQLite_SQLiteDatabase_openReadOnlyDatabase(")
+    assert opener.index("initTempDirectory(env, tempDir)") < opener.index("sqlite3_open_v2(")
     assert "sqlite3_open_v2(path, &handle, SQLITE_OPEN_READONLY, nullptr)" in opener
     timeout = re.search(r"sqlite3_busy_timeout\(handle, (\d+)\)", opener)
     assert timeout and int(timeout.group(1)) == 2000

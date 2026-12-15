@@ -890,6 +890,19 @@ public class ContactsActivity extends BaseFragment implements FactorAnimator.Tar
 //                }
             }
 
+            if (contactHistorySearchAdapter != null && listView.getAdapter() == contactHistorySearchAdapter
+                    && selectedContacts.isEmpty() && isContactFolderAccountActive() && selectedContactFolderId != 0) {
+                Object result = contactHistorySearchAdapter.getItem(position);
+                long id = result instanceof MessageObject ? ((MessageObject) result).getDialogId()
+                        : result instanceof TLRPC.User ? ((TLRPC.User) result).id : 0;
+                final WegramContactFolders.Folder folder = getSelectedContactFolder();
+                if (folder == null || !folder.userIds.contains(id) || !contactHistorySearchAdapter.canOpenUser(id)) return false;
+                TLRPC.User member = getMessagesController().getUser(id);
+                if (canAssignContactFolder(member) && !member.contact) {
+                    showContactFolderAssignment(member);
+                    return true;
+                }
+            }
             if (!returnAsResult && !createSecretChat && view instanceof UserCell) {
                 UserCell cell = (UserCell) view;
                 showOrUpdateActionMode(cell);
@@ -1122,6 +1135,9 @@ public class ContactsActivity extends BaseFragment implements FactorAnimator.Tar
         updateFolderContacts();
         if (!searchWas) {
             applyContactsAdapter();
+        } else {
+            checkUi_searchFieldHint();
+            searchContactResults(searchQuery);
         }
         updateContactFolderTabsVisibility();
     }
@@ -1242,7 +1258,8 @@ public class ContactsActivity extends BaseFragment implements FactorAnimator.Tar
     }
 
     private void applyContactsAdapter() {
-        final boolean showingFolder = isContactFolderAccountActive() && selectedContactFolderId != 0 && !searching;
+        final boolean showingFolder = isContactFolderAccountActive() && selectedContactFolderId != 0 && !searchWas;
+        checkUi_searchFieldHint();
         setContactsEmptyView(showingFolder ? contactFolderEmptyView : emptyView);
         RecyclerView.Adapter<?> adapter = showingFolder ? folderContactsAdapter : listViewAdapter;
         if (listView.getAdapter() != adapter) listView.setAdapter(adapter);
@@ -1966,14 +1983,18 @@ public class ContactsActivity extends BaseFragment implements FactorAnimator.Tar
     private void checkUi_searchFieldHint() {
         final boolean isEmpty = listViewAdapter != null && listViewAdapter.isEmpty();
 
-        if (lastIsEmpty != isEmpty || !hintSet) {
-            searchItem.setSearchFieldHint(getString(isEmpty ? R.string.SearchPeopleByUsername : R.string.SearchContacts));
+        final boolean inFolder = isContactFolderAccountActive() && selectedContactFolderId != 0;
+        if (lastIsEmpty != isEmpty || lastHintInFolder != inFolder || !hintSet) {
+            searchItem.setSearchFieldHint(inFolder ? WegramStrings.getString(getContext(), R.string.WgSearchInContactFolder)
+                    : getString(isEmpty ? R.string.SearchPeopleByUsername : R.string.SearchContacts));
+            lastHintInFolder = inFolder;
             lastIsEmpty = isEmpty;
             hintSet = true;
         }
     }
 
     private boolean hintSet;
+    private boolean lastHintInFolder;
 
 
     private void checkUi_sortItem() {

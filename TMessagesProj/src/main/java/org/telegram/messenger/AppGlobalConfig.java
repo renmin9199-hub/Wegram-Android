@@ -217,7 +217,8 @@ public class AppGlobalConfig {
 
     // Kill switch for message widgets (messageMediaWidget): true and the client runs no widget code at all
     // (WidgetSandboxSession#disabledByConfig). Kept across restarts; turned back on only by an explicit false.
-    public final ConfigBoolean widgetsDisabled = ConfigBoolean.builder().name("widgets_disabled").build(registry);
+    private static final String WIDGETS_DISABLED = "widgets_disabled";
+    public final ConfigBoolean widgetsDisabled = ConfigBoolean.builder().name(WIDGETS_DISABLED).build(registry);
     // How many isolated processes message widgets run in (WidgetRemoteEngine): 1 puts every widget in one process,
     // more gives each widget its own up to that many (Android 10+, not on low-RAM devices).
     public final ConfigInt widgetsProcesses = ConfigInt.builder().name("widgets_processes").defaultValue(6).range(1, 8).build(registry);
@@ -465,6 +466,20 @@ public class AppGlobalConfig {
         AppGlobalConfig config = new AppGlobalConfig(account);
         config.registry.load(ApplicationLoader.applicationContext.getSharedPreferences(account == 0 ? "mainconfig" : "mainconfig" + account, Context.MODE_PRIVATE));
         return config.androidMtprotoEngine.get();
+    }
+
+    /** Check the widget kill switch without starting an inactive account's controllers. */
+    public static boolean widgetsDisabledForAccount(int account) {
+        MessagesController controller = MessagesController.getInstanceIfCreated(account);
+        if (controller != null) return controller.config.widgetsDisabled.get();
+        try {
+            return ApplicationLoader.applicationContext
+                    .getSharedPreferences(account == 0 ? "mainconfig" : "mainconfig" + account, Context.MODE_PRIVATE)
+                    .getBoolean(WIDGETS_DISABLED, false);
+        } catch (ClassCastException e) {
+            FileLog.e(e);
+            return false; // Same default as ConfigBooleanImpl.load.
+        }
     }
 
     public static AppGlobalConfig getInstance(int num) {

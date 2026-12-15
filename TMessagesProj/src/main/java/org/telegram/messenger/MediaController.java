@@ -25,6 +25,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
+import android.content.res.AssetFileDescriptor;
 import android.database.ContentObserver;
 import android.database.Cursor;
 import android.graphics.Bitmap;
@@ -120,13 +121,11 @@ import org.telegram.ui.Stories.DarkThemeResourceProvider;
 import org.telegram.ui.Stories.recorder.StoryEntry;
 
 import java.io.File;
-import java.io.FileDescriptor;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
-import java.lang.reflect.Method;
 import java.net.URLEncoder;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
@@ -5966,26 +5965,10 @@ public class MediaController implements AudioManager.OnAudioFocusChangeListener,
             if (AndroidUtilities.isInternalUri(Uri.fromFile(sourceFile))) {
                 return false;
             }
-            try (FileInputStream inputStream = new FileInputStream(sourceFile); FileChannel source = inputStream.getChannel(); FileChannel destination = new FileOutputStream(destFile).getChannel()) {
+            try (FileInputStream inputStream = new FileInputStream(sourceFile);
+                 FileChannel source = checkedMediaChannel(inputStream);
+                 FileChannel destination = new FileOutputStream(destFile).getChannel()) {
                 long size = source.size();
-                try {
-                    @SuppressLint("DiscouragedPrivateApi") Method getInt = FileDescriptor.class.getDeclaredMethod("getInt$");
-                    int fdint = (Integer) getInt.invoke(inputStream.getFD());
-                    if (AndroidUtilities.isInternalUri(fdint)) {
-                        if (progressDialog != null) {
-                            AndroidUtilities.runOnUIThread(() -> {
-                                try {
-                                    progressDialog.dismiss();
-                                } catch (Exception e) {
-                                    FileLog.e(e);
-                                }
-                            });
-                        }
-                        return false;
-                    }
-                } catch (Throwable e) {
-                    FileLog.e(e);
-                }
                 long lastProgress = 0;
                 for (long a = 0; a < size; a += 4096) {
                     if (cancelled) {
@@ -6068,6 +6051,11 @@ public class MediaController implements AudioManager.OnAudioFocusChangeListener,
                 }
             }
         }
+    }
+
+    private static FileChannel checkedMediaChannel(FileInputStream input) throws IOException {
+        if (!AndroidUtilities.isSafeMediaFile(input.getFD())) throw new IOException("Unsafe media source");
+        return input.getChannel();
     }
 
     public static void saveFilesFromMessages(Context context, AccountInstance accountInstance, ArrayList<MessageObject> messageObjects, final MessagesStorage.IntCallback onSaved) {
@@ -6175,26 +6163,10 @@ public class MediaController implements AudioManager.OnAudioFocusChangeListener,
                             destFile.createNewFile();
                         }
                         long lastProgress = System.currentTimeMillis() - 500;
-                        try (FileInputStream inputStream = new FileInputStream(sourceFile); FileChannel source = inputStream.getChannel(); FileChannel destination = new FileOutputStream(destFile).getChannel()) {
+                        try (FileInputStream inputStream = new FileInputStream(sourceFile);
+                             FileChannel source = checkedMediaChannel(inputStream);
+                             FileChannel destination = new FileOutputStream(destFile).getChannel()) {
                             long size = source.size();
-                            try {
-                                @SuppressLint("DiscouragedPrivateApi") Method getInt = FileDescriptor.class.getDeclaredMethod("getInt$");
-                                int fdint = (Integer) getInt.invoke(inputStream.getFD());
-                                if (AndroidUtilities.isInternalUri(fdint)) {
-                                    if (finalProgress != null) {
-                                        AndroidUtilities.runOnUIThread(() -> {
-                                            try {
-                                                finalProgress.dismiss();
-                                            } catch (Exception e) {
-                                                FileLog.e(e);
-                                            }
-                                        });
-                                    }
-                                    return;
-                                }
-                            } catch (Throwable e) {
-                                FileLog.e(e);
-                            }
                             for (long a = 0; a < size; a += 4096) {
                                 if (cancelled[0]) {
                                     break;
@@ -6655,85 +6627,44 @@ public class MediaController implements AudioManager.OnAudioFocusChangeListener,
         return copyFileToCache(uri, ext, -1);
     }
 
-    @SuppressLint("DiscouragedPrivateApi")
     public static String copyFileToCache(Uri uri, String ext, long sizeLimit) {
-        InputStream inputStream = null;
-        FileOutputStream output = null;
-        int totalLen = 0;
-        File f = null;
-        try {
-            String name = FileLoader.fixFileName(getFileName(uri));
-            if (name == null) {
-                int id = SharedConfig.getLastLocalId();
-                SharedConfig.saveConfig();
-                name = String.format(Locale.US, "%d.%s", id, ext);
-            }
-            f = AndroidUtilities.getSharingDirectory();
-            f.mkdirs();
-            if (AndroidUtilities.isInternalUri(Uri.fromFile(f))) {
+        if (AndroidUtilities.isUnsafeShareUri(uri)) return null;
+        File partial = null;
+        boolean complete = false;
+        ContentResolver resolver = ApplicationLoader.applicationContext.getContentResolver();
+        try (AssetFileDescriptor asset = resolver.openAssetFileDescriptor(uri, "r")) {
+            if (asset == null || !AndroidUtilities.isSafeShareDescriptor(uri, asset.getParcelFileDescriptor())) {
                 return null;
             }
-            int count = 0;
-            do {
-                f = AndroidUtilities.getSharingDirectory();
-                if (count == 0) {
-                    f = new File(f, name);
-                } else {
-                    int lastDotIndex = name.lastIndexOf(".");
-                    if (lastDotIndex > 0) {
-                        f = new File(f, name.substring(0, lastDotIndex) + " (" + count + ")" + name.substring(lastDotIndex));
-                    } else {
-                        f = new File(f, name + " (" + count + ")");
-                    }
-                }
-                count++;
-            } while (f.exists());
-            inputStream = ApplicationLoader.applicationContext.getContentResolver().openInputStream(uri);
-            if (inputStream instanceof FileInputStream) {
-                FileInputStream fileInputStream = (FileInputStream) inputStream;
-                try {
-                    Method getInt = FileDescriptor.class.getDeclaredMethod("getInt$");
-                    int fdint = (Integer) getInt.invoke(fileInputStream.getFD());
-                    if (AndroidUtilities.isInternalUri(fdint)) {
-                        return null;
-                    }
-                } catch (Throwable e) {
-                    FileLog.e(e);
+            String name = FileLoader.fixFileName(getFileName(uri));
+            if (TextUtils.isEmpty(name)) {
+                int id = SharedConfig.getLastLocalId();
+                SharedConfig.saveConfig();
+                name = FileLoader.fixFileName(String.format(Locale.US, "%d.%s", id, ext));
+            }
+            File file = createFileInCache(name, ext);
+            if (file == null || !file.createNewFile()) return null;
+            partial = file;
+            // Use the checked descriptor, preserving the provider's offset and length.
+            try (InputStream input = asset.createInputStream(); FileOutputStream output = new FileOutputStream(file)) {
+                long total = 0;
+                byte[] buffer = new byte[20 * 1024];
+                int len;
+                while ((len = input.read(buffer)) != -1) {
+                    total += len;
+                    if (sizeLimit > 0 && total > sizeLimit) return null;
+                    output.write(buffer, 0, len);
                 }
             }
-            output = new FileOutputStream(f);
-            byte[] buffer = new byte[1024 * 20];
-            int len;
-            while ((len = inputStream.read(buffer)) != -1) {
-                output.write(buffer, 0, len);
-                totalLen += len;
-                if (sizeLimit > 0 && totalLen > sizeLimit) {
-                    return null;
-                }
-            }
-            return f.getAbsolutePath();
+            complete = true;
+            return file.getAbsolutePath();
         } catch (Exception e) {
+            complete = false; // The provider may also report an error when closing the descriptor.
             FileLog.e(e);
+            return null;
         } finally {
-            try {
-                if (inputStream != null) {
-                    inputStream.close();
-                }
-            } catch (Exception e2) {
-                FileLog.e(e2);
-            }
-            try {
-                if (output != null) {
-                    output.close();
-                }
-            } catch (Exception e2) {
-                FileLog.e(e2);
-            }
-            if (sizeLimit > 0 && totalLen > sizeLimit) {
-                f.delete();
-            }
+            if (!complete && partial != null) partial.delete();
         }
-        return null;
     }
 
     /** Loads the gallery or brings it up to date: {@link GalleryStore} listeners get the result with this guid. */

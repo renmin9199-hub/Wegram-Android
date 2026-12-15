@@ -1463,7 +1463,7 @@ public class FragmentContextView extends FrameLayout implements NotificationCent
                 .add(NotificationCenter.liveLocationsCacheChanged);
             checkLiveLocation(true);
         } else {
-            for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
+            for (int a : UserConfig.getActivatedAccounts()) {
                 observersGroup[a] = NotificationCenter.getInstance(a)
                     .createObserversGroup(this)
                     .add(NotificationCenter.messagePlayingDidReset)

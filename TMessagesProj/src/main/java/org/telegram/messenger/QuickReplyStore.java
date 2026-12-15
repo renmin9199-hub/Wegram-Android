@@ -102,6 +102,28 @@ public final class QuickReplyStore {
         return snapshot(WegramLocal.settings(SECTION, owner), owner).library;
     }
 
+    /** Warm the existing confirmed snapshot before the first composer lookup. Called on the UI thread. */
+    public static void prepareForTyping(int account, long owner, Runnable ready) {
+        final long login = session(account, owner);
+        if (login == 0) return;
+        if (cache.get(owner) != null) {
+            ready.run();
+            return;
+        }
+        writer.execute(() -> {
+            if (session(account, owner) != login) return;
+            try {
+                if (library(account, owner) == UNAVAILABLE) return;
+            } catch (RuntimeException e) {
+                FileLog.e("Could not preload the quick reply library");
+                return;
+            }
+            AndroidUtilities.runOnUIThread(() -> {
+                if (session(account, owner) == login) ready.run();
+            });
+        });
+    }
+
     public static void save(int account, long owner, long id, String name, String command,
             String keywords, CharSequence content, WriteCallback callback) {
         final long session = session(account, owner);
@@ -111,7 +133,9 @@ public final class QuickReplyStore {
         }
         final String replyName = trim(name);
         final String rawCommand = trim(command);
-        final String replyCommand = rawCommand.startsWith("//") ? trim(rawCommand.substring(2)) : rawCommand;
+        int first = 0;
+        while (first < rawCommand.length() && rawCommand.charAt(first) == '/') first++;
+        final String replyCommand = trim(rawCommand.substring(first));
         if (id < 0 || replyName.isEmpty() || !isCommand(replyCommand) || content == null
                 || trim(content.toString()).isEmpty() || isComposing(content)) {
             AndroidUtilities.runOnUIThread(() -> callback.onComplete(WriteResult.INVALID_FIELDS));
@@ -369,6 +393,8 @@ public final class QuickReplyStore {
             end++;
         }
 
+        int wordStart = start;
+        int wordEnd = end;
         boolean command = cursor - start >= 2 && text.charAt(start) == '/' && text.charAt(start + 1) == '/';
         String query;
         if (command) {
@@ -403,6 +429,16 @@ public final class QuickReplyStore {
                     }
                 }
             }
+        }
+        // Prefer an exact phrase, then a whole word at the caret. Never replace the
+        // preceding mention or a suffix that is part of a longer, unmatched word.
+        if (matches.isEmpty() && !command && wordStart < cursor && (start != wordStart || end != wordEnd)) {
+            String word = key(text.subSequence(wordStart, wordEnd).toString());
+            for (Reply reply : saved) {
+                if (reply.keywordKeys.contains(word)) matches.add(reply);
+            }
+            start = wordStart;
+            end = wordEnd;
         }
         return matches.isEmpty() || owner != owner(account) ? null : new Match(start, end, matches);
     }

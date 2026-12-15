@@ -96,20 +96,13 @@ public final class WegramPrivateChatProtection {
 
     static void observe(int account, List<TLRPC.Message> messages, boolean fullOutgoingProvenance, boolean captured) {
         if (messages == null || messages.isEmpty()) return;
-        WegramUnreplied.manualOutgoing(account, messages, fullOutgoingProvenance);
         UserConfig config = UserConfig.getInstance(account);
         long owner = config.getClientUserId();
         long session = config.getLocalDataSession(owner);
-        boolean trackUnreplied = WegramUnrepliedStore.isTracking(account, owner, session);
+        WegramUnreplied.observeBatch(account, owner, session, messages, fullOutgoingProvenance);
         ArrayList<TLRPC.Message> inbound = new ArrayList<>();
         for (TLRPC.Message message : messages) {
             if (isIncoming(message)) inbound.add(message);
-            if (trackUnreplied && message instanceof TLRPC.TL_message && !message.out) {
-                long peer = MessageObject.getDialogId(message);
-                if (WegramUnreplied.incoming(message, peer)) {
-                    WegramUnreplied.incomingAccepted(account, owner, session, peer, message.id, message.date);
-                }
-            }
         }
         onNativeInboxUpdate(account, owner, session, inbound, captured);
     }
@@ -187,6 +180,23 @@ public final class WegramPrivateChatProtection {
         rateLimitWakeScan = current;
         current.rateLimitWakeAt = deadline;
         Utilities.globalQueue.postRunnable(rateLimitWake, deadline - now);
+    }
+
+    // Missing user data and timed-out read-only checks can recover without a network
+    // transition. Coalesce one follow-up pass per unresolved sequence, after this page.
+    private static void deferReadRetry(Scan current, long sequence) {
+        current.needsRetry = true;
+        if (current != scan || !scanCurrent(current) || sequence <= current.retriedThrough) return;
+        current.retryThrough = Math.max(current.retryThrough, sequence);
+        if (current.retryScheduled) return;
+        current.retryScheduled = true;
+        Utilities.globalQueue.postRunnable(() -> {
+            current.retryScheduled = false;
+            if (current != scan || !scanCurrent(current) || !current.needsRetry) return;
+            current.retriedThrough = current.retryThrough;
+            current.restartAfterPage = true;
+            drain();
+        }, RPC_TIMEOUT_MS);
     }
 
     private static void drain() {
@@ -311,7 +321,7 @@ public final class WegramPrivateChatProtection {
         }
         TLRPC.User user = currentUser(key, entry.user);
         if (user == null || user.min) {
-            current.needsRetry = true;
+            deferReadRetry(current, entry.sequence);
             return null;
         }
         if (!eligibleUser(key, user) || entry.user != null && !entry.user.min && !eligibleUser(key, entry.user)) {
@@ -523,17 +533,24 @@ public final class WegramPrivateChatProtection {
                 if (removed && sessionMatches(key)) {
                     MessagesController.getInstance(key.account).applyAcknowledgedDeletedPrivateDialogRemoval(key.sender, work.maxMessageId);
                 }
+                Utilities.globalQueue.postRunnable(() -> afterHistoryRemoval(work, removed));
             });
-            if (work.scan.snapshot.settings.action == Action.BLOCK_AND_DELETE_CHAT) {
-                if (work.finished || !stillAllowed(work)) {
-                    finish(work, Status.PARTIAL);
-                    return;
-                }
-                Utilities.globalQueue.postRunnable(() -> blockAfterDelete(work), REQUEST_GAP_MS);
-            } else {
-                finish(work, Status.SUCCESS);
-            }
         });
+    }
+
+    private static void afterHistoryRemoval(Work work, boolean removed) {
+        if (!sessionMatches(work.key)) {
+            finish(work, null);
+            return;
+        }
+        work.historyStatus = removed ? Status.SUCCESS : Status.PARTIAL;
+        if (work.scan.snapshot.settings.action != Action.BLOCK_AND_DELETE_CHAT) {
+            finish(work, work.historyStatus);
+        } else if (work.finished || !stillAllowed(work)) {
+            finish(work, Status.PARTIAL);
+        } else {
+            Utilities.globalQueue.postRunnable(() -> blockAfterDelete(work), REQUEST_GAP_MS);
+        }
     }
 
     private static void blockAfterDelete(Work work) {
@@ -554,7 +571,7 @@ public final class WegramPrivateChatProtection {
                     MessagesController.getInstance(work.key.account).applyAcknowledgedPeerBlock(work.key.sender);
                 }
             });
-            finish(work, Status.SUCCESS);
+            finish(work, work.historyStatus);
         });
     }
 
@@ -585,7 +602,10 @@ public final class WegramPrivateChatProtection {
             });
             finish(work, authorityFailed(work), true);
         };
-        Runnable timeout = checkingHistory ? cancelHistory : () -> {
+        Runnable timeout = checkingHistory ? () -> {
+            if (!callbackSeen.get()) deferReadRetry(work.scan, work.sequence);
+            cancelHistory.run();
+        } : () -> {
             if (!callbackSeen.get()) {
                 // A destructive request may still have taken effect. Accept its late confirmation.
                 finish(work, Status.PENDING);
@@ -703,6 +723,9 @@ public final class WegramPrivateChatProtection {
         boolean loading;
         boolean needsRetry;
         boolean restartAfterPage;
+        boolean retryScheduled;
+        long retryThrough;
+        long retriedThrough;
         long sequence;
         long rateLimitWakeAt;
 
@@ -731,6 +754,7 @@ public final class WegramPrivateChatProtection {
         boolean exactOutgoingRequested;
         boolean reserved;
         boolean confirmedHistoryPage;
+        Status historyStatus = Status.PARTIAL;
         boolean finished;
         int maxMessageId;
         int pages;

@@ -665,6 +665,9 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
     };
     private FilterTabsView filterTabsView;
     private long managedFolderOwner;
+    private long managedFolderSession;
+    private WegramDefaultFolders.Pins groupPins;
+    private WegramDefaultFolders.Pins channelPins;
     private boolean askingForPermissions;
     private int searchViewPagerIndex;
     @Nullable
@@ -2521,7 +2524,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
                                 if (DialogObject.isFolderDialogId(dialogId)) {
                                     toggleArchiveHidden(false, dialogCell);
                                 } else {
-                                    TLRPC.Dialog dialog = getMessagesController().dialogs_dict.get(dialogId);
+                                    TLRPC.Dialog dialog = dialogForAction(dialogId);
                                     if (dialog != null) {
                                         TLRPC.Chat chat = getMessagesController().getChat(-dialogId);
                                         if (ChatObject.isCommunity(chat)) {
@@ -2535,7 +2538,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
                                             performSelectedDialogsAction(selectedDialogs, read, true, false);
                                         } else if (SharedConfig.getChatSwipeAction(currentAccount) == SwipeGestureSettingsView.SWIPE_GESTURE_MUTE) {
                                             if (!getMessagesController().isDialogMuted(dialogId, 0)) {
-                                                NotificationsController.getInstance(UserConfig.selectedAccount).setDialogNotificationsSettings(dialogId, 0, NotificationsController.SETTING_MUTE_FOREVER);
+                                                getNotificationsController().setDialogNotificationsSettings(dialogId, 0, NotificationsController.SETTING_MUTE_FOREVER);
                                                 if (BulletinFactory.canShowBulletin(DialogsActivity.this)) {
                                                     BulletinFactory.createMuteBulletin(DialogsActivity.this, NotificationsController.SETTING_MUTE_FOREVER).show();
                                                 }
@@ -2759,12 +2762,12 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
                     swipeFolderBack = false;
                     return makeMovementFlags(ItemTouchHelper.UP | ItemTouchHelper.DOWN, 0);
                 } else {
-                    int currentDialogsType = initialDialogsType;
-                    try {
-                        currentDialogsType = parentPage.dialogsAdapter.getDialogsType();
-                    } catch (Exception ignore) {
-                    }
-                    if ((filterTabsView != null && filterTabsView.getVisibility() == View.VISIBLE && SharedConfig.getChatSwipeAction(currentAccount) == SwipeGestureSettingsView.SWIPE_GESTURE_FOLDERS) || !allowSwipeDuringCurrentTouch || ((dialogId == getUserConfig().clientUserId || dialogId == 777000 || currentDialogsType == 7 || currentDialogsType == 8) && SharedConfig.getChatSwipeAction(currentAccount) == SwipeGestureSettingsView.SWIPE_GESTURE_ARCHIVE) || getMessagesController().isPromoDialog(dialogId, false) && getMessagesController().promoDialogType != MessagesController.PROMO_TYPE_PSA) {
+                    int swipeAction = SharedConfig.getChatSwipeAction(currentAccount);
+                    if ((filterTabsView != null && filterTabsView.getVisibility() == View.VISIBLE && swipeAction == SwipeGestureSettingsView.SWIPE_GESTURE_FOLDERS)
+                            || !allowSwipeDuringCurrentTouch
+                            || (swipeAction == SwipeGestureSettingsView.SWIPE_GESTURE_ARCHIVE
+                            && (dialogId == getUserConfig().clientUserId || dialogId == 777000 || !canSwipeArchive()))
+                            || (getMessagesController().isPromoDialog(dialogId, false) && getMessagesController().promoDialogType != MessagesController.PROMO_TYPE_PSA)) {
                         return 0;
                     }
                     boolean canSwipeBack = folderId == 0 && (ChatObject.isCommunity(currentAccount, dialogId) || SharedConfig.getChatSwipeAction(currentAccount) == SwipeGestureSettingsView.SWIPE_GESTURE_MUTE || SharedConfig.getChatSwipeAction(currentAccount) == SwipeGestureSettingsView.SWIPE_GESTURE_READ || SharedConfig.getChatSwipeAction(currentAccount) == SwipeGestureSettingsView.SWIPE_GESTURE_PIN || SharedConfig.getChatSwipeAction(currentAccount) == SwipeGestureSettingsView.SWIPE_GESTURE_DELETE) && !rightSlidingDialogContainer.hasFragment();
@@ -2785,7 +2788,8 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
 
         @Override
         public boolean onMove(@NonNull RecyclerView recyclerView, @NonNull RecyclerView.ViewHolder source, RecyclerView.ViewHolder target) {
-            if (!(target.itemView instanceof DialogCell)) {
+            if (!(target.itemView instanceof DialogCell) || !parentPage.isDefaultDialogType()
+                    || parentPage != viewPages[0] || parentPage.dialogsAdapter.getDialogsType() != parentPage.dialogsType) {
                 return false;
             }
             DialogCell dialogCell = (DialogCell) target.itemView;
@@ -2820,17 +2824,33 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
             return super.convertToAbsoluteDirection(flags, layoutDirection);
         }
 
+        private boolean canSwipeArchive() {
+            return viewPages != null && parentPage == viewPages[0]
+                    && parentPage.dialogsType == DIALOGS_TYPE_DEFAULT && parentPage.dialogsAdapter != null
+                    && parentPage.dialogsAdapter.getDialogsType() == DIALOGS_TYPE_DEFAULT;
+        }
+
+        private void restoreSwipe(RecyclerView.ViewHolder holder) {
+            slidingView = null;
+            int position = holder.getAdapterPosition();
+            if (position >= 0 && parentPage.dialogsAdapter != null && position < parentPage.dialogsAdapter.getItemCount()) {
+                parentPage.dialogsAdapter.notifyItemChanged(position);
+            }
+        }
+
         @Override
         public void onSwiped(RecyclerView.ViewHolder viewHolder, int direction) {
             if (viewHolder != null) {
                 DialogCell dialogCell = (DialogCell) viewHolder.itemView;
                 long dialogId = dialogCell.getDialogId();
                 if (DialogObject.isFolderDialogId(dialogId)) {
-                    parentPage.listView.toggleArchiveHidden(false, dialogCell);
+                    if (canSwipeArchive()) parentPage.listView.toggleArchiveHidden(false, dialogCell);
+                    else restoreSwipe(viewHolder);
                     return;
                 }
                 TLRPC.Dialog dialog = getMessagesController().dialogs_dict.get(dialogId);
                 if (dialog == null) {
+                    restoreSwipe(viewHolder);
                     return;
                 }
 
@@ -2850,11 +2870,17 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
                     return;
                 }
 
+                if (!canSwipeArchive()) {
+                    restoreSwipe(viewHolder);
+                    return;
+                }
                 slidingView = dialogCell;
                 int position = viewHolder.getAdapterPosition();
                 int count = parentPage.dialogsAdapter.getItemCount();
                 Runnable finishRunnable = () -> {
-                    if (frozenDialogsList == null) {
+                    if (frozenDialogsList == null || !canSwipeArchive()) {
+                        restoreSwipe(viewHolder);
+                        setDialogsListFrozen(false);
                         return;
                     }
                     frozenDialogsList.remove(dialog);
@@ -2893,12 +2919,15 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
                                     }
                                 }
                                 ArrayList<TLRPC.Dialog> dialogs = getDialogsArray(currentAccount, parentPage.dialogsType, folderId, false);
-                                frozenDialogsList.add(0, dialogs.get(0));
+                                if (!dialogs.isEmpty() && dialogs.get(0) instanceof TLRPC.TL_dialogFolder) {
+                                    frozenDialogsList.add(0, dialogs.get(0));
+                                }
                                 parentPage.updateList(true);
                                 AndroidUtilities.runOnUIThread(() -> setDialogsListFrozen(false), 300);
                             } else if (added == 1) {
                                 RecyclerView.ViewHolder holder = parentPage.listView.findViewHolderForAdapterPosition(0);
-                                if (holder != null && holder.itemView instanceof DialogCell) {
+                                if (holder != null && holder.itemView instanceof DialogCell
+                                        && DialogObject.isFolderDialogId(((DialogCell) holder.itemView).getDialogId())) {
                                     DialogCell cell = (DialogCell) holder.itemView;
                                     cell.checkCurrentDialogIndex(true);
                                     cell.animateArchiveAvatar();
@@ -2916,6 +2945,10 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
                                     dialogsListFrozen = true;
                                     getMessagesController().addDialogToFolder(dialog.id, 0, pinnedNum, 0);
                                     dialogsListFrozen = false;
+                                    if (!canSwipeArchive() || parentPage != viewPages[0]) {
+                                        parentPage.updateList(false);
+                                        return;
+                                    }
                                     ArrayList<TLRPC.Dialog> dialogs = getMessagesController().getDialogs(0);
                                     int index = dialogs.indexOf(dialog);
                                     if (index >= 0) {
@@ -2926,14 +2959,15 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
                                             parentPage.updateList(true);
                                             checkAnimationFinished();
                                         }
-                                        if (archivedDialogs.isEmpty()) {
+                                        if (archivedDialogs.isEmpty() && !dialogs.isEmpty() && dialogs.get(0) instanceof TLRPC.TL_dialogFolder) {
                                             dialogs.remove(0);
                                             if (index == 1) {
                                                 setDialogsListFrozen(true);
                                                 parentPage.updateList(true);
                                                 checkAnimationFinished();
                                             } else {
-                                                if (!frozenDialogsList.isEmpty()) {
+                                                if (frozenDialogsList != null && !frozenDialogsList.isEmpty()
+                                                        && frozenDialogsList.get(0) instanceof TLRPC.TL_dialogFolder) {
                                                     frozenDialogsList.remove(0);
                                                 }
                                                 parentPage.dialogsItemAnimator.prepareForRemove();
@@ -3833,6 +3867,11 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
             folderId == 0 && communityId == 0 && TextUtils.isEmpty(searchString)
         ) {
             managedFolderOwner = WegramLocal.owner(currentAccount);
+            managedFolderSession = getUserConfig().getLocalDataSession(managedFolderOwner);
+            if (isMainAccountChatList()) {
+                groupPins = new WegramDefaultFolders.Pins(currentAccount, WegramDefaultFolders.GROUPS_TAB_ID);
+                channelPins = new WegramDefaultFolders.Pins(currentAccount, WegramDefaultFolders.CHANNELS_TAB_ID);
+            }
             filterTabsView = new FilterTabsView(context, resourceProvider, currentAccount) {
                 @Override
                 public boolean onInterceptTouchEvent(MotionEvent ev) {
@@ -4191,6 +4230,8 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
 
                 @Override
                 public void onDeletePressed(int id) {
+                    if (isLocalChatFolder(id) && !currentLocalFolderSession()) return;
+                    persistLocalFolderTabOrder();
                     if (id == MANAGED_TAB_ID) {
                         hideManagedFolder();
                     } else if (id == WegramUnreplied.TAB_ID) {
@@ -4199,7 +4240,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
                             reloadLocalFolderTabs();
                         }
                     } else if (WegramDefaultFolders.isLocalId(id)) {
-                        WegramDefaultFolders.showRemove(DialogsActivity.this, id, DialogsActivity.this::reloadLocalFolderTabs);
+                        WegramDefaultFolders.showRemove(DialogsActivity.this, id, DialogsActivity.this::notifyLocalFolderVisibility);
                     } else {
                         ArrayList<MessagesController.DialogFilter> folders = getMessagesController().getDialogFilters();
                         if (id >= 0 && id < folders.size()) {
@@ -7383,15 +7424,14 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
         return false;
     }
 
-    private ArrayList<TLRPC.Dialog> localFolderDialogs(int tabId) {
-        MessagesController controller = getMessagesController();
-        return WegramDefaultFolders.isGroups(tabId) ? controller.dialogsGroupsOnly : controller.dialogsChannelsOnly;
+    private static ArrayList<TLRPC.Dialog> localFolderDialogs(MessagesController controller, int tabId) {
+        return WegramDefaultFolders.isGroups(tabId) ? controller.dialogsMainGroups : controller.dialogsMainChannels;
     }
 
     private int countUnreadLocalFolder(int tabId) {
         int unread = 0;
         MessagesController controller = getMessagesController();
-        for (TLRPC.Dialog dialog : localFolderDialogs(tabId)) {
+        for (TLRPC.Dialog dialog : localFolderDialogs(controller, tabId)) {
             if (controller.isDialogUnreadForList(dialog)) {
                 unread++;
             }
@@ -7403,8 +7443,17 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
         updateFilterTabs(true, false);
     }
 
+    private void notifyLocalFolderVisibility() {
+        getNotificationCenter().postNotificationName(NotificationCenter.wegramChatTabsPreferenceChanged);
+    }
+
+    private boolean currentLocalFolderSession() {
+        return currentAccount == UserConfig.selectedAccount && managedFolderSession != 0
+                && getUserConfig().getLocalDataSession(managedFolderOwner) == managedFolderSession;
+    }
+
     private void persistLocalFolderTabOrder() {
-        if (!localFolderPositionsDirty || filterTabsView == null) {
+        if (!localFolderPositionsDirty || filterTabsView == null || !currentLocalFolderSession()) {
             return;
         }
         boolean saved = true;
@@ -7448,12 +7497,12 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
                 .add(R.drawable.msg_edit, getString(R.string.FilterEdit),
                         () -> WegramDefaultFolders.showRename(this, tabId, this::reloadLocalFolderTabs))
                 .addIf(countUnreadLocalFolder(tabId) > 0, R.drawable.msg_markread, getString(R.string.MarkAllAsRead),
-                        () -> markDialogsAsRead(new ArrayList<>(localFolderDialogs(tabId))))
+                        () -> markDialogsAsRead(new ArrayList<>(localFolderDialogs(getMessagesController(), tabId))))
                 .addIf(WegramDefaultFolders.isGroups(tabId), R.drawable.msg_customize,
                         WegramUi.text(getContext(), R.string.WgGroupSettings),
                         () -> presentFragment(new WegramGroupSettingsActivity(currentAccount, tabId)))
                 .add(R.drawable.msg_delete, getString(R.string.FilterDeleteItem), true,
-                        () -> WegramDefaultFolders.showRemove(this, tabId, this::reloadLocalFolderTabs))
+                        () -> WegramDefaultFolders.showRemove(this, tabId, this::notifyLocalFolderVisibility))
                 .setDimAlpha(0x60)
                 .setGravity(Gravity.LEFT)
                 .translate(dp(-12), dp(-4));
@@ -7463,6 +7512,41 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
     private boolean isUnrepliedPage() {
         return viewPages != null && viewPages.length > 0 && !searching && !searchIsShowed
                 && viewPages[0].dialogsType == DIALOGS_TYPE_WEGRAM_UNREPLIED;
+    }
+
+    private TLRPC.Dialog dialogForAction(long id) {
+        TLRPC.Dialog dialog = getMessagesController().dialogs_dict.get(id);
+        return dialog == null && isUnrepliedPage() ? WegramUnreplied.localDialog(currentAccount, id) : dialog;
+    }
+
+    private WegramDefaultFolders.Pins localPins(int type) {
+        return type == DIALOGS_TYPE_GROUPS_ONLY ? groupPins : type == DIALOGS_TYPE_CHANNELS_ONLY ? channelPins : null;
+    }
+
+    private WegramDefaultFolders.Pins currentLocalPins() {
+        return searching || searchIsShowed || viewPages == null ? null : localPins(viewPages[0].dialogsType);
+    }
+
+    /** Null means the adapter should use the native list or Telegram folder pin. */
+    public Boolean localPinOverride(int type, long dialogId) {
+        if (type == DIALOGS_TYPE_WEGRAM_UNREPLIED) return Boolean.FALSE;
+        WegramDefaultFolders.Pins pins = localPins(type);
+        return pins == null ? null : pins.contains(dialogId);
+    }
+
+    public ArrayList<TLRPC.Dialog> projectLocalPins(int type, ArrayList<TLRPC.Dialog> rows) {
+        WegramDefaultFolders.Pins pins = localPins(type);
+        return pins == null ? rows : pins.project(rows);
+    }
+
+    private void setLocalPinned(WegramDefaultFolders.Pins pins, List<Long> selected, boolean pinned) {
+        if (pins != currentLocalPins() || !pins.setPinned(selected, pinned)) return;
+        viewPages[0].updateList(true);
+        UndoView undo = getUndoView();
+        if (undo != null) {
+            undo.showWithAction(0, pinned ? UndoView.ACTION_PIN_DIALOGS : UndoView.ACTION_UNPIN_DIALOGS,
+                    selected.size(), 1600, null, null);
+        }
     }
 
     private void updateUnrepliedAfterRead() {
@@ -7548,6 +7632,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
                     filterTabsView.resetTabId();
                     selectWithStableId = true;
                 }
+                persistLocalFolderTabOrder();
                 filterTabsView.removeTabs();
                 if (filters.isEmpty()) filterTabsView.addTab(0, 0, getString(R.string.FilterAllChats), null, false, true, false);
                 for (int a = 0, N = filters.size(); a < N; a++) {
@@ -8603,7 +8688,10 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
                 }
             }
         }
-        if (visibleItemCount > 0 && lastVisibleItem >= getDialogsArray(currentAccount, viewPage.dialogsType, folderId, dialogsListFrozen).size() - 10 ||
+        // Reuse the projected count instead of rebuilding Unreplied on every scroll frame.
+        if (visibleItemCount > 0 && lastVisibleItem >= (viewPage.dialogsType == DIALOGS_TYPE_WEGRAM_UNREPLIED && viewPage.dialogsAdapter != null
+                ? viewPage.dialogsAdapter.getDialogsCount()
+                : getDialogsArray(currentAccount, viewPage.dialogsType, folderId, dialogsListFrozen).size()) - 10 ||
                 visibleItemCount == 0 && (viewPage.dialogsType == 7 || viewPage.dialogsType == 8 || isPageUnreadOnly(viewPage)) && !getMessagesController().isDialogsEndReached(folderId)) {
             loadFromCache = !getMessagesController().isDialogsEndReached(folderId);
             if (loadFromCache || !getMessagesController().isServerDialogsEndReached(folderId)) {
@@ -9443,14 +9531,15 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
         }
 
         final boolean[] hasPinAction = new boolean[1];
-        hasPinAction[0] = true;
-        TLRPC.Dialog dialog = getMessagesController().dialogs_dict.get(dialogId);
+        hasPinAction[0] = !isUnrepliedPage();
+        final WegramDefaultFolders.Pins previewPins = currentLocalPins();
+        TLRPC.Dialog dialog = dialogForAction(dialogId);
         boolean containsFilter;
         final MessagesController.DialogFilter filter = (
                 (containsFilter = (viewPages[0].dialogsType == 7 || viewPages[0].dialogsType == 8) && (!actionBar.isActionModeShowed() || actionBar.isActionModeShowed(null))) ?
                         getMessagesController().selectedDialogFilter[viewPages[0].dialogsType == 8 ? 1 : 0] : null
         );
-        if (!isDialogPinned(dialog)) {
+        if (hasPinAction[0] && previewPins == null && !isDialogPinned(dialog)) {
             int pinnedCount = 0;
             int pinnedSecretCount = 0;
             int newPinnedCount = 0;
@@ -9511,6 +9600,10 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
             unpinItem.setMinimumWidth(160);
             unpinItem.setOnClickListener(e -> {
                 finishPreviewFragment();
+                if (previewPins != null) {
+                    setLocalPinned(previewPins, Collections.singletonList(dialogId), !previewPins.contains(dialogId));
+                    return;
+                }
                 AndroidUtilities.runOnUIThread(() -> {
                     int minPinnedNum = Integer.MAX_VALUE;
                     if (filter != null && isDialogPinned(dialog)) {
@@ -10017,6 +10110,8 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
     }
 
     private int getPinnedCount() {
+        // Only the native pin lists can enter Telegram's drag-to-reorder mode.
+        if (isUnrepliedPage() || currentLocalPins() != null) return 0;
         int pinnedCount = 0;
         ArrayList<TLRPC.Dialog> dialogs;
         boolean containsFilter = (viewPages[0].dialogsType == 7 || viewPages[0].dialogsType == 8) && (!actionBar.isActionModeShowed() || actionBar.isActionModeShowed(null));
@@ -10061,9 +10156,11 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
     }
 
     private boolean isDialogPinned(TLRPC.Dialog dialog) {
-        if (dialog == null) {
+        if (dialog == null || isUnrepliedPage()) {
             return false;
         }
+        WegramDefaultFolders.Pins pins = currentLocalPins();
+        if (pins != null) return pins.contains(dialog.id);
         MessagesController.DialogFilter filter;
         boolean containsFilter = (viewPages[0].dialogsType == 7 || viewPages[0].dialogsType == 8) && (!actionBar.isActionModeShowed() || actionBar.isActionModeShowed(null));
         if (containsFilter) {
@@ -10085,6 +10182,15 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
         if (getParentActivity() == null) {
             return;
         }
+        if (action == pin || action == pin2) {
+            if (isUnrepliedPage()) return;
+            WegramDefaultFolders.Pins pins = currentLocalPins();
+            if (pins != null) {
+                setLocalPinned(pins, selectedDialogs, canPinCount != 0);
+                hideActionMode(false);
+                return;
+            }
+        }
         MessagesController.DialogFilter filter;
         boolean containsFilter = (viewPages[0].dialogsType == 7 || viewPages[0].dialogsType == 8) && (!actionBar.isActionModeShowed() || actionBar.isActionModeShowed(null));
         if (containsFilter) {
@@ -10096,7 +10202,23 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
         int pinnedActionCount = 0;
         if (action == archive || action == archive2) {
             ArrayList<Long> copy = new ArrayList<>(selectedDialogs);
-            getMessagesController().addDialogToFolder(copy, canUnarchiveCount == 0 ? 1 : 0, -1, null, 0);
+            final boolean fromUnreplied = isUnrepliedPage();
+            final long owner = managedFolderOwner;
+            final long session = managedFolderSession;
+            int destination = canUnarchiveCount == 0 ? 1 : 0;
+            if (fromUnreplied) {
+                // Pending replies can span both folders. A redundant move would clear the existing pin.
+                copy.removeIf(id -> {
+                    TLRPC.Dialog row = dialogForAction(id);
+                    return row == null || row.folder_id == destination;
+                });
+                if (copy.isEmpty() || getMessagesController().moveUnrepliedToFolder(copy, destination, owner, session) == 0) {
+                    hideActionMode(false);
+                    return;
+                }
+            } else {
+                getMessagesController().addDialogToFolder(copy, destination, -1, null, 0);
+            }
             if (canUnarchiveCount == 0) {
                 SharedPreferences preferences = MessagesController.getGlobalMainSettings();
                 boolean hintShowed = preferences.getBoolean("archivehint_l", false) || SharedConfig.archiveHidden;
@@ -10111,7 +10233,13 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
                 }
                 final UndoView undoView = getUndoView();
                 if (undoView != null) {
-                    undoView.showWithAction(0, undoAction, null, () -> getMessagesController().addDialogToFolder(copy, folderId == 0 && communityId == 0 ? 0 : 1, -1, null, 0));
+                    undoView.showWithAction(0, undoAction, null, () -> {
+                        if (fromUnreplied) {
+                            getMessagesController().moveUnrepliedToFolder(copy, 0, owner, session);
+                        } else {
+                            getMessagesController().addDialogToFolder(copy, folderId == 0 && communityId == 0 ? 0 : 1, -1, null, 0);
+                        }
+                    });
                 }
             } else {
                 ArrayList<TLRPC.Dialog> dialogs = getMessagesController().getDialogs(folderId);
@@ -10282,10 +10410,20 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
             minPinnedNum -= canPinCount;
         }
         boolean scrollToTop = false;
+        boolean muteChanged = false;
         for (int a = 0; a < count; a++) {
             long selectedDialog = selectedDialogs.get(a);
-            TLRPC.Dialog dialog = getMessagesController().dialogs_dict.get(selectedDialog);
+            TLRPC.Dialog dialog = dialogForAction(selectedDialog);
             if (dialog == null) {
+                continue;
+            }
+            if (action == mute && isUnrepliedPage() && getMessagesController().dialogs_dict.get(selectedDialog) == null) {
+                boolean unmute = canUnmuteCount != 0;
+                if (getMessagesController().isDialogMuted(selectedDialog, 0) == unmute) {
+                    getNotificationsController().setDialogNotificationsSettings(selectedDialog, 0,
+                            unmute ? NotificationsController.SETTING_MUTE_UNMUTE : NotificationsController.SETTING_MUTE_FOREVER);
+                    muteChanged = true;
+                }
                 continue;
             }
             TLRPC.Chat chat;
@@ -10428,6 +10566,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
                             continue;
                         }
                         getNotificationsController().setDialogNotificationsSettings(selectedDialog, 0, NotificationsController.SETTING_MUTE_UNMUTE);
+                        muteChanged = true;
                     } else if (longPress) {
                         showDialog(AlertsCreator.createMuteAlert(this, selectedDialogs, 0, null), dialog12 -> hideActionMode(true));
                         return;
@@ -10436,11 +10575,12 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
                             continue;
                         }
                         getNotificationsController().setDialogNotificationsSettings(selectedDialog, 0, NotificationsController.SETTING_MUTE_FOREVER);
+                        muteChanged = true;
                     }
                 }
             }
         }
-        if (action == mute && !(count == 1 && canMuteCount == 1)) {
+        if (muteChanged) {
             BulletinFactory.createMuteBulletin(this, canUnmuteCount == 0, null).show();
         }
         if (action == pin || action == pin2) {
@@ -10464,7 +10604,8 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
     }
 
     private void markAsRead(long did) {
-        TLRPC.Dialog dialog = getMessagesController().dialogs_dict.get(did);
+        TLRPC.Dialog dialog = dialogForAction(did);
+        if (dialog == null) return;
         if (dialog instanceof TLRPC.TL_dialogCommunity) {
             final ArrayList<TLRPC.Dialog> dialogs = getMessagesController().getDialogsByCommunity(dialog.community_id);
             if (dialogs != null) {
@@ -10703,7 +10844,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
         long selfUserId = getUserConfig().getClientUserId();
         SharedPreferences preferences = getNotificationsSettings();
         for (int a = 0; a < count; a++) {
-            TLRPC.Dialog dialog = getMessagesController().dialogs_dict.get(selectedDialogs.get(a));
+            TLRPC.Dialog dialog = dialogForAction(selectedDialogs.get(a));
             if (dialog == null) {
                 continue;
             }
@@ -10848,7 +10989,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
             }
         }
         if (pinItem != null && pin2Item != null) {
-            if ((canPinCount + canUnpinCount != count) || (communityId != 0)) {
+            if (isUnrepliedPage() || (canPinCount + canUnpinCount != count) || (communityId != 0)) {
                 pinItem.setVisibility(View.GONE);
                 pin2Item.setVisibility(View.GONE);
             } else {
@@ -12056,6 +12197,10 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
             return WegramUnreplied.dialogs(currentAccount);
         } else if (dialogsType == DIALOGS_TYPE_USERS_ONLY || dialogsType == DIALOGS_TYPE_IMPORT_HISTORY_USERS) {
             return messagesController.dialogsUsersOnly;
+        } else if (initialDialogsType == DIALOGS_TYPE_DEFAULT && !onlySelect && folderId == 0 && communityId == 0
+                && (dialogsType == DIALOGS_TYPE_GROUPS_ONLY || dialogsType == DIALOGS_TYPE_CHANNELS_ONLY)) {
+            return localFolderDialogs(messagesController, dialogsType == DIALOGS_TYPE_GROUPS_ONLY
+                    ? WegramDefaultFolders.GROUPS_TAB_ID : WegramDefaultFolders.CHANNELS_TAB_ID);
         } else if (dialogsType == DIALOGS_TYPE_CHANNELS_ONLY) {
             return messagesController.dialogsChannelsOnly;
         } else if (dialogsType == DIALOGS_TYPE_GROUPS_ONLY || dialogsType == DIALOGS_TYPE_IMPORT_HISTORY_GROUPS) {

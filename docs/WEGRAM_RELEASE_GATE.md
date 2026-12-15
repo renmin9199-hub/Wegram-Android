@@ -1,5 +1,11 @@
 # Wegram 发布校验
 
+## 已验收候选的统一入口
+
+本机工作区根目录运行 `& .\work\Publish-Wegram.ps1 -Bundle $bundle` 做离线核对。只有明确追加 `-Apply` 才执行 GitHub 和官网生产发布，`-VerifyOnly` 仅回读。顾及历史候选，发布入口可来自维护工作区，`-SourceRoot` 必须指向候选真正的干净构建提交。具体操作和恢复步骤见同目录的 `work/WEGRAM_PUBLISH.md`。
+
+入口调用 `Tools/release/publish.py`，复用下述清单和校验阶段。已有签名候选时跳过构建。GitHub 及官网分别核实远端状态，失败后以相同候选重试。日常提交与 CI 不会自动发布。
+
 `release-manifest.json` 是 APK、GitHub Release、官网和更新入口的共同数据源。源码版本的输入是 `gradle.properties`，提交前由工具从它推导 Android 构建号并写入源码清单及当前变更记录。README 链接公开下载和 GitHub Releases，避免重复维护发布号。发布清单在最终签名后生成，保存在源码树外。源码清单排除自身，不包含 commit 或 APK 的自引用。
 
 ## 1. 锁定源码并构建

@@ -31,10 +31,18 @@ public class GiftAuctionController extends BaseController {
 
     private final LongSparseArray<AuctionInternal> auctions = new LongSparseArray<>();
     private final ArrayList<Auction> activeAuctions = new ArrayList<>();
+    private final LocalAccountSession login;
 
+    // A response may already be queued on the UI thread when the slot is reused.
+    private void deliverIfCurrent(Runnable callback) {
+        AndroidUtilities.runOnUIThread(() -> {
+            if (login.isCurrent()) callback.run();
+        });
+    }
 
     private boolean wasRequestedActiveAuctions;
     public boolean hasActiveAuctions() {
+        if (!login.isCurrent()) return false;
         if (!wasRequestedActiveAuctions && getMessagesController().giftAuctionUpdateWasRecently()) {
             wasRequestedActiveAuctions = true;
             requestUserAuctions();
@@ -70,6 +78,7 @@ public class GiftAuctionController extends BaseController {
     }
 
     private void subscribeToGiftAuctionStateInternal(long giftId) {
+        if (!login.isCurrent()) return;
         final AuctionInternal auction = getOrCreateAuction(giftId);
 
         auction.subscription = true;
@@ -84,7 +93,7 @@ public class GiftAuctionController extends BaseController {
         req.auction = inputStarGiftAuction;
         req.version = auction.getVersion();
 
-        getConnectionsManager().sendRequestTyped(req, AndroidUtilities::runOnUIThread, (res, err) -> {
+        getConnectionsManager().sendRequestTyped(req, this::deliverIfCurrent, (res, err) -> {
             if (res != null) {
                 getMessagesController().putUsers(res.users, false);
                 getMessagesController().putChats(res.chats, false);
@@ -132,11 +141,12 @@ public class GiftAuctionController extends BaseController {
     }
 
     private int requestGiftAuctionInternal(TL_stars.InputStarGiftAuction auction, Utilities.Callback2<TL_payments.TL_StarGiftAuctionState, TLRPC.TL_error> callback) {
+        if (!login.isCurrent()) return 0;
         final TL_payments.TL_getStarGiftAuctionState req = new TL_payments.TL_getStarGiftAuctionState();
         req.auction = auction;
         req.version = 0;
 
-        return getConnectionsManager().sendRequestTyped(req, AndroidUtilities::runOnUIThread, (res, err) -> {
+        return getConnectionsManager().sendRequestTyped(req, this::deliverIfCurrent, (res, err) -> {
             if (res != null) {
                 getMessagesController().putUsers(res.users, false);
                 getMessagesController().putChats(res.chats, false);
@@ -162,9 +172,10 @@ public class GiftAuctionController extends BaseController {
     private final LongSparseArray<Boolean> upgrades = new LongSparseArray<>();
 
     public void requestAuctionUpgrades(long giftId, Utilities.Callback<ArrayList<TL_stars.StarGiftAttribute>> callback) {
+        if (!login.isCurrent()) return;
         final TL_stars.getStarGiftUpgradeAttributes req = new TL_stars.getStarGiftUpgradeAttributes();
         req.gift_id = giftId;
-        getConnectionsManager().sendRequestTyped(req, AndroidUtilities::runOnUIThread, (res, err) -> {
+        getConnectionsManager().sendRequestTyped(req, this::deliverIfCurrent, (res, err) -> {
             if (res != null) {
                 callback.run(res.attributes);
             } else {
@@ -198,6 +209,7 @@ public class GiftAuctionController extends BaseController {
 
 
     public void sendBid(long giftId, AuctionBidSheet.Params params, long amount, Utilities.Callback2<Boolean, String> whenDone) {
+        if (!login.isCurrent()) return;
         final AuctionInternal auction = auctions.get(giftId);
         if (auction == null || auction.pendingBid) {
             whenDone.run(false, null);
@@ -206,6 +218,7 @@ public class GiftAuctionController extends BaseController {
 
         if (!StarsController.getInstance(currentAccount).balanceAvailable()) {
             StarsController.getInstance(currentAccount).getBalance(() -> {
+                if (!login.isCurrent()) return;
                 if (!StarsController.getInstance(currentAccount).balanceAvailable()) {
                     if (whenDone != null) {
                         whenDone.run(false, "NO_BALANCE");
@@ -243,7 +256,7 @@ public class GiftAuctionController extends BaseController {
 
         req.invoice = invoice;
 
-        getConnectionsManager().sendRequestTyped(req, AndroidUtilities::runOnUIThread, (res, err) -> {
+        getConnectionsManager().sendRequestTyped(req, this::deliverIfCurrent, (res, err) -> {
             if (err != null) {
                 whenDone.run(false, err.text);
                 auction.pendingBid = false;
@@ -258,11 +271,12 @@ public class GiftAuctionController extends BaseController {
             TL_stars.TL_payments_sendStarsForm req2 = new TL_stars.TL_payments_sendStarsForm();
             req2.form_id = form.form_id;
             req2.invoice = req.invoice;
-            getConnectionsManager().sendRequestTyped(req2, AndroidUtilities::runOnUIThread, (res2, err2) -> {
+            getConnectionsManager().sendRequestTyped(req2, this::deliverIfCurrent, (res2, err2) -> {
                 auction.pendingBid = false;
                 if (res2 instanceof TLRPC.TL_payments_paymentResult) {
                     final TLRPC.TL_payments_paymentResult paymentResult = (TLRPC.TL_payments_paymentResult) res2;
                     Utilities.stageQueue.postRunnable(() -> {
+                        if (!login.isCurrent()) return;
                         MessagesController.getInstance(currentAccount).processUpdates(paymentResult.updates, false);
                     });
 
@@ -307,10 +321,11 @@ public class GiftAuctionController extends BaseController {
     }
 
     public void requestUserAuctions() {
+        if (!login.isCurrent()) return;
         final TL_payments.TL_getStarGiftActiveAuctions req = new TL_payments.TL_getStarGiftActiveAuctions();
         req.hash = calculateUserAuctionsHash();
 
-        getConnectionsManager().sendRequestTyped(req, AndroidUtilities::runOnUIThread, (res, err) ->{
+        getConnectionsManager().sendRequestTyped(req, this::deliverIfCurrent, (res, err) -> {
             if (res == null || err != null) {
                 return;
             }
@@ -331,6 +346,7 @@ public class GiftAuctionController extends BaseController {
     }
 
     public void getOrRequestAcquiredGifts(long giftId, Utilities.Callback<List<TL_stars.TL_StarGiftAuctionAcquiredGift>> callback) {
+        if (!login.isCurrent()) return;
         final AuctionInternal auction = auctions.get(giftId);
         if (auction == null || auction.internalState == null) {
             callback.run(null);
@@ -341,7 +357,7 @@ public class GiftAuctionController extends BaseController {
             TL_payments.TL_getStarGiftAuctionAcquiredGifts req = new TL_payments.TL_getStarGiftAuctionAcquiredGifts();
             req.gift_id = giftId;
 
-            getConnectionsManager().sendRequestTyped(req, AndroidUtilities::runOnUIThread, (res, err) -> {
+            getConnectionsManager().sendRequestTyped(req, this::deliverIfCurrent, (res, err) -> {
                 if (res == null) {
                     callback.run(null);
                     return;
@@ -376,6 +392,7 @@ public class GiftAuctionController extends BaseController {
 
     @UiThread
     public void processUpdate(TL_update.TL_updateStarGiftAuctionState update) {
+        if (!login.isCurrent()) return;
         final AuctionInternal auction = auctions.get(update.gift_id);
         if (auction == null || auction.internalState == null) {
             return;
@@ -390,6 +407,7 @@ public class GiftAuctionController extends BaseController {
 
     @UiThread
     public void processUpdate(TL_update.TL_updateStarGiftAuctionUserState update) {
+        if (!login.isCurrent()) return;
         final AuctionInternal auction = auctions.get(update.gift_id);
         if (auction == null || auction.internalState == null) {
             return;
@@ -758,22 +776,38 @@ public class GiftAuctionController extends BaseController {
 
     /* Instances */
 
-    private GiftAuctionController(int num) {
-        super(num);
+    private GiftAuctionController(LocalAccountSession login) {
+        super(login.account());
+        this.login = login;
     }
 
-    private static volatile GiftAuctionController[] Instance = new GiftAuctionController[UserConfig.MAX_ACCOUNT_COUNT];
+    private static final GiftAuctionController[] Instance = new GiftAuctionController[UserConfig.MAX_ACCOUNT_COUNT];
 
     public static GiftAuctionController getInstance(int num) {
-        GiftAuctionController localInstance = Instance[num];
-        if (localInstance == null) {
-            synchronized (GiftAuctionController.class) {
-                localInstance = Instance[num];
-                if (localInstance == null) {
-                    Instance[num] = localInstance = new GiftAuctionController(num);
-                }
+        LocalAccountSession login = LocalAccountSession.capture(num);
+        synchronized (GiftAuctionController.class) {
+            GiftAuctionController localInstance = Instance[num];
+            if (localInstance == null || !localInstance.login.equals(login)) {
+                Instance[num] = localInstance = new GiftAuctionController(login);
             }
+            return localInstance;
         }
-        return localInstance;
+    }
+
+    @UiThread
+    public static void retire(int account) {
+        GiftAuctionController old;
+        synchronized (GiftAuctionController.class) {
+            old = Instance[account];
+            Instance[account] = null;
+        }
+        if (old == null) return;
+        for (int i = 0; i < old.auctions.size(); ++i) {
+            Runnable pending = old.auctions.valueAt(i).resubscribe;
+            if (pending != null) AndroidUtilities.cancelRunOnUIThread(pending);
+        }
+        old.auctions.clear();
+        old.activeAuctions.clear();
+        old.upgrades.clear();
     }
 }

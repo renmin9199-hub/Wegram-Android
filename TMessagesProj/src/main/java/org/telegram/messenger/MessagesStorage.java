@@ -1307,12 +1307,18 @@ public class MessagesStorage extends BaseController {
         secretG = 0;
     }
 
+    private volatile Object pendingTaskEpoch = new Object();
+
     public void cleanup(boolean isLogin) {
+        pendingTaskEpoch = new Object();
+        final LocalAccountSession login = isLogin ? LocalAccountSession.capture(currentAccount) : null;
         storageQueue.postRunnable(() -> {
             cleanupInternal(true);
             openDatabase(1);
             if (isLogin) {
-                Utilities.stageQueue.postRunnable(() -> getMessagesController().getDifference());
+                Utilities.stageQueue.postRunnable(() -> {
+                    if (login.isCurrent()) getMessagesController().getDifference();
+                });
             }
         });
     }
@@ -1444,11 +1450,24 @@ public class MessagesStorage extends BaseController {
         });
     }
 
+    private static Runnable guardedPendingTask(LocalAccountSession login, Runnable task) {
+        return () -> {
+            if (login.isCurrent()) task.run();
+        };
+    }
+
     private void loadPendingTasks() {
+        // A queued read can still point at the previous database until cleanup runs.
+        final Object epoch = pendingTaskEpoch;
         storageQueue.postRunnable(() -> {
+            if (!UserConfig.isAccountActivated(currentAccount)) return;
+            // Force only the account preferences on a cold start, after openSync was released.
+            UserConfig.getAccountForDisplay(currentAccount);
+            final LocalAccountSession login = LocalAccountSession.capture(currentAccount);
+            if (epoch != pendingTaskEpoch || !login.isCurrent()) return;
             try {
                 SQLiteCursor cursor = database.queryFinalized("SELECT id, data FROM pending_tasks WHERE 1");
-                while (cursor.next()) {
+                while (login.isCurrent() && cursor.next()) {
                     long taskId = cursor.longValue(0);
                     NativeByteBuffer data = cursor.byteBufferValue(1);
                     if (data != null) {
@@ -1457,14 +1476,14 @@ public class MessagesStorage extends BaseController {
                             case 0: {
                                 TLRPC.Chat chat = TLRPC.Chat.TLdeserialize(data, data.readInt32(false), false);
                                 if (chat != null) {
-                                    Utilities.stageQueue.postRunnable(() -> getMessagesController().loadUnknownChannel(chat, taskId));
+                                    Utilities.stageQueue.postRunnable(guardedPendingTask(login, () -> getMessagesController().loadUnknownChannel(chat, taskId)));
                                 }
                                 break;
                             }
                             case 1: {
                                 long channelId = data.readInt32(false);
                                 int newDialogType = data.readInt32(false);
-                                Utilities.stageQueue.postRunnable(() -> getMessagesController().getChannelDifference(channelId, newDialogType, taskId, null));
+                                Utilities.stageQueue.postRunnable(guardedPendingTask(login, () -> getMessagesController().getChannelDifference(channelId, newDialogType, taskId, null)));
                                 break;
                             }
                             case 2:
@@ -1495,35 +1514,35 @@ public class MessagesStorage extends BaseController {
                                     dialog.folder_id = data.readInt32(false);
                                 }
                                 TLRPC.InputPeer peer = TLRPC.InputPeer.TLdeserialize(data, data.readInt32(false), false);
-                                AndroidUtilities.runOnUIThread(() -> getMessagesController().checkLastDialogMessage(dialog, peer, taskId));
+                                AndroidUtilities.runOnUIThread(guardedPendingTask(login, () -> getMessagesController().checkLastDialogMessage(dialog, peer, taskId)));
                                 break;
                             }
                             case 3: {
                                 long random_id = data.readInt64(false);
                                 TLRPC.InputPeer peer = TLRPC.InputPeer.TLdeserialize(data, data.readInt32(false), false);
                                 TLRPC.TL_inputMediaGame game = (TLRPC.TL_inputMediaGame) TLRPC.InputMedia.TLdeserialize(data, data.readInt32(false), false);
-                                getSendMessagesHelper().sendGame(peer, game, random_id, taskId);
+                                if (login.isCurrent()) getSendMessagesHelper().sendGame(peer, game, random_id, taskId);
                                 break;
                             }
                             case 4: {
                                 long did = data.readInt64(false);
                                 boolean pin = data.readBool(false);
                                 TLRPC.InputPeer peer = TLRPC.InputPeer.TLdeserialize(data, data.readInt32(false), false);
-                                AndroidUtilities.runOnUIThread(() -> getMessagesController().pinDialog(did, pin, peer, taskId));
+                                AndroidUtilities.runOnUIThread(guardedPendingTask(login, () -> getMessagesController().pinDialog(did, pin, peer, taskId)));
                                 break;
                             }
                             case 6: {
                                 long channelId = data.readInt32(false);
                                 int newDialogType = data.readInt32(false);
                                 TLRPC.InputChannel inputChannel = TLRPC.InputChannel.TLdeserialize(data, data.readInt32(false), false);
-                                Utilities.stageQueue.postRunnable(() -> getMessagesController().getChannelDifference(channelId, newDialogType, taskId, inputChannel));
+                                Utilities.stageQueue.postRunnable(guardedPendingTask(login, () -> getMessagesController().getChannelDifference(channelId, newDialogType, taskId, inputChannel)));
                                 break;
                             }
                             case 25: {
                                 long channelId = data.readInt64(false);
                                 int newDialogType = data.readInt32(false);
                                 TLRPC.InputChannel inputChannel = TLRPC.InputChannel.TLdeserialize(data, data.readInt32(false), false);
-                                Utilities.stageQueue.postRunnable(() -> getMessagesController().getChannelDifference(channelId, newDialogType, taskId, inputChannel));
+                                Utilities.stageQueue.postRunnable(guardedPendingTask(login, () -> getMessagesController().getChannelDifference(channelId, newDialogType, taskId, inputChannel)));
                                 break;
                             }
                             case 7: {
@@ -1537,7 +1556,7 @@ public class MessagesStorage extends BaseController {
                                     removePendingTask(taskId);
                                 } else {
                                     TLObject finalRequest = request;
-                                    AndroidUtilities.runOnUIThread(() -> getMessagesController().deleteMessages(null, null, null, -channelId, true, 0, false, taskId, finalRequest, 0));
+                                    AndroidUtilities.runOnUIThread(guardedPendingTask(login, () -> getMessagesController().deleteMessages(null, null, null, -channelId, true, 0, false, taskId, finalRequest, 0)));
                                 }
                                 break;
                             }
@@ -1552,7 +1571,7 @@ public class MessagesStorage extends BaseController {
                                     removePendingTask(taskId);
                                 } else {
                                     TLObject finalRequest = request;
-                                    AndroidUtilities.runOnUIThread(() -> getMessagesController().deleteMessages(null, null, null, dialogId, true, 0, false, taskId, finalRequest, 0));
+                                    AndroidUtilities.runOnUIThread(guardedPendingTask(login, () -> getMessagesController().deleteMessages(null, null, null, dialogId, true, 0, false, taskId, finalRequest, 0)));
                                 }
                                 break;
                             }
@@ -1568,14 +1587,14 @@ public class MessagesStorage extends BaseController {
                                     removePendingTask(taskId);
                                 } else {
                                     TLObject finalRequest = request;
-                                    AndroidUtilities.runOnUIThread(() -> getMessagesController().deleteMessages(null, null, null, dialogId, true, 0, false, taskId, finalRequest, topicId));
+                                    AndroidUtilities.runOnUIThread(guardedPendingTask(login, () -> getMessagesController().deleteMessages(null, null, null, dialogId, true, 0, false, taskId, finalRequest, topicId)));
                                 }
                                 break;
                             }
                             case 9: {
                                 long did = data.readInt64(false);
                                 TLRPC.InputPeer peer = TLRPC.InputPeer.TLdeserialize(data, data.readInt32(false), false);
-                                AndroidUtilities.runOnUIThread(() -> getMessagesController().markDialogAsUnread(did, peer, taskId));
+                                AndroidUtilities.runOnUIThread(guardedPendingTask(login, () -> getMessagesController().markDialogAsUnread(did, peer, taskId)));
                                 break;
                             }
                             case 11: {
@@ -1588,7 +1607,7 @@ public class MessagesStorage extends BaseController {
                                 } else {
                                     inputChannel = null;
                                 }
-                                AndroidUtilities.runOnUIThread(() -> getMessagesController().markMessageAsRead2(-channelId, mid, inputChannel, ttl, taskId));
+                                AndroidUtilities.runOnUIThread(guardedPendingTask(login, () -> getMessagesController().markMessageAsRead2(-channelId, mid, inputChannel, ttl, taskId)));
                                 break;
                             }
                             case 101:
@@ -1602,7 +1621,7 @@ public class MessagesStorage extends BaseController {
                                 } else {
                                     inputChannel = null;
                                 }
-                                AndroidUtilities.runOnUIThread(() -> getMessagesController().markMessageAsRead2(dialogId, mid, inputChannel, ttl, taskId, type == 23));
+                                AndroidUtilities.runOnUIThread(guardedPendingTask(login, () -> getMessagesController().markMessageAsRead2(dialogId, mid, inputChannel, ttl, taskId, type == 23)));
                                 break;
                             }
                             case 12:
@@ -1622,7 +1641,7 @@ public class MessagesStorage extends BaseController {
                                 boolean install = data.readBool(false);
                                 info.slug = data.readString(false);
                                 info.originalFileName = data.readString(false);
-                                AndroidUtilities.runOnUIThread(() -> getMessagesController().saveWallpaperToServer(null, info, install, taskId));
+                                AndroidUtilities.runOnUIThread(guardedPendingTask(login, () -> getMessagesController().saveWallpaperToServer(null, info, install, taskId)));
                                 break;
                             }
                             case 13: {
@@ -1632,12 +1651,12 @@ public class MessagesStorage extends BaseController {
                                 int maxIdDelete = data.readInt32(false);
                                 boolean revoke = data.readBool(false);
                                 TLRPC.InputPeer inputPeer = TLRPC.InputPeer.TLdeserialize(data, data.readInt32(false), false);
-                                AndroidUtilities.runOnUIThread(() -> getMessagesController().deleteDialog(did, first ? 1 : 0, onlyHistory, maxIdDelete, revoke, inputPeer, taskId));
+                                AndroidUtilities.runOnUIThread(guardedPendingTask(login, () -> getMessagesController().deleteDialog(did, first ? 1 : 0, onlyHistory, maxIdDelete, revoke, inputPeer, taskId)));
                                 break;
                             }
                             case 15: {
                                 TLRPC.InputPeer inputPeer = TLRPC.InputPeer.TLdeserialize(data, data.readInt32(false), false);
-                                Utilities.stageQueue.postRunnable(() -> getMessagesController().loadUnknownDialog(inputPeer, taskId));
+                                Utilities.stageQueue.postRunnable(guardedPendingTask(login, () -> getMessagesController().loadUnknownDialog(inputPeer, taskId)));
                                 break;
                             }
                             case 16: {
@@ -1648,7 +1667,7 @@ public class MessagesStorage extends BaseController {
                                     TLRPC.InputDialogPeer inputPeer = TLRPC.InputDialogPeer.TLdeserialize(data, data.readInt32(false), false);
                                     peers.add(inputPeer);
                                 }
-                                AndroidUtilities.runOnUIThread(() -> getMessagesController().reorderPinnedDialogs(folderId, peers, taskId));
+                                AndroidUtilities.runOnUIThread(guardedPendingTask(login, () -> getMessagesController().reorderPinnedDialogs(folderId, peers, taskId)));
                                 break;
                             }
                             case 17: {
@@ -1659,7 +1678,7 @@ public class MessagesStorage extends BaseController {
                                     TLRPC.TL_inputFolderPeer inputPeer = TLRPC.TL_inputFolderPeer.TLdeserialize(data, data.readInt32(false), false);
                                     peers.add(inputPeer);
                                 }
-                                AndroidUtilities.runOnUIThread(() -> getMessagesController().addDialogToFolder(null, folderId, -1, peers, taskId));
+                                AndroidUtilities.runOnUIThread(guardedPendingTask(login, () -> getMessagesController().addDialogToFolder(null, folderId, -1, peers, taskId)));
                                 break;
                             }
                             case 18: {
@@ -1670,25 +1689,25 @@ public class MessagesStorage extends BaseController {
                                 if (request == null) {
                                     removePendingTask(taskId);
                                 } else {
-                                    AndroidUtilities.runOnUIThread(() -> getMessagesController().deleteMessages(null, null, null, dialogId, true, ChatActivity.MODE_SCHEDULED, false, taskId, request, 0));
+                                    AndroidUtilities.runOnUIThread(guardedPendingTask(login, () -> getMessagesController().deleteMessages(null, null, null, dialogId, true, ChatActivity.MODE_SCHEDULED, false, taskId, request, 0)));
                                 }
                                 break;
                             }
                             case 22: {
                                 TLRPC.InputPeer inputPeer = TLRPC.InputPeer.TLdeserialize(data, data.readInt32(false), false);
-                                AndroidUtilities.runOnUIThread(() -> getMessagesController().reloadMentionsCountForChannel(inputPeer, taskId));
+                                AndroidUtilities.runOnUIThread(guardedPendingTask(login, () -> getMessagesController().reloadMentionsCountForChannel(inputPeer, taskId)));
                                 break;
                             }
                             case 100: {
                                 final int chatId = data.readInt32(false);
                                 final boolean revoke = data.readBool(false);
-                                AndroidUtilities.runOnUIThread(() -> getSecretChatHelper().declineSecretChat(chatId, revoke, taskId));
+                                AndroidUtilities.runOnUIThread(guardedPendingTask(login, () -> getSecretChatHelper().declineSecretChat(chatId, revoke, taskId)));
                                 break;
                             }
                             case 102: {
                                 long dialogId = data.readInt64(false);
                                 int mid = data.readInt32(false);
-                                AndroidUtilities.runOnUIThread(() -> getMessagesController().doDeleteShowOnceTask(taskId, dialogId, mid));
+                                AndroidUtilities.runOnUIThread(guardedPendingTask(login, () -> getMessagesController().doDeleteShowOnceTask(taskId, dialogId, mid)));
                                 break;
                             }
                         }
@@ -5223,6 +5242,40 @@ public class MessagesStorage extends BaseController {
         }
     }
 
+    // A new message or a local send now owns the dialog. Only the positive IDs up
+    // to the acknowledged bound were deleted remotely. Run before the whole-dialog savepoint.
+    private void removeAcknowledgedProtectedHistory(long owner, long session, long did, int bound) throws SQLiteException {
+        int after = 0;
+        final int batchSize = 256;
+        while (getUserConfig().getLocalDataSession(owner) == session) {
+            ArrayList<Integer> ids = new ArrayList<>();
+            SQLiteCursor rows = database.queryFinalized(
+                    "SELECT mid FROM messages_v2 WHERE uid = ? AND mid > ? AND mid <= ? ORDER BY mid LIMIT ?",
+                    did, after, bound, batchSize);
+            try {
+                while (rows.next()) ids.add(rows.intValue(0));
+            } finally {
+                rows.dispose();
+            }
+            if (ids.isEmpty() || getUserConfig().getLocalDataSession(owner) != session) return;
+            after = ids.get(ids.size() - 1);
+            if (markMessagesAsDeletedInternal(did, ids, false, 0, 0) == null) return;
+            AndroidUtilities.runOnUIThread(() -> {
+                if (getUserConfig().getLocalDataSession(owner) != session) return;
+                for (int id : ids) {
+                    MessageObject message = getMessagesController().dialogMessagesByIds.get(id);
+                    if (message != null && message.getDialogId() == did) message.deleted = true;
+                }
+                getNotificationCenter().postNotificationName(NotificationCenter.messagesDeleted, ids, 0L, false);
+                LongSparseArray<ArrayList<Integer>> removed = new LongSparseArray<>();
+                removed.put(0, ids);
+                getNotificationsController().removeDeletedMessagesFromNotifications(removed, false);
+            });
+            updateDialogsWithDeletedMessagesInternal(did, 0, ids, null);
+            if (ids.size() < batchSize) return;
+        }
+    }
+
     private void deleteDialog(long did, int messagesOnly, long expectedOwner, long expectedSession, int maxMessageId,
                               boolean requireDeletedUser) {
         long unrepliedOwner = getUserConfig().getClientUserId();
@@ -5264,6 +5317,9 @@ public class MessagesStorage extends BaseController {
                     }
                     Integer currentMax = confirmed ? readDeletedPrivateDialogHistoryBound(did) : null;
                     if (currentMax == null || currentMax > maxMessageId) {
+                        if (!requireDeletedUser) {
+                            removeAcknowledgedProtectedHistory(expectedOwner, expectedSession, did, maxMessageId);
+                        }
                         return;
                     }
                     database.executeFast("SAVEPOINT wegram_deleted_dialog").stepThis().dispose();
@@ -5455,8 +5511,9 @@ public class MessagesStorage extends BaseController {
         });
     }
 
-    public void resetDialogs(TLRPC.messages_Dialogs dialogsRes, int messagesCount, int seq, int newPts, int date, int qts, LongSparseArray<TLRPC.Dialog> new_dialogs_dict, LongSparseArray<ArrayList<MessageObject>> new_dialogMessage, TLRPC.Message lastMessage, int dialogsCount) {
+    public void resetDialogs(LocalAccountSession login, TLRPC.messages_Dialogs dialogsRes, int messagesCount, int seq, int newPts, int date, int qts, LongSparseArray<TLRPC.Dialog> new_dialogs_dict, LongSparseArray<ArrayList<MessageObject>> new_dialogMessage, TLRPC.Message lastMessage, int dialogsCount) {
         storageQueue.postRunnable(() -> {
+            if (!login.isCurrent()) return;
             SQLiteCursor cursor = null;
             try {
                 int maxPinnedNum = 0;
@@ -5544,6 +5601,7 @@ public class MessagesStorage extends BaseController {
                     }
                 }
 
+                if (!login.isCurrent()) return;
                 putDialogsInternal(dialogsRes, 0);
                 saveDiffParamsInternal(seq, newPts, date, qts);
 
@@ -5592,6 +5650,7 @@ public class MessagesStorage extends BaseController {
                         }
                     }
                 }
+                if (!login.isCurrent()) return;
                 for (int a = 0; a < 2; a++) {
                     getUserConfig().setDialogsLoadOffset(a,
                             dialogsLoadOffsetId,
@@ -5604,7 +5663,7 @@ public class MessagesStorage extends BaseController {
                 }
                 getUserConfig().draftsLoaded = false;
                 getUserConfig().saveConfig(false);
-                getMessagesController().completeDialogsReset(dialogsRes, messagesCount, seq, newPts, date, qts, new_dialogs_dict, new_dialogMessage, lastMessage);
+                getMessagesController().completeDialogsReset(login, dialogsRes, messagesCount, seq, newPts, date, qts, new_dialogs_dict, new_dialogMessage, lastMessage);
             } catch (Exception e) {
                 checkSQLException(e);
             } finally {
@@ -9219,9 +9278,10 @@ public class MessagesStorage extends BaseController {
     }
 
 
-    public void processPendingRead(long dialogId, int maxPositiveId, int maxNegativeId, int scheduledCount) {
+    public void processPendingRead(LocalAccountSession login, long dialogId, int maxPositiveId, int maxNegativeId, int scheduledCount) {
         int maxDate = lastSavedDate;
         storageQueue.postRunnable(() -> {
+            if (!login.isCurrent()) return;
             SQLiteCursor cursor = null;
             SQLitePreparedStatement state = null;
             try {
@@ -9673,7 +9733,9 @@ public class MessagesStorage extends BaseController {
     }
 
     public void getUnsentMessages(int count) {
+        final LocalAccountSession login = LocalAccountSession.capture(currentAccount);
         storageQueue.postRunnable(() -> {
+            if (!login.isCurrent()) return;
             SQLiteCursor cursor = null;
             SQLiteCursor cursor2 = null;
             try {
@@ -9872,7 +9934,9 @@ public class MessagesStorage extends BaseController {
                     getChatsInternal(stringToLoad.toString(), chats);
                 }
 
-                getSendMessagesHelper().processUnsentMessages(messages, scheduledMessages, users, chats, encryptedChats);
+                if (login.isCurrent()) {
+                    getSendMessagesHelper().processUnsentMessages(login, messages, scheduledMessages, users, chats, encryptedChats);
+                }
             } catch (Exception e) {
                 checkSQLException(e);
             } finally {
@@ -13289,8 +13353,9 @@ public class MessagesStorage extends BaseController {
         });
     }
 
-    public void overwriteChannel(long channelId, TLRPC.TL_updates_channelDifferenceTooLong difference, int newDialogType, Runnable onDone) {
+    public void overwriteChannel(LocalAccountSession login, long channelId, TLRPC.TL_updates_channelDifferenceTooLong difference, int newDialogType, Runnable onDone) {
         storageQueue.postRunnable(() -> {
+            if (!login.isCurrent()) return;
             SQLiteCursor cursor = null;
             try {
                 boolean checkInvite = false;
@@ -13340,8 +13405,11 @@ public class MessagesStorage extends BaseController {
                 dialogs.dialogs.add(dialog);
                 putDialogsInternal(dialogs, 0);
 
+                if (!login.isCurrent()) return;
                 updateDialogsWithDeletedMessages(-channelId, channelId, new ArrayList<>(), null);
-                AndroidUtilities.runOnUIThread(() -> getNotificationCenter().postNotificationName(NotificationCenter.removeAllMessagesFromDialog, did, true, difference));
+                AndroidUtilities.runOnUIThread(() -> {
+                    if (login.isCurrent()) getNotificationCenter().postNotificationName(NotificationCenter.removeAllMessagesFromDialog, did, true, difference);
+                });
                 if (checkInvite) {
                     if (newDialogType == 1) {
                         getMessagesController().checkChatInviter(channelId, true);
@@ -20430,6 +20498,29 @@ public class MessagesStorage extends BaseController {
     }
 
 
+    /** A local note is never part of the public chat title. Revalidate it when a recycled cell binds. */
+    public static final class ChannelNoteTitle extends SpannableStringBuilder {
+        private final long owner;
+        private final long channel;
+        private final String note;
+
+        public ChannelNoteTitle(long owner, TLRPC.Chat chat, String note, int match, int length) {
+            this.owner = owner;
+            this.channel = chat.id;
+            this.note = note;
+            String prefix = WegramLocal.noteSearchPrefix(note, match, length);
+            int start = prefix.startsWith(note.substring(0, match + length)) ? match : 1;
+            append(prefix).append(" · ").append(chat.title);
+            setSpan(new org.telegram.ui.Components.ForegroundColorSpanThemable(Theme.key_windowBackgroundWhiteBlueText4),
+                    start, start + length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        }
+
+        public boolean matches(int account, TLRPC.Chat chat) {
+            return owner > 0 && owner == WegramLocal.owner(account) && channel == chat.id
+                    && note.equals(WegramLocal.note(account, chat)) && toString().endsWith(" · " + chat.title);
+        }
+    }
+
     public void localSearch(int dialogsType, String query, ArrayList<Object> resultArray, ArrayList<CharSequence> resultArrayNames, ArrayList<TLRPC.User> encUsers, ArrayList<Long> onlyDialogIds, int folderId) {
         long selfUserId = UserConfig.getInstance(currentAccount).getClientUserId();
         SQLiteCursor cursor = null;
@@ -20596,7 +20687,8 @@ public class MessagesStorage extends BaseController {
                         tName = null;
                     }
                     for (String q : search) {
-                        if (note instanceof String && (((String) note).toLowerCase().contains(q) || name.contains(q)) || name.startsWith(q) || name.contains(" " + q) || tName != null && (tName.startsWith(q) || tName.contains(" " + q))) {
+                        int noteMatch = note instanceof String && !q.isEmpty() ? AndroidUtilities.indexOfIgnoreCase((String) note, q) : -1;
+                        if (noteMatch >= 0 || note instanceof String && name.contains(q) || name.startsWith(q) || name.contains(" " + q) || tName != null && (tName.startsWith(q) || tName.contains(" " + q))) {
                             NativeByteBuffer data = cursor.byteBufferValue(0);
                             if (data != null) {
                                 TLRPC.Chat chat = TLRPC.Chat.TLdeserialize(data, data.readInt32(false), false);
@@ -20631,7 +20723,9 @@ public class MessagesStorage extends BaseController {
                                 if (!(chat == null || chat.deactivated || ChatObject.isChannel(chat) && ChatObject.isNotInChat(chat))) {
                                     long dialog_id = -chat.id;
                                     DialogsSearchAdapter.DialogSearchResult dialogSearchResult = dialogsResult.get(dialog_id);
-                                    dialogSearchResult.name = AndroidUtilities.generateSearchName(chat.monoforum ? ForumUtilities.getMonoForumTitle(currentAccount, chat):chat.title, null, q);
+                                    dialogSearchResult.name = noteMatch >= 0 && ChatObject.isChannelAndNotMegaGroup(chat) && !chat.monoforum
+                                            ? new ChannelNoteTitle(selfUserId, chat, (String) note, noteMatch, q.length())
+                                            : AndroidUtilities.generateSearchName(chat.monoforum ? ForumUtilities.getMonoForumTitle(currentAccount, chat):chat.title, null, q);
                                     dialogSearchResult.object = chat;
                                     resultCount++;
                                 }

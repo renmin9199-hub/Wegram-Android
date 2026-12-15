@@ -47,7 +47,7 @@ public class NewsTranslator {
     private final int account;
     private final LocalAccountSession login;
     private final Cache cache;
-    private final Utilities.Callback<TLRPC.Message> onChanged;
+    private Utilities.Callback<TLRPC.Message> onChanged;
     /** detected languages by post ("" none) */
     private static <V> LinkedHashMap<String, V> recentPosts() {
         return new LinkedHashMap<String, V>(64, .75f, true) {
@@ -100,6 +100,23 @@ public class NewsTranslator {
 
     static void onLogout(int account) {
         Cache.forgetRetired(account);
+    }
+
+    public static void trimInactiveCaches() {
+        Cache.trimInactive();
+    }
+
+    void destroy() {
+        // The translation cache belongs to the login, queued work to this page.
+        onChanged = null;
+        if (login.isCurrent()) retain(java.util.Collections.emptySet());
+        if (flush != null) AndroidUtilities.cancelRunOnUIThread(flush);
+        flush = null;
+        queue.clear();
+        detecting.clear();
+        translating.clear();
+        for (Batch batch : sending) batch.cancelled = true;
+        sending.clear();
     }
 
     /** Whether For you is translated now: turned on, and the user has Premium. */
@@ -161,7 +178,7 @@ public class NewsTranslator {
 
     /** Show Original / Show Translation. */
     public void toggleOriginal(TLRPC.Message m) {
-        if (!login.isCurrent()) return;
+        if (onChanged == null || !login.isCurrent()) return;
         final String k = key(m);
         if (!shownOriginal.remove(k)) shownOriginal.add(k);
         onChanged.run(m);
@@ -193,7 +210,7 @@ public class NewsTranslator {
 
     /** A post on (or near) the screen: its language detected, then queued for the next batch if it needs translating. */
     public void check(TLRPC.Message m) {
-        if (!login.isCurrent() || !hasText(m) || !isActive(account) || stopped) return;
+        if (onChanged == null || !login.isCurrent() || !hasText(m) || !isActive(account) || stopped) return;
         cache.load(() -> detect(m, () -> {
             final String to = target(account);
             if (hasTranslation(m, to)) {
@@ -221,10 +238,11 @@ public class NewsTranslator {
      * the moment it is bound, and a translation already on the device right away.
      */
     public void detectAhead(TLRPC.Message m) {
-        if (!login.isCurrent() || !hasText(m) || !isActive(account) || stopped) return;
+        if (onChanged == null || !login.isCurrent() || !hasText(m) || !isActive(account) || stopped) return;
         final String k = key(m);
         if (languages.containsKey(k) || detecting.containsKey(k)) return;
         cache.load(() -> {
+            if (onChanged == null || !login.isCurrent()) return;
             if (hasTranslation(m, target(account))) {
                 onChanged.run(m);
                 return;
@@ -234,6 +252,7 @@ public class NewsTranslator {
     }
 
     private void detect(TLRPC.Message m, Runnable then) {
+        if (onChanged == null || !login.isCurrent()) return;
         final String k = key(m);
         if (languages.containsKey(k)) {
             then.run();
@@ -304,7 +323,7 @@ public class NewsTranslator {
 
     private void flush() {
         flush = null;
-        if (!login.isCurrent()) return;
+        if (onChanged == null || !login.isCurrent()) return;
         queuedChars = 0;
         final String to = target(account);
         ArrayList<TLRPC.Message> posts = new ArrayList<>(queue);
@@ -345,7 +364,7 @@ public class NewsTranslator {
         sending.add(batch);
         batch.requestId = ConnectionsManager.getInstance(account).sendRequest(req, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
             sending.remove(batch);
-            if (batch.cancelled || !login.isCurrent()) return;
+            if (onChanged == null || batch.cancelled || !login.isCurrent()) return;
             ArrayList<TLRPC.TL_textWithEntities> result = response instanceof TLRPC.TL_messages_translateResult ? ((TLRPC.TL_messages_translateResult) response).result : null;
             if (error != null) {
                 FileLog.d("news translate: " + error.text);
@@ -430,18 +449,45 @@ public class NewsTranslator {
     private static class Cache {
         private static final int MAX = 600;
         private static final int MAX_BYTES = 8 * 1024 * 1024;
-        private static final Cache[] instances = new Cache[UserConfig.MAX_ACCOUNT_COUNT];
+        // A page or a queued load/save may still own the cache. Release only the
+        // static pin, keeping the same instance discoverable while it is in use.
+        private static final class Slot extends java.lang.ref.WeakReference<Cache> {
+            Cache pinned;
+
+            Slot(Cache cache) {
+                super(cache);
+                pinned = cache;
+            }
+
+            Cache current() {
+                return pinned != null ? pinned : get();
+            }
+        }
+        private static final Slot[] instances = new Slot[UserConfig.MAX_ACCOUNT_COUNT];
+
+        static synchronized void trimInactive() {
+            for (int account = 0; account < instances.length; account++) {
+                if (instances[account] != null && account != UserConfig.selectedAccount) {
+                    instances[account].pinned = null;
+                }
+            }
+        }
 
         static synchronized Cache get(LocalAccountSession login) {
             int account = login.account();
-            if (instances[account] == null || !instances[account].login.equals(login)) {
-                instances[account] = new Cache(login);
+            Slot slot = instances[account];
+            Cache cache = slot == null ? null : slot.current();
+            if (cache == null || !cache.login.equals(login)) {
+                cache = new Cache(login);
+                instances[account] = new Slot(cache);
+            } else {
+                slot.pinned = cache;
             }
-            return instances[account];
+            return cache;
         }
 
         static synchronized void forgetRetired(int account) {
-            Cache retired = instances[account];
+            Cache retired = instances[account] == null ? null : instances[account].current();
             if (retired != null && retired.login.isCurrent()) return;
             instances[account] = null;
             if (retired != null && retired.save != null) AndroidUtilities.cancelRunOnUIThread(retired.save);

@@ -183,11 +183,19 @@ int ConnectionsManager::callEvents(int64_t now) {
     if (!networkPaused) {
         return 1000;
     }
-    auto timeToPushPing = (int32_t) ((sendingPushPing ? 30000 : nextPingTimeOffset) - llabs(now - lastPushPingTime));
+    if (engineMode || !pushConnectionEnabled) {
+        // No tgnet push ping is due. Keep timeout checks for sockets opened
+        // during sleep and for proxy probes. Tasks and engine events wake epoll.
+        if (!activeConnections.empty() || !proxyActiveChecks.empty() || (engineMode && !engine->proxyChecks.empty())) {
+            return 1000;
+        }
+        return -1;
+    }
+    const int64_t timeToPushPing = (sendingPushPing ? 30000 : nextPingTimeOffset) - llabs(now - lastPushPingTime);
     if (timeToPushPing <= 0) {
         return 1000;
     }
-    return timeToPushPing;
+    return static_cast<int>(timeToPushPing);
 }
 
 void ConnectionsManager::checkPendingTasks() {
@@ -692,58 +700,40 @@ bool ConnectionsManager::isNetworkAvailable() {
     return networkAvailable && backgroundConnectionAllowed.load();
 }
 
-void ConnectionsManager::cleanUp(bool resetKeys, int32_t datacenterId) {
-    scheduleTask([&, resetKeys, datacenterId] {
-        for (auto iter = requestsQueue.begin(); iter != requestsQueue.end();) {
+void ConnectionsManager::failLoginRequest(Request *request) {
+    removeRequestFromGuid(request->requestToken);
+    if (request->onCompleteRequestCallback != nullptr) {
+        TL_error error;
+        error.code = -1000;
+        const int32_t dcId = request->datacenterId == DEFAULT_DATACENTER_ID ? currentDatacenterId : request->datacenterId;
+        request->onComplete(nullptr, &error, 0, 0, request->messageId, dcId);
+    }
+}
+
+void ConnectionsManager::clearLoginRequests(int32_t datacenterId) {
+    const auto clear = [this, datacenterId](requestsList &queue, bool running) {
+        for (auto iter = queue.begin(); iter != queue.end();) {
             Request *request = iter->get();
-            if (datacenterId != -1) {
-                Datacenter *requestDatacenter = getDatacenterWithId(request->datacenterId);
-                if (requestDatacenter != nullptr && requestDatacenter->getDatacenterId() != datacenterId) {
-                    iter++;
-                    continue;
-                }
-            }
-            if (request->requestFlags & RequestFlagWithoutLogin) {
-                iter++;
+            const int32_t dcId = request->datacenterId == DEFAULT_DATACENTER_ID ? currentDatacenterId : request->datacenterId;
+            if ((request->requestFlags & RequestFlagWithoutLogin) || (datacenterId != -1 && dcId != datacenterId)) {
+                ++iter;
                 continue;
             }
-            if (request->onCompleteRequestCallback != nullptr) {
-                auto error = new TL_error();
-                error->code = -1000;
-                error->text = "";
-                int32_t dcId = request->datacenterId != DEFAULT_DATACENTER_ID ? request->datacenterId : currentDatacenterId;
-                request->onComplete(nullptr, error, 0, 0, request->messageId, dcId);
-                delete error;
-            }
-            iter = requestsQueue.erase(iter);
-        }
-        for (auto iter = runningRequests.begin(); iter != runningRequests.end();) {
-            Request *request = iter->get();
-            if (datacenterId != -1) {
-                Datacenter *requestDatacenter = getDatacenterWithId(request->datacenterId);
-                if (requestDatacenter != nullptr && requestDatacenter->getDatacenterId() != datacenterId) {
-                    iter++;
-                    continue;
-                }
-            }
-            if (request->requestFlags & RequestFlagWithoutLogin) {
-                iter++;
-                continue;
-            }
-            if (request->onCompleteRequestCallback != nullptr) {
-                auto error = new TL_error();
-                error->code = -1000;
-                error->text = "";
-                int32_t dcId = request->datacenterId != DEFAULT_DATACENTER_ID ? request->datacenterId : currentDatacenterId;
-                request->onComplete(nullptr, error, 0, 0, request->messageId, dcId);
-                delete error;
-            }
-            if (engineMode) {
+            failLoginRequest(request);
+            if (running && engineMode) {
                 engineCancelRequest(request);
             }
-            DEBUG_D("1) erase request %d 0x%" PRIx64, request->requestToken, request->messageId);
-            iter = runningRequests.erase(iter);
+            iter = queue.erase(iter);
         }
+    };
+    clear(waitingLoginRequests, false);
+    clear(requestsQueue, false);
+    clear(runningRequests, true);
+}
+
+void ConnectionsManager::cleanUp(bool resetKeys, int32_t datacenterId) {
+    scheduleTask([&, resetKeys, datacenterId] {
+        clearLoginRequests(datacenterId);
         quickAckIdToRequestIds.clear();
 
         for (auto & datacenter : datacenters) {
@@ -2012,27 +2002,34 @@ void ConnectionsManager::detachConnection(ConnectionSocket *connection) {
     }
 }
 
-int32_t ConnectionsManager::sendRequestInternal(TLObject *object, onCompleteFunc onComplete, onQuickAckFunc onQuickAck, onRequestClearFunc onClear, uint32_t flags, uint32_t datacenterId, ConnectionType connectionType, bool immediate) {
-    auto request = new Request(instanceNum, lastRequestToken++, connectionType, flags, datacenterId, onComplete, onQuickAck, nullptr, onClear);
+void ConnectionsManager::enqueueRequest(TLObject *object, std::unique_ptr<Request> request, bool immediate) {
     request->rawRequest = object;
-    request->rpcRequest = wrapInLayer(object, getDatacenterWithId(datacenterId), request);
-    auto cancelledIterator = tokensToBeCancelled.find(request->requestToken);
-    if (cancelledIterator != tokensToBeCancelled.end()) {
-        if (LOGS_ENABLED) DEBUG_D("(3) request is cancelled before sending, token %d", request->requestToken);
-        tokensToBeCancelled.erase(cancelledIterator);
-        delete request;
-        return request->requestToken;
+    request->rpcRequest = wrapInLayer(object, getDatacenterWithId(request->datacenterId), request.get());
+    if (tokensToBeCancelled.erase(request->requestToken)) {
+        removeRequestFromGuid(request->requestToken);
+        return;
     }
-    if (!currentUserId && !(flags & RequestFlagWithoutLogin)) {
-        if (LOGS_ENABLED) DEBUG_D("can't do request without login %s, reschedule token %d", typeid(*object).name(), request->requestToken);
-        waitingLoginRequests.push_back(std::unique_ptr<Request>(request));
-    } else {
-        requestsQueue.push_back(std::unique_ptr<Request>(request));
-        if (immediate) {
-            processRequestQueue(0, 0);
+    if (!currentUserId && !(request->requestFlags & RequestFlagWithoutLogin)) {
+        // Startup work can wait for the first login. After logout, a late request
+        // has no verified owner and must never run under the next login in this slot.
+        if (!initialLoginPending) {
+            failLoginRequest(request.get());
+            return;
         }
+        waitingLoginRequests.push_back(std::move(request));
+        return;
     }
-    return request->requestToken;
+    requestsQueue.push_back(std::move(request));
+    if (immediate) {
+        processRequestQueue(0, 0);
+    }
+}
+
+int32_t ConnectionsManager::sendRequestInternal(TLObject *object, onCompleteFunc onComplete, onQuickAckFunc onQuickAck, onRequestClearFunc onClear, uint32_t flags, uint32_t datacenterId, ConnectionType connectionType, bool immediate) {
+    const int32_t token = lastRequestToken++;
+    enqueueRequest(object, std::make_unique<Request>(instanceNum, token, connectionType, flags, datacenterId,
+            onComplete, onQuickAck, nullptr, onClear), immediate);
+    return token;
 }
 
 int32_t ConnectionsManager::sendRequest(TLObject *object, onCompleteFunc onComplete, onQuickAckFunc onQuickAck, onRequestClearFunc onClear, uint32_t flags, uint32_t datacenterId, ConnectionType connectionType, bool immediate) {
@@ -2045,24 +2042,8 @@ int32_t ConnectionsManager::sendRequest(TLObject *object, onCompleteFunc onCompl
         requestToken = lastRequestToken++;
     }
     scheduleTask([&, requestToken, object, onComplete, onQuickAck, onClear, flags, datacenterId, connectionType, immediate] {
-        auto request = new Request(instanceNum, requestToken, connectionType, flags, datacenterId, onComplete, onQuickAck, nullptr, onClear);
-        request->rawRequest = object;
-        request->rpcRequest = wrapInLayer(object, getDatacenterWithId(datacenterId), request);
-        auto cancelledIterator = tokensToBeCancelled.find(request->requestToken);
-        if (cancelledIterator != tokensToBeCancelled.end()) {
-            if (LOGS_ENABLED) DEBUG_D("(1) request is cancelled before sending, token %d", requestToken);
-            tokensToBeCancelled.erase(cancelledIterator);
-            delete request;
-        }
-        if (!currentUserId && !(flags & RequestFlagWithoutLogin)) {
-            if (LOGS_ENABLED) DEBUG_D("can't do request without login %s, reschedule token %d", typeid(*object).name(), requestToken);
-            waitingLoginRequests.push_back(std::unique_ptr<Request>(request));
-        } else {
-            requestsQueue.push_back(std::unique_ptr<Request>(request));
-            if (immediate) {
-                processRequestQueue(0, 0);
-            }
-        }
+        enqueueRequest(object, std::make_unique<Request>(instanceNum, requestToken, connectionType, flags, datacenterId,
+                onComplete, onQuickAck, nullptr, onClear), immediate);
     });
     return requestToken;
 }
@@ -2070,27 +2051,8 @@ int32_t ConnectionsManager::sendRequest(TLObject *object, onCompleteFunc onCompl
 #ifdef ANDROID
 void ConnectionsManager::sendRequest(TLObject *object, onCompleteFunc onComplete, onQuickAckFunc onQuickAck, onWriteToSocketFunc onWriteToSocket, onRequestClearFunc onClear, uint32_t flags, uint32_t datacenterId, ConnectionType connectionType, bool immediate, int32_t requestToken) {
     scheduleTask([&, requestToken, object, onComplete, onQuickAck, onWriteToSocket, onClear, flags, datacenterId, connectionType, immediate] {
-        if (LOGS_ENABLED) DEBUG_D("send request %p - %s", object, typeid(*object).name());
-        auto request = new Request(instanceNum, requestToken, connectionType, flags, datacenterId, onComplete, onQuickAck, onWriteToSocket, onClear);
-        request->rawRequest = object;
-        request->rpcRequest = wrapInLayer(object, getDatacenterWithId(datacenterId), request);
-        if (LOGS_ENABLED) DEBUG_D("send request wrapped %p - %s", request->rpcRequest.get(), typeid(*(request->rpcRequest.get())).name());
-        auto cancelledIterator = tokensToBeCancelled.find(request->requestToken);
-        if (cancelledIterator != tokensToBeCancelled.end()) {
-            if (LOGS_ENABLED) DEBUG_D("(2) request is cancelled before sending, token %d", requestToken);
-            tokensToBeCancelled.erase(cancelledIterator);
-            delete request;
-            return;
-        }
-        if (!currentUserId && !(flags & RequestFlagWithoutLogin)) {
-            if (LOGS_ENABLED) DEBUG_D("can't do request without login %s, reschedule token %d", typeid(*object).name(), request->requestToken);
-            waitingLoginRequests.push_back(std::unique_ptr<Request>(request));
-        } else {
-            requestsQueue.push_back(std::unique_ptr<Request>(request));
-            if (immediate) {
-                processRequestQueue(0, 0);
-            }
-        }
+        enqueueRequest(object, std::make_unique<Request>(instanceNum, requestToken, connectionType, flags, datacenterId,
+                onComplete, onQuickAck, onWriteToSocket, onClear), immediate);
     });
 }
 #endif
@@ -2135,13 +2097,18 @@ void ConnectionsManager::setUserPremium(bool premium) {
 
 void ConnectionsManager::setUserId(int64_t userId) {
     scheduleTask([&, userId] {
-        int32_t oldUserId = currentUserId;
-        currentUserId = userId;
-        if (oldUserId == userId && userId != 0) {
-            registerForInternalPushUpdates();
+        const int64_t oldUserId = currentUserId;
+        if (userId == 0 || (oldUserId != 0 && oldUserId != userId)) {
+            clearLoginRequests(-1);
         }
-        if (currentUserId != userId && userId != 0) {
-            updateDcSettings(0, false, false);
+        currentUserId = userId;
+        if (userId != 0) {
+            initialLoginPending = false;
+            if (oldUserId == userId) {
+                registerForInternalPushUpdates();
+            } else if (config != nullptr && !config->hasUnverifiedAccountBackend()) {
+                updateDcSettings(0, false, false);
+            }
         }
         if (currentUserId != 0 && pushConnectionEnabled && !engineMode) {
             Datacenter *datacenter = getDatacenterWithId(currentDatacenterId);
@@ -2154,15 +2121,10 @@ void ConnectionsManager::setUserId(int64_t userId) {
             // The push stand-in follows the user (engineSessionSleeps).
             engineApplyPause();
         }
-        if (LOGS_ENABLED) DEBUG_D("set user %lld", userId);
+        if (LOGS_ENABLED) DEBUG_D("set user %" PRId64, userId);
         if (currentUserId != 0 && !waitingLoginRequests.empty()) {
-            for (auto iter = waitingLoginRequests.begin(); iter != waitingLoginRequests.end(); iter++) {
-                Request *request = iter->get();
-                if (LOGS_ENABLED) DEBUG_D("run rescheduled request %d", request->requestToken);
-                requestsQueue.push_back(std::move(*iter));
-            }
+            requestsQueue.splice(requestsQueue.end(), waitingLoginRequests);
             processRequestQueue(0, 0);
-            waitingLoginRequests.clear();
         }
     });
 }
@@ -2174,9 +2136,9 @@ void ConnectionsManager::switchBackend(bool) {
 void ConnectionsManager::removeRequestFromGuid(int32_t requestToken) {
     auto iter2 = guidsByRequests.find(requestToken);
     if (iter2 != guidsByRequests.end()) {
-        auto iter = requestsByGuids.find(iter2->first);
+        auto iter = requestsByGuids.find(iter2->second);
         if (iter != requestsByGuids.end()) {
-            auto iter3 = std::find(iter->second.begin(), iter->second.end(), iter->first);
+            auto iter3 = std::find(iter->second.begin(), iter->second.end(), requestToken);
             if (iter3 != iter->second.end()) {
                 iter->second.erase(iter3);
                 if (iter->second.empty()) {
@@ -2330,7 +2292,7 @@ void ConnectionsManager::failNotRunningRequest(int32_t token) {
                 if (LOGS_ENABLED) DEBUG_D("cancelled queued rpc request %p - %s", request->rawRequest, typeid(*request->rawRequest).name());
                 requestsQueue.erase(iter);
                 removeRequestFromGuid(token);
-                return true;
+                return;
             }
         }
     });
@@ -3906,6 +3868,7 @@ void ConnectionsManager::init(uint32_t version, int32_t layer, int32_t apiId, st
     currentDeviceTimezone = timezoneOffset;
     currentSystemLangCode = systemLangCode;
     currentUserId = userId;
+    initialLoginPending = userId == 0;
     currentUserPremium = userPremium;
     currentLogPath = logPath;
     pushConnectionEnabled = enablePushConnection;

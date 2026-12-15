@@ -178,10 +178,11 @@ public class NewsSettingsActivity extends UniversalFragment implements Notificat
     }
 
     private void loadCategories() {
+        long revision = NewsSettings.interestsRevision(currentAccount);
         getConnectionsManager().sendRequest(new TL_feed.TL_feed_getInterestCategories(), (response, error) -> AndroidUtilities.runOnUIThread(() -> {
             if (!sameLogin() || isFinished || !(response instanceof TL_feed.TL_interestCategories)) return;
             TL_feed.TL_interestCategories result = (TL_feed.TL_interestCategories) response;
-            NewsSettings.setInterests(currentAccount, result);
+            NewsSettings.setInterests(currentAccount, revision, result);
             if (showInterests(result) && listView != null) listView.adapter.update(true);
         }));
     }
@@ -538,14 +539,7 @@ public class NewsSettingsActivity extends UniversalFragment implements Notificat
         };
         if (interestsChanged) {
             left[0]++;
-            TL_feed.TL_feed_setInterestCategories req = new TL_feed.TL_feed_setInterestCategories();
-            req.category_ids.addAll(interests);
-            ConnectionsManager.getInstance(account).sendRequest(req, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
-                if (!sameLogin()) return;
-                final boolean ok = response instanceof TLRPC.TL_boolTrue;
-                if (ok) NewsSettings.setSelectedInterests(account, req.category_ids);
-                done.run(ok);
-            }));
+            NewsSettings.saveInterests(account, interests, done);
         }
         if (sources) {
             left[0]++;

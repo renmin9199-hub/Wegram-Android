@@ -81,11 +81,24 @@ def main():
     dialog_id = block(message_object, "public static long getDialogId(TLRPC.Message message)")
     is_outgoing = block(message_object, "public static boolean isOut(TLRPC.Message message)")
     controller = read("messenger/MessagesController.java")
+    block_methods = "\n".join(block(controller, signature) for signature in (
+        "public void blockPeer(long id)", "private WegramUnrepliedStore.Block unrepliedBlock(",
+        "private void dismissUnrepliedBlock(", "void applyAcknowledgedPeerBlock(",
+        "private void markPeerBlocked(", "public void unblockPeer(long id, Runnable callback)"))
+    session = block(read("messenger/LocalAccountSession.java"), "public record LocalAccountSession(")
     inbox = body(controller, "else if (baseUpdate instanceof TL_update.TL_updateReadHistoryInbox)")
     assert "capturePage(currentAccount, date)" in controller
     assert "unrepliedPage.accept(resetDialogsPinned.dialogs" in controller
     assert "unrepliedPage.accept(resetDialogsAll.dialogs" in controller
     assert "unrepliedPage.accept(dialogsRes.dialogs" in controller
+    assert "gap.acceptHistory(dialogId, automaticTop, res," in block(controller, "private void loadMessagesInternal(")
+    assert "dismissUnrepliedBlock" in block(controller, "void applyAcknowledgedPeerBlock(")
+    assert "dismissUnrepliedBlock" in block(controller, "public void blockPeer(")
+    assert "dismissUnrepliedBlock" in block(controller, "public void unblockPeer(long id, Runnable")
+    assert "dismissUnrepliedBlock" in block(controller, "else if (baseUpdate instanceof TL_update.TL_updatePeerBlocked)")
+    assert "dismissBlocked" in block(controller, "public void getBlockedPeers(")
+    logout = block(read("messenger/UserConfig.java"), "public void clearConfig()")
+    assert logout.index("WegramUnrepliedStore.noteLogout(") < logout.index("clearConfig(true, 0, null)")
     dialogs = read("ui/DialogsActivity.java")
     resume = block(dialogs, "public void onResume()")
     has_resume = "WegramUnreplied.onDialogsResumed(currentAccount)" in resume
@@ -102,6 +115,7 @@ def main():
               .replace("/* PRODUCTION_OBSERVE */", observe).replace("/* PRODUCTION_CLASSIFIER */", classifier)
               .replace("/* PRODUCTION_MESSAGE_ID */", dialog_id + "\n" + is_outgoing)
               .replace("/* PRODUCTION_INBOX */", inbox)
+              .replace("/* PRODUCTION_BLOCK_METHODS */", block_methods).replace("/* PRODUCTION_SESSION */", session)
               .replace("/* PRODUCTION_RESUME */", resumption).replace("/* PRODUCTION_CHANGED */", change)
               .replace("/* PRODUCTION_NATIVE_RELOAD */", native_reload)
               .replace("/* PRODUCTION_READ_UPDATE */", read_update)

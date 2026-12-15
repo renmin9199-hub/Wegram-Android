@@ -180,7 +180,12 @@ final class WegramBotBoxActivity extends UniversalFragment implements Notificati
         loadFailed = false;
         updateRows();
         long generation = ++loadGeneration;
-        request = WegramServiceDirectoryStore.load(snapshot -> {
+        request = WegramServiceDirectoryStore.loadWithPreview(cached -> {
+            if (generation == loadGeneration && isCurrentSession()) {
+                directory = cached;
+                updateRows();
+            }
+        }, snapshot -> {
             if (generation != loadGeneration) {
                 return;
             }
@@ -188,6 +193,7 @@ final class WegramBotBoxActivity extends UniversalFragment implements Notificati
             if (!isCurrentSession()) {
                 return;
             }
+            if (snapshot != null && snapshot == directory && hasFreshDirectory()) return;
             directory = snapshot;
             loadFailed = !hasFreshDirectory();
             updateRows();

@@ -174,6 +174,17 @@ STUBS = {
                 require(java.util.Arrays.equals(response, Files.readAllBytes(cache)), "highest signed bytes persist");
                 require(WegramServiceDirectoryStore.isCurrent(active, active.getService("console")), "enabled row opens");
                 response = "tampered".getBytes(StandardCharsets.UTF_8);
+                AtomicReference<WegramServiceDirectory.Snapshot> preview = new AtomicReference<>();
+                AtomicInteger finalCalls = new AtomicInteger();
+                WegramServiceDirectoryStore.loadWithPreview(preview::set, result -> {
+                    require(result == active, "failed refresh keeps verified data");
+                    finalCalls.incrementAndGet();
+                });
+                require(preview.get() == active && finalCalls.get() == 0, "immediate preview precedes network completion");
+                WegramServiceDirectoryStore.loadWithPreview(result -> require(result == active, "same fresh preview"),
+                        result -> { throw new AssertionError("cancelled preview completed"); }).cancel();
+                runUi();
+                require(finalCalls.get() == 1, "only one final callback for a visible directory");
                 require(load() == active, "invalid signature preserves verified cache");
                 response = new byte[WegramServiceDirectory.MAX_DOCUMENT_BYTES + 1];
                 require(load() == active, "oversized response preserves verified cache");

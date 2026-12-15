@@ -27,6 +27,7 @@ import org.telegram.messenger.FileLog;
 import org.telegram.messenger.MediaDataController;
 import org.telegram.messenger.NotificationCenter;
 import org.telegram.messenger.R;
+import org.telegram.messenger.SharedConfig;
 import org.telegram.messenger.UserConfig;
 import org.telegram.tgnet.ConnectionsManager;
 import org.telegram.tgnet.TLObject;
@@ -149,7 +150,17 @@ public class WearAuthSheet {
         }
     }
 
+    private static boolean locked() {
+        return SharedConfig.appLocked || SharedConfig.isWaitingForPasscodeEnter || AndroidUtilities.needShowPasscode();
+    }
+
+    public static void onAppLocked() {
+        currentSession = null;
+        cancel();
+    }
+
     public static void onOfferReceived(byte[] data, String sourceNodeId) {
+        if (locked()) return;
         if (data == null || data.length != SESSION_ID_LEN + DH_PUBKEY_LEN) {
             FileLog.d("wear-auth: malformed offer (" + (data == null ? -1 : data.length) + ")");
             return;
@@ -198,6 +209,7 @@ public class WearAuthSheet {
     }
 
     public static void show() {
+        if (locked()) return;
         Context context = LaunchActivity.instance;
         if (context == null) context = ApplicationLoader.applicationContext;
         if (context == null) return;
@@ -296,13 +308,14 @@ public class WearAuthSheet {
         sheet.fixNavigationBarKey(Theme.key_windowBackgroundGray);
 
         accountSelectorLayout.setOnClickListener(v -> {
+            if (locked() || currentSheet != sheet) return;
             ItemOptions i = ItemOptions.makeOptions(sheet.container, sheet.getResourcesProvider(), accountSelectorInnerLayout);
             for (int account : accountNumbers) {
                 final UserConfig config = UserConfig.getAccountForDisplay(account);
                 final TLRPC.User user = config.getCurrentUser();
                 if (user == null) continue;
                 i.addAccount(account, selectedAccount[0] == account, () -> {
-                    if (config.getClientUserId() != user.id || button.isLoading()) {
+                    if (locked() || currentSheet != sheet || config.getClientUserId() != user.id || button.isLoading()) {
                         return;
                     }
                     selectedAccount[0] = account;
@@ -321,7 +334,7 @@ public class WearAuthSheet {
         });
 
         button.setOnClickListener(v -> {
-            if (button.isLoading()) return;
+            if (locked() || currentSheet != sheet || button.isLoading()) return;
             final AuthSession session = currentSession;
             if (session == null) return;
             final int account = selectedAccount[0];
@@ -345,7 +358,7 @@ public class WearAuthSheet {
                 .addOnSuccessListener(id -> {
                     FileLog.d("wear-auth: /answer delivered to " + session.originNodeId);
                     button.setLoading(false);
-                    if (currentSession == session && currentSheet == sheet && !sheet.isDismissed()
+                    if (!locked() && currentSession == session && currentSheet == sheet && !sheet.isDismissed()
                             && UserConfig.getAccountForDisplay(account).matchesLoginSession(owner, loginSession)) {
                         showEmojis(account, owner, loginSession, session.emojis);
                     }
@@ -361,7 +374,7 @@ public class WearAuthSheet {
     }
 
     private static void showEmojis(final int account, final long owner, final String loginSession, List<String> emojis) {
-        if (emojis == null || emojis.isEmpty()) return;
+        if (locked() || emojis == null || emojis.isEmpty()) return;
 
         Context context = LaunchActivity.instance;
         if (context == null) context = ApplicationLoader.applicationContext;
@@ -424,7 +437,7 @@ public class WearAuthSheet {
         sheet.show();
 
         button.setOnClickListener(v -> {
-            if (button.isLoading()) return;
+            if (locked() || currentSheet != sheet || button.isLoading()) return;
             final AuthSession session = currentSession;
             if (session == null || session.sharedKey == null) {
                 FileLog.d("wear-auth: login pressed with no session/key");
@@ -438,7 +451,7 @@ public class WearAuthSheet {
             pendingAuth[0] = ConnectionsManager.sendForegroundUrlAuthRequest(account, owner, loginSession, req, (res, err) -> {
                 pendingAuth[0] = 0;
                 button.setLoading(false);
-                if (currentSession != session || currentSheet != sheet || sheet.isDismissed()
+                if (locked() || currentSession != session || currentSheet != sheet || sheet.isDismissed()
                         || !UserConfig.getAccountForDisplay(account).matchesLoginSession(owner, loginSession)) {
                     return;
                 }

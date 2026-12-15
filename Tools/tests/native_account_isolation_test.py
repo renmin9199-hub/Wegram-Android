@@ -80,6 +80,7 @@ class NativeAccountIsolation {
     static class TL_account {static class tmpPassword {}}
     static class User {long id; User(long id){this.id=id;}}
     static class UserConfig {
+        static int getActivatedAccountsCount(){return 2;}
         static final UserConfig[] instances=new UserConfig[30];
         static UserConfig getInstance(int n){return instances[n];}
         int currentAccount,globalTtl,secretWebpagePreview;
@@ -111,6 +112,28 @@ class NativeAccountIsolation {
         UserConfig a=new UserConfig(0), b=new UserConfig(29);
         a.login(A); b.login(B);
         a.freshLogin=false;
+        var oldA = ApplicationLoader.applicationContext.getSharedPreferences("mainconfig",0);
+        var oldB = ApplicationLoader.applicationContext.getSharedPreferences("mainconfig29",0);
+        oldA.edit().putString("story_privacy2","AA33").putInt("story_period",43200)
+                .putBoolean("translate_button",true).putBoolean("translate_chat_button",false).apply();
+        oldB.edit().putString("story_privacy2","BB44").putInt("story_period",21600).apply();
+        var prefsA = WegramLocal.settings("native_settings",A);
+        var prefsB = WegramLocal.settings("native_settings",B);
+        prefsA.edit().putBoolean("translate_button", false).apply();
+        a.migratePresentationSettings(A,a.localDataSession,prefsA);
+        check("AA33".equals(prefsA.getString("story_privacy2",null)) && !prefsA.contains("story_period"));
+        check(!prefsA.getBoolean("translate_button",true) && !prefsA.getBoolean("translate_chat_button",true));
+        prefsA.edit().remove("story_privacy2").apply();
+        a.migratePresentationSettings(A,a.localDataSession,prefsA);
+        check(!prefsA.contains("story_privacy2"));
+        b.migratePresentationSettings(B,b.localDataSession,prefsB);
+        check(!prefsB.contains("story_privacy2") && !prefsB.contains("story_period"));
+        b.freshLogin=false;
+        b.migratePresentationSettings(A,a.localDataSession,prefsB);
+        check(!prefsB.contains("story_privacy2"));
+        b.migratePresentationSettings(B,b.localDataSession,prefsB);
+        check("BB44".equals(prefsB.getString("story_privacy2",null)) && prefsB.getInt("story_period",0)==21600);
+        b.freshLogin=true;
         ApplicationLoader.applicationContext.getSharedPreferences("mainconfig",0).edit().putInt("secretWebpage2",1).apply();
         check(a.getSecretWebpagePreview()==2);
         check(b.setSecretWebpagePreview(B,b.localDataSession,0));
@@ -172,7 +195,7 @@ def main():
         ("CONFIG", "UserConfig", [
             "public long getClientUserId()", "public long getLocalDataSession", "boolean runForLocalDataSession",
             "private void resetSessionState", "public boolean setTemporaryPaymentPassword",
-            "public int getSecretWebpagePreview", "public boolean setSecretWebpagePreview",
+            "void migratePresentationSettings", "public int getSecretWebpagePreview", "public boolean setSecretWebpagePreview",
             "private LongSparseArray<SaveToGallerySettingsHelper.DialogException> loadGalleryExceptions",
             "public LongSparseArray<SaveToGallerySettingsHelper.DialogException> getSaveGalleryExceptions",
             "public void updateSaveGalleryExceptions",

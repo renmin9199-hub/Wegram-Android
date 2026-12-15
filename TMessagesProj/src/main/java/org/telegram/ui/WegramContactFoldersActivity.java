@@ -294,7 +294,7 @@ public final class WegramContactFoldersActivity extends ContactFolderPage {
             if (out == null) return false;
             out.write(contents.getBytes(StandardCharsets.UTF_8));
             return true;
-        } catch (IOException | SecurityException ignored) {
+        } catch (IOException | RuntimeException ignored) {
             return false;
         }
     }
@@ -302,7 +302,7 @@ public final class WegramContactFoldersActivity extends ContactFolderPage {
     private static String readBackup(ContentResolver resolver, Uri document) {
         try (InputStream in = resolver.openInputStream(document)) {
             return in == null ? null : readDocument(in);
-        } catch (IOException | SecurityException ignored) {
+        } catch (IOException | RuntimeException ignored) {
             return null;
         }
     }

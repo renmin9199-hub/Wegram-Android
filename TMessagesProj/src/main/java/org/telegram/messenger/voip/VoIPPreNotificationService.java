@@ -480,21 +480,25 @@ public class VoIPPreNotificationService { // } extends Service implements AudioM
             return true;
         }
         if (pendingVoIP == null || pendingCall == null) return false;
-        final int account = pendingVoIP.getIntExtra("account", UserConfig.selectedAccount);
-        pendingVoIP.putExtra("openFragment", true);
-        pendingVoIP.putExtra("accept", false);
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            context.startForegroundService(pendingVoIP);
-        } else {
-            context.startService(pendingVoIP);
-        }
-        pendingVoIP = null;
+        if (!startPendingCall(context, false)) return false;
         dismiss(context, true);
         return true;
     }
 
+    private static boolean startPendingCall(Context context, boolean accept) {
+        // Preserve the pending call and its answer/decline actions if Android denies the launch.
+        Intent intent = new Intent(pendingVoIP).putExtra("openFragment", true).putExtra("accept", accept);
+        try {
+            return (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+                    ? context.startForegroundService(intent) : context.startService(intent)) != null;
+        } catch (SecurityException | IllegalStateException e) {
+            FileLog.e(e);
+            return false;
+        }
+    }
+
     public static boolean isVideo() {
-        return pendingVoIP != null && pendingVoIP.getBooleanExtra("video", false);
+        return pendingCall != null ? pendingCall.video : pendingVoIP != null && pendingVoIP.getBooleanExtra("video", false);
     }
 
     public static void answer(Context context) {
@@ -503,12 +507,9 @@ public class VoIPPreNotificationService { // } extends Service implements AudioM
             FileLog.d("VoIPPreNotification.answer(): pending intent is not found");
             return;
         }
-        currentState = null;
-        final int account = pendingVoIP.getIntExtra("account", UserConfig.selectedAccount);
         if (VoIPService.getSharedInstance() != null) {
             VoIPService.getSharedInstance().acceptIncomingCall();
         } else {
-            pendingVoIP.putExtra("openFragment", true);
             if (
                 !PermissionRequest.hasPermission(Manifest.permission.RECORD_AUDIO) ||
                 isVideo() && !PermissionRequest.hasPermission(Manifest.permission.CAMERA)
@@ -522,13 +523,9 @@ public class VoIPPreNotificationService { // } extends Service implements AudioM
                 }
                 return;
             }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                context.startForegroundService(pendingVoIP);
-            } else {
-                context.startService(pendingVoIP);
-            }
-            pendingVoIP = null;
+            if (!startPendingCall(context, true)) return;
         }
+        currentState = null;
         dismiss(context, true);
     }
 

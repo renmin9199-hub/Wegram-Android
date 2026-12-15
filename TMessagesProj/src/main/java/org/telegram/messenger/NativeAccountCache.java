@@ -54,8 +54,10 @@ public final class NativeAccountCache {
 
     public static SharedPreferences ownerSettings(int account) {
         NativeAccountCache cache = get(account);
-        return cache.current() ? WegramLocal.settings("native_settings", cache.login.owner())
-                : cache.preferences("inactive");
+        if (!cache.current()) return cache.preferences("inactive");
+        SharedPreferences settings = WegramLocal.settings("native_settings", cache.login.owner());
+        UserConfig.getInstance(account).migratePresentationSettings(cache.login.owner(), cache.login.generation(), settings);
+        return cache.current() ? settings : cache.preferences("inactive");
     }
 
     public boolean current() {

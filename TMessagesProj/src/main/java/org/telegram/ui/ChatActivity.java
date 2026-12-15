@@ -543,6 +543,10 @@ public class ChatActivity extends BaseFragment implements
     private RecyclerListView.OnItemClickListener mentionsOnItemClickListener;
     private int localQuickReplyAccount = -1;
     private long localQuickReplyOwner;
+    private long localQuickReplySession;
+    private LocalQuickReplyResults dismissedLocalReply;
+    private boolean localQuickRepliesReady;
+    private boolean localQuickReplyRefreshPending;
     private boolean insertingLocalQuickReply;
     private final Runnable refreshLocalQuickReplyRunnable = this::refreshLocalQuickReplies;
     private SuggestEmojiView suggestEmojiPanel;
@@ -1526,6 +1530,7 @@ public class ChatActivity extends BaseFragment implements
             return null;
         }
         if (currentAccount != localQuickReplyAccount || localQuickReplyOwner == 0
+                || localQuickReplySession != getUserConfig().getLocalDataSession(localQuickReplyOwner)
                 || localQuickReplyOwner != QuickReplyStore.owner(currentAccount)) {
             return null;
         }
@@ -1540,8 +1545,13 @@ public class ChatActivity extends BaseFragment implements
                 || !TextUtils.equals(text, chatActivityEnterView.getEditText())) {
             return null;
         }
+        if (!localQuickRepliesReady) {
+            localQuickReplyRefreshPending = true;
+            return null;
+        }
         QuickReplyStore.Match match = QuickReplyStore.find(currentAccount, localQuickReplyOwner, chatActivityEnterView.getEditText(), cursor);
         if (match == null) {
+            dismissedLocalReply = null;
             return null;
         }
         String trigger = text.subSequence(match.start, match.end).toString();
@@ -1549,7 +1559,17 @@ public class ChatActivity extends BaseFragment implements
         if (!command && !trigger.isEmpty() && "/@#:".indexOf(trigger.charAt(0)) >= 0) {
             return null;
         }
-        return new LocalQuickReplyResults(this, localQuickReplyOwner, match, trigger, command);
+        LocalQuickReplyResults result = new LocalQuickReplyResults(this, localQuickReplyOwner, match, trigger, command);
+        if (result.sameTrigger(dismissedLocalReply)) return null;
+        dismissedLocalReply = null;
+        return result;
+    }
+
+    public void dismissLocalQuickReplies(LocalQuickReplyResults shown) {
+        if (shown != null && mentionContainer != null && mentionContainer.getAdapter().getLocalQuickReplyResults() == shown) {
+            dismissedLocalReply = shown;
+            clearLocalQuickReplies();
+        }
     }
 
     public void scheduleLocalQuickReplyRefresh() {
@@ -1572,6 +1592,7 @@ public class ChatActivity extends BaseFragment implements
     }
 
     private void clearLocalQuickReplies() {
+        localQuickReplyRefreshPending = false;
         AndroidUtilities.cancelRunOnUIThread(refreshLocalQuickReplyRunnable);
         if (mentionContainer != null) {
             mentionContainer.getAdapter().clearLocalQuickReplies();
@@ -1585,7 +1606,7 @@ public class ChatActivity extends BaseFragment implements
             return;
         }
         final CharSequence input = chatActivityEnterView.getEditText();
-        if (shown.command && adapter.hasInlineBotPriority(input)) {
+        if ((shown.command || shown.match.start > 0) && adapter.hasInlineBotPriority(input)) {
             clearLocalQuickReplies();
             return;
         }
@@ -2853,6 +2874,18 @@ public class ChatActivity extends BaseFragment implements
         if (localQuickReplyAccount == -1) {
             localQuickReplyAccount = currentAccount;
             localQuickReplyOwner = QuickReplyStore.owner(currentAccount);
+            localQuickReplySession = getUserConfig().getLocalDataSession(localQuickReplyOwner);
+            if (arguments.getInt("chatMode", MODE_DEFAULT) == MODE_DEFAULT) {
+                QuickReplyStore.prepareForTyping(currentAccount, localQuickReplyOwner, () -> {
+                    if (isFinished || currentAccount != localQuickReplyAccount) return;
+                    localQuickRepliesReady = true;
+                    // Re-evaluate the current text and IME state, never a captured draft.
+                    if (localQuickReplyRefreshPending) {
+                        localQuickReplyRefreshPending = false;
+                        scheduleLocalQuickReplyRefresh();
+                    }
+                });
+            }
         }
         final long chatId = arguments.getLong("chat_id", 0);
         final long userId = arguments.getLong("user_id", 0);
@@ -21069,9 +21102,9 @@ public class ChatActivity extends BaseFragment implements
                     if (currentChat.linked_monoforum_id != 0) {
                         TLRPC.Chat chat = getMessagesController().getChat(currentChat.linked_monoforum_id);
                         if (chat == null) chat = currentChat;
-                        avatarContainer.setTitle(AndroidUtilities.removeRTL(AndroidUtilities.removeDiacritics(chat.title)), chat.scam, chat.fake, chat.verified, false, chat.emoji_status, animated);
+                        avatarContainer.setTitle(AndroidUtilities.removeRTL(AndroidUtilities.removeDiacritics(org.telegram.messenger.WegramLocal.title(currentAccount, chat))), chat.scam, chat.fake, chat.verified, false, chat.emoji_status, animated);
                     } else {
-                        avatarContainer.setTitle(AndroidUtilities.removeRTL(AndroidUtilities.removeDiacritics(currentChat.title)), currentChat.scam, currentChat.fake, currentChat.verified, false, currentChat.emoji_status, animated);
+                        avatarContainer.setTitle(AndroidUtilities.removeRTL(AndroidUtilities.removeDiacritics(org.telegram.messenger.WegramLocal.title(currentAccount, currentChat))), currentChat.scam, currentChat.fake, currentChat.verified, false, currentChat.emoji_status, animated);
                     }
                 } else if (threadMessageId > 0) {
                     final TLRPC.User user = getMessagesController().getUser(threadMessageId);
@@ -21079,10 +21112,10 @@ public class ChatActivity extends BaseFragment implements
                 } else {
                     TLRPC.Chat chat = getMessagesController().getChat(-threadMessageId);
                     if (chat == null) chat = currentChat;
-                    avatarContainer.setTitle(AndroidUtilities.removeRTL(AndroidUtilities.removeDiacritics(chat.title)), chat.scam, chat.fake, chat.verified, false, chat.emoji_status, animated);
+                    avatarContainer.setTitle(AndroidUtilities.removeRTL(AndroidUtilities.removeDiacritics(org.telegram.messenger.WegramLocal.title(currentAccount, chat))), chat.scam, chat.fake, chat.verified, false, chat.emoji_status, animated);
                 }
             } else {
-                avatarContainer.setTitle(AndroidUtilities.removeRTL(AndroidUtilities.removeDiacritics(currentChat.title)), currentChat.scam, currentChat.fake, currentChat.verified, false, currentChat.emoji_status, animated);
+                avatarContainer.setTitle(AndroidUtilities.removeRTL(AndroidUtilities.removeDiacritics(org.telegram.messenger.WegramLocal.title(currentAccount, currentChat))), currentChat.scam, currentChat.fake, currentChat.verified, false, currentChat.emoji_status, animated);
             }
         } else if (chatMode == MODE_WELCOME_MESSAGES) {
             avatarContainer.setTitle(getString(R.string.WelcomeMessage));
@@ -21118,7 +21151,7 @@ public class ChatActivity extends BaseFragment implements
             } else if (user != null) {
                 avatarContainer.setTitle(AndroidUtilities.removeRTL(AndroidUtilities.removeDiacritics(UserObject.getUserName(user))));
             } else if (chat != null) {
-                avatarContainer.setTitle(AndroidUtilities.removeRTL(AndroidUtilities.removeDiacritics(chat.title)));
+                avatarContainer.setTitle(AndroidUtilities.removeRTL(AndroidUtilities.removeDiacritics(org.telegram.messenger.WegramLocal.title(currentAccount, chat))));
             } else {
                 avatarContainer.setTitle("");
             }
@@ -21147,7 +21180,7 @@ public class ChatActivity extends BaseFragment implements
         } else if (chatMode == MODE_PINNED) {
             avatarContainer.setTitle(LocaleController.formatPluralString("PinnedMessagesCount", getPinnedMessagesCount()));
         } else if (currentChat != null) {
-            avatarContainer.setTitle(AndroidUtilities.removeRTL(AndroidUtilities.removeDiacritics(currentChat.title)), currentChat.scam, currentChat.fake, currentChat.verified, false, currentChat.emoji_status, animated);
+            avatarContainer.setTitle(AndroidUtilities.removeRTL(AndroidUtilities.removeDiacritics(org.telegram.messenger.WegramLocal.title(currentAccount, currentChat))), currentChat.scam, currentChat.fake, currentChat.verified, false, currentChat.emoji_status, animated);
         } else if (currentUser != null) {
             if (currentUser.self) {
                 avatarContainer.setTitle(LocaleController.getString(R.string.SavedMessages));
@@ -33919,7 +33952,7 @@ public class ChatActivity extends BaseFragment implements
                         }
                     }
                     scrimPopupWindowItems[a] = cell;
-                    final boolean toMoreActions = useLocalMenu && !favorites.contains(option);
+                    final boolean toMoreActions = useLocalMenu && !favorites.contains(WegramMenu.preferenceId(option));
                     if (option == OPTION_REMOVE_ADS) {
                         ActionBarPopupWindow.GapView gap = new ActionBarPopupWindow.GapView(contentView.getContext(), themeDelegate);
                         LinearLayout.LayoutParams gapParams = LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 8);
@@ -34102,6 +34135,23 @@ public class ChatActivity extends BaseFragment implements
                             });
                         } else {
                             cell.setVisibility(View.GONE);
+                        }
+                    }
+                }
+                if (useLocalMenu && moreActions.getChildCount() > 0) {
+                    boolean visibleFavorite = false;
+                    for (ActionBarMenuSubItem item : scrimPopupWindowItems) {
+                        if (item != null && item.getParent() != moreActions && item.getVisibility() == View.VISIBLE) {
+                            visibleFavorite = true;
+                            break;
+                        }
+                    }
+                    if (!visibleFavorite) {
+                        // Including hidden translation rows keeps their asynchronous visibility changes intact.
+                        while (moreActions.getChildCount() > 0) {
+                            View child = moreActions.getChildAt(0);
+                            moreActions.removeViewAt(0);
+                            popupLayout.addView(child, (LinearLayout.LayoutParams) child.getLayoutParams());
                         }
                     }
                 }

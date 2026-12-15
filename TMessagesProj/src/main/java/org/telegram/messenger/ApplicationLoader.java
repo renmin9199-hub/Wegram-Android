@@ -535,8 +535,14 @@ public class ApplicationLoader extends Application {
     @Override
     public void onTrimMemory(int level) {
         super.onTrimMemory(level);
+        if (org.telegram.utils.twidget.WidgetEngineService.isEngineProcess()) return;
         if (level >= TRIM_MEMORY_BACKGROUND) {
             ImageLoader.trimMemoryIfInitialized();
+        }
+        if (applicationInited && (level >= TRIM_MEMORY_BACKGROUND
+                || level == TRIM_MEMORY_RUNNING_LOW || level == TRIM_MEMORY_RUNNING_CRITICAL)) {
+            org.telegram.ui.NewsTranslator.trimInactiveCaches();
+            FileLoader.MemoryTrim.trimInactivePaths();
         }
     }
 

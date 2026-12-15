@@ -96,7 +96,7 @@ public final class WegramGroupPositionFreeze {
 
     private record Position(int index, int ordinaryBefore) {}
 
-    private record Anchor(TLRPC.Dialog dialog, int previousIndex, int ordinaryBefore) {}
+    private record Anchor(TLRPC.Dialog dialog, int previousIndex, int ordinaryBefore, int unanchoredBefore) {}
 
     /**
      * Projects already sorted native/Unread First rows. Fixed rows keep their exact slots.
@@ -107,7 +107,6 @@ public final class WegramGroupPositionFreeze {
         Map<Long, Position> previous = state.previous;
         Map<Long, Position> current = null;
         int ordinaryBefore = 0;
-        int unanchoredBefore = 0;
         int lastPreviousIndex = -1;
         boolean needsProjection = false;
         for (int i = 0; i < next.size(); i++) {
@@ -123,14 +122,13 @@ public final class WegramGroupPositionFreeze {
                 }
                 Position before = previous.get(row.id);
                 if (before != null) {
-                    needsProjection |= before.ordinaryBefore > unanchoredBefore || before.index < lastPreviousIndex;
+                    needsProjection |= before.ordinaryBefore > ordinaryBefore || before.index < lastPreviousIndex;
                     lastPreviousIndex = before.index;
                     continue;
                 }
             } else {
                 ordinaryBefore++;
             }
-            unanchoredBefore++;
         }
         state.previous = current == null ? Collections.emptyMap() : current;
         return needsProjection ? placeAnchors(next, previous, current, isFixed) : next;
@@ -155,9 +153,9 @@ public final class WegramGroupPositionFreeze {
             if (before == null) {
                 unanchored.add(row);
             } else {
-                // Keep the old relative gap as a lower bound. New activity above a muted group
-                // can move it down naturally, and another muted group's promotion cannot displace it.
-                anchors.add(new Anchor(row, before.index, Math.max(before.ordinaryBefore, unanchored.size())));
+                // New muted groups keep their native order but cannot replace the ordinary
+                // conversations that were previously ahead of this group.
+                anchors.add(new Anchor(row, before.index, before.ordinaryBefore, unanchored.size()));
             }
         }
 
@@ -169,7 +167,8 @@ public final class WegramGroupPositionFreeze {
         for (int i = 0; i < count; i++) {
             Anchor anchor = nextAnchor < anchors.size() ? anchors.get(nextAnchor) : null;
             TLRPC.Dialog row;
-            if (anchor != null && (nextUnanchored >= unanchored.size() || nextUnanchored >= anchor.ordinaryBefore)) {
+            if (anchor != null && (nextUnanchored >= unanchored.size()
+                    || nextUnanchored >= anchor.unanchoredBefore && ordinaryBefore >= anchor.ordinaryBefore)) {
                 row = anchor.dialog;
                 nextAnchor++;
             } else {

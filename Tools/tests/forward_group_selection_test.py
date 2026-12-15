@@ -24,7 +24,7 @@ public final class DialogObject {
 public final class UserObject { public static boolean isBotForum(Object user) { return false; } }
 """,
     "org/telegram/messenger/R.java": """package org.telegram.messenger;
-public final class R { public static final class string { public static final int WgCheck = 1; } }
+public final class R { public static final class string { public static final int WgCheck = 1, WgForwardCheckTimeout = 3; } }
 """,
     "org/telegram/messenger/AndroidUtilities.java": """package org.telegram.messenger;
 import java.util.*;
@@ -46,6 +46,20 @@ public final class MessagesStorage {
     public MessagesStorage getStorageQueue() { return this; }
     public void postRunnable(Runnable action) { tasks.add(action); }
     public void drain() { while (!tasks.isEmpty()) tasks.remove(0).run(); }
+    public int chatReads, userReads;
+    public ArrayList<TLRPC.Chat> getChats(ArrayList<Long> ids) {
+        chatReads++;
+        ArrayList<TLRPC.Chat> result = new ArrayList<>();
+        for (long id : ids) if (chats.containsKey(id)) result.add(chats.get(id));
+        return result;
+    }
+    public ArrayList<TLRPC.User> getUsers(ArrayList<Long> ids) {
+        if (ids.size() > 50) throw new AssertionError("bulk cache path can return partial users");
+        userReads++;
+        ArrayList<TLRPC.User> result = new ArrayList<>();
+        for (long id : ids) { TLRPC.User user = new TLRPC.User(); user.id = id; result.add(user); }
+        return result;
+    }
     public TLRPC.Chat getChat(long id) { return chats.get(id); }
     public TLRPC.User getUser(long id) { return null; }
     public static final class TopicKey {
@@ -63,14 +77,15 @@ import org.telegram.messenger.MessagesStorage.TopicKey;
 import org.telegram.tgnet.TLRPC;
 public final class MessagesController {
     public static final MessagesController controller = new MessagesController();
+    public final Map<Long, TLRPC.User> users = new HashMap<>();
     public final Map<Long, TLRPC.Chat> chats = new HashMap<>();
     public final Map<TopicKey, Runnable> requests = new HashMap<>();
     public final Set<TopicKey> topics = new HashSet<>();
     public static MessagesController getInstance(int account) { return controller; }
     public TLRPC.Chat getChat(long id) { return chats.get(id); }
-    public TLRPC.User getUser(long id) { return null; }
+    public TLRPC.User getUser(long id) { return users.get(id); }
     public void putChat(TLRPC.Chat item, boolean fromCache) { chats.put(item.id, item); }
-    public void putUser(TLRPC.User item, boolean fromCache) {}
+    public void putUser(TLRPC.User item, boolean fromCache) { users.put(item.id, item); }
     public MessagesController getTopicsController() { return this; }
     public void loadTopic(long chatId, long topicId, Runnable loaded) { requests.put(TopicKey.of(-chatId, topicId), loaded); }
     public void reply(TopicKey key) { topics.add(key); requests.remove(key).run(); }
@@ -137,11 +152,12 @@ public final class SelectionTest {
         final List<String> errors = new ArrayList<>();
         final boolean multipleTopics;
         boolean active = true;
-        int adds;
+        int adds, refreshes;
 
         Picker(boolean multipleTopics) {
             this.multipleTopics = multipleTopics;
             controller.chats.clear(); controller.chats.put(42L, chat(42));
+            controller.users.clear();
             controller.topics.clear(); controller.requests.clear();
             storage.chats.clear(); storage.tasks.clear(); AndroidUtilities.timers.clear();
         }
@@ -152,11 +168,12 @@ public final class SelectionTest {
         public boolean supportsMultipleTopics() { return multipleTopics; }
         public int error(TopicKey target) {
             if (!multipleTopics && selection.stream().anyMatch(key -> key.dialogId == target.dialogId && !key.equals(target))) return 2;
+            if (target.dialogId > 0) return controller.getUser(target.dialogId) == null ? R.string.WgCheck : 0;
             if (controller.getChat(-target.dialogId) == null || target.topicId != 0 && !controller.topics.contains(target)) return R.string.WgCheck;
             return 0;
         }
         public void select(TopicKey target) { adds++; selection.add(target); }
-        public void refresh() {}
+        public void refresh() { refreshes++; }
         public void report(List<String> errors) { this.errors.addAll(errors); }
         public String label(int value) { return Integer.toString(value); }
     }
@@ -208,7 +225,7 @@ public final class SelectionTest {
         timeout.groups.apply(List.of(first));
         storage.drain();
         AndroidUtilities.expire();
-        check(!timeout.groups.isApplying() && timeout.errors.equals(List.of("-42/1 · 1")), "timeout ends pending state and reports unconfirmed access");
+        check(!timeout.groups.isApplying() && timeout.errors.equals(List.of("-42/1 · 3")), "timeout shows a distinct error rather than checking");
         controller.reply(first);
         check(timeout.selection.isEmpty() && timeout.errors.size() == 1, "late response cannot alter a timed-out selection or report again");
 
@@ -242,6 +259,28 @@ public final class SelectionTest {
         storage.drain();
         check(lateAlias.selection.equals(Set.of(current)) && AndroidUtilities.timers.isEmpty(),
                 "missing migrated destination is loaded within the original timeout");
+        Picker cold = new Picker(true);
+        List<TopicKey> saved = new ArrayList<>();
+        for (long i = 1000; i < 1250; i++) {
+            saved.add(TopicKey.of(-i, 0));
+            storage.chats.put(i, chat(i));
+        }
+        storage.chatReads = storage.userReads = 0;
+        cold.groups.apply(saved);
+        check(storage.tasks.size() == 1, "cold group posts one storage task");
+        cold.groups.manualChange(-1001);
+        storage.drain();
+        check(storage.chatReads == 1 && storage.userReads == 0 && cold.refreshes == 1,
+                "250 cold chats share one query and refresh");
+        check(cold.selection.size() == 249 && !cold.selection.contains(saved.get(1))
+                && !cold.groups.isApplying() && AndroidUtilities.timers.isEmpty(), "manual change wins over whole batch");
+        Picker users = new Picker(true);
+        saved.clear();
+        for (long id = 1; id <= 250; id++) saved.add(TopicKey.of(id, 0));
+        users.groups.apply(saved);
+        storage.drain();
+        check(users.selection.size() == 250 && storage.userReads == 5 && users.refreshes == 1,
+                "cold user batches bypass partial cache and update the picker once");
         System.out.println("PASS " + checks + " shared picker overlap, manual topic, timeout, late callback and native share constraints (host doubles).");
     }
 }"""

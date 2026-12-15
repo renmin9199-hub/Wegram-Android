@@ -90,6 +90,10 @@ class ThemeMigrationCheck {
         final Map<String, String> values = new HashMap<>();
 
         String getString(String key, String fallback) { return values.getOrDefault(key, fallback); }
+        boolean getBoolean(String key, boolean fallback) {
+            return values.containsKey(key) ? Boolean.parseBoolean(values.get(key)) : fallback;
+        }
+        Map<String, String> getAll() { return new HashMap<>(values); }
         boolean contains(String key) { return values.containsKey(key); }
 
         Editor edit() { return new Editor(); }
@@ -150,10 +154,43 @@ class ThemeMigrationCheck {
     }
 
     static void migrate(SharedPreferences settings, SharedPreferences config) {
-        migrateRetiredTheme(settings, "theme", config);
-        migrateRetiredTheme(settings, "nighttheme", config);
-        migrateRetiredTheme(config, "lastDayTheme", config);
-        migrateRetiredTheme(config, "lastDarkTheme", config);
+        migrateBuiltInThemeSelections(settings, config);
+    }
+
+    static void checkGlacierUpgrade() {
+        // 74309 seeded these history keys even on a fresh install with no explicit selections.
+        for (boolean via74389 : new boolean[]{false, true}) {
+            var settings = new SharedPreferences();
+            var config = new SharedPreferences();
+            String from = via74389 ? AMBER_SKY_THEME_KEY : "wegram_frosted_glacier";
+            config.edit().putString("lastDayTheme", from).putString("lastDarkTheme", "Dark Blue")
+                    .putBoolean("retired_builtin_theme_cache_cleaned", via74389)
+                    .putString(from + "_owp", "my-photo").apply();
+            migrate(settings, config);
+            expect(getRememberedThemeForMode(config, false).name, AMBER_SKY_THEME_KEY, "upgrade in daylight");
+            expect(resolveInitialNightTheme(null, config).name, OBSIDIAN_GOLD_THEME_KEY, "upgrade in system dark mode");
+            expect(config.getString(AMBER_SKY_THEME_KEY + "_owp", null), "my-photo", "keep chosen wallpaper");
+            expect(settings.getString("selectedAutoNightType", null), null, "keep system mode");
+            migrate(settings, config);
+            expect(resolveInitialNightTheme(null, config).name, OBSIDIAN_GOLD_THEME_KEY, "next cold start");
+            settings.edit().putString("nighttheme", "Dark Blue").apply();
+            config.edit().putString("lastDarkTheme", "Dark Blue").apply();
+            migrate(settings, config);
+            expect(config.getString("lastDarkTheme", null), "Dark Blue", "explicit night survives restart");
+        }
+        for (String guard : new String[]{"nighttheme", "theme", "accent_current_darkblue.attheme",
+                "Dark Blue_0_owp", "lastDarkCustomThemeAccentId"}) {
+            var settings = new SharedPreferences();
+            var config = new SharedPreferences();
+            config.edit().putString("lastDayTheme", "wegram_frosted_glacier").putString("lastDarkTheme", "Dark Blue").apply();
+            if (guard.equals("nighttheme") || guard.equals("theme")) {
+                settings.edit().putString(guard, "Dark Blue").apply();
+            } else {
+                config.edit().putString(guard, "user-choice").apply();
+            }
+            migrate(settings, config);
+            expect(config.getString("lastDarkTheme", null), "Dark Blue", "preserve " + guard);
+        }
     }
 
     static void migrateSlots(String oldKey, String day, String active, String night) {
@@ -213,6 +250,7 @@ class ThemeMigrationCheck {
         expect(getWegramThemeForMode(true).getKey(), OBSIDIAN_GOLD_THEME_KEY, "no remembered night");
         themesDict.put("Blue", new ThemeInfo("Blue", false));
         themesDict.put("Dark Blue", new ThemeInfo("Dark Blue", true));
+        checkGlacierUpgrade();
         remembered.edit().putString("lastDayTheme", "Blue").putString("lastDarkTheme", "Dark Blue").apply();
         expect(getWegramThemeForMode(false).getKey(), "Blue", "keep valid native day");
         expect(getWegramThemeForMode(true).getKey(), "Dark Blue", "keep valid native night");
@@ -316,9 +354,13 @@ def main():
     production = "\n\n".join(production_method(source, name) for name in (
         "getWegramDefaultTheme", "getWegramThemeForMode", "isThemeAvailable", "getRememberedThemeForMode",
         "resolveThemeForMode", "resolveInitialNightTheme", "restoreDayThemeForAutoMode", "migrateRetiredTheme",
+        "migrateBuiltInThemeSelections",
         "setCurrentNightTheme", "saveAutoNightThemeConfig", "applyDayNightThemeMaybe",
         "selectWegramTheme", "isCurrentThemeNight",
     ))
+    migration = source.index("migrateBuiltInThemeSelections(preferences, themeConfig);", startup)
+    assert migration < source.index("clearRetiredThemeAssetCache(themeConfig);", startup)
+    assert migration < source.index("currentNightTheme = resolveInitialNightTheme(", startup)
     harness = HARNESS.replace("@CONSTANTS@", "\n".join(constants)).replace("@PRODUCTION@", production)
     with tempfile.TemporaryDirectory(prefix="wegram-theme-", dir=Path(__file__).parent) as directory:
         main_file = Path(directory) / "ThemeMigrationCheck.java"

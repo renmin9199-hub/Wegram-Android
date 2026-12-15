@@ -62,7 +62,7 @@ public class MusicBrowserService extends MediaBrowserService {
         if (holder.isPasscodeLocked()) {
             Toast.makeText(getApplicationContext(), LocaleController.getString(R.string.EnterYourTelegramPasscode), Toast.LENGTH_LONG).show();
             stopSelf();
-            result.detach();
+            result.sendResult(java.util.Collections.emptyList());
             return;
         }
         result.detach();

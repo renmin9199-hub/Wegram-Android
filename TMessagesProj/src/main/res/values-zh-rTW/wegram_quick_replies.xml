@@ -7,7 +7,7 @@
     <string name="WgQuickReplyManageInfo">回覆儲存在此裝置，並依帳號區分。拖曳右側把手可調整順序。</string>
     <string name="WgQuickReplyName">名稱</string>
     <string name="WgQuickReplyCommand">快捷指令</string>
-    <string name="WgQuickReplyCommandHint">例如：客服。指令不能含空格，可省略 //。</string>
+    <string name="WgQuickReplyCommandHint">客服、/客服、//客服 均可，指令不能含空格。</string>
     <string name="WgQuickReplyKeywords">關鍵字（選填）</string>
     <string name="WgQuickReplyKeywordsHint">多個關鍵字以逗號分隔。</string>
     <string name="WgQuickReplyContent">回覆內容</string>

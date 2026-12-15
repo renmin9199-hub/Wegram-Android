@@ -1,6 +1,5 @@
 package org.telegram.messenger;
 
-import android.content.SharedPreferences;
 import android.os.Looper;
 import android.util.Pair;
 
@@ -48,12 +47,35 @@ public abstract class CacheFetcher<Args, R> {
     protected void setSavedLastTimeRequested(int hashCode, long time) {}
 
     private final long requestRemotelyTimeout;
+    private final long[] generations = new long[UserConfig.MAX_ACCOUNT_COUNT];
+
+    private static boolean current(int account, long generation) {
+        return UserConfig.getInstance(account).getSessionGeneration() == generation;
+    }
+
+    // A cancelled request may never complete. Forget only the reused slot, including
+    // callbacks registered before the first login and entries for a previous login.
+    private void prepare(int account, long generation) {
+        if (generations[account] == generation) return;
+        generations[account] = generation;
+        if (loadingCallbacks != null) loadingCallbacks.keySet().removeIf(key -> key.first == account);
+        if (cachedResults != null) cachedResults.keySet().removeIf(key -> key.first == account);
+        if (lastRequestedRemotely != null) lastRequestedRemotely.keySet().removeIf(key -> key.first == account);
+    }
 
     private HashMap<Pair<Integer, Args>, R> cachedResults;
     private HashMap<Pair<Integer, Args>, ArrayList<Utilities.Callback<R>>> loadingCallbacks;
     private HashMap<Pair<Integer, Args>, Long> lastRequestedRemotely;
 
     public void fetch(int currentAccount, Args arguments, Utilities.Callback<R> onResult) {
+        long generation = UserConfig.getInstance(currentAccount).getSessionGeneration();
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            AndroidUtilities.runOnUIThread(() -> {
+                if (current(currentAccount, generation)) fetch(currentAccount, arguments, onResult);
+            });
+            return;
+        }
+        prepare(currentAccount, generation);
         final Pair<Integer, Args> key = new Pair<>(currentAccount, arguments);
 
         if (isLoading(key)) {
@@ -70,32 +92,35 @@ public abstract class CacheFetcher<Args, R> {
         }
 
         saveCallback(key, onResult);
-        getLocal(currentAccount, arguments, (hash, data) -> {
-            if (shouldRequest(key)) {
+        getLocal(currentAccount, arguments, (hash, data) -> AndroidUtilities.runOnUIThread(() -> {
+            if (!current(currentAccount, generation)) return;
+            if (data == null || shouldRequest(key)) {
                 if (data != null && emitLocal(arguments)) {
                     cacheResult(key, data);
-                    callCallbacks(key, data, false);
+                    callCallbacks(key, data, false, generation);
                 }
-                getRemote(currentAccount, arguments, hash, (notModified, remoteData, newHash, requestSuccess) -> {
+                if (!current(currentAccount, generation)) return;
+                getRemote(currentAccount, arguments, hash, (notModified, remoteData, newHash, requestSuccess) -> AndroidUtilities.runOnUIThread(() -> {
+                    if (!current(currentAccount, generation)) return;
                     if (requestSuccess) {
                         saveLastRequested(key);
                     }
                     if (notModified) {
                         cacheResult(key, data);
-                        callCallbacks(key, data, true);
+                        callCallbacks(key, data, true, generation);
                     } else {
                         if (remoteData != null) {
                             setLocal(currentAccount, arguments, remoteData, newHash);
                             cacheResult(key, remoteData);
                         }
-                        callCallbacks(key, remoteData, true);
+                        callCallbacks(key, remoteData, true, generation);
                     }
-                });
+                }));
             } else {
                 cacheResult(key, data);
-                callCallbacks(key, data, true);
+                callCallbacks(key, data, true, generation);
             }
-        });
+        }));
     }
 
     private R getCachedResult(Pair<Integer, Args> key) {
@@ -135,11 +160,16 @@ public abstract class CacheFetcher<Args, R> {
     }
 
     public void forceRequest(int currentAccount, Args args) {
-        if (lastRequestedRemotely == null) {
+        long generation = UserConfig.getInstance(currentAccount).getSessionGeneration();
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            AndroidUtilities.runOnUIThread(() -> {
+                if (current(currentAccount, generation)) forceRequest(currentAccount, args);
+            });
             return;
         }
+        prepare(currentAccount, generation);
         Pair<Integer, Args> key = new Pair<>(currentAccount, args);
-        lastRequestedRemotely.remove(key);
+        if (lastRequestedRemotely != null) lastRequestedRemotely.remove(key);
         if (saveLastTimeRequested()) {
             setSavedLastTimeRequested(key.hashCode(), 0);
         }
@@ -150,41 +180,18 @@ public abstract class CacheFetcher<Args, R> {
     }
 
     private void saveCallback(Pair<Integer, Args> key, Utilities.Callback<R> callback) {
-        if (callback == null) {
-            return;
-        }
-        AndroidUtilities.runOnUIThread(() -> {
-            if (loadingCallbacks == null) {
-                loadingCallbacks = new HashMap<>();
-            }
-            ArrayList<Utilities.Callback<R>> callbacks = loadingCallbacks.get(key);
-            if (callbacks == null) {
-                loadingCallbacks.put(key, callbacks = new ArrayList<>());
-            }
-            callbacks.add(callback);
-        });
+        if (loadingCallbacks == null) loadingCallbacks = new HashMap<>();
+        ArrayList<Utilities.Callback<R>> callbacks = loadingCallbacks.computeIfAbsent(key, ignored -> new ArrayList<>());
+        if (callback != null) callbacks.add(callback);
     }
 
-    private void callCallbacks(Pair<Integer, Args> key, R result, boolean remove) {
-        AndroidUtilities.runOnUIThread(() -> {
-            if (loadingCallbacks == null) {
-                return;
-            }
-
-            final ArrayList<Utilities.Callback<R>> callbacks = loadingCallbacks.get(key);
-            if (callbacks == null) {
-                return;
-            }
-            for (Utilities.Callback<R> callback: callbacks) {
-                callback.run(result);
-            }
-            if (remove) {
-                callbacks.clear();
-            }
-
-            if (remove) {
-                loadingCallbacks.remove(key);
-            }
-        });
+    private void callCallbacks(Pair<Integer, Args> key, R result, boolean remove, long generation) {
+        if (loadingCallbacks == null) return;
+        ArrayList<Utilities.Callback<R>> callbacks = remove ? loadingCallbacks.remove(key) : loadingCallbacks.get(key);
+        if (callbacks == null) return;
+        for (Utilities.Callback<R> callback : remove ? callbacks : new ArrayList<>(callbacks)) {
+            if (!current(key.first, generation)) return;
+            callback.run(result);
+        }
     }
 }

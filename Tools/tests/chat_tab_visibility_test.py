@@ -8,6 +8,7 @@ import tempfile
 
 HARNESS = """
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 
@@ -23,8 +24,23 @@ public class ChatTabsTest {
     static String key(int id, String property) { return id + "_" + property; }
     static boolean isLocalId(int id) { return id == GROUPS_TAB_ID || id == CHANNELS_TAB_ID; }
     static boolean isGroups(int id) { return id == GROUPS_TAB_ID; }
-    static boolean matchesChat(Integer type, int tabId) {
-        return type != null && type == (isGroups(tabId) ? GROUPS : CHANNELS);
+    static final class TLRPC {
+        static class Chat { boolean in_news; }
+        static class TL_chat extends Chat {}
+        static class TL_chatForbidden extends Chat {}
+        static class Channel extends Chat {}
+        static class Megagroup extends Channel {}
+        static class Community extends Channel {}
+        static class Dialog { long id; int folder_id; boolean unread = true; }
+        static class TL_dialog extends Dialog {}
+        static class TL_dialogFolder extends Dialog {}
+        static class TL_dialogCommunity extends Dialog {}
+    }
+    static final class ChatObject {
+        static boolean isCommunity(TLRPC.Chat c) { return c instanceof TLRPC.Community; }
+        static boolean isMegagroup(TLRPC.Chat c) { return c instanceof TLRPC.Megagroup; }
+        static boolean isChannelAndNotMegaGroup(TLRPC.Chat c) { return c instanceof TLRPC.Channel && !isMegagroup(c); }
+        static boolean isCollapsedInCommunity(int account, long id) { return id == -8; }
     }
 
     static final class DialogObject {
@@ -36,7 +52,28 @@ public class ChatTabsTest {
         static final int DIALOG_FILTER_FLAG_GROUPS = GROUPS, DIALOG_FILTER_FLAG_CHANNELS = CHANNELS;
         static final int DIALOG_FILTER_FLAG_EXCLUDE_MUTED = MUTED, DIALOG_FILTER_FLAG_EXCLUDE_READ = READ;
         static final int DIALOG_FILTER_FLAG_EXCLUDE_ARCHIVED = ARCHIVED;
-        int getChat(long id) { return id == 1 ? GROUPS : CHANNELS; }
+        final int currentAccount = 0;
+        final HashMap<Long, TLRPC.Chat> chats = new HashMap<>();
+        final HashMap<Integer, ArrayList<TLRPC.Dialog>> dialogsByFolder = new HashMap<>();
+        final ArrayList<TLRPC.Dialog> dialogsMainGroups = new ArrayList<>(), dialogsMainChannels = new ArrayList<>();
+        final ArrayList<TLRPC.Dialog> dialogsGroupsOnly = new ArrayList<>(), dialogsChannelsOnly = new ArrayList<>();
+        TLRPC.Dialog promoDialog;
+        boolean isLeftPromoChannel;
+        TLRPC.Chat getChat(long id) { return chats.get(id); }
+        boolean isDialogUnreadForList(TLRPC.Dialog dialog) { return dialog.unread; }
+        boolean addDialogToItsCommunity(TLRPC.Dialog dialog) { return dialog.id == -8 || dialog.id == -9; }
+        // PRODUCTION CATEGORY METHODS
+        void addVisible(TLRPC.Dialog d) {
+            // PRODUCTION MAIN FOLDER ROUTING
+        }
+        TLRPC.Dialog add(int id, TLRPC.Chat chat, int folder) {
+            TLRPC.Dialog row = new TLRPC.TL_dialog();
+            row.id = -id;
+            row.folder_id = folder;
+            chats.put((long) id, chat);
+            addVisible(row);
+            return row;
+        }
         static final class DialogFilter {
             int id, flags;
             final ArrayList<Long> alwaysShow = new ArrayList<>(), neverShow = new ArrayList<>();
@@ -45,6 +82,66 @@ public class ChatTabsTest {
     }
 
     // PRODUCTION METHODS
+    static final class ChatList {
+        static final int DIALOGS_TYPE_DEFAULT = 0, DIALOGS_TYPE_GROUPS_ONLY = 6,
+                DIALOGS_TYPE_CHANNELS_ONLY = 5, DIALOGS_TYPE_IMPORT_HISTORY_GROUPS = 11;
+        int initialDialogsType, communityId, folderId;
+        boolean onlySelect;
+        final MessagesController messagesController = new MessagesController();
+        MessagesController getMessagesController() { return messagesController; }
+        // PRODUCTION LIST METHODS
+        ArrayList<TLRPC.Dialog> display(int dialogsType) {
+            // PRODUCTION DISPLAY ROUTING
+            throw new AssertionError();
+        }
+        void markDialogsAsRead(ArrayList<TLRPC.Dialog> rows) {
+            for (TLRPC.Dialog row : rows) row.unread = false;
+        }
+        void verify() {
+            MessagesController c = messagesController;
+            var group = c.add(1, new TLRPC.TL_chat(), 0);
+            var channel = c.add(2, new TLRPC.Channel(), 0);
+            var archived = c.add(3, new TLRPC.Channel(), 1);
+            var archivedGroup = c.add(4, new TLRPC.TL_chat(), 1);
+            var newsChat = new TLRPC.Channel();
+            newsChat.in_news = true;
+            var news = c.add(5, newsChat, 0);
+            var supergroup = c.add(6, new TLRPC.Megagroup(), 0);
+            c.add(7, new TLRPC.Community(), 0);
+            var folded = c.add(8, new TLRPC.Megagroup(), 0);
+            var expanded = c.add(9, new TLRPC.Channel(), 0);
+            c.add(10, null, 0);
+            c.addVisible(new TLRPC.TL_dialogFolder());
+            c.addVisible(new TLRPC.TL_dialogCommunity());
+            c.promoDialog = new TLRPC.TL_dialog();
+            c.promoDialog.id = -11;
+            c.chats.put(11L, new TLRPC.Channel());
+            c.isLeftPromoChannel = true;
+            c.addDialogToItsFolder(-2, c.promoDialog);
+            c.dialogsGroupsOnly.addAll(List.of(group, archivedGroup, supergroup, folded));
+            c.dialogsChannelsOnly.addAll(List.of(channel, archived, news, expanded, c.promoDialog));
+            check(display(DIALOGS_TYPE_GROUPS_ONLY).equals(List.of(group, supergroup)));
+            check(display(DIALOGS_TYPE_CHANNELS_ONLY).equals(List.of(channel, expanded)));
+            check(countUnreadLocalFolder(GROUPS_TAB_ID) == 2 && countUnreadLocalFolder(CHANNELS_TAB_ID) == 2);
+            for (int tabId : new int[]{GROUPS_TAB_ID, CHANNELS_TAB_ID}) {
+                Runnable mark = /* PRODUCTION MARK READ */;
+                mark.run();
+                check(countUnreadLocalFolder(tabId) == 0);
+            }
+            check(archived.unread && archivedGroup.unread && news.unread && folded.unread && c.promoDialog.unread);
+            check(!channel.unread && !expanded.unread && !group.unread && !supergroup.unread);
+            c.isLeftPromoChannel = false;
+            c.addVisible(c.promoDialog);
+            check(countUnreadLocalFolder(CHANNELS_TAB_ID) == 1);
+            onlySelect = true;
+            check(display(DIALOGS_TYPE_GROUPS_ONLY) == c.dialogsGroupsOnly);
+            check(display(DIALOGS_TYPE_CHANNELS_ONLY) == c.dialogsChannelsOnly);
+            onlySelect = false;
+            initialDialogsType = DIALOGS_TYPE_GROUPS_ONLY;
+            check(display(DIALOGS_TYPE_GROUPS_ONLY) == c.dialogsGroupsOnly);
+            check(display(DIALOGS_TYPE_IMPORT_HISTORY_GROUPS) == c.dialogsGroupsOnly);
+        }
+    }
 
     static final class Theme {
         static final int key_actionBarTabLine = 1, key_wegram_folderSelectedBackground = 2;
@@ -141,7 +238,9 @@ public class ChatTabsTest {
     static int checks;
 
     public static void main(String[] args) {
-        var controller = new MessagesController();
+        var chatList = new ChatList();
+        chatList.verify();
+        var controller = chatList.messagesController;
         var groupFilter = new MessagesController.DialogFilter(GROUPS);
         check(matchesNativeCategory(controller, groupFilter, GROUPS_TAB_ID));
         check(!matchesNativeCategory(controller, groupFilter, CHANNELS_TAB_ID));
@@ -247,6 +346,7 @@ def main():
     theme = (ui / "ActionBar/Theme.java").read_text(encoding="utf-8")
     settings = (ui / "WegramSettingsActivity.java").read_text(encoding="utf-8")
     defaults = (ui / "WegramDefaultFolders.java").read_text(encoding="utf-8")
+    controller = (ui.parent / "messenger/MessagesController.java").read_text(encoding="utf-8")
     for retired in ("HIDE_ALL_TAB", "HIDE_ALL_CHAT_TAB", "HIDE_CUSTOM_CHAT_TABS", "HIDE_FOLDER_TABS",
                     "showHiddenChatFolders", "applyChatTabVisibility", "WgHideAllTab", "WgHideFolderTabs"):
         assert retired not in dialogs and retired not in settings
@@ -259,13 +359,34 @@ def main():
     assert "contactFolderTabs.updateColors();" in method(contacts, "private void applyThemeColorsHook()")
     checks = [method(dialogs, "private static int chatFolderIndex(")]
     checks.extend(method(defaults, marker) for marker in (
-        "static boolean matchesNativeCategory(", "static boolean containsGroups(", "static boolean isVisible("))
+        "static boolean matchesNativeCategory(", "static boolean containsGroups(", "static boolean isVisible(",
+        "static boolean matchesChat("))
+    categories = [method(controller, marker) for marker in (
+        "public boolean isNewsOnlyDialog(", "public boolean isPromoDialog(", "public static int localChatCategory(",
+        "private void addDialogToItsFolder(")]
+    for name in ("dialogsMainGroups", "dialogsMainChannels"):
+        assert controller.count(name + ".clear();") == 2  # logout and sort
+        assert controller.count(name + ".remove(dialog);") == 2  # deletion and migration
+    route = controller.index("boolean addToFolder = true;", controller.index("public void sortDialogs("))
+    route_end = controller.index("\n        }", controller.index("addDialogToItsFolder(-1, d);", route))
+    list_helpers = [method(dialogs, marker) for marker in (
+        "private static ArrayList<TLRPC.Dialog> localFolderDialogs(", "private int countUnreadLocalFolder(")]
+    display = dialogs.index("if (initialDialogsType == DIALOGS_TYPE_DEFAULT && !onlySelect", dialogs.index(
+        "public ArrayList<TLRPC.Dialog> getDialogsArray("))
+    display_end = dialogs.index(" else if (dialogsType == 7 || dialogsType == 8)", display)
+    mark = dialogs.index("() -> markDialogsAsRead(new ArrayList<>(localFolderDialogs(")
     color_checks = (method(folder_tabs, marker) for marker in (
         "private int selectorColor(", "private void setSelectorTint(",
         "public void updateColors(", "private void refreshTabColors("))
     with tempfile.TemporaryDirectory() as path:
         source = Path(path) / "ChatTabsTest.java"
         harness = HARNESS.replace("// PRODUCTION METHODS", "\n".join(checks))
+        harness = harness.replace("// PRODUCTION CATEGORY METHODS", "\n".join(categories))
+        harness = harness.replace("// PRODUCTION MAIN FOLDER ROUTING", controller[route:route_end])
+        harness = harness.replace("// PRODUCTION LIST METHODS", "\n".join(list_helpers))
+        harness = harness.replace("// PRODUCTION DISPLAY ROUTING", dialogs[display:display_end])
+        harness = harness.replace("/* PRODUCTION MARK READ */", dialogs[mark:dialogs.index("\n", mark) - 1])
+        harness = harness.replace("WegramDefaultFolders.", "ChatTabsTest.")
         harness = harness.replace("// PRODUCTION PROVIDER KEY PRESENCE", method(theme, "default boolean hasThemeKey("))
         harness = harness.replace("// PRODUCTION THEME KEY PRESENCE",
                                   method(theme, "public static boolean hasThemeKey(int key,").replace("@Nullable ", ""))

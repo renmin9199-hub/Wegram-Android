@@ -41,6 +41,7 @@ final class WegramServiceDirectoryStore {
 
     static final class Request {
         private Callback callback;
+        private Callback preview;
 
         private Request(Callback callback) {
             this.callback = callback;
@@ -49,6 +50,7 @@ final class WegramServiceDirectoryStore {
         @UiThread
         void cancel() {
             callback = null;
+            preview = null;
             waiters.remove(this);
         }
     }
@@ -82,6 +84,25 @@ final class WegramServiceDirectoryStore {
         return request;
     }
 
+    // Only the catalog view opts into a preliminary result. Opening a bot keeps
+    // the one-shot callback and the signed version check at the time of use.
+    @UiThread
+    static Request loadWithPreview(Callback preview, Callback complete) {
+        Request request = load(complete);
+        request.preview = preview;
+        deliverPreview(request);
+        return request;
+    }
+
+    private static void deliverPreview(Request request) {
+        WegramServiceDirectory.Snapshot cached = published;
+        if (request.preview != null && cached != null && cached.isFresh(nowSeconds())) {
+            Callback callback = request.preview;
+            request.preview = null;
+            callback.onResult(cached);
+        }
+    }
+
     @UiThread
     static boolean isCurrent(WegramServiceDirectory.Snapshot snapshot, WegramServiceDirectory.Service service) {
         final long now = nowSeconds();
@@ -99,6 +120,7 @@ final class WegramServiceDirectoryStore {
         loading = false;
         for (Request request : completed) {
             Callback callback = request.callback;
+            request.preview = null;
             request.callback = null;
             if (callback != null) {
                 callback.onResult(result != null && result.isFresh(nowSeconds()) ? result : null);
@@ -113,6 +135,11 @@ final class WegramServiceDirectoryStore {
         if (!cacheRead) {
             readCache(file);
             cacheRead = true;
+            if (published != null && published.isFresh(nowSeconds())) {
+                AndroidUtilities.runOnUIThread(() -> {
+                    for (Request request : new ArrayList<>(waiters)) deliverPreview(request);
+                });
+            }
         }
 
         try {

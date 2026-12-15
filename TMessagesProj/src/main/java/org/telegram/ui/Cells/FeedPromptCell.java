@@ -703,7 +703,16 @@ public class FeedPromptCell extends ViewGroup implements NotificationCenter.Noti
                 if (chip.isAttachedToWindow()) customEmoji.attach();
             }
             chip.setChecked(prompt.selected.contains(spec.id), false);
-            chip.setOnClickListener(v -> { lastChip = v; if (bound != null && bound.onChip != null) bound.onChip.run(spec.id); });
+            chip.setOnClickListener(v -> {
+                if (bound == null || bound.onChip == null) return;
+                // Only the synchronous language-menu callback needs the anchor.
+                lastChip = v;
+                try {
+                    bound.onChip.run(spec.id);
+                } finally {
+                    lastChip = null;
+                }
+            });
         }
         for (int i = 0; i < prompt.buttons.size(); i++) {
             ButtonSpec spec = prompt.buttons.get(i);

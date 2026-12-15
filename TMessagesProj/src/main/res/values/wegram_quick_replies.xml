@@ -7,7 +7,7 @@
     <string name="WgQuickReplyManageInfo">Stored on this device for this account. Drag the handles to reorder.</string>
     <string name="WgQuickReplyName">Name</string>
     <string name="WgQuickReplyCommand">Command</string>
-    <string name="WgQuickReplyCommandHint">For example, support. Use one word. The // prefix is optional.</string>
+    <string name="WgQuickReplyCommandHint">Enter support, /support or //support. Commands cannot contain spaces.</string>
     <string name="WgQuickReplyKeywords">Keywords (optional)</string>
     <string name="WgQuickReplyKeywordsHint">Separate keywords with commas.</string>
     <string name="WgQuickReplyContent">Reply text</string>

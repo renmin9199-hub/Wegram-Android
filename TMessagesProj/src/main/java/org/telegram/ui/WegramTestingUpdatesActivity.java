@@ -1,6 +1,7 @@
 package org.telegram.ui;
 
 import android.app.Activity;
+import android.app.Dialog;
 import android.content.ClipData;
 import android.content.ComponentName;
 import android.content.Context;
@@ -60,6 +61,7 @@ public final class WegramTestingUpdatesActivity extends UniversalFragment {
     private boolean showInstallerFailure;
     private AlertDialog progress;
     private Operation operation;
+    private Runnable pendingResult;
     private Verified prepared;
     private Verified installing;
     private boolean pickerOpen;
@@ -207,6 +209,8 @@ public final class WegramTestingUpdatesActivity extends UniversalFragment {
     @Override
     public void onBecomeFullyVisible() {
         super.onBecomeFullyVisible();
+        if (recoverExternalResult()) refresh();
+        deliverPendingResult();
         if (checkWhenVisible) {
             checkPublicUpdate();
         }
@@ -216,16 +220,17 @@ public final class WegramTestingUpdatesActivity extends UniversalFragment {
     @Override
     public void onResume() {
         super.onResume();
-        if (publicBeta) {
+        boolean recovered = recoverExternalResult();
+        deliverPendingResult();
+        if (publicBeta || recovered) {
             refresh();
         }
         showInstallerFailureIfReady();
     }
 
     @Override
-    public void onPause() {
-        cancelOperation();
-        super.onPause();
+    public boolean dismissDialogOnPause(Dialog dialog) {
+        return dialog != progress && super.dismissDialogOnPause(dialog);
     }
 
     @Override
@@ -235,7 +240,7 @@ public final class WegramTestingUpdatesActivity extends UniversalFragment {
         }
         cancelOperation();
         if (prepared != null) {
-            prepared.file.delete();
+            prepared.discardUnused();
             prepared = null;
         }
         // The platform installer may still be reading its granted APK URI after this fragment closes.
@@ -256,11 +261,9 @@ public final class WegramTestingUpdatesActivity extends UniversalFragment {
                 });
             }
         } else if (requestCode == INSTALL_APK_REQUEST && installing != null) {
-            Context context = ApplicationLoader.applicationContext;
-            if (context != null) {
-                WegramTestUpdatePackage.discardInstallerFile(context, installing.file);
-            } else {
-                installing.file.delete();
+            // Some OEMs dispatch a cancellation while their installer is still reading.
+            if (resultCode != Activity.RESULT_OK && installing.file.isFile()) {
+                prepared = installing;
             }
             installing = null;
             refresh();
@@ -288,7 +291,7 @@ public final class WegramTestingUpdatesActivity extends UniversalFragment {
     }
 
     private SharedPreferences prefs() {
-        return getContext().getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+        return ApplicationLoader.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
     }
 
     private boolean isForeground() {
@@ -387,7 +390,7 @@ public final class WegramTestingUpdatesActivity extends UniversalFragment {
         // A failed check leaves the last verified download available for retry.
         if (prepared != null && (result.problem() == Problem.NO_UPDATE
                 || result.release() != null && !prepared.matchesPublicRelease(result.release()))) {
-            prepared.file.delete();
+            prepared.discardUnused();
             prepared = null;
         }
         if (!isPaused()) {
@@ -405,7 +408,7 @@ public final class WegramTestingUpdatesActivity extends UniversalFragment {
                 .setMessage(publicBeta ? format(R.string.WgTestUpdatesNamedBuild, release.versionName, release.versionCode)
                         : format(R.string.WgTestUpdatesBuild, release.versionCode))
                 .setPositiveButton(text(R.string.WgTestUpdatesDownload), (dialog, which) -> {
-                    if (isForeground()) {
+                    if (isForeground() && canInstall(getParentActivity())) {
                         stage((context, active) -> WegramTestUpdatePackage.download(context, release, active));
                     }
                 })
@@ -416,7 +419,7 @@ public final class WegramTestingUpdatesActivity extends UniversalFragment {
     private void stage(Job<Verified> job) {
         perform(true, job, result -> {
             if (prepared != null) {
-                prepared.file.delete();
+                prepared.discardUnused();
             }
             prepared = result;
             refresh();
@@ -438,6 +441,20 @@ public final class WegramTestingUpdatesActivity extends UniversalFragment {
         return publicBeta ? R.string.WgPublicUpdatesInstall : R.string.WgTestUpdatesInstall;
     }
 
+    private boolean canInstall(Activity activity) {
+        try {
+            if (Build.VERSION.SDK_INT < 26 || activity.getPackageManager().canRequestPackageInstalls()) return true;
+            showDialog(AlertsCreator.createApkRestrictedDialog(activity, getResourceProvider()));
+        } catch (RuntimeException unavailable) {
+            installerUnavailable();
+        }
+        return false;
+    }
+
+    private void installerUnavailable() {
+        message(publicBeta ? R.string.WgPublicUpdatesInstallerUnavailable : R.string.WgTestUpdatesInstallerUnavailable);
+    }
+
     private void askToInstall(Verified candidate) {
         if (!isForeground() || prepared != candidate) {
             return;
@@ -457,8 +474,14 @@ public final class WegramTestingUpdatesActivity extends UniversalFragment {
         }
         Activity activity = getParentActivity();
         try {
+            if (!candidate.file.isFile()) {
+                prepared = null;
+                refresh();
+                message(error(Problem.IO));
+                return;
+            }
             if (candidate.versionCode <= WegramTestUpdatePackage.installedVersion(activity)) {
-                prepared.file.delete();
+                prepared.discardUnused();
                 prepared = null;
                 refresh();
                 message(error(Problem.VERSION));
@@ -467,35 +490,60 @@ public final class WegramTestingUpdatesActivity extends UniversalFragment {
         } catch (Failure failure) {
             message(error(failure.problem));
             return;
-        }
-        PackageManager pm = activity.getPackageManager();
-        if (Build.VERSION.SDK_INT >= 26 && !pm.canRequestPackageInstalls()) {
-            showDialog(AlertsCreator.createApkRestrictedDialog(activity, getResourceProvider()));
+        } catch (RuntimeException unavailable) {
+            installerUnavailable();
             return;
         }
+        if (!canInstall(activity)) return;
         try {
             Uri source = WegramTestUpdatePackage.installerUri(activity, candidate.file);
-            Intent install = new Intent(Intent.ACTION_INSTALL_PACKAGE);
-            install.setDataAndType(source, WegramTestUpdatePackage.APK_MIME);
-            install.setClipData(ClipData.newRawUri(publicBeta ? "Wegram update" : "Wegram test update", source));
-            install.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-            install.putExtra(Intent.EXTRA_RETURN_RESULT, true);
-            for (ResolveInfo match : pm.queryIntentActivities(install, PackageManager.MATCH_DEFAULT_ONLY)) {
-                if (match.activityInfo != null && match.activityInfo.applicationInfo != null
-                        && (match.activityInfo.applicationInfo.flags & (ApplicationInfo.FLAG_SYSTEM | ApplicationInfo.FLAG_UPDATED_SYSTEM_APP)) != 0) {
-                    install.setComponent(new ComponentName(match.activityInfo.packageName, match.activityInfo.name));
-                    // Retain the staged file for the installer even if it was prepared a while ago.
-                    candidate.file.setLastModified(System.currentTimeMillis());
-                    activity.startActivityForResult(install, INSTALL_APK_REQUEST);
-                    installing = candidate;
-                    prepared = null;
-                    refresh();
-                    return;
-                }
+            candidate.file.setLastModified(System.currentTimeMillis());
+            if (tryInstaller(activity, source, Intent.ACTION_INSTALL_PACKAGE)
+                    || tryInstaller(activity, source, Intent.ACTION_VIEW)) {
+                candidate.markHandedToInstaller();
+                installing = candidate;
+                prepared = null;
+                refresh();
+                return;
             }
         } catch (RuntimeException ignored) {
         }
-        message(publicBeta ? R.string.WgPublicUpdatesInstallerUnavailable : R.string.WgTestUpdatesInstallerUnavailable);
+        installerUnavailable();
+    }
+
+    private static boolean tryInstaller(Activity activity, Uri source, String action) {
+        PackageManager pm = activity.getPackageManager();
+        Intent install = new Intent(action).setDataAndType(source, WegramTestUpdatePackage.APK_MIME);
+        install.setClipData(ClipData.newRawUri("Wegram update", source));
+        install.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        install.putExtra(Intent.EXTRA_RETURN_RESULT, true);
+        java.util.List<ResolveInfo> matches;
+        try {
+            matches = pm.queryIntentActivities(install, PackageManager.MATCH_DEFAULT_ONLY);
+        } catch (RuntimeException unavailable) {
+            return false;
+        }
+        if (matches == null) return false;
+        for (ResolveInfo match : matches) {
+            if (match == null || match.activityInfo == null) continue;
+            android.content.pm.ActivityInfo info = match.activityInfo;
+            ApplicationInfo app = info.applicationInfo;
+            if (!info.exported || !info.enabled || app == null || !app.enabled
+                    || (app.flags & (ApplicationInfo.FLAG_SYSTEM | ApplicationInfo.FLAG_UPDATED_SYSTEM_APP)) == 0) continue;
+            try {
+                if (info.permission != null && !info.permission.isEmpty()
+                        && activity.checkSelfPermission(info.permission) != PackageManager.PERMISSION_GRANTED) continue;
+                // A generic VIEW handler could be an archive browser. Only trust an OS installer.
+                if (Intent.ACTION_VIEW.equals(action) && pm.checkPermission(android.Manifest.permission.INSTALL_PACKAGES,
+                        info.packageName) != PackageManager.PERMISSION_GRANTED) continue;
+                install.setComponent(new ComponentName(info.packageName, info.name));
+                activity.startActivityForResult(install, INSTALL_APK_REQUEST);
+                return true;
+            } catch (RuntimeException unavailable) {
+                // Continue to the next explicit system component.
+            }
+        }
+        return false;
     }
 
     private interface Job<T> {
@@ -520,45 +568,66 @@ public final class WegramTestingUpdatesActivity extends UniversalFragment {
                 .setNegativeButton(LocaleController.getString(R.string.Cancel), (dialog, which) -> cancelOperation())
                 .create();
         if (showDialog(progress, true, dialog -> {
-            if (operation == active) {
-                operation = null;
-                progress = null;
-                active.cancel();
-            }
+            if (operation == active) cancelOperation();
         }) == null) {
             cancelOperation();
             return;
         }
+        // BaseFragment.showDialog sets this to true as part of showing the dialog.
+        progress.setCanceledOnTouchOutside(false);
         new Thread(() -> {
             try {
                 T value = job.run(app, active);
-                AndroidUtilities.runOnUIThread(() -> {
-                    if (finishOperation(active)) {
-                        receive.accept(value);
-                    } else if (value instanceof Verified) {
-                        ((Verified) value).file.delete();
-                    }
-                });
+                AndroidUtilities.runOnUIThread(() -> finishOperation(active, value, () -> receive.accept(value)));
             } catch (Failure failure) {
-                AndroidUtilities.runOnUIThread(() -> {
-                    if (finishOperation(active) && failure.problem != Problem.CANCELLED) {
-                        message(error(failure.problem));
-                    }
-                });
+                AndroidUtilities.runOnUIThread(() -> finishOperation(active, null, () -> {
+                    if (failure.problem == Problem.STORAGE) {
+                        showDialog(new AlertDialog.Builder(getParentActivity(), getResourceProvider())
+                                .setMessage(LocaleController.getString(R.string.LowDiskSpaceMessage2))
+                                .setPositiveButton(LocaleController.getString(R.string.OK), null).create());
+                    } else if (failure.problem != Problem.CANCELLED) message(error(failure.problem));
+                }));
+            } catch (RuntimeException unavailable) {
+                AndroidUtilities.runOnUIThread(() -> finishOperation(active, null, () -> message(error(Problem.IO))));
             }
         }, "WegramTestUpdate").start();
     }
 
-    private boolean finishOperation(Operation active) {
-        if (operation != active) {
-            return false;
+    private boolean recoverExternalResult() {
+        // LaunchActivity forwards activity results to the top fragment only. If another
+        // page received ours, allow a retry without deleting or opening the APK.
+        if (!isForeground() || (!pickerOpen && installing == null)) return false;
+        pickerOpen = false;
+        if (installing != null) {
+            if (installing.file.isFile()) prepared = installing;
+            installing = null;
+        }
+        return true;
+    }
+
+    private void deliverPendingResult() {
+        if (pendingResult != null && isForeground()) {
+            Runnable pending = pendingResult;
+            pendingResult = null;
+            pending.run();
+        }
+    }
+
+    private void finishOperation(Operation active, Object value, Runnable receive) {
+        if (operation != active || isFinished) {
+            if (value instanceof Verified verified) verified.discardUnused();
+            return;
+        }
+        if (!isForeground()) {
+            pendingResult = () -> finishOperation(active, value, receive);
+            return;
         }
         operation = null;
         if (progress != null) {
             progress.dismiss();
             progress = null;
         }
-        return isForeground();
+        receive.run();
     }
 
     private void cancelOperation() {
@@ -566,6 +635,11 @@ public final class WegramTestingUpdatesActivity extends UniversalFragment {
         operation = null;
         if (active != null) {
             active.cancel();
+        }
+        if (pendingResult != null) {
+            Runnable pending = pendingResult;
+            pendingResult = null;
+            pending.run(); // operation is null: discard only the unshared APK.
         }
         if (progress != null) {
             progress.dismiss();

@@ -59,7 +59,14 @@ def check_catalog(english, chinese, traditional_chinese, entries):
     assert "destination.setCurrentAccount(currentAccount)" in page
     assert "expanded = EnumSet.noneOf" in page
     assert "searching ? !collapsedInSearch.contains(category)" in page
+    row = page.split("private TextCell clickableRow(", 1)[1].split("private final class CategoryCard", 1)[0]
+    assert "Theme.key_settings_listSelector" in row and "ThemeBind.selectorBackground(cell," in row
+    assert "Theme.createSelectorDrawable(Theme.getColor(selector, provider), Theme.RIPPLE_MASK_ALL)" in row, (
+        "Guide rows must use a full-width ripple, not the default 20dp icon ripple"
+    )
     card_views = page.split("private final class CategoryCard", 1)[1].split("private void openSettings", 1)[0]
+    assert card_views.count("header = clickableRow(context)") == 2
+    assert "TextCell link = clickableRow(getContext())" in card_views
     assert "ThemeBind.fillBackground(card," in card_views
     assert "body.setVisibility(open ? VISIBLE : GONE)" in card_views
     assert "details.setVisibility(open ? VISIBLE : GONE)" in card_views

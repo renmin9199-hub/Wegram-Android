@@ -1887,6 +1887,7 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
 
     private ChatActivity parentChatActivity;
     private BaseFragment parentFragment;
+    private org.telegram.messenger.LocalAccountSession shareLogin;
 //    private MentionsAdapter mentionsAdapter;
 //    private RecyclerListView mentionListView;
 //    private LinearLayoutManager mentionLayoutManager;
@@ -4827,6 +4828,7 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
         this.resourcesProvider = resourcesProvider;
         this.parentFragment = fragment;
         currentAccount = UserConfig.selectedAccount;
+        shareLogin = org.telegram.messenger.LocalAccountSession.capture(currentAccount);
         centerImage.setCurrentAccount(currentAccount);
         leftImage.setCurrentAccount(currentAccount);
         rightImage.setCurrentAccount(currentAccount);
@@ -8539,6 +8541,13 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
     }
 
     private void showShareAlert(ArrayList<MessageObject> messages) {
+        if (shareLogin == null || !shareLogin.isCurrent() || currentAccount != UserConfig.selectedAccount
+                || messages == null || messages.isEmpty()) return;
+        for (MessageObject message : messages) {
+            if (message == null || message.currentAccount != currentAccount) return;
+        }
+        BaseFragment shareHost = parentChatActivity != null ? parentChatActivity : parentFragment;
+        if (shareHost != null && (shareHost.isFinished || shareHost.getCurrentAccount() != currentAccount)) return;
         final FrameLayout photoContainerView = containerView;
         requestAdjustToNothing();
         boolean openKeyboardOnShareAlertClose = false;
@@ -8564,7 +8573,12 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
                 link = "https://" + MessagesController.getInstance(currentAccount).linkPrefix + "/" + username + "/" + msg.getId();
             }
         }
-        ShareAlert alert = new ShareAlert(parentActivity, parentChatActivity, messages, null, null, false, link, null, false, true, false, videoTimestamp, null) {
+        ShareAlert alert = new ShareAlert(parentActivity, shareHost, messages, null, null, false, link, null, false, true, false, videoTimestamp, null) {
+            @Override
+            protected void onTargetGroupManagerOpened() {
+                PhotoViewer.this.closePhoto(false, false);
+            }
+
             @Override
             protected void onSend(LongSparseArray<TLRPC.Dialog> dids, int count, TLRPC.TL_forumTopic topic, boolean showToast) {
                 if (!showToast) return;

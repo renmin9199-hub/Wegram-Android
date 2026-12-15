@@ -94,7 +94,7 @@ public class LinkManager {
     public boolean handle(Uri uri) {
         if (uri == null) return false;
 
-        FileLog.d("link manager handle " + uri);
+        FileLog.d("link manager handle");
 
         final String scheme = uri.getScheme();
 

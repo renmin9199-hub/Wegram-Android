@@ -29,7 +29,7 @@ public class SQLiteDatabase {
 	}
 
 	public static SQLiteDatabase openReadOnly(String fileName) throws SQLiteException {
-		return new SQLiteDatabase(openReadOnlyDatabase(fileName));
+		return new SQLiteDatabase(openReadOnlyDatabase(fileName, ApplicationLoader.getFilesDirFixed().getPath()));
 	}
 
 	private SQLiteDatabase(long handle) {
@@ -153,7 +153,7 @@ public class SQLiteDatabase {
     }
 
 	native long opendb(String fileName, String tempDir) throws SQLiteException;
-	private static native long openReadOnlyDatabase(String fileName) throws SQLiteException;
+	private static native long openReadOnlyDatabase(String fileName, String tempDir) throws SQLiteException;
 	native void closedb(long sqliteHandle) throws SQLiteException;
     native void beginTransaction(long sqliteHandle);
     native void commitTransaction(long sqliteHandle);

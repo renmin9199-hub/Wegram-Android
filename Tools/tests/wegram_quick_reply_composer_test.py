@@ -96,6 +96,15 @@ public class ComposerQuickReplyTest {
         long getTopicId() { return topic; }
 
         /* RESULTS */
+        final ChatActivity mentionContainer = this;
+        LocalQuickReplyResults visible, dismissedLocalReply;
+        ChatActivity getAdapter() { return this; }
+        LocalQuickReplyResults getLocalQuickReplyResults() { return visible; }
+        void clearLocalQuickReplies() { visible = null; }
+        /* DISMISS */
+        LocalQuickReplyResults filter(LocalQuickReplyResults result) {
+            /* FILTER_DISMISSED */
+        }
 
         LocalQuickReplyResults capture(long owner, int start, int end, String trigger) {
             return new LocalQuickReplyResults(this, owner, new QuickReplyStore.Match(start, end), trigger, true);
@@ -141,6 +150,14 @@ public class ComposerQuickReplyTest {
         chat.thread = 42;
         chat.topic = 42;
         ChatActivity.LocalQuickReplyResults shown = chat.capture(101, 0, 6, "//test");
+        chat.visible = shown;
+        chat.dismissLocalQuickReplies(chat.capture(101, 0, 6, "//test"));
+        expect(chat.visible == shown, "a recycled close control cannot dismiss the latest suggestions");
+        chat.dismissLocalQuickReplies(shown);
+        expect(chat.visible == null && chat.filter(chat.capture(101, 0, 6, "//test")) == null,
+                "closing the panel suppresses the same word across refreshes");
+        expect(chat.filter(chat.capture(101, 0, 6, "//next")) != null && chat.filter(shown) != null,
+                "a different word restores suggestions, including a later return to the original word");
         expect(shown.sameTrigger(chat.capture(101, 0, 6, "//test")), "same composer and trigger");
         expect(!shown.sameTrigger(chat.capture(202, 0, 6, "//test")), "reject reused account slot");
         expect(!shown.sameTrigger(chat.capture(101, 1, 7, "//test")), "reject moved trigger");
@@ -193,6 +210,8 @@ public class InlineQuickReplyTest {
         void scheduleLocalQuickReplyRefresh() { refreshCount++; }
 
         static class LocalQuickReplyResults {
+            static class Match { int start; }
+            final Match match = new Match();
             final boolean command;
             LocalQuickReplyResults(boolean command) { this.command = command; }
         }
@@ -290,6 +309,10 @@ public class InlineQuickReplyTest {
         adapter.needBotContext = false;
         adapter.handleLocalQuickReplyCommand("@gif //", match);
         require(adapter.localQuickReplyResults == match, "contexts without inline search can still show local commands");
+        ChatActivity.LocalQuickReplyResults embedded = new ChatActivity.LocalQuickReplyResults(false);
+        embedded.match.start = 4;
+        require(adapter.handleLocalQuickReplyCommand("@某人 价格", embedded)
+                && adapter.localQuickReplyResults == embedded, "keyword after mention uses current token");
         require(!adapter.handleLocalQuickReplyCommand("@gif //", new ChatActivity.LocalQuickReplyResults(false)),
                 "ordinary keyword matches still use the native arbitration path");
         System.out.println("PASS inline pending, recognized, rejected, cancelled, and ordinary mention arbitration");
@@ -324,10 +347,16 @@ def main():
     assert "hasComposerComposition()" in find and "QuickReplyStore.find(currentAccount, localQuickReplyOwner," in find
     assert "localQuickReplyOwner != QuickReplyStore.owner(currentAccount)" in find
     assert "localQuickReplyOwner = QuickReplyStore.owner(currentAccount)" in block(chat, "public boolean onFragmentCreate()")
+    assert find.index("!localQuickRepliesReady") < find.index("QuickReplyStore.find(")
+    prewarm = block(chat, "QuickReplyStore.prepareForTyping(")
+    assert "isFinished" in prewarm and "scheduleLocalQuickReplyRefresh()" in prewarm
+    assert "insertLocalQuickReply" not in prewarm and "setText(" not in prewarm
     assert "shown.sameTrigger(current)" in insert and "replaceWithLocalQuickReply" in insert
     assert "sendMessage(" not in insert
     assert "handleLocalQuickReplyCommand(text, local)" in block(adapter, "public void searchUsernameOrHashtag(")
     assert "adapter.hasInlineBotPriority(input)" in insert
+    assert "result.sameTrigger(dismissedLocalReply)" in chat and "dismissedLocalReply = shown" in chat
+    assert "dismissLocalQuickReplies(" in adapter and "ic_ab_close" in adapter
     assert re.search(r"if \(foundType == -1\) \{\s*if \(local != null\) \{\s*showLocalQuickReplies", adapter)
 
     source = HARNESS
@@ -343,6 +372,9 @@ def main():
     assert enter_condition
     source = source.replace("/* INFER_ENTER */", enter_condition[0])
     source = source.replace("/* RESULTS */", block(chat, "public static final class LocalQuickReplyResults"))
+    source = source.replace("/* DISMISS */", block(chat, "public void dismissLocalQuickReplies("))
+    start = chat.index("if (result.sameTrigger(dismissedLocalReply))")
+    source = source.replace("/* FILTER_DISMISSED */", chat[start:chat.index("return result;", start)+len("return result;")])
     source = source.replace("android.view.inputmethod.BaseInputConnection", "BaseInputConnection")
     with tempfile.TemporaryDirectory(prefix="wegram-quick-reply-") as tmp:
         path = Path(tmp) / "ComposerQuickReplyTest.java"

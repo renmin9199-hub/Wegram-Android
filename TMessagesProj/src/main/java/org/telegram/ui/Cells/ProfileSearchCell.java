@@ -544,7 +544,16 @@ public class ProfileSearchCell extends BaseCell implements NotificationCenter.No
         } else if (nameString == null && user != null) {
             nameString = AndroidUtilities.removeRTL(AndroidUtilities.removeDiacritics(UserObject.getUserName(user)));
         }
-        if (chat != null && !org.telegram.messenger.WegramLocal.note(currentAccount, chat).isEmpty()) nameString = org.telegram.messenger.WegramLocal.title(currentAccount, chat);
+        if (chat != null && nameString instanceof org.telegram.messenger.MessagesStorage.ChannelNoteTitle hit) {
+            if (!hit.matches(currentAccount, chat)) nameString = org.telegram.messenger.WegramLocal.title(currentAccount, chat);
+        } else if (chat != null && !org.telegram.messenger.WegramLocal.note(currentAccount, chat).isEmpty()) {
+            String title = org.telegram.messenger.WegramLocal.title(currentAccount, chat);
+            if (TextUtils.equals(nameString, chat.title)) {
+                nameString = new SpannableStringBuilder(title, 0, title.length() - chat.title.length()).append(nameString);
+            } else if (!TextUtils.equals(nameString, title)) {
+                nameString = title;
+            }
+        }
         nameString = AndroidUtilities.replaceNewLines(nameString);
         if (TextUtils.isEmpty(nameString)) {
             if (user != null && !TextUtils.isEmpty(user.phone)) {

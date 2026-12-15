@@ -49,6 +49,7 @@ public final class WegramNewsFollowing {
 
     private static final class Storage {
         private static final ThreadPoolExecutor QUEUE = createQueue();
+        private static Session pendingPublish; // Only accessed on QUEUE.
         private static final LinkedHashMap<AlbumKey, PendingAlbum> pendingAlbums = new LinkedHashMap<>();
         private static WegramNewsFollowingStore store;
 
@@ -164,8 +165,14 @@ public final class WegramNewsFollowing {
         final Session session;
         final List<String> foldedWords;
         final List<Item> posts;
+        final boolean failed;
 
         Snapshot(Rules rules, List<Item> posts) {
+            this(rules, posts, false);
+        }
+
+        Snapshot(Rules rules, List<Item> posts, boolean failed) {
+            this.failed = failed;
             this.session = rules.session;
             this.foldedWords = rules.folded;
             this.posts = posts;
@@ -364,18 +371,13 @@ public final class WegramNewsFollowing {
         return UserConfig.getInstance(account).isPremium() && MessagesController.getInstance(account).newsFeedAllowed();
     }
 
-    public static void acceptNews(int account, long owner, long generation, List<MessageObject> posts) {
+    // NewsActivity passes only native channel message items, never sponsored feed cards.
+    public static void acceptNews(int account, long owner, long generation, List<TLRPC.Message> posts) {
         Session session = new Session(account, owner, generation);
         if (posts.isEmpty() || !session.active() || rules(session).words.isEmpty() || !canUseOfficialNews(account)) {
             return;
         }
-        List<TLRPC.Message> messages = new ArrayList<>(posts.size());
-        for (MessageObject post : posts) {
-            if (post != null && post.currentAccount == account && !post.isSponsored()) {
-                messages.add(post.messageOwner);
-            }
-        }
-        submit(session, messages, Collections.emptyMap(), true);
+        submit(session, new ArrayList<>(posts), Collections.emptyMap(), true);
     }
 
     public static void acceptSubscribedPosts(int account, long owner, long generation, List<TLRPC.Message> posts,
@@ -473,12 +475,25 @@ public final class WegramNewsFollowing {
             Storage.pendingAlbums.remove(key);
         }
         if (changed) {
-            publish(session);
+            queuePublish(session);
             for (Candidate alert : alerts) {
                 NotificationsController.notifyWegramNewsFollowingPost(session.account, session.owner, session.generation,
                         options.alertsSince, official, alert.channel.id, alert.message.id, alert.message.message);
             }
         }
+    }
+
+    // Keep writes and alerts immediate. Rebuild the displayed list at most once per
+    // short burst, without postponing the deadline each time a post arrives.
+    private static void queuePublish(Session session) {
+        Session visible = requested.get();
+        if (!session.same(visible) || session.account != UserConfig.selectedAccount || Storage.pendingPublish == visible) return;
+        Storage.pendingPublish = visible;
+        AndroidUtilities.runOnUIThread(() -> Storage.QUEUE.execute(() -> {
+            if (Storage.pendingPublish != visible) return;
+            Storage.pendingPublish = null;
+            if (requested.get() == visible) publish(visible);
+        }), 120);
     }
 
     private static void prunePendingAlbums(long now) {
@@ -599,13 +614,23 @@ public final class WegramNewsFollowing {
         return !ChatObject.isNotInChat(chat) || official && ChatObject.isPublic(chat);
     }
 
+    public enum LoadState { LOADING, READY, FAILED }
+
+    public static LoadState loadState(int account) {
+        Session session = current(account);
+        Snapshot available = snapshot.get();
+        if (available == null || !session.same(available.session) || !session.active()
+                || account != UserConfig.selectedAccount) return LoadState.LOADING;
+        return available.failed ? LoadState.FAILED : LoadState.READY;
+    }
+
     public static void load(int account) {
         Session session = current(account);
         if (!session.active() || account != UserConfig.selectedAccount) {
             return;
         }
         Session previous = requested.get();
-        if (session.same(previous)) {
+        if (session.same(previous) && loadState(account) != LoadState.FAILED) {
             return;
         }
         requested.set(session);
@@ -618,9 +643,10 @@ public final class WegramNewsFollowing {
         }
     }
 
-    public static void unload(int account) {
+    public static void unload(int account, long owner, long generation) {
         Session shown = requested.get();
-        if (shown != null && shown.account == account && requested.compareAndSet(shown, null)) {
+        if (shown != null && shown.account == account && shown.owner == owner && shown.generation == generation
+                && requested.compareAndSet(shown, null)) {
             snapshot.set(null);
         }
     }
@@ -722,6 +748,14 @@ public final class WegramNewsFollowing {
             }
         } catch (RuntimeException error) {
             FileLog.e("Wegram News Following could not load collected posts", error);
+            AndroidUtilities.runOnUIThread(() -> {
+                // A failed background refresh must not displace a previously displayed snapshot.
+                if (requested.get() == visible && session.active() && session.account == UserConfig.selectedAccount
+                        && rules(session).folded.equals(rules.folded)
+                        && snapshot.compareAndSet(null, new Snapshot(rules, Collections.emptyList(), true))) {
+                    NotificationCenter.getInstance(session.account).postNotificationName(NotificationCenter.wegramNewsFollowingChanged);
+                }
+            });
             return;
         }
         AndroidUtilities.runOnUIThread(() -> {

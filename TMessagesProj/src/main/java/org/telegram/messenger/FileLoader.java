@@ -259,6 +259,24 @@ public class FileLoader extends BaseController {
         return Instance[num];
     }
 
+    // Calling the nested class must not start FileLoader's static upload queue.
+    static final class MemoryTrim {
+        private static volatile boolean initialized;
+
+        static void trimInactivePaths() {
+            if (!initialized) return;
+            Utilities.cacheClearQueue.postRunnable(() -> {
+                for (int account = 0; account < UserConfig.MAX_ACCOUNT_COUNT; account++) {
+                    FileLoader loader = getInstanceIfCreated(account);
+                    if (loader != null && account != UserConfig.selectedAccount) {
+                        // Stream URIs may still need parentObjectReferences after a switch.
+                        loader.filePathDatabase.trimPaths();
+                    }
+                }
+            });
+        }
+    }
+
     public FileLoader(int instance) {
         super(instance);
         filePathDatabase = new FilePathDatabase(instance);
@@ -267,6 +285,7 @@ public class FileLoader extends BaseController {
             largeFilesQueue[i] = new FileLoaderPriorityQueue(instance, "largeFilesQueue dc" + (i + 1), FileLoaderPriorityQueue.TYPE_LARGE, fileLoaderQueue);
         }
         dumpFilesQueue();
+        MemoryTrim.initialized = true;
     }
 
     public static void setMediaDirs(SparseArray<File> dirs) {
@@ -1321,10 +1340,20 @@ public class FileLoader extends BaseController {
     protected FileLoadOperation loadStreamFile(final FileLoadOperationStream stream, final TLRPC.Document document, final ImageLocation location, final Object parentObject, final long offset, final boolean priority, int loadingPriority, int cacheType) {
         final CountDownLatch semaphore = new CountDownLatch(1);
         final FileLoadOperation[] result = new FileLoadOperation[1];
-        fileLoaderQueue.postRunnable(() -> {
-            result[0] = loadFileInternal(document, null, null, document == null && location != null ? location.location : null, location, parentObject, document == null && location != null ? "mp4" : null, document == null && location != null ? location.currentSize : 0, loadingPriority, stream, offset, priority, cacheType);
-            semaphore.countDown();
-        });
+        Runnable load = () -> {
+            try {
+                result[0] = loadFileInternal(document, null, null, document == null && location != null ? location.location : null, location, parentObject, document == null && location != null ? "mp4" : null, document == null && location != null ? location.currentSize : 0, loadingPriority, stream, offset, priority, cacheType);
+            } catch (RuntimeException e) {
+                FileLog.e(e, false);
+            } finally {
+                semaphore.countDown();
+            }
+        };
+        if (Thread.currentThread() == fileLoaderQueue) {
+            load.run();
+        } else if (!fileLoaderQueue.postRunnable(load)) {
+            return null;
+        }
         awaitFileLoadOperation(semaphore, true);
         return result[0];
     }

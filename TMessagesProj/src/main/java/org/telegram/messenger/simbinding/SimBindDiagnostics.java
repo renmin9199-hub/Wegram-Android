@@ -67,6 +67,8 @@ final class SimBindDiagnostics {
     private final ArrayList<Entry> queue = new ArrayList<>();
     private boolean loaded;
     private boolean uploading;
+    // All queue access is on stageQueue. A logout deadline may outlive the slot.
+    private long queueGeneration;
     private int retryAt;
     private int floodUntil;
     private boolean loggingOut;
@@ -146,14 +148,18 @@ final class SimBindDiagnostics {
         }
         loggingOut = true;
         enqueue(event);
+        final long generation = queueGeneration;
         final boolean[] done = new boolean[1];
         final Runnable finish = () -> {
             if (done[0]) {
                 return;
             }
             done[0] = true;
-            loggingOut = false;
-            clearQueue();
+            if (generation == queueGeneration) {
+                loggingOut = false;
+                clearQueue();
+            }
+            // The caller separately checks its logout lease before contacting the server.
             proceed.run();
         };
         final int now = ConnectionsManager.getInstance(account).getCurrentTime();
@@ -164,13 +170,13 @@ final class SimBindDiagnostics {
         Utilities.stageQueue.postRunnable(finish, LOGOUT_DEADLINE_MS);
     }
 
-    /** The account is gone (any logout); an explicit logout clears the queue itself after its upload attempt. */
+    /** An explicit logout already copied its events into the outgoing request. */
     void cleanup() {
+        queueGeneration++;
+        uploading = loggingOut = false;
         pendingLogin = null;
         retryAt = floodUntil = 0;
-        if (!loggingOut) {
-            clearQueue();
-        }
+        clearQueue();
     }
 
     // region queue
@@ -292,8 +298,13 @@ final class SimBindDiagnostics {
             offered.add(queue.get(i).event.event_id);
         }
         uploading = true;
+        final long generation = queueGeneration;
         log("upload " + req.events.size());
-        ConnectionsManager.getInstance(account).sendRequest(req, (response, error) -> Utilities.stageQueue.postRunnable(() -> {
+        ConnectionsManager.getInstance(account).sendRequest(req, (response, error) -> {
+            if (generation != queueGeneration) {
+                if (after != null) after.run();
+                return;
+            }
             uploading = false;
             final int now = ConnectionsManager.getInstance(account).getCurrentTime();
             boolean drop = false;
@@ -329,7 +340,7 @@ final class SimBindDiagnostics {
             } else if (drop) {
                 upload();
             }
-        }), ConnectionsManager.RequestFlagFailOnServerErrors);
+        }, ConnectionsManager.RequestFlagFailOnServerErrors);
         return true;
     }
 

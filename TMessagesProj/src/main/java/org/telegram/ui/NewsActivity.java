@@ -64,6 +64,7 @@ import org.telegram.messenger.NotificationCenter;
 import org.telegram.messenger.R;
 import org.telegram.messenger.SharedConfig;
 import org.telegram.messenger.WegramNewsFollowing;
+import org.telegram.tgnet.ConnectionsManager;
 import org.telegram.tgnet.TLObject;
 import org.telegram.tgnet.TLRPC;
 import org.telegram.tgnet.tl.TL_feed;
@@ -305,6 +306,7 @@ public class NewsActivity extends BaseFragment implements MainTabsActivity.TabFr
         getNotificationCenter().addWeakObserver(this, NotificationCenter.wegramNewsFollowingChanged);
         NotificationCenter.getGlobalInstance().addWeakObserver(this, NotificationCenter.reloadInterface);
         if (!withNativeFeeds) return true;
+        getNotificationCenter().addWeakObserver(this, NotificationCenter.didUpdateConnectionState);
         getNotificationCenter().addWeakObserver(this, NotificationCenter.channelNewsUpdated);
         getNotificationCenter().addWeakObserver(this, NotificationCenter.didReceiveNewMessages);
         getNotificationCenter().addWeakObserver(this, NotificationCenter.newsSettingsUpdated);
@@ -321,6 +323,16 @@ public class NewsActivity extends BaseFragment implements MainTabsActivity.TabFr
     }
 
     @Override public void didReceivedNotification(int id, int account, Object... args) {
+        if (destroyed || !sameNewsLogin()) return;
+        if (id == NotificationCenter.didUpdateConnectionState) {
+            if (account == currentAccount && currentAccount == org.telegram.messenger.UserConfig.selectedAccount
+                    && getConnectionsManager().getConnectionState() == ConnectionsManager.ConnectionStateConnected) {
+                for (int page = 0; page < feeds.length; page++) {
+                    if (page != FOLLOWING && feeds[page].error) retryFeed(page);
+                }
+            }
+            return;
+        }
         if (id == NotificationCenter.reloadInterface) {
             if (fragmentView != null && tabs != null) {
                 tabs.removeTabs();
@@ -706,13 +718,13 @@ public class NewsActivity extends BaseFragment implements MainTabsActivity.TabFr
     }
 
     private void setFollowingVisible(boolean visible) {
-        if (followingLoaded == visible) return;
+        if (followingLoaded == visible || visible && !sameNewsLogin()) return;
         followingLoaded = visible;
         if (visible) {
             WegramNewsFollowing.load(currentAccount);
             updateFollowing();
         } else {
-            WegramNewsFollowing.unload(currentAccount);
+            WegramNewsFollowing.unload(currentAccount, followingOwner, followingSession);
             FeedState state = feeds[FOLLOWING];
             state.items.clear();
             state.messageKeys.clear();
@@ -735,6 +747,19 @@ public class NewsActivity extends BaseFragment implements MainTabsActivity.TabFr
                 }).create());
     }
 
+    private void retryFeed(int page) {
+        if (destroyed || !sameNewsLogin()) return;
+        if (page == FOLLOWING) {
+            if (followingLoaded && WegramNewsFollowing.loadState(currentAccount) == WegramNewsFollowing.LoadState.FAILED) {
+                WegramNewsFollowing.load(currentAccount);
+                updateFollowing();
+            }
+            return;
+        }
+        FeedState state = feeds[page];
+        if (state.error && !state.loading) loadFeed(page, state.retryRefresh);
+    }
+
     private UniversalRecyclerView createFeedList(Context context, int page) {
         FeedState state = feeds[page];
         FeedList list = new FeedList(context, page, (items, adapter) -> {
@@ -750,7 +775,15 @@ public class NewsActivity extends BaseFragment implements MainTabsActivity.TabFr
                         items.add(FeedItemCell.Factory.of(message, state.albums.get(message)));
                     }
                     if (state.items.isEmpty()) {
-                        items.add(UItem.asCenterShadow(WegramUi.text(context, R.string.WgNewsFollowingEmpty)));
+                        WegramNewsFollowing.LoadState loadState = WegramNewsFollowing.loadState(currentAccount);
+                        if (loadState == WegramNewsFollowing.LoadState.LOADING) {
+                            items.add(UItem.asFlicker(-10, FlickerLoadingView.FEED_ITEM));
+                        } else if (loadState == WegramNewsFollowing.LoadState.FAILED) {
+                            items.add(UItem.asCenterShadow(getString(R.string.ErrorOccurred)));
+                            items.add(UItem.asButton(RETRY, getString(R.string.Retry)));
+                        } else {
+                            items.add(UItem.asCenterShadow(WegramUi.text(context, R.string.WgNewsFollowingEmpty)));
+                        }
                     }
                 }
                 return;
@@ -816,7 +849,10 @@ public class NewsActivity extends BaseFragment implements MainTabsActivity.TabFr
                 }
             }
             // Search has no pull-to-refresh spinner, so a new query shows placeholders.
-            if (isFullPageLoading(page)) {
+            if (state.error) {
+                items.add(UItem.asCenterShadow(WegramUi.text(context, R.string.WgNewsNetworkError)));
+                items.add(UItem.asButton(RETRY, getString(R.string.Retry)));
+            } else if (isFullPageLoading(page)) {
                 if (state.loadingView == null) {
                     state.loadingView = new FlickerLoadingView(context, resourceProvider);
                     state.loadingView.setViewType(FlickerLoadingView.FEED_ITEM);
@@ -825,9 +861,6 @@ public class NewsActivity extends BaseFragment implements MainTabsActivity.TabFr
                 items.add(UItem.asFullscreenCustom(state.loadingView, 0, false));
             } else if ((page == SEARCH || !state.refreshing && state.cacheLoaded) && (state.loading || !state.loaded)) {
                 items.add(UItem.asFlicker(-10, FlickerLoadingView.FEED_ITEM));
-            } else if (state.error) {
-                if (state.emptyView == null) state.emptyView = page == SEARCH ? createEmptySearchView(context) : createEmptyFeedView(context, state.caughtUpMessage);
-                items.add(UItem.asFullscreenCustom(state.emptyView, 0, true));
             } else if (page == 1 && feedShown && !state.loading && state.loaded && !hasPostRows(items)) {
                 // [NEWS-SOURCES] every post is left out by the sources choice: Added's empty state
                 if (state.emptyView == null) state.emptyView = createEmptyFeedView(context, state.caughtUpMessage);
@@ -867,7 +900,7 @@ public class NewsActivity extends BaseFragment implements MainTabsActivity.TabFr
             }
             else if (item.id == FOLLOWING_FILTER) showFollowingFilter();
             else if (item.id == FOLLOWING_SETTINGS) openFollowingSettings();
-            else if (item.id == RETRY) loadFeed(page, state.retryRefresh);
+            else if (item.id == RETRY) retryFeed(page);
             else if (item.id == RETRY_CATEGORIES) loadCategories();
         }, (item, view, position, x, y) -> {
             if (view instanceof FeedAdCell) {
@@ -1105,7 +1138,7 @@ public class NewsActivity extends BaseFragment implements MainTabsActivity.TabFr
     }
 
     private void search(String query) {
-        if (query.equals(searchQuery)) return;
+        if (query.equals(searchQuery) && !feeds[SEARCH].error) return;
         searchQuery = query;
         FeedState state = feeds[SEARCH];
         if (searchRunnable != null) AndroidUtilities.cancelRunOnUIThread(searchRunnable);
@@ -1239,9 +1272,10 @@ public class NewsActivity extends BaseFragment implements MainTabsActivity.TabFr
             req.offset_position = refresh ? null : state.offset;
             request = req;
         }
+        final long settingsRevision = NewsSettings.revision(currentAccount);
         int requestId = getConnectionsManager().sendRequest(request, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
             if (destroyed || !allowsNativeNews()) return;
-            if (response instanceof TL_feed.FeedMessages) NewsSettings.apply(currentAccount, followingOwner, followingSession, NewsSettings.settingsOf((TL_feed.FeedMessages) response));
+            if (response instanceof TL_feed.FeedMessages) NewsSettings.applySnapshot(currentAccount, followingOwner, followingSession, settingsRevision, NewsSettings.settingsOf((TL_feed.FeedMessages) response));
             state.loading = false;
             if (state.refreshPending) {
                 state.refreshPending = false;
@@ -1526,9 +1560,9 @@ public class NewsActivity extends BaseFragment implements MainTabsActivity.TabFr
     }
 
     private void collectFollowingNews(TL_feed.ForYouFeed feed) {
-        if (WegramNewsFollowing.getWords(currentAccount).isEmpty()) return;
+        if (destroyed || !sameNewsLogin() || WegramNewsFollowing.getWords(currentAccount).isEmpty()) return;
         HashSet<Long> hiddenChannels = new HashSet<>(NewsSettings.getHiddenChannels(currentAccount));
-        ArrayList<MessageObject> posts = new ArrayList<>();
+        ArrayList<TLRPC.Message> posts = new ArrayList<>();
         for (TL_feed.FeedItem item : feed.items) {
             if (item instanceof TL_feed.TL_feedItemMessage) {
                 addFollowingPost(posts, ((TL_feed.TL_feedItemMessage) item).message, hiddenChannels);
@@ -1541,8 +1575,8 @@ public class NewsActivity extends BaseFragment implements MainTabsActivity.TabFr
     }
 
     private void collectFollowingAdded(TL_feed.TL_feedMessages feed) {
-        if (WegramNewsFollowing.getWords(currentAccount).isEmpty()) return;
-        ArrayList<MessageObject> posts = new ArrayList<>();
+        if (destroyed || !sameNewsLogin() || WegramNewsFollowing.getWords(currentAccount).isEmpty()) return;
+        ArrayList<TLRPC.Message> posts = new ArrayList<>();
         for (TLRPC.Message message : feed.messages) {
             if (message != null && !NewsSettings.isExcludedFromAdded(currentAccount, MessageObject.getDialogId(message))) {
                 addFollowingPost(posts, message, null);
@@ -1551,16 +1585,17 @@ public class NewsActivity extends BaseFragment implements MainTabsActivity.TabFr
         WegramNewsFollowing.acceptNews(currentAccount, followingOwner, followingSession, posts);
     }
 
-    private void addFollowingPost(ArrayList<MessageObject> posts, TLRPC.Message message, HashSet<Long> hiddenChannels) {
+    private void addFollowingPost(ArrayList<TLRPC.Message> posts, TLRPC.Message message, HashSet<Long> hiddenChannels) {
         if (!(message instanceof TLRPC.TL_message) || !(message.peer_id instanceof TLRPC.TL_peerChannel)
                 || (hiddenChannels != null && hiddenChannels.contains(message.peer_id.channel_id))) return;
-        posts.add(new MessageObject(currentAccount, message, false, false));
+        posts.add(message);
     }
 
     private void loadCategories() {
         if (categoriesLoading || destroyed || !withNativeFeeds || !allowsNativeNews()) return;
         categoriesLoading = true;
         categoriesError = false;
+        long revision = NewsSettings.interestsRevision(currentAccount);
         int id = getConnectionsManager().sendRequest(new TL_feed.TL_feed_getInterestCategories(), (response, error) -> AndroidUtilities.runOnUIThread(() -> {
             if (destroyed || !sameNewsLogin()) return;
             categoriesLoading = false;
@@ -1570,7 +1605,7 @@ public class NewsActivity extends BaseFragment implements MainTabsActivity.TabFr
                 return;
             }
             TL_feed.TL_interestCategories result = (TL_feed.TL_interestCategories) response;
-            NewsSettings.setInterests(currentAccount, result);
+            NewsSettings.setInterests(currentAccount, revision, result);
             categories.clear();
             categories.addAll(result.categories);
             // A refresh must not overwrite unsaved edits or an in-flight save.
@@ -2146,19 +2181,30 @@ public class NewsActivity extends BaseFragment implements MainTabsActivity.TabFr
         hint.show();
     }
 
+    private void onInterestsSuperseded() {
+        if (destroyed || !sameNewsLogin()) return;
+        savingCategories = false;
+        TL_feed.TL_interestCategories cached = NewsSettings.getInterests(currentAccount);
+        if (cached != null) {
+            selectedCategories.clear();
+            selectedCategories.addAll(cached.selected);
+            savedCategories.clear();
+            savedCategories.addAll(cached.selected);
+        }
+        update(feeds[0]);
+        updateInterestsButton(false);
+    }
+
     private void saveCategories() {
         if (!sameNewsLogin() || savingCategories || selectedCategories.isEmpty() || selectedCategories.equals(savedCategories)) return;
         savingCategories = true;
         updateInterestsButton(true);
-        TL_feed.TL_feed_setInterestCategories req = new TL_feed.TL_feed_setInterestCategories();
-        req.category_ids.addAll(selectedCategories);
-        int id = getConnectionsManager().sendRequest(req, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
+        NewsSettings.saveInterests(currentAccount, selectedCategories, ok -> {
             if (destroyed || !sameNewsLogin()) return;
             savingCategories = false;
-            if (response instanceof TLRPC.TL_boolTrue) {
+            if (ok) {
                 savedCategories.clear();
-                savedCategories.addAll(req.category_ids);
-                NewsSettings.setSelectedInterests(currentAccount, req.category_ids);
+                savedCategories.addAll(selectedCategories);
                 categoriesSaved = true;
                 for (int i = feeds[0].items.size() - 1; i >= 0; i--) {
                     if (feeds[0].items.get(i) instanceof TL_feed.TL_feedItemInterestCategories) feeds[0].items.remove(i);
@@ -2183,8 +2229,7 @@ public class NewsActivity extends BaseFragment implements MainTabsActivity.TabFr
                 BulletinFactory.of(this).createErrorBulletin(getString(R.string.NewsInterestsError)).show();
             }
             updateInterestsButton(true);
-        }));
-        getConnectionsManager().bindRequestToGuid(id, classGuid);
+        }, this::onInterestsSuperseded);
     }
 
     private void openMessage(int page, MessageObject message) {
@@ -2362,6 +2407,7 @@ public class NewsActivity extends BaseFragment implements MainTabsActivity.TabFr
         prefetches.clear();
         hidePreviewBlur(); // News dropped under its preview (news_feed turned off): the tab bar comes back
         destroyed = true;
+        if (translator != null) translator.destroy();
         AndroidUtilities.cancelRunOnUIThread(telemetryTick);
         timed.close();
         for (FeedReports.Reads r : reads) if (r != null) r.finish();
@@ -2372,6 +2418,7 @@ public class NewsActivity extends BaseFragment implements MainTabsActivity.TabFr
             LaunchActivity.instance.getRootAnimatedInsetsListener().unsubscribeFromWindowInsetsAnimation(this);
         }
         if (searchRunnable != null) AndroidUtilities.cancelRunOnUIThread(searchRunnable);
+        getNotificationCenter().removeObserver(this, NotificationCenter.didUpdateConnectionState);
         getNotificationCenter().removeObserver(this, NotificationCenter.channelNewsUpdated);
         getNotificationCenter().removeObserver(this, NotificationCenter.didReceiveNewMessages);
         getNotificationCenter().removeObserver(this, NotificationCenter.newsSettingsUpdated);
@@ -2405,7 +2452,7 @@ public class NewsActivity extends BaseFragment implements MainTabsActivity.TabFr
         if (page == SEARCH && TextUtils.isEmpty(searchQuery)) return false;
         FeedState state = feeds[page];
         if (page != SEARCH && !state.cacheLoaded) return false;
-        return state.items.isEmpty() && (page == SEARCH || !state.refreshing) && (state.loading || !state.loaded);
+        return !state.error && state.items.isEmpty() && (page == SEARCH || !state.refreshing) && (state.loading || !state.loaded);
     }
 
     /**
@@ -2562,9 +2609,17 @@ public class NewsActivity extends BaseFragment implements MainTabsActivity.TabFr
     }
 
     private void forward(int page, MessageObject message, ArrayList<MessageObject> messages) {
+        android.app.Activity host = getParentActivity();
+        if (destroyed || !sameNewsLogin() || currentAccount != org.telegram.messenger.UserConfig.selectedAccount
+                || host == null || host.isFinishing() || host.isDestroyed() || message == null || message.currentAccount != currentAccount) return;
         TLRPC.Chat chat = getMessagesController().getChat(-message.getDialogId());
         String link = TextUtils.isEmpty(ChatObject.getPublicUsername(chat)) ? null : postLink(message);
-        ShareAlert alert = new ShareAlert(getParentActivity(), messages, null, ChatObject.isChannelAndNotMegaGroup(chat), link, false, resourceProvider);
+        if (messages == null || messages.isEmpty()) return;
+        for (MessageObject item : messages) {
+            if (item == null || item.currentAccount != currentAccount) return;
+        }
+        ShareAlert alert = new ShareAlert(host, this, messages, null, null, ChatObject.isChannelAndNotMegaGroup(chat),
+                link, null, false, false, false, null, resourceProvider);
         // A forward to a chat is the server's to see; a copied link is the client's.
         alert.setDelegate(new ShareAlert.ShareAlertDelegate() {
             @Override public boolean didCopy() {
@@ -4421,6 +4476,7 @@ public class NewsActivity extends BaseFragment implements MainTabsActivity.TabFr
             state.wantsOpenRefresh = true;
             return;
         }
+        if (state.error) return; // Retry the original offset, never replace the current rows with an open refresh.
         if (!hasMessageItems(state)) {
             state.wantsOpenRefresh = false;
             state.lastRefreshTime = System.currentTimeMillis();
@@ -4456,9 +4512,10 @@ public class NewsActivity extends BaseFragment implements MainTabsActivity.TabFr
             req.offset_position = null;
             request = req;
         }
+        final long settingsRevision = NewsSettings.revision(currentAccount);
         int requestId = getConnectionsManager().sendRequest(request, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
             if (destroyed || !allowsNativeNews()) return;
-            if (response instanceof TL_feed.FeedMessages) NewsSettings.apply(currentAccount, followingOwner, followingSession, NewsSettings.settingsOf((TL_feed.FeedMessages) response));
+            if (response instanceof TL_feed.FeedMessages) NewsSettings.applySnapshot(currentAccount, followingOwner, followingSession, settingsRevision, NewsSettings.settingsOf((TL_feed.FeedMessages) response));
             state.openRefreshInFlight = false;
             if (state.loading && state.refreshing) return;
 

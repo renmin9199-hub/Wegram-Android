@@ -147,31 +147,45 @@ public final class ForwardGroups {
     }
 
     private void showReceipt(ForwardReceipt receipt) {
-        if (!active() || ForwardReceipt.latest(account) != receipt) return;
-        ScrollView scroll = new ScrollView(picker.getContext());
-        LinearLayout rows = new LinearLayout(picker.getContext());
-        rows.setOrientation(LinearLayout.VERTICAL);
-        scroll.addView(rows);
-        AlertDialog dialog = new AlertDialog.Builder(picker.getContext(), picker.getResourceProvider())
-            .setTitle(str(R.string.WgReceipt)).setView(scroll).setPositiveButton(s(R.string.OK), (d, i) -> d.dismiss())
-            .setNeutralButton(str(R.string.WgSync), (d, i) -> receipt.sync()).create();
-        dialog.setDismissDialogByButtons(false);
-        Runnable updateRows = () -> {
-            if (active() && dialog.isShowing() && ForwardReceipt.latest(account) == receipt) {
-                fillReceiptRows(receipt, rows, dialog);
-            }
-        };
-        fillReceiptRows(receipt, rows, dialog);
-        if (picker.showDialog(dialog, dismissed -> receipt.removeListener(updateRows)) != null) {
-            receipt.setListener(updateRows);
-            receipt.sync();
-        }
+        showReceipt(picker.getContext(), picker.getResourceProvider(), account, receipt, this::active, picker);
     }
 
-    private void fillReceiptRows(ForwardReceipt receipt, LinearLayout rows, AlertDialog dialog) {
+    // A ShareAlert owns its dialog directly. Calling the underlying fragment's showDialog would dismiss the share sheet.
+    public static AlertDialog showReceipt(Context context, Theme.ResourcesProvider resources, int account,
+            ForwardReceipt receipt, java.util.function.BooleanSupplier active, DialogsActivity picker) {
+        if (receipt == null || !active.getAsBoolean() || ForwardReceipt.latest(account) != receipt) return null;
+        ScrollView scroll = new ScrollView(context);
+        LinearLayout rows = new LinearLayout(context);
+        rows.setOrientation(LinearLayout.VERTICAL);
+        scroll.addView(rows);
+        AlertDialog dialog = new AlertDialog.Builder(context, resources)
+            .setTitle(WegramUi.text(context, R.string.WgReceipt)).setView(scroll).setPositiveButton(LocaleController.getString(R.string.OK), (d, i) -> d.dismiss())
+            .setNeutralButton(WegramUi.text(context, R.string.WgSync), (d, i) -> {
+                if (active.getAsBoolean() && ForwardReceipt.latest(account) == receipt) receipt.sync();
+            }).create();
+        dialog.setDismissDialogByButtons(false);
+        Runnable updateRows = () -> {
+            if (active.getAsBoolean() && dialog.isShowing() && ForwardReceipt.latest(account) == receipt) {
+                fillReceiptRows(account, receipt, rows, dialog, resources, active);
+            }
+        };
+        fillReceiptRows(account, receipt, rows, dialog, resources, active);
+        android.content.DialogInterface.OnDismissListener dismissed = d -> receipt.removeListener(updateRows);
+        if (picker != null) {
+            if (picker.showDialog(dialog, dismissed) == null) return null;
+        } else {
+            dialog.setOnDismissListener(dismissed);
+            dialog.show();
+        }
+        receipt.setListener(updateRows);
+        receipt.sync();
+        return dialog;
+    }
+
+    private static void fillReceiptRows(int account, ForwardReceipt receipt, LinearLayout rows, AlertDialog dialog,
+            Theme.ResourcesProvider resources, java.util.function.BooleanSupplier active) {
         rows.removeAllViews();
-        Context context = picker.getContext();
-        Theme.ResourcesProvider resources = picker.getResourceProvider();
+        Context context = rows.getContext();
         for (Map.Entry<TopicKey,List<ForwardReceipt.Entry>> result : receipt.targets.entrySet()) {
             int sent = 0, failed = 0;
             for (ForwardReceipt.Entry e : result.getValue()) {
@@ -181,8 +195,8 @@ public final class ForwardGroups {
             failed += receipt.localRejectionCount(result.getKey());
             TextView label = new TextView(context);
             int pending = Math.max(receipt.expected, result.getValue().size()) - sent - failed;
-            label.setText(title(result.getKey()) + "\n" + str(R.string.WgSentCount) + " " + sent + "   " +
-                str(R.string.WgRejected) + " " + failed + "   " + str(R.string.WgPending) + " " + pending);
+            label.setText(ForwardGroupStore.title(account, result.getKey()) + "\n" + WegramUi.text(context, R.string.WgSentCount) + " " + sent + "   " +
+                WegramUi.text(context, R.string.WgRejected) + " " + failed + "   " + WegramUi.text(context, R.string.WgPending) + " " + pending);
             label.setTextSize(14);
             label.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
             label.setPadding(AndroidUtilities.dp(24), AndroidUtilities.dp(10), AndroidUtilities.dp(24), AndroidUtilities.dp(10));
@@ -193,7 +207,7 @@ public final class ForwardGroups {
                 index++;
                 if (!e.canRetry()) continue;
                 TextView retry = new TextView(context);
-                retry.setText(str(R.string.WgRetry) + " #" + index + " · " + e.rejection());
+                retry.setText(WegramUi.text(context, R.string.WgRetry) + " #" + index + " · " + e.rejection());
                 retry.setTextSize(14);
                 retry.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
                 retry.setPadding(AndroidUtilities.dp(24), AndroidUtilities.dp(10), AndroidUtilities.dp(24), AndroidUtilities.dp(10));
@@ -202,9 +216,9 @@ public final class ForwardGroups {
                         null, ThemeBind.of(Theme.key_dialogButtonSelector), resources);
                 rows.addView(retry, LinearLayout.LayoutParams.MATCH_PARENT, AndroidUtilities.dp(48));
                 retry.setOnClickListener(v -> {
-                    if (!active() || !dialog.isShowing() || !e.canRetry()) return;
+                    if (!active.getAsBoolean() || !dialog.isShowing() || ForwardReceipt.latest(account) != receipt || !e.canRetry()) return;
                     AlertsCreator.ensurePaidMessageConfirmation(account, result.getKey().dialogId, 1, payStars -> {
-                        if (active() && dialog.isShowing()) receipt.retry(e, payStars);
+                        if (active.getAsBoolean() && dialog.isShowing() && ForwardReceipt.latest(account) == receipt) receipt.retry(e, payStars);
                     });
                 });
             }

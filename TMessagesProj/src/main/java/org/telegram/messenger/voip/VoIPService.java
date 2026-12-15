@@ -34,7 +34,6 @@ import android.bluetooth.BluetoothProfile;
 import android.content.BroadcastReceiver;
 import android.content.ComponentName;
 import android.content.Context;
-import android.content.ContextWrapper;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.SharedPreferences;
@@ -819,6 +818,11 @@ public class VoIPService extends Service implements SensorEventListener, AudioMa
 	@SuppressLint({"MissingPermission", "InlinedApi"})
 	@Override
 	public int onStartCommand(Intent intent, int flags, int startId) {
+		if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !foregroundStarted) {
+			// onCreate could not promote this service. Do not use the microphone or camera.
+			stopSelf(startId);
+			return START_NOT_STICKY;
+		}
 		if (sharedInstance != null) {
 			if (BuildVars.LOGS_ENABLED) {
 				FileLog.e("Tried to start the VoIP service when it's already started");
@@ -908,7 +912,7 @@ public class VoIPService extends Service implements SensorEventListener, AudioMa
 		}
 
 		if (videoCall) {
-			if (Build.VERSION.SDK_INT < 23 || checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+			if (prepareCameraForeground()) {
 				captureDevice[CAPTURE_DEVICE_CAMERA] = NativeInstance.createVideoCapturer(localSink[CAPTURE_DEVICE_CAMERA], isFrontFaceCamera ? 1 : 0);
 				if (chatID != 0) {
 					videoState[CAPTURE_DEVICE_CAMERA] = Instance.VIDEO_STATE_PAUSED;
@@ -1305,6 +1309,7 @@ public class VoIPService extends Service implements SensorEventListener, AudioMa
 		if (tgVoip[CAPTURE_DEVICE_CAMERA] == null) {
 			return;
 		}
+		if (!screencast && !prepareCameraForeground()) return;
 		if (!screencast && captureDevice[CAPTURE_DEVICE_CAMERA] != 0) {
 			tgVoip[CAPTURE_DEVICE_CAMERA].setupOutgoingVideoCreated(captureDevice[CAPTURE_DEVICE_CAMERA]);
 		} else {
@@ -1331,7 +1336,12 @@ public class VoIPService extends Service implements SensorEventListener, AudioMa
 	public void createCaptureDevice(boolean screencast) {
 		if (screencast) {
 			gotMediaProjection = true;
-			updateCurrentForegroundType();
+			if (!refreshForegroundType()) {
+				gotMediaProjection = false;
+				return;
+			}
+		} else if (!prepareCameraForeground()) {
+			return;
 		}
 
 		int index = screencast ? CAPTURE_DEVICE_SCREEN : CAPTURE_DEVICE_CAMERA;
@@ -1409,9 +1419,12 @@ public class VoIPService extends Service implements SensorEventListener, AudioMa
 			NativeInstance.destroyVideoCapturer(captureDevice[CAPTURE_DEVICE_CAMERA]);
 			captureDevice[CAPTURE_DEVICE_CAMERA] = 0;
 		}
+		cameraRequested = false;
+		updateCurrentForegroundType();
 	}
 
 	public void setVideoState(boolean screencast, int state) {
+		if (!screencast && state == Instance.VIDEO_STATE_ACTIVE && !prepareCameraForeground()) return;
 		int index = screencast ? CAPTURE_DEVICE_SCREEN : CAPTURE_DEVICE_CAMERA;
 		int trueIndex = groupCall != null ? index : CAPTURE_DEVICE_CAMERA;
 		if (tgVoip[trueIndex] == null) {
@@ -3765,7 +3778,7 @@ public class VoIPService extends Service implements SensorEventListener, AudioMa
 				videoState[CAPTURE_DEVICE_CAMERA] = Instance.VIDEO_STATE_INACTIVE;
 			}
 			if (!isOutgoing) {
-				if (videoCall && (Build.VERSION.SDK_INT < 23 || checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED)) {
+				if (videoCall && prepareCameraForeground()) {
 					captureDevice[CAPTURE_DEVICE_CAMERA] = NativeInstance.createVideoCapturer(localSink[CAPTURE_DEVICE_CAMERA], isFrontFaceCamera ? 1 : 0);
 					videoState[CAPTURE_DEVICE_CAMERA] = Instance.VIDEO_STATE_ACTIVE;
 				} else {
@@ -4327,22 +4340,12 @@ public class VoIPService extends Service implements SensorEventListener, AudioMa
 			builder.setLargeIcon(photo);
 		}
 		try {
-			if (foregroundStarted) {
-				try {
-					stopForeground(true);
-				} catch (Exception e) {
-					FileLog.e(e);
-				}
-			}
-			foregroundStarted = true;
-			if (Build.VERSION.SDK_INT >= 33) {
-				startForeground(foregroundId = ID_ONGOING_CALL_NOTIFICATION, foregroundNotification = builder.getNotification(), lastForegroundType = getCurrentForegroundType());
-			} else {
-				startForeground(foregroundId = ID_ONGOING_CALL_NOTIFICATION, foregroundNotification = builder.getNotification());
-			}
-		} catch (Exception e) {
+			setCallForeground(ID_ONGOING_CALL_NOTIFICATION, builder.getNotification(), getCurrentForegroundType());
+		} catch (RuntimeException e) {
 			if (photo != null && e instanceof IllegalArgumentException) {
 				showNotification(name, null);
+			} else {
+				FileLog.e(e);
 			}
 		}
 	}
@@ -4560,7 +4563,7 @@ public class VoIPService extends Service implements SensorEventListener, AudioMa
 			am.abandonAudioFocus(this);
 		}
 
-		if (USE_CONNECTION_SERVICE) {
+		if (USE_CONNECTION_SERVICE && currentAccount >= 0) {
 			if (!didDeleteConnectionServiceContact) {
 				ContactsController.getInstance(currentAccount).deleteConnectionServiceContact();
 			}
@@ -4605,6 +4608,9 @@ public class VoIPService extends Service implements SensorEventListener, AudioMa
 	}
 
 	public void acceptIncomingCall() {
+		// Request the video type while the answer action is foreground-eligible,
+		// before asynchronous call negotiation can move the UI to the background.
+		if (videoCall && Build.VERSION.SDK_INT >= 33) cameraRequested = true;
 		updateCurrentForegroundType();
 		MessagesController.getInstance(currentAccount).ignoreSetOnline = false;
 		stopRinging();
@@ -5023,24 +5029,14 @@ public class VoIPService extends Service implements SensorEventListener, AudioMa
 				} else {
 					bldr.setSmallIcon(R.drawable.call);
 				}
-				foregroundStarted = true;
-				if (Build.VERSION.SDK_INT >= 33) {
-					startForeground(foregroundId = ID_ONGOING_CALL_NOTIFICATION, foregroundNotification = bldr.build(), lastForegroundType = getCurrentForegroundType());
-				} else {
-					startForeground(foregroundId = ID_ONGOING_CALL_NOTIFICATION, foregroundNotification = bldr.build());
-				}
+				setCallForeground(ID_ONGOING_CALL_NOTIFICATION, bldr.build(), getCurrentForegroundType());
 			} else {
 				NotificationsController.checkOtherNotificationsChannel();
 				Notification.Builder bldr = new Notification.Builder(this, NotificationsController.OTHER_NOTIFICATIONS_CHANNEL)
 						.setContentTitle(LocaleController.getString(R.string.VoipCallEnded))
 						.setShowWhen(false);
 				bldr.setSmallIcon(R.drawable.call);
-				foregroundStarted = true;
-				if (Build.VERSION.SDK_INT >= 33) {
-					startForeground(foregroundId = ID_ONGOING_CALL_NOTIFICATION, foregroundNotification = bldr.build(), lastForegroundType = getCurrentForegroundType());
-				} else {
-					startForeground(foregroundId = ID_ONGOING_CALL_NOTIFICATION, foregroundNotification = bldr.build());
-				}
+				setCallForeground(ID_ONGOING_CALL_NOTIFICATION, bldr.build(), getCurrentForegroundType());
 			}
 		}
 	}
@@ -5643,12 +5639,7 @@ public class VoIPService extends Service implements SensorEventListener, AudioMa
 			builder.addAction(R.drawable.call, answerTitle, answerPendingIntent);
 			incomingNotification = builder.getNotification();
 		}
-		foregroundStarted = true;
-		if (Build.VERSION.SDK_INT >= 33) {
-			startForeground(foregroundId = ID_INCOMING_CALL_NOTIFICATION, foregroundNotification = incomingNotification, lastForegroundType = getCurrentForegroundType());
-		} else {
-			startForeground(foregroundId = ID_INCOMING_CALL_NOTIFICATION, foregroundNotification = incomingNotification);
-		}
+		if (!setCallForeground(ID_INCOMING_CALL_NOTIFICATION, incomingNotification, getCurrentForegroundType())) return;
 		startRingtoneAndVibration();
 	}
 
@@ -5657,42 +5648,58 @@ public class VoIPService extends Service implements SensorEventListener, AudioMa
 	private Notification foregroundNotification;
 	private int lastForegroundType;
 	private boolean gotMediaProjection;
+	private boolean cameraRequested;
 
 	private int getCurrentForegroundType() {
-		return getCurrentForegroundType(this, gotMediaProjection);
-	}
-	private static int getCurrentForegroundType(ContextWrapper context, boolean gotMediaProjection) {
-		if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
-			return (
-				ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA |
-				ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE |
-				ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION |
-				ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
-			);
-		}
-		int type = 0;
-		if (context.checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+		if (Build.VERSION.SDK_INT < 33) return 0;
+		int type = ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK;
+		if (cameraRequested && checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
 			type |= ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA;
 		}
-		if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+		if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
 			type |= ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE;
 		}
 		if (gotMediaProjection) {
 			type |= ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION;
 		}
-		type |= ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK;
 		return type;
 	}
 
-	public void updateCurrentForegroundType() {
-		if (lastForegroundType != getCurrentForegroundType() && foregroundStarted) {
-			stopForeground(true);
+	private boolean setCallForeground(int id, Notification notification, int type) {
+		try {
 			if (Build.VERSION.SDK_INT >= 33) {
-				startForeground(foregroundId, foregroundNotification, lastForegroundType = getCurrentForegroundType());
+				startForeground(id, notification, type);
 			} else {
-				startForeground(foregroundId, foregroundNotification);
+				startForeground(id, notification);
 			}
+		} catch (SecurityException | IllegalStateException e) {
+			FileLog.e(e);
+			return false;
 		}
+		foregroundStarted = true;
+		foregroundId = id;
+		foregroundNotification = notification;
+		lastForegroundType = type;
+		return true;
+	}
+
+	private boolean prepareCameraForeground() {
+		if (Build.VERSION.SDK_INT >= 23 && checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) return false;
+		cameraRequested = true;
+		if (refreshForegroundType()) return true;
+		cameraRequested = false;
+		return false;
+	}
+
+	private boolean refreshForegroundType() {
+		if (!foregroundStarted) return true;
+		int type = getCurrentForegroundType();
+		// Re-promote in place. A rejected change must leave the ongoing call intact.
+		return lastForegroundType == type || setCallForeground(foregroundId, foregroundNotification, type);
+	}
+
+	public void updateCurrentForegroundType() {
+		refreshForegroundType();
 	}
 
 	private void callFailed(String error) {

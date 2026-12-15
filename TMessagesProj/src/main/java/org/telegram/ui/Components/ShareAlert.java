@@ -166,6 +166,8 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
     private FrameLayout pickerBottom;
     private float sheetBackgroundTop; // inner top of the sheet background, in containerView coordinates
     private final boolean messageForwarding;
+    private final BaseFragment targetGroupHost;
+    private AlertDialog targetReceiptDialog;
     private View bottomFadeView;
     private FrameLayout pickerBottomLayout;
     private LinearLayout linkContainer;
@@ -406,11 +408,18 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
         this(context, fragment, messages, text, text2, channel, copyLink, copyLink2, fullScreen, forCall, false, null, null);
     }
 
-    public ShareAlert(final Context context, ChatActivity fragment, ArrayList<MessageObject> messages, final String text, final String text2, boolean channel, final String copyLink, final String copyLink2, boolean fullScreen, boolean forCall, boolean includeStory, Integer video_timestamp, Theme.ResourcesProvider theme) {
+    public ShareAlert(final Context context, BaseFragment fragment, ArrayList<MessageObject> messages, final String text, final String text2, boolean channel, final String copyLink, final String copyLink2, boolean fullScreen, boolean forCall, boolean includeStory, Integer video_timestamp, Theme.ResourcesProvider theme) {
         super(context, true, theme);
         AndroidUtilities.enableEdgeToEdge(getWindow());
         darkTheme = forCall;
-        messageForwarding = fragment != null && messages != null && !messages.isEmpty() && text == null && text2 == null && !forCall;
+        if (fragment != null) {
+            currentAccount = fragment.getCurrentAccount();
+        } else if (messages != null && !messages.isEmpty() && messages.get(0) != null) {
+            currentAccount = messages.get(0).currentAccount;
+        }
+        // PhotoViewer also sets forCall for its dark palette. Call invites carry links, not message objects.
+        messageForwarding = hasForwardingMessages(currentAccount, messages);
+        targetGroupHost = fragment;
 
         iBlur3SourceColor = glassEngine.createThemedColorSource(() -> getThemedColor(Theme.key_windowBackgroundWhite));
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && SharedConfig.chatBlurEnabled()) {
@@ -468,10 +477,7 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
 
         iBlur3SourceColor.setColor(getThemedColor(Theme.key_windowBackgroundWhite));
 
-        parentFragment = fragment;
-        if (fragment != null) {
-            currentAccount = fragment.getCurrentAccount();
-        }
+        parentFragment = fragment instanceof ChatActivity ? (ChatActivity) fragment : null;
         if (messageForwarding) {
             targetGroupStore = new ForwardGroupStore(currentAccount);
             targetGroupPicker = new ForwardGroupTargets(new ForwardGroupTargets.Picker() {
@@ -2000,13 +2006,29 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
         bulletin.show();
     }
 
+    private static boolean hasForwardingMessages(int account, List<MessageObject> messages) {
+        if (messages == null || messages.isEmpty()) return false;
+        for (MessageObject message : messages) {
+            if (message == null || message.currentAccount != account) return false;
+        }
+        return true;
+    }
+
     private boolean hasTargetGroupEntry() {
         return targetGroupStore != null && targetGroupStore.isActive();
     }
 
     private boolean canUseTargetGroups() {
-        return hasTargetGroupEntry() && !parentFragment.isFinished && isShowing() && !isDismissed();
+        return hasTargetGroupEntry() && isShowing() && !isDismissed()
+                && (targetGroupHost == null || !targetGroupHost.isFinished && targetGroupHost.getCurrentAccount() == currentAccount);
     }
+
+    private BaseFragment targetGroupManagerHost() {
+        BaseFragment host = targetGroupHost != null ? targetGroupHost : LaunchActivity.getLastFragmentIncludeMainTabs();
+        return host != null && !host.isFinished && host.getCurrentAccount() == currentAccount ? host : null;
+    }
+
+    protected void onTargetGroupManagerOpened() {}
 
     private String targetGroupText(int id) {
         return WegramStrings.getString(getContext(), id);
@@ -2146,6 +2168,7 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
     }
 
     private boolean recheckGroupSelection() {
+        if (messageForwarding && !canUseTargetGroups()) return false;
         if (targetGroupPicker != null && targetGroupPicker.isApplying()) {
             BulletinFactory.of(bulletinContainer, resourcesProvider).createSimpleBulletin(R.raw.chats_infotip,
                     LocaleController.getString(R.string.Loading)).show();
@@ -2153,9 +2176,6 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
         }
         if (groupAddedDialogs.isEmpty()) {
             return true;
-        }
-        if (!canUseTargetGroups()) {
-            return false;
         }
         ArrayList<String> errors = new ArrayList<>();
         for (Iterator<Long> it = groupAddedDialogs.iterator(); it.hasNext(); ) {
@@ -2193,7 +2213,9 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
         List<ForwardGroupStore.Group> groups = targetGroupStore.list();
         ArrayList<CharSequence> labels = new ArrayList<>();
         boolean canSave = !currentGroupSelection().isEmpty();
-        int[] icons = new int[groups.size() + (canSave ? 2 : 1)];
+        final BaseFragment manager = targetGroupManagerHost();
+        final ForwardReceipt receipt = ForwardReceipt.latest(currentAccount);
+        int[] icons = new int[groups.size() + (canSave ? 1 : 0) + (manager != null ? 1 : 0) + (receipt != null ? 1 : 0)];
         for (ForwardGroupStore.Group group : groups) {
             icons[labels.size()] = R.drawable.msg_folders;
             labels.add(group.name + "  ·  " + group.targets.size());
@@ -2203,8 +2225,17 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
             icons[labels.size()] = R.drawable.msg_addfolder;
             labels.add(targetGroupText(R.string.WgSaveGroup));
         }
-        icons[labels.size()] = R.drawable.msg_settings_old;
-        labels.add(targetGroupText(R.string.WgTargetGroupManagement));
+        int manageIndex = manager == null ? -1 : labels.size();
+        if (manager != null) {
+            icons[labels.size()] = R.drawable.msg_settings_old;
+            labels.add(targetGroupText(R.string.WgTargetGroupManagement));
+        }
+        int receiptIndex = receipt == null ? -1 : labels.size();
+        if (receipt != null) {
+            icons[labels.size()] = R.drawable.msg_folders_read;
+            labels.add(targetGroupText(R.string.WgReceipt));
+        }
+        if (labels.isEmpty()) return;
 
         ForwardGroups.createPickerSheet(getContext(), resourcesProvider, targetGroupText(R.string.WgMyTargetGroups),
                 labels.toArray(new CharSequence[0]), icons, index -> {
@@ -2218,8 +2249,13 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
                         }
                     } else if (index == saveIndex) {
                         saveTargetGroup();
-                    } else if (parentFragment.presentFragment(new WegramForwardGroupsActivity(currentAccount))) {
+                    } else if (index == receiptIndex && receipt != null) {
+                        targetReceiptDialog = ForwardGroups.showReceipt(getContext(), resourcesProvider, currentAccount,
+                                receipt, this::canUseTargetGroups, null);
+                    } else if (index == manageIndex && manager != null && manager == targetGroupManagerHost()
+                            && manager.presentFragment(new WegramForwardGroupsActivity(currentAccount))) {
                         dismiss();
+                        onTargetGroupManagerOpened();
                     }
                 }).show();
     }
@@ -2999,6 +3035,10 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
 
     @Override
     public void dismissInternal() {
+        if (targetReceiptDialog != null) {
+            targetReceiptDialog.dismiss();
+            targetReceiptDialog = null;
+        }
         super.dismissInternal();
         if (commentTextView != null) {
             commentTextView.onDestroy();
@@ -3399,7 +3439,7 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
             View view;
             switch (viewType) {
                 case 0: {
-                    view = new ShareDialogCell(context, ShareDialogCell.TYPE_SHARE, resourcesProvider) {
+                    view = new ShareDialogCell(context, ShareDialogCell.TYPE_SHARE, resourcesProvider, currentAccount) {
                         @Override
                         protected String repostToCustomName() {
                             if (includeStoryFromMessage) {
@@ -3412,7 +3452,7 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
                     break;
                 }
                 case VIEW_TYPE_TARGET_GROUPS:
-                    view = new ShareDialogCell(context, ShareDialogCell.TYPE_ACTION, resourcesProvider);
+                    view = new ShareDialogCell(context, ShareDialogCell.TYPE_ACTION, resourcesProvider, currentAccount);
                     view.setLayoutParams(new RecyclerView.LayoutParams(RecyclerView.LayoutParams.MATCH_PARENT, dp(100)));
                     view.setOnClickListener(v -> showTargetGroups());
                     break;
@@ -3705,14 +3745,17 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
                             }
                             for (int a = 0; a < search.length; a++) {
                                 String q = search[a];
-                                if (note instanceof String && (((String) note).toLowerCase().contains(q) || name.contains(q)) || name.startsWith(q) || name.contains(" " + q) || tName != null && (tName.startsWith(q) || tName.contains(" " + q))) {
+                                int noteMatch = note instanceof String && !q.isEmpty() ? AndroidUtilities.indexOfIgnoreCase((String) note, q) : -1;
+                                if (noteMatch >= 0 || note instanceof String && name.contains(q) || name.startsWith(q) || name.contains(" " + q) || tName != null && (tName.startsWith(q) || tName.contains(" " + q))) {
                                     NativeByteBuffer data = cursor.byteBufferValue(0);
                                     if (data != null) {
                                         TLRPC.Chat chat = TLRPC.Chat.TLdeserialize(data, data.readInt32(false), false);
                                         data.reuse();
                                         if (!(chat == null || ChatObject.isNotInChat(chat) || ChatObject.isChannel(chat) && !chat.creator && (chat.admin_rights == null || !chat.admin_rights.post_messages) && !chat.megagroup)) {
                                             DialogSearchResult dialogSearchResult = dialogsResult.get(-chat.id);
-                                            dialogSearchResult.name = AndroidUtilities.generateSearchName(chat.title, null, q);
+                                            dialogSearchResult.name = noteMatch >= 0 && ChatObject.isChannelAndNotMegaGroup(chat) && !chat.monoforum
+                                                    ? new MessagesStorage.ChannelNoteTitle(owner, chat, (String) note, noteMatch, q.length())
+                                                    : AndroidUtilities.generateSearchName(chat.title, null, q);
                                             dialogSearchResult.object = chat;
                                             dialogSearchResult.dialog.id = -chat.id;
                                             resultCount++;
@@ -3976,12 +4019,12 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
             View view;
             switch (viewType) {
                 case 5: {
-                    view = new ShareDialogCell(context, ShareDialogCell.TYPE_SHARE, resourcesProvider);
+                    view = new ShareDialogCell(context, ShareDialogCell.TYPE_SHARE, resourcesProvider, currentAccount);
                     view.setLayoutParams(new RecyclerView.LayoutParams(RecyclerView.LayoutParams.MATCH_PARENT, dp(100)));
                     break;
                 }
                 case 0: {
-                    view = new ProfileSearchCell(context, resourcesProvider).useCustomPaints().showPremiumBlock(true);
+                    view = new ProfileSearchCell(context, currentAccount, resourcesProvider).useCustomPaints().showPremiumBlock(true);
                     break;
                 }
                 default:
@@ -4148,6 +4191,7 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
                 if (position < searchResult.size()) {
                     DialogSearchResult result = (DialogSearchResult) searchResult.get(position);
                     id = result.dialog.id;
+                    object = result.object;
                     name = result.name;
                 } else {
                     position -= searchResult.size();

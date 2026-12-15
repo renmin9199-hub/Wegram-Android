@@ -1374,7 +1374,9 @@ public class SecretChatHelper extends BaseController {
             return;
         }
 
+        final LocalAccountSession login = LocalAccountSession.capture(currentAccount);
         getMessagesStorage().getStorageQueue().postRunnable(() -> {
+            if (!login.isCurrent()) return;
             try {
                 long sSeqLong = startSeq;
                 if (encryptedChat.admin_id == getUserConfig().getClientUserId() && (sSeqLong & 1L) == 0L) {
@@ -1433,6 +1435,7 @@ public class SecretChatHelper extends BaseController {
                 }
                 cursor.dispose();
 
+                if (!login.isCurrent()) return;
                 if (messagesToResend.size() != 0) {
                     for (int i = 0; i < messagesToResend.size(); i++) {
                         int seq = messagesToResend.keyAt(i);
@@ -1445,6 +1448,7 @@ public class SecretChatHelper extends BaseController {
                 encryptedChats.add(encryptedChat);
 
                 AndroidUtilities.runOnUIThread(() -> {
+                    if (!login.isCurrent()) return;
                     for (int i = 0; i < messages.size(); i++) {
                         TLRPC.Message message = messages.get(i);
                         MessageObject messageObject = new MessageObject(currentAccount, message, false, true);
@@ -1453,7 +1457,8 @@ public class SecretChatHelper extends BaseController {
                     }
                 });
 
-                getSendMessagesHelper().processUnsentMessages(messages, null, new ArrayList<>(), new ArrayList<>(), encryptedChats);
+                if (!login.isCurrent()) return;
+                getSendMessagesHelper().processUnsentMessages(login, messages, null, new ArrayList<>(), new ArrayList<>(), encryptedChats);
                 getMessagesStorage().getDatabase().executeFast(String.format(Locale.US, "REPLACE INTO requested_holes VALUES(%d, %d, %d)", encryptedChat.id, sSeq, safeEndSeq)).stepThis().dispose();
             } catch (Exception e) {
                 FileLog.e(e);

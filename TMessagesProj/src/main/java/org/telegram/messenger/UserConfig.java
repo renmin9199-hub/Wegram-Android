@@ -35,7 +35,7 @@ public class UserConfig extends BaseController {
     private final Object sync = new Object();
     private final Object localSettingsLock = new Object();
     private String notificationSessionId;
-    private long localDataSession = 1;
+    private volatile long localDataSession = 1;
     private volatile boolean configLoaded;
     private boolean accountStartupPending;
     private TLRPC.User currentUser;
@@ -329,6 +329,11 @@ public class UserConfig extends BaseController {
         }
     }
 
+    /** Includes the signed-out phase. Network callbacks must not take sync under the logout lock. */
+    public long getSessionGeneration() {
+        return localDataSession;
+    }
+
     /** Returns the in-process login generation for this owner, or zero if the slot belongs to someone else. */
     public long getLocalDataSession(long owner) {
         synchronized (sync) {
@@ -587,6 +592,36 @@ public class UserConfig extends BaseController {
         }
     }
 
+    /** Only an uninterrupted login can carry legacy slot preferences to an owner. */
+    void migratePresentationSettings(long owner, long session, SharedPreferences settings) {
+        synchronized (sync) {
+            if (session == 0 || getLocalDataSession(owner) != session || freshLogin
+                    || settings.contains("presentation_migrated_v1")) return;
+            SharedPreferences old = ApplicationLoader.applicationContext.getSharedPreferences(
+                    currentAccount == 0 ? "mainconfig" : "mainconfig" + currentAccount, Context.MODE_PRIVATE);
+            SharedPreferences.Editor editor = settings.edit();
+            for (String key : new String[]{"story_privacy2", "story_period", "translate_button", "translate_chat_button"}) {
+                if (settings.contains(key) || !old.contains(key)) continue;
+                try {
+                    if ("story_privacy2".equals(key)) {
+                        String privacy = old.getString(key, null);
+                        if (privacy != null && !privacy.isEmpty()) editor.putString(key, privacy);
+                    } else if ("story_period".equals(key)) {
+                        // Older recorders wrote account zero's duration globally.
+                        if (currentAccount != 0 || getActivatedAccountsCount() == 1) {
+                            editor.putInt(key, old.getInt(key, 86400));
+                        }
+                    } else {
+                        editor.putBoolean(key, old.getBoolean(key, false));
+                    }
+                } catch (ClassCastException malformed) {
+                    // A damaged setting must not discard the other preferences.
+                }
+            }
+            editor.putBoolean("presentation_migrated_v1", true).apply();
+        }
+    }
+
     public int getSecretWebpagePreview() {
         synchronized (sync) {
             if (currentUser == null) return 2;
@@ -677,6 +712,14 @@ public class UserConfig extends BaseController {
     }
 
     public void clearConfig() {
+        // Push revocation can clear the slot before MessagesController sees the logout.
+        // Confirmed account deletion uses its own path and must not recreate owner settings.
+        long owner = getClientUserId();
+        if (owner > 0) {
+            ConnectionsManager connection = ConnectionsManager.getInstanceIfCreated(currentAccount);
+            int now = connection == null ? 0 : connection.getCurrentTime();
+            WegramUnrepliedStore.noteLogout(owner, now > 0 ? now : (int) (System.currentTimeMillis() / 1000));
+        }
         clearConfig(true, 0, null);
     }
 

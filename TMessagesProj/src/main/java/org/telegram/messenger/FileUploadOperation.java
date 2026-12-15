@@ -8,7 +8,6 @@
 
 package org.telegram.messenger;
 
-import android.annotation.SuppressLint;
 import android.content.SharedPreferences;
 import android.util.Log;
 import android.util.SparseArray;
@@ -20,9 +19,7 @@ import org.telegram.tgnet.TLObject;
 import org.telegram.tgnet.TLRPC;
 
 import java.io.File;
-import java.io.FileDescriptor;
 import java.io.RandomAccessFile;
-import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.Arrays;
 
@@ -327,27 +324,14 @@ public class FileUploadOperation {
             started = true;
             if (stream == null) {
                 File cacheFile = new File(uploadingFilePath);
-//                if (AndroidUtilities.isInternalUri(Uri.fromFile(cacheFile))) {
-//                    throw new FileLog.IgnoreSentException("trying to upload internal file");
-//                }
                 stream = new RandomAccessFile(cacheFile, "r");
-                boolean isInternalFile = false;
-                try {
-                    @SuppressLint("DiscouragedPrivateApi") Method getInt = FileDescriptor.class.getDeclaredMethod("getInt$");
-                    int fdint = (Integer) getInt.invoke(stream.getFD());
-                    if (AndroidUtilities.isInternalUri(fdint)) {
-                        isInternalFile = true;
-                    }
-                } catch (Throwable e) {
-                    FileLog.e(e);
-                }
-                if (isInternalFile) {
-                    throw new Exception("trying to upload internal file");
+                if (!AndroidUtilities.isSafeMediaFile(stream.getFD())) {
+                    throw new java.io.IOException("Unsafe upload source");
                 }
                 if (estimatedSize != 0) {
                     totalFileSize = estimatedSize;
                 } else {
-                    totalFileSize = cacheFile.length();
+                    totalFileSize = stream.length();
                 }
                 if (!forceSmallFile && totalFileSize > 10 * 1024 * 1024) {
                     isBigFile = true;

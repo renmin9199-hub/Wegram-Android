@@ -21,7 +21,19 @@ public final class WegramMenu {
     static final int PRESET = 1;
     static final int CUSTOM = 2;
     static final int SELECT = 8101;
-    private static final Integer[] preset = {OPTION_EDIT, OPTION_COPY_LINK, OPTION_FORWARD, OPTION_FORWARD_NO_SOURCE, SELECT, OPTION_PIN};
+    private static final Integer[] preset = {OPTION_EDIT, OPTION_COPY_LINK, OPTION_FORWARD, OPTION_FORWARD_NO_SOURCE,
+            SELECT, OPTION_PIN, OPTION_SAVE_TO_GALLERY, OPTION_SAVE_TO_DOWNLOADS_OR_MUSIC,
+            OPTION_ADD_STICKER_TO_FAVORITES, OPTION_ADD_TO_GIFS};
+
+    // Store one preference for each label, while retaining the actual action ID for dispatch.
+    static int preferenceId(int id) {
+        return switch (id) {
+            case OPTION_SAVE_TO_GALLERY2 -> OPTION_SAVE_TO_GALLERY;
+            case OPTION_COPY_PHONE_NUMBER -> OPTION_COPY;
+            case OPTION_SUGGESTION_EDIT_PRICE -> OPTION_EDIT_PRICE;
+            default -> id;
+        };
+    }
 
     private static SharedPreferences prefs() {
         return WegramLocal.settings("message_menu", 0);
@@ -60,7 +72,9 @@ public final class WegramMenu {
     }
 
     static void saveOrder(ArrayList<Integer> favorites) {
-        prefs().edit().putInt("mode", CUSTOM).putString("order", TextUtils.join(",", favorites)).apply();
+        LinkedHashSet<Integer> unique = new LinkedHashSet<>();
+        for (int id : favorites) unique.add(preferenceId(id));
+        prefs().edit().putInt("mode", CUSTOM).putString("order", TextUtils.join(",", unique)).apply();
     }
 
     static void restoreDefaults() {
@@ -72,7 +86,7 @@ public final class WegramMenu {
         LinkedHashSet<Integer> result = new LinkedHashSet<>();
         for (String id : prefs().getString("order", "").split(",")) {
             try {
-                result.add(Integer.valueOf(id));
+                result.add(preferenceId(Integer.parseInt(id)));
             } catch (NumberFormatException ignored) {
             }
         }
@@ -86,7 +100,7 @@ public final class WegramMenu {
         for (String key : prefs().getAll().keySet()) {
             if (!key.startsWith("label_")) continue;
             try {
-                observed.add(Integer.valueOf(key.substring(6)));
+                observed.add(preferenceId(Integer.parseInt(key.substring(6))));
             } catch (NumberFormatException ignored) {
             }
         }
@@ -166,20 +180,25 @@ public final class WegramMenu {
         ArrayList<Integer> positions = new ArrayList<>();
         for (int i = 0; i < options.size(); i++) positions.add(i);
         positions.sort(Comparator.comparingInt(i -> {
-            int rank = preferred.indexOf(options.get(i));
+            int rank = preferred.indexOf(preferenceId(options.get(i)));
             return rank < 0 ? Integer.MAX_VALUE : rank;
         }));
         ArrayList<CharSequence> names = new ArrayList<>(items);
         ArrayList<Integer> ids = new ArrayList<>(options);
         ArrayList<Integer> images = new ArrayList<>(icons);
-        SharedPreferences.Editor editor = prefs().edit();
+        SharedPreferences known = prefs();
+        SharedPreferences.Editor editor = null;
         for (int i = 0; i < positions.size(); i++) {
             int previous = positions.get(i);
             items.set(i, names.get(previous));
             options.set(i, ids.get(previous));
             icons.set(i, images.get(previous));
-            editor.putString("label_" + ids.get(previous), "");
+            String key = "label_" + preferenceId(ids.get(previous));
+            if (!known.contains(key)) {
+                if (editor == null) editor = known.edit();
+                editor.putString(key, "");
+            }
         }
-        editor.apply();
+        if (editor != null) editor.apply();
     }
 }

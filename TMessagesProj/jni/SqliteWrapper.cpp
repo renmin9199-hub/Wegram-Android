@@ -222,16 +222,24 @@ JNIEXPORT void Java_org_telegram_SQLite_SQLiteDatabase_setInterruptOnBusy(JNIEnv
     }
 }
 
-JNIEXPORT jlong Java_org_telegram_SQLite_SQLiteDatabase_opendb(JNIEnv *env, jobject object, jstring fileName, jstring tempDir) {
-    char const *fileNameStr = env->GetStringUTFChars(fileName, 0);
-    char const *tempDirStr = env->GetStringUTFChars(tempDir, 0);
+// Both readers and writers use the same app files directory. SQLite may read
+// this process-wide pointer for the lifetime of any connection; never replace it.
+static bool initTempDirectory(JNIEnv *env, jstring tempDir) {
+    static std::once_flag initialized;
+    std::call_once(initialized, [env, tempDir] {
+        const char *path = env->GetStringUTFChars(tempDir, nullptr);
+        if (path != nullptr) {
+            sqlite3_temp_directory = sqlite3_mprintf("%s", path);
+            env->ReleaseStringUTFChars(tempDir, path);
+        }
+    });
+    return !env->ExceptionCheck();
+}
 
-    if (sqlite3_temp_directory != 0 && strcmp(sqlite3_temp_directory, tempDirStr)) {
-        sqlite3_free(sqlite3_temp_directory);
-    }
-    if (sqlite3_temp_directory == 0) {
-        sqlite3_temp_directory = sqlite3_mprintf("%s", tempDirStr);
-    }
+JNIEXPORT jlong Java_org_telegram_SQLite_SQLiteDatabase_opendb(JNIEnv *env, jobject object, jstring fileName, jstring tempDir) {
+    if (!initTempDirectory(env, tempDir)) return 0;
+    char const *fileNameStr = env->GetStringUTFChars(fileName, 0);
+    if (fileNameStr == nullptr) return 0;
 
     sqlite3 *handle = 0;
     int err = sqlite3_open(fileNameStr, &handle);
@@ -242,16 +250,12 @@ JNIEXPORT jlong Java_org_telegram_SQLite_SQLiteDatabase_opendb(JNIEnv *env, jobj
         // earlier versions so values stored or compared as text do not change.
         sqlite3_db_config(handle, SQLITE_DBCONFIG_FP_DIGITS, 15, (int *) 0);
     }
-    if (fileNameStr != 0) {
-        env->ReleaseStringUTFChars(fileName, fileNameStr);
-    }
-    if (tempDirStr != 0) {
-        env->ReleaseStringUTFChars(tempDir, tempDirStr);
-    }
+    env->ReleaseStringUTFChars(fileName, fileNameStr);
     return (jlong) handle;
 }
 
-JNIEXPORT jlong Java_org_telegram_SQLite_SQLiteDatabase_openReadOnlyDatabase(JNIEnv *env, jclass, jstring fileName) {
+JNIEXPORT jlong Java_org_telegram_SQLite_SQLiteDatabase_openReadOnlyDatabase(JNIEnv *env, jclass, jstring fileName, jstring tempDir) {
+    if (!initTempDirectory(env, tempDir)) return 0;
     const char *path = env->GetStringUTFChars(fileName, nullptr);
     if (path == nullptr) {
         return 0;

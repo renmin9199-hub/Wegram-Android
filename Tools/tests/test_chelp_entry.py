@@ -82,7 +82,8 @@ STUBS = {
         public class AndroidUtilities {
             public static java.util.Set<Runnable> timers = new java.util.HashSet<>();
             public static void runOnUIThread(Runnable r) { r.run(); }
-            public static void runOnUIThread(Runnable r, long delay) { timers.add(r); }
+            public static Runnable spinner;
+            public static void runOnUIThread(Runnable r, long delay) { timers.add(r); if (delay == 250) spinner = r; }
             public static void cancelRunOnUIThread(Runnable r) { timers.remove(r); }
             public static void expire() {
                 Runnable[] pending = timers.toArray(new Runnable[0]); timers.clear();
@@ -255,6 +256,21 @@ STUBS = {
                 public NavigationParams(BaseFragment f) { fragment = f; }
                 public NavigationParams setCheckPresentFromDelegate(boolean value) { return this; }
             }
+        }
+    """,
+    "org/telegram/ui/ActionBar/AlertDialog.java": """
+        package org.telegram.ui.ActionBar;
+        public class AlertDialog {
+            public static final int ALERT_TYPE_SPINNER = 3;
+            public static AlertDialog latest;
+            public boolean visible;
+            public interface OnCancel { void onCancel(Object d); }
+            private OnCancel listener;
+            public AlertDialog(Object context, int type, Object provider) { latest = this; }
+            public void setOnCancelListener(OnCancel listener) { this.listener = listener; }
+            public void show() { visible = true; }
+            public void dismiss() { visible = false; }
+            public void cancel() { listener.onCancel(this); }
         }
     """,
     "org/telegram/ui/ActionBar/BaseFragment.java": """
@@ -761,6 +777,14 @@ public class ChelpEntryHarness {
         ChelpEntry.open(p); tabs.visible = new BaseFragment(); complete(p);
         require(p.presented == 0, "tab switch rejects callback before onPause");
 
+        p = page(9); ChelpEntry.open(p); old = c.sent;
+        require(AndroidUtilities.timers.remove(AndroidUtilities.spinner), "progress is delayed by 250 ms");
+        AndroidUtilities.spinner.run();
+        org.telegram.ui.ActionBar.AlertDialog spinner = org.telegram.ui.ActionBar.AlertDialog.latest;
+        require(spinner.visible, "delayed progress shown");
+        spinner.cancel();
+        c.complete(old, bot(), null);
+        require(!spinner.visible && c.canceled.contains(old) && p.presented == 0, "cancel dismisses progress and ignores late reply");
         p = page(9); ChelpEntry.open(p); old = c.sent; int errors = BulletinFactory.errors;
         AndroidUtilities.expire(); require(c.canceled.contains(old) && BulletinFactory.errors == errors + 1, "offline timeout cancels and reports");
         ChelpEntry.open(p); c.complete(old, bot(), null);
@@ -1004,6 +1028,12 @@ def main():
     assert "getMessagesController().sendBotStart(currentUser, takeBotStartValue());" in chat_source
     print("PASS active account row before account controls, native Start and history/unblock wiring.")
     settings = read_java("SettingsActivity")
+    channel = read_java("WegramSettingsActivity")
+    assert "runOnUIThread(open.showProgress, 250)" in channel
+    assert "if (pendingChannel != open || !canOpenChannel(open)) return;" in channel
+    assert "open.progress.setOnCancelListener" in channel and "cancelRunOnUIThread(open.showProgress)" in channel
+    assert "open.progress.dismiss()" in channel and "open.connections.cancelRequest(open.requestId, true)" in channel
+    assert "WegramServiceDirectoryStore.loadWithPreview(" in read_java("WegramBotBoxActivity")
     assert "CHELP_ROW_ID" not in settings and "ChelpEntry" not in settings, "main settings still contains old bot entry"
     chat_edit = read_java("ChatEditActivity")
     admin = chat_edit.index("infoContainer.addView(adminCell,")

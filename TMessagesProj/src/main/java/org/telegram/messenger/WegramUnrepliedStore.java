@@ -26,11 +26,16 @@ import java.util.concurrent.atomic.AtomicReference;
 public final class WegramUnrepliedStore {
     private static final String VISIBLE = "unreplied_visible";
     private static final String RECONCILE = "unreplied_reconcile";
+    private static final String LOGOUT_DATE = "unreplied_logout_date";
     static final long NO_TRACKING = -1;
     private static final String CREATE_PEERS = "CREATE TABLE unreplied_peer ("
             + "owner_id INTEGER NOT NULL, peer_id INTEGER NOT NULL, incoming_id INTEGER NOT NULL DEFAULT 0, "
             + "incoming_date INTEGER NOT NULL DEFAULT 0, resolved_id INTEGER NOT NULL DEFAULT 0, "
-            + "retracted_through INTEGER NOT NULL DEFAULT 0, retracted_id INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(owner_id, peer_id))";
+            + "retracted_through INTEGER NOT NULL DEFAULT 0, retracted_id INTEGER NOT NULL DEFAULT 0, "
+            + "blocked_before INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(owner_id, peer_id))";
+    private static final String ADD_BLOCK_DATE = "ALTER TABLE unreplied_peer ADD COLUMN blocked_before INTEGER NOT NULL DEFAULT 0";
+    private static final String DISMISS_BLOCKED = "UPDATE unreplied_peer SET resolved_id = MAX(resolved_id, incoming_id, retracted_through, ?), "
+            + "blocked_before = MAX(blocked_before, ?) WHERE owner_id = ? AND peer_id = ?";
     private static final String CREATE_PENDING_INDEX = "CREATE INDEX unreplied_pending ON unreplied_peer "
             + "(owner_id, incoming_date DESC, incoming_id DESC, peer_id) WHERE incoming_id > resolved_id";
     private static final String CREATE_INITIALIZED = "CREATE TABLE unreplied_initialized (owner_id INTEGER PRIMARY KEY)";
@@ -38,14 +43,14 @@ public final class WegramUnrepliedStore {
             + "message_id INTEGER NOT NULL, peer_id INTEGER NOT NULL, PRIMARY KEY(owner_id, message_id))";
     private static final String INSERT_PEER = "INSERT OR IGNORE INTO unreplied_peer (owner_id, peer_id) VALUES (?, ?)";
     private static final String UPDATE_INCOMING = "UPDATE unreplied_peer SET incoming_id = ?, incoming_date = ? "
-            + "WHERE owner_id = ? AND peer_id = ? AND incoming_id < ? AND retracted_through < ?";
+            + "WHERE owner_id = ? AND peer_id = ? AND incoming_id < ? AND retracted_through < ? AND ?2 >= blocked_before";
     private static final String UPDATE_RESOLVED = "UPDATE unreplied_peer SET resolved_id = ? "
             + "WHERE owner_id = ? AND peer_id = ? AND resolved_id < ?";
     private static final String UPDATE_SEEN = UPDATE_RESOLVED + " AND incoming_id >= ?";
     private static final String RETRACT_INCOMING = "UPDATE unreplied_peer SET incoming_id = 0, incoming_date = 0, "
             + "retracted_through = MAX(retracted_through, ?), retracted_id = ? WHERE owner_id = ? AND peer_id = ? AND incoming_id = ?";
     private static final String RECONCILE_PREVIOUS = "UPDATE unreplied_peer SET incoming_id = ?, incoming_date = ? "
-            + "WHERE owner_id = ? AND peer_id = ? AND incoming_id = 0 AND retracted_id = ? AND resolved_id < ?";
+            + "WHERE owner_id = ? AND peer_id = ? AND incoming_id = 0 AND retracted_id = ? AND resolved_id < ? AND ?2 >= blocked_before";
     private static final String SELECT_PENDING = "SELECT peer_id, incoming_id, incoming_date FROM unreplied_peer "
             + "WHERE owner_id = ? AND incoming_id > resolved_id ORDER BY incoming_date DESC, incoming_id DESC, peer_id";
     private static final int PAGE_SIZE = 500;
@@ -80,7 +85,7 @@ public final class WegramUnrepliedStore {
 
         private static final class Database extends SQLiteOpenHelper {
             private Database(Context context) {
-                super(context, "wegram_unreplied.db", null, 2);
+                super(context, "wegram_unreplied.db", null, 3);
                 setWriteAheadLoggingEnabled(true);
             }
 
@@ -92,11 +97,11 @@ public final class WegramUnrepliedStore {
             }
 
             @Override public void onUpgrade(SQLiteDatabase db, int oldVersion, int newVersion) {
-                if (oldVersion == 1 && newVersion == 2) {
-                    db.execSQL(CREATE_OUTGOING);
-                } else {
+                if (oldVersion < 1 || oldVersion > 2 || newVersion != 3) {
                     throw new UnsupportedOperationException("Unsupported unreplied database version");
                 }
+                if (oldVersion == 1) db.execSQL(CREATE_OUTGOING);
+                db.execSQL(ADD_BLOCK_DATE);
             }
         }
 
@@ -250,6 +255,27 @@ public final class WegramUnrepliedStore {
         }
     }
 
+    // The Telegram DB is rebuilt at login. The first local scan can finish before
+    // even one server page arrives, so keep the boundary with the owner's opt-in.
+    static void noteLogout(long owner, int date) {
+        if (owner <= 0 || date <= 0) return;
+        try {
+            SharedPreferences prefs = WegramLocal.settings("chat_behavior", owner);
+            if (prefs.getBoolean(VISIBLE, false)) prefs.edit().putInt(LOGOUT_DATE, date).apply();
+        } catch (RuntimeException error) {
+            FileLog.e(error);
+        }
+    }
+
+    static int logoutDate(long owner) {
+        try {
+            return WegramLocal.settings("chat_behavior", owner).getInt(LOGOUT_DATE, 0);
+        } catch (RuntimeException error) {
+            FileLog.e(error);
+            return 0;
+        }
+    }
+
     public static boolean setVisible(int account, long owner, long session, boolean visible) {
         if (account != UserConfig.selectedAccount || !sameSession(account, owner, session)) return false;
         try {
@@ -259,7 +285,7 @@ public final class WegramUnrepliedStore {
             boolean saved = UserConfig.getInstance(account).runForLocalDataSession(owner, session, () -> {
                 if (account != UserConfig.selectedAccount) return false;
                 if (prefs.getBoolean(VISIBLE, false) != visible) {
-                    SharedPreferences.Editor editor = prefs.edit().putBoolean(VISIBLE, visible);
+                    SharedPreferences.Editor editor = prefs.edit().putBoolean(VISIBLE, visible).remove(LOGOUT_DATE);
                     if (!visible) editor.putBoolean(RECONCILE, true);
                     trackingVersions.incrementAndGet(account);
                     editor.apply();
@@ -361,6 +387,32 @@ public final class WegramUnrepliedStore {
     static void recordInitializationBatch(int account, long owner, long session, long version, List<Event> events,
             Utilities.Callback<Boolean> completion) {
         recordBatch(account, owner, session, version, events, false, completion);
+    }
+
+    record Block(long peer, int topId, int date) {}
+
+    // Unlike a user clearing visible rows, a block must also dismiss unread and
+    // unhydrated rows. Never import the block list for accounts that never opted in.
+    static void dismissBlocked(int account, long owner, long session, List<Block> blocks) {
+        if (blocks.isEmpty() || !sameSession(account, owner, session)
+                || !(preference(owner, VISIBLE) || preference(owner, RECONCILE))) return;
+        writeOwner(account, owner, session, NO_TRACKING, db -> {
+            try (SQLiteStatement insert = db.compileStatement(INSERT_PEER);
+                 SQLiteStatement dismiss = db.compileStatement(DISMISS_BLOCKED)) {
+                for (Block block : blocks) {
+                    if (!MessagesStorage.isOrdinaryPrivateDialog(owner, block.peer)) continue;
+                    insert.bindLong(1, owner);
+                    insert.bindLong(2, block.peer);
+                    insert.executeInsert();
+                    dismiss.bindLong(1, block.topId);
+                    dismiss.bindLong(2, block.date);
+                    dismiss.bindLong(3, owner);
+                    dismiss.bindLong(4, block.peer);
+                    dismiss.executeUpdateDelete();
+                }
+            }
+            return true;
+        }, true, false, null, false);
     }
 
     static void recordDialogPage(int account, long owner, long session, long version,
@@ -601,14 +653,20 @@ public final class WegramUnrepliedStore {
     private static void writeTracked(int account, long owner, long session, long version, TrackedWrite write,
             boolean publish, boolean initialized,
             Utilities.Callback<Boolean> completion) {
+        writeOwner(account, owner, session, version, write, publish, initialized, completion, true);
+    }
+
+    private static void writeOwner(int account, long owner, long session, long version, TrackedWrite write,
+            boolean publish, boolean initialized, Utilities.Callback<Boolean> completion, boolean requireTracking) {
         Storage.QUEUE.execute(() -> {
             boolean result = false;
             try {
-                if (isTrackingVersion(account, owner, session, version)) {
+                if (requireTracking ? isTrackingVersion(account, owner, session, version) : sameSession(account, owner, session)) {
                     SQLiteDatabase db = Storage.db();
                     db.beginTransaction();
                     try {
-                        result = write.run(db) && isTrackingVersion(account, owner, session, version);
+                        result = write.run(db) && (requireTracking ? isTrackingVersion(account, owner, session, version)
+                                : sameSession(account, owner, session));
                         if (result) db.setTransactionSuccessful();
                     } finally {
                         db.endTransaction();

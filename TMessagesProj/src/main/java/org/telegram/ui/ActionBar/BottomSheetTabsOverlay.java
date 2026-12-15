@@ -51,6 +51,7 @@ import androidx.customview.widget.ExploreByTouchHelper;
 import com.google.zxing.common.detector.MathUtils;
 
 import org.telegram.messenger.AndroidUtilities;
+import org.telegram.messenger.FileLog;
 import org.telegram.messenger.R;
 import org.telegram.messenger.Utilities;
 import org.telegram.ui.Components.AnimatedFloat;
@@ -488,7 +489,7 @@ public class BottomSheetTabsOverlay extends View {
                 sheet.getWindowView().post(() -> {
                     openingSheet = null;
                     openingTab = null;
-                    if (!isOpen) {
+                    if (!isOpen && openProgress == 0) {
                         clearTabs();
                     }
                     openingProgress = 0;
@@ -561,7 +562,13 @@ public class BottomSheetTabsOverlay extends View {
                 if (!tab.destroyed && view != null && tab.previewBitmap == null && tab.viewWidth > 0 && tab.viewHeight > 0) {
                     if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
                         renderHardwareViewToBitmap(view, -tab.viewScroll, b -> {
-                            if (!tab.destroyed) tab.previewBitmap = b;
+                            if (b != null) {
+                                if (tab.destroyed || tab.previewBitmap != null) {
+                                    b.recycle(); // This copy was never published to a drawing frame.
+                                } else {
+                                    tab.previewBitmap = b;
+                                }
+                            }
                             sheet.getWindowView().setDrawingFromOverlay(false);
                             sheet.release();
                         });
@@ -570,10 +577,15 @@ public class BottomSheetTabsOverlay extends View {
                         invalidate();
                         return;
                     } else {
-                        tab.previewBitmap = Bitmap.createBitmap(tab.viewWidth, tab.viewHeight, Bitmap.Config.RGB_565);
-                        Canvas canvas = new Canvas(tab.previewBitmap);
-                        canvas.translate(0, -tab.viewScroll);
-                        view.draw(canvas);
+                        Bitmap preview = null;
+                        try {
+                            preview = createPreview(tab.viewWidth, tab.viewHeight, Bitmap.Config.RGB_565);
+                            drawPreview(view, -tab.viewScroll, new Canvas(preview), preview.getWidth(), tab.viewWidth);
+                            tab.previewBitmap = preview;
+                        } catch (RuntimeException | OutOfMemoryError e) {
+                            if (preview != null) preview.recycle();
+                            FileLog.e(e);
+                        }
                     }
                 }
                 sheet.getWindowView().setDrawingFromOverlay(false);
@@ -605,9 +617,17 @@ public class BottomSheetTabsOverlay extends View {
     private Paint blurBitmapPaint;
     private Matrix blurMatrix;
     private void prepareBlur(View view) {
+        if (view.getWidth() < 14 || view.getHeight() < 14) return;
+        boolean wasMakingBlur = AndroidUtilities.makingGlobalBlurBitmap;
         AndroidUtilities.makingGlobalBlurBitmap = true;
-        blurBitmap = AndroidUtilities.makeBlurBitmap(view, 14, 14);
-        AndroidUtilities.makingGlobalBlurBitmap = false;
+        try {
+            blurBitmap = AndroidUtilities.makeBlurBitmap(view, 14, 14);
+        } catch (RuntimeException | OutOfMemoryError e) {
+            FileLog.e(e);
+            return;
+        } finally {
+            AndroidUtilities.makingGlobalBlurBitmap = wasMakingBlur;
+        }
 
         blurBitmapPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         blurBitmapPaint.setShader(blurBitmapShader = new BitmapShader(blurBitmap, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP));
@@ -621,7 +641,12 @@ public class BottomSheetTabsOverlay extends View {
     private final ArrayList<TabPreview> tabs = new ArrayList<>();
     private View actionBarLayout;
 
+    private final Runnable openAfterDismiss = () -> {
+        if (isAttachedToWindow() && BotWebViewSheet.activeSheets.isEmpty()) openTabsView();
+    };
+
     public void openTabsView() {
+        AndroidUtilities.cancelRunOnUIThread(openAfterDismiss);
         if (tabsView == null || !(tabsView.getParent() instanceof View)) return;
 
         if (!BotWebViewSheet.activeSheets.isEmpty()) {
@@ -629,11 +654,12 @@ public class BottomSheetTabsOverlay extends View {
             for (BotWebViewSheet sheet : set) {
                 sheet.dismiss(true);
             }
-            AndroidUtilities.runOnUIThread(this::openTabsView, 100);
+            AndroidUtilities.runOnUIThread(openAfterDismiss, 100);
             return;
         }
 
         stopAnimations();
+        clearTabs();
 
         actionBarLayout = (View) tabsView.getParent();
         if (actionBarLayout != null) {
@@ -645,13 +671,18 @@ public class BottomSheetTabsOverlay extends View {
         tabsViewBounds.set(pos[0] - pos2[0], pos[1] - pos2[1], pos[0] - pos2[0] + actionBarLayout.getWidth(), pos[1] - pos2[1] + actionBarLayout.getHeight());
 
         prepareBlur(actionBarLayout);
-        clearTabs();
         prepareTabs();
         animateOpen(true);
     }
 
     private void clearTabs() {
         tabs.clear();
+        pressTab = null;
+        actionBarLayout = null;
+        blurBitmap = null;
+        blurBitmapShader = null;
+        blurBitmapPaint = null;
+        blurMatrix = null;
     }
 
     private void prepareTabs() {
@@ -676,6 +707,7 @@ public class BottomSheetTabsOverlay extends View {
     }
 
     public void closeTabsView() {
+        AndroidUtilities.cancelRunOnUIThread(openAfterDismiss);
         animateOpen(false);
     }
 
@@ -700,6 +732,7 @@ public class BottomSheetTabsOverlay extends View {
     private void animateOpen(boolean open) {
         if (isOpen == open) return;
         if (openAnimator != null) {
+            openAnimator.removeAllListeners();
             openAnimator.cancel();
         }
 
@@ -1336,6 +1369,20 @@ public class BottomSheetTabsOverlay extends View {
         }, new Handler());
     }
 
+    // Preview draws at the tab's display width. Bound both the bitmap and the
+    // hardware producer before allocating, even for very tall web content.
+    private static Bitmap createPreview(int width, int height, Bitmap.Config config) {
+        float scale = Math.min(1f, Math.min(720f / width, 1280f / height));
+        return Bitmap.createBitmap(Math.max(1, Math.round(width * scale)), Math.max(1, Math.round(height * scale)), config);
+    }
+
+    private static void drawPreview(View view, float offsetY, Canvas canvas, int targetWidth, int sourceWidth) {
+        float scale = (float) targetWidth / sourceWidth;
+        canvas.scale(scale, scale);
+        canvas.translate(0, offsetY);
+        view.draw(canvas);
+    }
+
     @RequiresApi(api = Build.VERSION_CODES.O)
     public static void renderHardwareViewToBitmap(View view, float offsetY, Utilities.Callback<Bitmap> whenBitmapDone) {
         if (view == null || whenBitmapDone == null || view.getWidth() <= 0 || view.getHeight() <= 0) {
@@ -1345,26 +1392,37 @@ public class BottomSheetTabsOverlay extends View {
             return;
         }
 
-        final SurfaceTexture surfaceTexture = new SurfaceTexture(false);
-        surfaceTexture.setDefaultBufferSize(view.getWidth(), view.getHeight());
-        final Surface surface = new Surface(surfaceTexture);
-
-        final Bitmap bitmap = Bitmap.createBitmap(view.getWidth(), view.getHeight(), Bitmap.Config.ARGB_8888);
-        final Canvas hwCanvas = surface.lockHardwareCanvas();
-        hwCanvas.translate(0, offsetY);
-        view.draw(hwCanvas);
-        surface.unlockCanvasAndPost(hwCanvas);
-
-        PixelCopy.request(surface, bitmap, copyResult -> {
-            if (copyResult == PixelCopy.SUCCESS) {
-                whenBitmapDone.run(bitmap);
-            } else {
-                bitmap.recycle();
-                whenBitmapDone.run(null);
+        Bitmap preview = null;
+        SurfaceTexture texture = null;
+        Surface target = null;
+        try {
+            final Bitmap bitmap = preview = createPreview(view.getWidth(), view.getHeight(), Bitmap.Config.ARGB_8888);
+            final SurfaceTexture surfaceTexture = texture = new SurfaceTexture(false);
+            surfaceTexture.setDefaultBufferSize(bitmap.getWidth(), bitmap.getHeight());
+            final Surface surface = target = new Surface(surfaceTexture);
+            final Canvas hwCanvas = surface.lockHardwareCanvas();
+            try {
+                drawPreview(view, offsetY, hwCanvas, bitmap.getWidth(), view.getWidth());
+            } finally {
+                surface.unlockCanvasAndPost(hwCanvas);
             }
-            surface.release();
-            surfaceTexture.release();
-        }, new Handler());
+            PixelCopy.request(surface, bitmap, copyResult -> {
+                surface.release();
+                surfaceTexture.release();
+                if (copyResult == PixelCopy.SUCCESS) {
+                    whenBitmapDone.run(bitmap);
+                } else {
+                    bitmap.recycle();
+                    whenBitmapDone.run(null);
+                }
+            }, new Handler());
+        } catch (RuntimeException | OutOfMemoryError e) {
+            if (target != null) target.release();
+            if (texture != null) texture.release();
+            if (preview != null) preview.recycle();
+            FileLog.e(e);
+            whenBitmapDone.run(null);
+        }
     }
 
 }

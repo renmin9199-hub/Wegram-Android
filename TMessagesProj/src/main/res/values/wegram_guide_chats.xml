@@ -9,7 +9,7 @@
     <string name="WgGuideUnrepliedPurpose">Find private conversations whose latest incoming message has been read and still needs a manual response.</string>
     <string name="WgGuideUnrepliedEntry">Settings → WE Settings → Chat list → Show “Unreplied”.</string>
     <string name="WgGuideUnrepliedUsage">Open Unreplied to respond. To dismiss an item, long-press the chat and choose No Reply Needed from More. To dismiss all current items, long-press the Unreplied tab and confirm Mark All as No Reply Needed.</string>
-    <string name="WgGuideUnrepliedRules">New unread messages hide the conversation until you read them. Manual replies remove it; automatic replies do not. The list is for ordinary private chats on the current account, excluding bots, Saved Messages and deleted accounts.</string>
+    <string name="WgGuideUnrepliedRules">Unread messages hide the chat until you read them. A manual reply removes the chat. Automatic replies do not. Blocking someone removes the chat from Unreplied. Unblocking alone does not restore it. They must send a new message afterward, and you must read it. The list covers private chats on the current account and excludes bots, Saved Messages and deleted accounts.</string>
     <string name="WgGuideUnrepliedAliases">pending replies no reply needed automatic business reply</string>
 
     <string name="WgGuideUnreadFirstPurpose">Bring unread chats with notifications and incoming mentions to the front of the eligible chat lists.</string>
@@ -21,13 +21,13 @@
     <string name="WgGuideFreezeGroupPositionPurpose">Keep muted groups in place in a folder when new messages arrive.</string>
     <string name="WgGuideFreezeGroupPositionEntry">Chats → long-press Groups or a folder containing groups → Group Settings → Freeze Position.</string>
     <string name="WgGuideFreezeGroupPositionUsage">Enable Freeze Position in each folder where you want it.</string>
-    <string name="WgGuideFreezeGroupPositionRules">Only muted groups in that folder are kept in place. Messages and unread counts continue to update, and other chats retain their sorting. This applies even with Unread First on.</string>
+    <string name="WgGuideFreezeGroupPositionRules">Only muted groups in this folder stay in place, even with Unread First on. A group can move up if you have unread mentions or reactions, have a draft, or sent the latest message.</string>
     <string name="WgGuideFreezeGroupPositionAliases">freeze pinned position muted groups folder reorder</string>
 
     <string name="WgGuideLocalDialogCategoriesTitle">Local Groups and Channels</string>
     <string name="WgGuideLocalDialogCategoriesPurpose">Browse groups and broadcast channels in their own local folders.</string>
-    <string name="WgGuideLocalDialogCategoriesEntry">Chats → Groups or Channels tab. Long-press a tab for folder actions.</string>
-    <string name="WgGuideLocalDialogCategoriesUsage">Rename or reorder a local folder, mark its conversations as read, or remove its tab. Use the Groups folder menu to open Group Settings.</string>
+    <string name="WgGuideLocalDialogCategoriesEntry">In WE Settings → Chat List, turn on Show Groups folder or Show Channels folder to display or restore a tab.</string>
+    <string name="WgGuideLocalDialogCategoriesUsage">Long-press a tab to rename, reorder, mark all as read, remove it or open Group Settings for Groups. Long-press a chat and choose Pin to pin it only in that local folder. Pins in All Chats are unchanged.</string>
     <string name="WgGuideLocalDialogCategoriesRules">These folders are local to the account on this device. If an equivalent Telegram folder exists, Wegram uses that entry instead of duplicating it. Removing a local folder leaves its conversations in Chats.</string>
     <string name="WgGuideLocalDialogCategoriesAliases">groups channels local tabs edit reorder mark all read</string>
 
@@ -69,12 +69,12 @@
 
     <string name="WgGuideKeywordQuickRepliesPurpose">Reuse saved text without typing a full reply each time.</string>
     <string name="WgGuideKeywordQuickRepliesEntry">Settings → WE Settings → Message actions → Set up keyword quick replies.</string>
-    <string name="WgGuideKeywordQuickRepliesUsage">Save a reply with a command and optional keywords. In the composer, type // followed by the command, or type a matching keyword. Tap a suggestion to insert it, then review and send manually.</string>
+    <string name="WgGuideKeywordQuickRepliesUsage">Save a reply with a command and optional keywords. Type // and the command, or enter a keyword at the start or after a space. Tap a suggestion to insert it, then review and send manually. Tap × to hide suggestions until the word changes.</string>
     <string name="WgGuideKeywordQuickRepliesRules">Replies are stored on this device per account. The library allows up to 1,000 replies and 2 MB of data.</string>
     <string name="WgGuideKeywordQuickRepliesAliases">quick reply shortcode command template keyword //</string>
 
     <string name="WgGuideForwardTargetGroupsPurpose">Save reusable destinations for forwarding or sharing to several chats or topics.</string>
-    <string name="WgGuideForwardTargetGroupsEntry">Settings → WE Settings → Message actions → Set up forwarding target groups. My target groups is also available in supported forward and share pickers.</string>
+    <string name="WgGuideForwardTargetGroupsEntry">Settings → WE Settings → Message actions → Set up forwarding target groups. Use My target groups when forwarding messages, including from the media viewer or News.</string>
     <string name="WgGuideForwardTargetGroupsUsage">Create a group, name it, and choose chats or forum topics. Open My target groups in the picker to apply it, review the selected destinations, then send.</string>
     <string name="WgGuideForwardTargetGroupsRules">Up to 100 groups and 250 destinations per group, stored per account on this device. A destination needs current sending permissions. For each forum, choose either the whole chat or individual topics. Messages are sent only after you confirm in the forward or share picker.</string>
     <string name="WgGuideForwardTargetGroupsAliases">batch forwarding forward group share panel targets topics</string>
@@ -86,7 +86,7 @@
     <string name="WgGuideForwardWithoutSourceAliases">hide source sender forwards source-less</string>
 
     <string name="WgGuideForwardReceiptPurpose">Check the latest multi-destination forward and find items that need attention.</string>
-    <string name="WgGuideForwardReceiptEntry">Supported forward picker → My target groups → Latest forwarding results, when a receipt is available.</string>
+    <string name="WgGuideForwardReceiptEntry">Forward or share messages → My target groups → Latest forwarding results. This option appears when a receipt is available.</string>
     <string name="WgGuideForwardReceiptUsage">Open the receipt to review destinations. Use Sync to check pending results and Retry message only on an eligible failed item.</string>
     <string name="WgGuideForwardReceiptRules">An awaiting-confirmation result is not confirmation of failure. Check before sending another copy.</string>
     <string name="WgGuideForwardReceiptAliases">forward results pending failed sync retry receipt</string>
@@ -98,8 +98,8 @@
     <string name="WgGuideLinkPreviewsAliases">URL website preview link card composer sharing</string>
 
     <string name="WgGuideContactFoldersPurpose">Group contacts and eligible private chats into local categories.</string>
-    <string name="WgGuideContactFoldersEntry">Contacts → tap the plus button on the folder bar or long-press a folder tab.</string>
-    <string name="WgGuideContactFoldersUsage">Create a folder and add members. Long-press a single contact in the list and tap Assign to folders to change its membership. In the manager, tap or long-press a folder to rename, reorder, edit members or delete it.</string>
+    <string name="WgGuideContactFoldersEntry">Contacts → tap the plus button on the folder bar or long-press a folder. For an individual user, open their profile → top-right menu → Assign to folders.</string>
+    <string name="WgGuideContactFoldersUsage">Create a folder and add members. Long-press a contact to change their folders. In a folder, you can also long-press a search result for a member outside your contacts. In the manager, tap or long-press a folder to rename, reorder, edit members or delete it.</string>
     <string name="WgGuideContactFoldersRules">Local to the current account. A contact can belong to more than one folder. Each account can have up to 250 folders, with up to 10,000 members in one folder and 50,000 total memberships.</string>
     <string name="WgGuideContactFoldersAliases">contact groups category folders members assign local tags</string>
 
@@ -118,7 +118,7 @@
 
     <string name="WgGuideChannelNotePurpose">Give a channel a local note to recognize it more easily in your conversations.</string>
     <string name="WgGuideChannelNoteEntry">Open a broadcast channel’s profile → top-right menu → Set local note.</string>
-    <string name="WgGuideChannelNoteUsage">Type a note and confirm. The note also helps you search for eligible channels in the share picker. To remove it, open the same action and save an empty note.</string>
+    <string name="WgGuideChannelNoteUsage">Save a note to show it in the channel header, profile and News. Search for it in Chats or when sharing to eligible channels. To remove the note, clear it and save.</string>
     <string name="WgGuideChannelNoteRules">Stored on this device for the current account. The channel’s public name stays the same.</string>
     <string name="WgGuideChannelNoteAliases">channel alias local note label rename</string>
 

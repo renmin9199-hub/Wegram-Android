@@ -257,6 +257,10 @@ public final class BackgroundConnectionPolicy {
                 || validAccount(account) && ((workingAccounts | retiringAccounts) & (1 << account)) != 0;
     }
 
+    public static boolean isLoggingOut(int account) {
+        return validAccount(account) && (retiringAccounts & (1 << account)) != 0;
+    }
+
     static LogoutLease beginLogout(int account, ConnectionsManager connection) {
         final LogoutLease lease;
         synchronized (accountLock) {

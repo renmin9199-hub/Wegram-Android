@@ -749,7 +749,7 @@ public class MentionsAdapter extends RecyclerListView.SelectionAdapter implement
     }
 
     private boolean handleLocalQuickReplyCommand(String text, ChatActivity.LocalQuickReplyResults local) {
-        if (local == null || !local.command) {
+        if (local == null || (!local.command && local.match.start == 0)) {
             return false;
         }
         final InlineBotQuery inline = InlineBotQuery.parse(text);
@@ -1752,17 +1752,37 @@ public class MentionsAdapter extends RecyclerListView.SelectionAdapter implement
         return view instanceof LocalQuickReplyCell && ((LocalQuickReplyCell) view).reply == reply;
     }
 
-    private static final class LocalQuickReplyCell extends MentionCell {
+    private final class LocalQuickReplyCell extends android.widget.FrameLayout {
         private QuickReplyStore.Reply reply;
+        private final MentionCell content;
+        private final android.widget.ImageView close;
+        private ChatActivity.LocalQuickReplyResults bound;
 
-        private LocalQuickReplyCell(Context context, Theme.ResourcesProvider resourcesProvider) {
-            super(context, resourcesProvider);
+        private LocalQuickReplyCell(Context context, Theme.ResourcesProvider provider) {
+            super(context);
+            content = new MentionCell(context, provider);
+            content.setIsDarkTheme(isDarkTheme);
+            addView(content, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 36));
+            close = new android.widget.ImageView(context);
+            close.setImageResource(R.drawable.ic_ab_close);
+            close.setScaleType(android.widget.ImageView.ScaleType.CENTER_INSIDE);
+            close.setPadding(dp(9), dp(9), dp(9), dp(9));
+            close.setContentDescription(LocaleController.getString(R.string.Close));
+            ThemeBind.colorFilter(close, Theme.key_windowBackgroundWhiteGrayText, provider, PorterDuff.Mode.SRC_IN);
+            close.setBackground(Theme.createSelectorDrawable(Theme.getColor(Theme.key_listSelector, provider), 1));
+            close.setOnClickListener(v -> {
+                if (parentFragment != null) parentFragment.dismissLocalQuickReplies(bound);
+            });
+            addView(close, LayoutHelper.createFrame(40, 36, Gravity.END | Gravity.CENTER_VERTICAL));
         }
 
-        private void bind(QuickReplyStore.Reply reply, ChatActivity.LocalQuickReplyResults results) {
+        private void bind(QuickReplyStore.Reply reply, ChatActivity.LocalQuickReplyResults results, boolean first) {
             this.reply = reply;
+            bound = results;
+            close.setVisibility(first && reply != null ? VISIBLE : GONE);
+            content.setPaddingRelative(0, 0, first ? dp(40) : 0, 0);
             if (reply == null) {
-                setBotCommand("", "", null, false);
+                content.setBotCommand("", "", null, false);
                 return;
             }
             String preview = reply.text.replace('\n', ' ').replace('\r', ' ').replace('\t', ' ').trim();
@@ -1771,7 +1791,7 @@ public class MentionsAdapter extends RecyclerListView.SelectionAdapter implement
                 preview = preview.substring(0, preview.offsetByCodePoints(0, 64)) + "…";
             }
             String trigger = results.command ? "//" + reply.command : results.trigger;
-            setBotCommand(reply.name, trigger + " · " + preview, null, false);
+            content.setBotCommand(reply.name, trigger + " · " + preview, null, false);
         }
     }
 
@@ -2077,7 +2097,6 @@ public class MentionsAdapter extends RecyclerListView.SelectionAdapter implement
         switch (viewType) {
             case VIEW_TYPE_LOCAL_QUICK_REPLY:
                 LocalQuickReplyCell replyCell = new LocalQuickReplyCell(mContext, resourcesProvider);
-                replyCell.setIsDarkTheme(isDarkTheme);
                 view = replyCell;
                 break;
             case 0:
@@ -2133,7 +2152,7 @@ public class MentionsAdapter extends RecyclerListView.SelectionAdapter implement
             ChatActivity.LocalQuickReplyResults results = localQuickReplyResults;
             QuickReplyStore.Reply reply = results != null && position >= 0 && position < results.match.replies.size()
                     ? results.match.replies.get(position) : null;
-            ((LocalQuickReplyCell) holder.itemView).bind(reply, results);
+            ((LocalQuickReplyCell) holder.itemView).bind(reply, results, position == 0);
             return;
         }
         if (hintHashtag != null) {

@@ -89,7 +89,7 @@ public class ShareDialogCell extends FrameLayout implements NotificationCenter.N
 
     private boolean topicWasVisible;
 
-    private final int currentAccount = UserConfig.selectedAccount;
+    private final int currentAccount;
     public final Theme.ResourcesProvider resourcesProvider;
 
     public static final int TYPE_SHARE = 0;
@@ -114,7 +114,12 @@ public class ShareDialogCell extends FrameLayout implements NotificationCenter.N
     }
 
     public ShareDialogCell(Context context, int type, Theme.ResourcesProvider resourcesProvider) {
+        this(context, type, resourcesProvider, UserConfig.selectedAccount);
+    }
+
+    public ShareDialogCell(Context context, int type, Theme.ResourcesProvider resourcesProvider, int account) {
         super(context);
+        currentAccount = account;
         this.resourcesProvider = resourcesProvider;
 
         avatarDrawable = new AvatarDrawable(resourcesProvider) {
@@ -288,7 +293,9 @@ public class ShareDialogCell extends FrameLayout implements NotificationCenter.N
             starsPriceBlocked = MessagesController.getInstance(currentAccount).getSendPaidMessagesStars(uid);
             starsBlockedT.force(false);
             TLRPC.Chat chat = MessagesController.getInstance(currentAccount).getChat(-uid);
-            if (name != null && (chat == null || org.telegram.messenger.WegramLocal.note(currentAccount, chat).isEmpty())) {
+            if (name instanceof org.telegram.messenger.MessagesStorage.ChannelNoteTitle hit
+                    ? chat != null && hit.matches(currentAccount, chat)
+                    : name != null && (chat == null || org.telegram.messenger.WegramLocal.note(currentAccount, chat).isEmpty())) {
                 nameTextView.setText(name);
             } else if (chat != null) {
                 if (chat.monoforum) {

@@ -1,5 +1,22 @@
 # Changelog
 
+<!-- wegram-release:74399 -->
+## 13.4.6 (74399)
+
+### English
+
+- Restore local group and channel folders from WE Settings, keep their pins separate and improve bulk actions in Pending Replies.
+- Search within contact categories and channel notes. Use forwarding groups from photos and news, dismiss quick replies and customize message actions.
+- Recover news feeds and pending settings after a connection loss. Prevent delayed requests and callbacks from affecting a replacement login.
+- Keep saved story privacy and translation preferences on upgrade. Mini apps now access local storage in the background and may request biometric authorization again.
+
+### 中文
+
+- 可在 WE 设置中找回群组与频道文件夹，分别管理置顶，改进待回复多选操作。
+- 优化分类内联系人搜索和频道备注高亮，支持看图与新闻分享时使用转发分组，完善快捷回复和消息操作菜单。
+- 修复断网重连后新闻加载和设置保存问题，防止换号后旧请求及回调影响新登录。
+- 升级时保留动态隐私及翻译偏好。小程序存储改为后台读写，部分小程序可能需要重新授权生物识别。
+
 <!-- wegram-release:74389 -->
 ## 13.4.6 (74389)
 
