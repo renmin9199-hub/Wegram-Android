@@ -26,6 +26,21 @@ ADB_ENV = {key: value for key, value in os.environ.items() if key.upper() not in
 }}
 NATIVE_ARCH = {"arm64-v8a": "aarch64", "armeabi-v7a": "armv7l", "x86_64": "x86_64", "x86": "i686"}
 TEST_DC_PACKAGE = "app.wegram.android.testdc.beta"
+UNVERIFIED = "UNVERIFIED"
+RUNTIME_CHECKS = ("installAndLaunch", "onboarding", "crashBuffer", "telegramLogin", "accountSwitch",
+                  "upgradePreservesAccountData", "networkAndDatabase", "mediaAndCalls", "lowMemoryMultiAccount")
+
+
+def onboarding_steps():
+    # The isolated emulator starts in en-US. Do not press Start Messaging or provision an account.
+    steps = [{"op": "wait", "seconds": 2}]
+    titles = ("Get What Matters Faster", "Manage Contacts & Chats", "Faster Actions & Replies", "Your Tools. Your Style.")
+    for page, title in enumerate(titles, 1):
+        steps.extend([{"op": "assert", "by": "content-desc", "value": f"Page {page} of 4"},
+                      {"op": "assert", "by": "text", "value": title}, {"op": "screenshot"}])
+        if page != len(titles):
+            steps.extend([{"op": "tap", "by": "text", "value": "Next"}, {"op": "wait", "seconds": 1}])
+    return steps + [{"op": "assert", "by": "text", "value": "Start Messaging"}]
 
 
 class Unavailable(Exception):
@@ -80,6 +95,7 @@ class Emulator:
             "serial": self.serial,
             "avd": console.splitlines()[0],
             "api": self.prop("ro.build.version.sdk"),
+            "fingerprint": self.prop("ro.build.fingerprint"),
             "kernelArch": self.text("shell", "uname", "-m"),
             "primaryAbi": self.prop("ro.product.cpu.abi"),
             "supportedAbis": self.prop("ro.product.cpu.abilist").split(","),
@@ -165,7 +181,8 @@ def require_target(evidence, info, args):
     if args.require_page_size and evidence["pageSize"] != args.require_page_size:
         raise Unavailable(f"Requested kernel page size was not verified ({evidence['pageSize']}).")
     if args.require_no_16kb_compat and (
-        evidence["pageSize"] != 16384 or evidence["linkerPageCompat"] not in {"false", "fatal"}
+        evidence["pageSize"] != 16384 or evidence["linkerPageCompat"] not in (
+            {"false", "fatal"} if int(evidence.get("api") or 0) >= 37 else {"false"})
         or evidence["packageManagerPageCompatDisabled"] != "true"
     ):
         raise Unavailable("The 16 KiB runtime and disabled compatibility settings were not verified.")
@@ -177,6 +194,84 @@ def require_target(evidence, info, args):
         raise Unavailable("Requested native ABI was not verified in both the APK and emulator.")
     if info["nativeAbis"] and not set(info["nativeAbis"]).intersection(evidence["supportedAbis"]):
         raise Unavailable("APK native libraries have no matching ABI on the selected emulator.")
+
+
+def inspect_lane(args, candidate):
+    if args.lane == "candidate":
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "release"))
+        from release_common import PACKAGE as website_package, SIGNER
+        if candidate["package"] != website_package or candidate["signerSha256"] != [SIGNER]:
+            raise Failed("Expected the signed website APK and its release certificate.")
+        if candidate["sha256"] != args.expected_sha256.lower():
+            raise Failed("APK SHA-256 differs from the supplied release digest.")
+    if args.require_native_abi not in candidate["nativeAbis"]:
+        raise Unavailable("APK lacks the native libraries for this lane. No translated execution is accepted.")
+
+
+def verify_lane(device, args, report, *, installed=False):
+    evidence = report["emulator"]
+    if evidence["avd"] != args.expected_avd or evidence["api"] != args.image.split(";")[1].split("-")[1]:
+        raise Unavailable("Unexpected AVD name or API level.")
+    if device.text("shell", "settings", "get", "global", "airplane_mode_on") != "1" or (
+            device.text("shell", "settings", "get", "global", "wifi_on") not in {"0", "3"}):
+        raise Unavailable("Offline mode could not be confirmed.")
+    if installed:
+        state = installed_runtime(device.text("shell", "dumpsys", "package", args.package), args.package)
+        report["installedPackage"] = state
+        if state["processAbi"] != args.require_native_abi:
+            raise Unavailable("Installed package primaryCpuAbi does not match the requested native ABI.")
+        if args.require_no_16kb_compat and int(evidence["api"]) >= 36:
+            if state["pageSizeCompat"] in {"UNALIGNED", "ENABLED"}:
+                raise Failed("The installed package requires 16 KB backcompat or has unaligned native files.")
+            if state["pageSizeCompat"] != "DISABLED":
+                raise Unavailable("Could not confirm the package's page size compatibility state.")
+            report["compatMode"] = "DISABLED"
+
+
+def installed_runtime(dump, package):
+    """Read the installed package block, excluding hidden system copies and other packages."""
+    result = {"processAbi": None, "pageSizeCompatFlags": None, "pageSizeCompat": "UNKNOWN"}
+    lines = [line.expandtabs() for line in dump.splitlines() if line.strip()]
+    start = next((n for n, line in enumerate(lines) if line.strip() == "Packages:"), None)
+    if start is not None:
+        section = len(lines[start]) - len(lines[start].lstrip())
+        lines = lines[start + 1:]
+        lines = lines[:next((n for n, line in enumerate(lines) if len(line) - len(line.lstrip()) <= section), len(lines))]
+    elif not lines or not lines[0].lstrip().startswith("Package ["):
+        return result
+
+    header = re.compile(r"Package \[" + re.escape(package) + r"\](?:\s+\([^)]*\))?:")
+    blocks = [n for n, line in enumerate(lines) if header.fullmatch(line.strip())]
+    if len(blocks) != 1:
+        return result
+    start = blocks[0]
+    indent = len(lines[start]) - len(lines[start].lstrip())
+    fields = {"primaryCpuAbi": [], "pageSizeCompat": []}
+    for line in lines[start + 1:]:
+        width = len(line) - len(line.lstrip())
+        if width <= indent:
+            break
+        key, sep, value = line.strip().partition("=")
+        if width == indent + 2 and sep and key.strip() in fields:
+            fields[key.strip()].append(value.strip())
+
+    abi, values = fields["primaryCpuAbi"], fields["pageSizeCompat"]
+    if len(abi) == 1 and abi[0] not in {"", "null", "unknown"}:
+        result["processAbi"] = abi[0]
+    if len(values) != 1 or not re.fullmatch(r"-?[0-9]{1,10}", values[0]):
+        return result
+    flags = result["pageSizeCompatFlags"] = int(values[0])
+    # Android 16 Settings.dumpPackageLPr prints even 0. ApplicationInfo defines
+    # the bitmask; PackageSetting.isPageSizeAppCompatEnabled checks overrides.
+    if flags < 0 or flags & ~0x7E or flags & 0x18 == 0x18 or flags & 0x60 == 0x60:
+        return result
+    if flags & 0x06:  # APK or ELF alignment failure, even if fallback was disabled.
+        result["pageSizeCompat"] = "UNALIGNED"
+    elif flags & 0x50 or not flags:  # Explicitly disabled, or no compatibility flags set.
+        result["pageSizeCompat"] = "DISABLED"
+    else:
+        result["pageSizeCompat"] = "ENABLED"
+    return result
 
 
 def read_steps(path):
@@ -223,17 +318,35 @@ def ui_steps(device, steps, package, folder, phase, report):
 
 def smoke(args, report):
     device = Emulator(args.adb, args.serial)
+    lane = getattr(args, "lane", None)
+    checks = report.setdefault("checks", {name: UNVERIFIED for name in RUNTIME_CHECKS})
+    if lane:
+        report.update(lane=lane, requestedAbi=args.require_native_abi, requestedPageSize=args.require_page_size,
+                      systemImage=args.image, compatMode="UNKNOWN", login="No credentials supplied. Offline smoke only.")
+        with args.apk.open("rb") as artifact:
+            report["apkSha256"] = hashlib.file_digest(artifact, "sha256").hexdigest()
     candidate = apk_info(args.apk, args)
     report["candidate"] = candidate
+    if lane:
+        inspect_lane(args, candidate)
+        report["preflight"] = "PASS"
+        if args.inspect_only:
+            raise Unavailable("APK preflight complete. Emulator runtime not executed.")
     baseline = apk_info(args.base_apk, args) if args.base_apk else None
     if baseline:
         report["baseline"] = baseline
         if baseline["versionCode"] >= candidate["versionCode"] or baseline["signerSha256"] != candidate["signerSha256"]:
             raise Failed("The baseline must be older and use the same signing certificate.")
     before_steps, after_steps = read_steps(args.before_steps), read_steps(args.steps)
+    if lane:
+        after_steps = onboarding_steps()
     evidence = device.verify()
     report["emulator"] = evidence
     require_target(evidence, candidate, args)
+    if lane:
+        verify_lane(device, args, report)
+        if not args.require_no_16kb_compat or int(evidence["api"]) < 36:
+            report["compatMode"] = "NOT_APPLICABLE"
     if baseline:
         require_target(evidence, baseline, args)
     existing = device.version(args.package)
@@ -262,11 +375,41 @@ def smoke(args, report):
         report["installedAfter"] = device.version(args.package)
         if report["installedAfter"] != candidate["versionCode"]:
             raise Failed("Installed candidate version differs from the inspected APK.")
+        if lane:
+            verify_lane(device, args, report, installed=True)
         report["candidateLaunch"] = device.launch(args.package)
+        checks["installAndLaunch"] = "PASS"
         ui_steps(device, after_steps, args.package, args.output, "candidate", report["ui"])
         device.screenshot(args.output / "candidate.png")
-        if not device.text("shell", "pidof", args.package, check=False):
+        pid = device.text("shell", "pidof", args.package, check=False)
+        if not pid:
             raise Failed("The installed candidate process is no longer running.")
+        if lane:
+            checks["onboarding"] = "PASS"
+            report["pid"] = pid
+            final = device.verify()
+            report["afterLaunch"] = final
+            require_target(final, candidate, args)
+            if final != evidence:
+                raise Unavailable("Emulator identity or page compatibility settings changed during the run.")
+            verify_lane(device, args, report, installed=True)
+            if lane == "testdc":
+                if not pid.isdecimal():
+                    raise Failed("Ambiguous Test DC PID.")
+                marker = device.text("logcat", "-d", "--pid=" + pid, "-s", "WegramTestDC:I")
+                forced = "WEGRAM_TEST_DC_ONLY_V1" in marker
+                report["nativeTestDcStartupMarker"] = forced
+                (args.output.parent / "testdc-runtime-marker.txt").write_text(
+                    "WEGRAM_TEST_DC_ONLY_V1\n" if forced else "", encoding="utf-8")
+                if not forced:
+                    raise Failed("Test DC startup marker was absent from the app process log.")
+    except Exception:
+        if lane:
+            try:
+                device.screenshot(args.output / "failure.png")
+            except (OSError, Failed, subprocess.TimeoutExpired):
+                report["failureScreenshot"] = UNVERIFIED
+        raise
     finally:
         try:
             log = [line for line in device.crash_log().splitlines() if not consume(original_crash_log, line)]
@@ -274,9 +417,11 @@ def smoke(args, report):
             package = re.escape(args.package)
             if re.search(rf"(?:Process: {package}(?=,|:)|>>>\s+{package}(?=\s|:))", "\n".join(log)):
                 report["appCrash"] = True
+            checks["crashBuffer"] = "FAIL" if report.get("appCrash") else "PASS"
         except (OSError, Failed, subprocess.TimeoutExpired):
             report["crashLog"] = "Unavailable"
     if report.get("appCrash"):
+        checks["installAndLaunch"] = "FAIL"
         raise Failed("The Android crash buffer contains a new crash for the package.")
     if report.get("crashLog"):
         raise Unavailable("Installation and launch completed. Crash evidence could not be collected.")
@@ -287,6 +432,18 @@ def consume(counter, line):
         return False
     counter[line] -= 1
     return True
+
+
+def runtime_acceptance(report):
+    """Never promote a Test DC run or a preflight to signed release evidence."""
+    runs = []
+    if report.get("lane") == "candidate" and report["status"] == "PASS":
+        runs.append({"apkSha256": report["candidate"]["sha256"],
+                     "processAbi": report["installedPackage"]["processAbi"],
+                     "pageSizeBytes": report["emulator"]["pageSize"],
+                     "pageSizeCompatDisabled": report["compatMode"] == "DISABLED",
+                     "evidence": "report.json", "checks": report["checks"]})
+    return {"schemaVersion": 1, "runs": runs}
 
 
 def main():
@@ -307,6 +464,11 @@ def main():
     parser.add_argument("--require-native-abi", choices=sorted(NATIVE_ARCH))
     parser.add_argument("--require-page-size", type=int, choices=(4096, 16384))
     parser.add_argument("--require-no-16kb-compat", action="store_true")
+    parser.add_argument("--lane", choices=("candidate", "testdc"), help="Strict fresh-AVD offline acceptance.")
+    parser.add_argument("--expected-sha256", help="Exact SHA-256 for an already signed candidate.")
+    parser.add_argument("--image", help="SDK system image package used for the fresh AVD.")
+    parser.add_argument("--expected-avd")
+    parser.add_argument("--inspect-only", action="store_true", help="Inspect a lane APK without connecting to ADB.")
     parser.add_argument("--dry-run", action="store_true", help="Read APK and emulator evidence without installing or launching.")
     parser.add_argument("--output", type=Path, required=True, help="New directory for local evidence.")
     args = parser.parse_args()
@@ -316,6 +478,25 @@ def main():
         parser.error("--allow-test-only is restricted to app.wegram.android.testdc.beta.")
     if args.before_steps and args.base_apk is None and args.upgrade_from is None:
         parser.error("--before-steps requires an explicit baseline or installed upgrade version.")
+    if args.lane:
+        if any((args.base_apk, args.upgrade_from is not None, args.steps, args.before_steps, not args.expected_avd)):
+            parser.error("An offline lane requires an explicit fresh AVD and built-in offline checks.")
+        if args.lane == "candidate":
+            if (args.allow_test_only or not re.fullmatch(r"[a-fA-F0-9]{64}", args.expected_sha256 or "")
+                    or args.require_native_abi not in ("arm64-v8a", "x86_64")
+                    or args.require_page_size != 16384 or not args.require_no_16kb_compat):
+                parser.error("Candidates require SHA-256, native arm64-v8a or x86_64 and strict 16 KB mode.")
+            image = f"system-images;android-36;google_apis_ps16k;{args.require_native_abi}"
+        else:
+            if (not args.allow_test_only or args.require_native_abi != "x86_64" or not args.require_page_size
+                    or args.require_no_16kb_compat != (args.require_page_size == 16384)):
+                parser.error("Test DC requires the isolated x86_64 test package and a specified page size.")
+            tag = "google_apis_ps16k" if args.require_page_size == 16384 else "google_apis"
+            image = f"system-images;android-35;{tag};x86_64"
+        if image != args.image:
+            parser.error("Unexpected SDK image for this lane.")
+    elif args.inspect_only or args.expected_sha256 or args.image or args.expected_avd:
+        parser.error("Specify a lane for APK preflight, digest or image selection.")
 
     args.output.mkdir(parents=True, exist_ok=False)
     report = {"startedUtc": datetime.now(timezone.utc).isoformat(), "ui": []}
@@ -327,8 +508,16 @@ def main():
         report.update(status="PARTIAL", reason=str(error))
     except (BadZipFile, ElementTree.ParseError, Failed, OSError, ValueError, subprocess.TimeoutExpired) as error:
         report.update(status="FAIL", reason=str(error))
+    report["finishedUtc"] = datetime.now(timezone.utc).isoformat()
+    if args.lane:
+        report["screenshots"] = sorted(p.name for p in args.output.glob("*.png"))
+        report["crashEvidence"] = "new-crash-buffer.txt" if (args.output / "new-crash-buffer.txt").is_file() else UNVERIFIED
+        (args.output / "runtime-acceptance.json").write_text(
+            json.dumps(runtime_acceptance(report), indent=2) + "\n", encoding="utf-8")
     (args.output / "report.json").write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     print(f"{report['status']} {args.output / 'report.json'}")
+    if args.inspect_only and report.get("preflight") == "PASS":
+        return 0  # success of APK inspection only; report remains PARTIAL
     return {"PASS": 0, "FAIL": 1, "PARTIAL": 2}[report["status"]]
 
 
