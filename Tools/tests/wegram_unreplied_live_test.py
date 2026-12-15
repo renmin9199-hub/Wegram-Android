@@ -88,6 +88,7 @@ def main():
     session = block(read("messenger/LocalAccountSession.java"), "public record LocalAccountSession(")
     inbox = body(controller, "else if (baseUpdate instanceof TL_update.TL_updateReadHistoryInbox)")
     assert "capturePage(currentAccount, date)" in controller
+    assert "WegramUnreplied.onCallRead(login, dialog, maxPositiveId)" in block(controller, "public void markDialogAsRead(")
     assert "unrepliedPage.accept(resetDialogsPinned.dialogs" in controller
     assert "unrepliedPage.accept(resetDialogsAll.dialogs" in controller
     assert "unrepliedPage.accept(dialogsRes.dialogs" in controller

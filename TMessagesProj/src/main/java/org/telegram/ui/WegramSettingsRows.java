@@ -2,7 +2,6 @@ package org.telegram.ui;
 
 import android.content.Context;
 import android.text.TextUtils;
-import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
@@ -156,7 +155,7 @@ final class WegramSettingsRows {
         public HeaderCell createView(Context context, RecyclerListView listView, int account, int classGuid, Theme.ResourcesProvider theme) {
             HeaderCell cell = new HeaderCell(context, Theme.key_windowBackgroundWhiteBlueHeader, 20, 7, false, theme);
             TextView title = cell.getTextView();
-            wrapText(title, 14);
+            wrapText(title);
             ViewGroup.LayoutParams params = title.getLayoutParams();
             params.height = ViewGroup.LayoutParams.WRAP_CONTENT;
             title.setLayoutParams(params);
@@ -182,7 +181,6 @@ final class WegramSettingsRows {
         @Override
         public TextInfoPrivacyCell createView(Context context, RecyclerListView listView, int account, int classGuid, Theme.ResourcesProvider theme) {
             TextInfoPrivacyCell cell = new TextInfoPrivacyCell(context, 21, theme);
-            cell.getTextView().setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
             cell.setTopPadding(4);
             cell.setBottomPadding(12);
             return fullWidth(cell);
@@ -201,8 +199,7 @@ final class WegramSettingsRows {
         }
     }
 
-    private static void wrapText(TextView view, int sizeSp) {
-        view.setTextSize(TypedValue.COMPLEX_UNIT_SP, sizeSp);
+    private static void wrapText(TextView view) {
         view.setSingleLine(false);
         view.setMaxLines(Integer.MAX_VALUE);
         view.setEllipsize(null);
@@ -219,8 +216,8 @@ final class WegramSettingsRows {
             super(context);
             setMinimumHeight(dp(64));
             setMultilineDetail(true);
-            wrapText(getTextView(), 16);
-            wrapText(getValueTextView(), 13);
+            wrapText(getTextView());
+            wrapText(getValueTextView());
             ThemeBind.textColor(getTextView(), Theme.key_windowBackgroundWhiteBlackText, theme);
             ThemeBind.textColor(getValueTextView(), Theme.key_windowBackgroundWhiteGrayText2, theme);
         }
@@ -278,7 +275,7 @@ final class WegramSettingsRows {
             setMultilineDetail(true);
             getValueTextView().setVisibility(GONE);
             TextView title = getTextView();
-            wrapText(title, 16);
+            wrapText(title);
             ThemeBind.textColor(title, Theme.key_windowBackgroundWhiteBlackText, theme);
             FrameLayout.LayoutParams titleParams = (FrameLayout.LayoutParams) title.getLayoutParams();
             titleParams.topMargin = dp(10);

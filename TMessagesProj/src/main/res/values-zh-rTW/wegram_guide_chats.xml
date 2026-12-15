@@ -6,11 +6,11 @@
     <string name="WgGuideManagedChatsRules">標籤和結果均以目前帳號為準。</string>
     <string name="WgGuideManagedChatsAliases">我管理的 我創建的 我參與管理的 營運 管理員</string>
 
-    <string name="WgGuideUnrepliedPurpose">找出最新來信已經讀過、仍需要手動回覆的私聊。</string>
+    <string name="WgGuideUnrepliedPurpose">在私聊中讀過訊息或查看未接語音、視訊通話紀錄後，仍需手動回覆的對話會顯示在這裡。</string>
     <string name="WgGuideUnrepliedEntry">設定 → WE設定 → 聊天清單 → 顯示「待回覆」。</string>
     <string name="WgGuideUnrepliedUsage">打開「待回覆」處理會話。無需回覆時，長按會話，在更多選單選擇「無需回覆」。長按「待回覆」標籤可確認標記目前全部為無需回覆。</string>
     <string name="WgGuideUnrepliedRules">有未讀訊息時，會話暫時隱藏。手動回覆後移出清單，自動回覆不算。封鎖對方會將會話移出「待回覆」，解除封鎖不會恢復舊紀錄。之後，只有對方傳來新訊息且你已讀，會話才會重新進入清單。僅統計目前帳號的普通私聊，排除機器人、收藏夾和已註銷帳號。</string>
-    <string name="WgGuideUnrepliedAliases">待回覆 未回覆 無需回覆 自動回覆 歡迎語 離開訊息</string>
+    <string name="WgGuideUnrepliedAliases">待回覆 未回覆 無需回覆 自動回覆 歡迎語 離開訊息 未接來電 未接視訊</string>
 
     <string name="WgGuideUnreadFirstPurpose">讓有通知的未讀會話和收到提及的會話在適用清單中靠前。</string>
     <string name="WgGuideUnreadFirstEntry">設定 → WE設定 → 聊天清單 → 未讀通知訊息優先。</string>
@@ -19,17 +19,10 @@
     <string name="WgGuideUnreadFirstAliases">未讀優先 通知訊息 提及 排序 靜音</string>
 
     <string name="WgGuideFreezeGroupPositionPurpose">收到新訊息時，讓資料夾裡的靜音群組保持原有位置。</string>
-    <string name="WgGuideFreezeGroupPositionEntry">聊天清單 → 長按「群組」或包含群組的資料夾 → 群組設定 → 位置靜止。</string>
+    <string name="WgGuideFreezeGroupPositionEntry">聊天清單 → 長按包含群組的資料夾 → 群組設定 → 位置靜止。</string>
     <string name="WgGuideFreezeGroupPositionUsage">在需要的位置分別開啟「位置靜止」。</string>
     <string name="WgGuideFreezeGroupPositionRules">僅該資料夾內的靜音群組保持位置，開啟未讀優先時仍生效。有未讀提及、未讀回應、草稿，或最新訊息由你發出時，群組可正常上移。</string>
     <string name="WgGuideFreezeGroupPositionAliases">群組位置靜止 固定位置 靜音群 資料夾 排序</string>
-
-    <string name="WgGuideLocalDialogCategoriesTitle">本機群組及頻道分類</string>
-    <string name="WgGuideLocalDialogCategoriesPurpose">用本機資料夾分別查看群組和廣播頻道。</string>
-    <string name="WgGuideLocalDialogCategoriesEntry">在 WE 設定 → 聊天清單中開啟「顯示群組資料夾」或「顯示頻道資料夾」，即可顯示或復原標籤。</string>
-    <string name="WgGuideLocalDialogCategoriesUsage">長按標籤可重新命名、排序、全部標為已讀或移除，群組標籤還可開啟「群組設定」。長按會話選擇置頂，只在目前本機資料夾生效，不影響「所有聊天」的置頂。</string>
-    <string name="WgGuideLocalDialogCategoriesRules">本機資料夾按帳號儲存於本機。如果已有同類 Telegram 資料夾，Wegram 使用現有入口。移除本機資料夾後，會話仍可在聊天清單查看。</string>
-    <string name="WgGuideLocalDialogCategoriesAliases">本機分類 群組 頻道 資料夾 重命名 排序 全部已讀</string>
 
     <string name="WgGuideDisableNextChannelPurpose">避免在頻道底部向上滑動時跳到下一個未讀頻道。</string>
     <string name="WgGuideDisableNextChannelEntry">設定 → WE設定 → 聊天清單 → 禁用向上滑動切換未讀頻道。</string>

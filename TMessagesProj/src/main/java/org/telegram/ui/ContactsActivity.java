@@ -1068,6 +1068,8 @@ public class ContactsActivity extends BaseFragment implements FactorAnimator.Tar
 
             @Override
             public boolean didSelectTab(FilterTabsView.TabView tabView, boolean selected) {
+                // End the press before starting navigation. The tab strip uses selector type 9 (no drawable).
+                contactFolderTabs.getTabsContainer().cancelClickRunnables(true);
                 return openContactFolderManager();
             }
 
@@ -1127,11 +1129,12 @@ public class ContactsActivity extends BaseFragment implements FactorAnimator.Tar
     }
 
     private void showContactFolders(List<WegramContactFolders.Folder> folders) {
+        final boolean reuseTabs = canReuseContactFolderTabs(folders);
         contactFolders = folders;
         if (selectedContactFolderId != 0 && getSelectedContactFolder() == null) {
             selectedContactFolderId = 0;
         }
-        rebuildContactFolderTabs();
+        if (!reuseTabs) rebuildContactFolderTabs();
         updateFolderContacts();
         if (!searchWas) {
             applyContactsAdapter();
@@ -1155,6 +1158,22 @@ public class ContactsActivity extends BaseFragment implements FactorAnimator.Tar
             if (folder.id == selectedContactFolderId) return folder;
         }
         return null;
+    }
+
+    // The store returns new Folder objects on resume. Membership changes affect
+    // the contact list, but should not reset the tab indicator or horizontal offset.
+    private boolean canReuseContactFolderTabs(List<WegramContactFolders.Folder> folders) {
+        if (contactFolderTabs.getTabsCount() != folders.size() + 1 || contactFolders.size() != folders.size()) {
+            return false;
+        }
+        int selected = selectedContactFolderId == 0 ? 0 : -1;
+        for (int i = 0; i < folders.size(); i++) {
+            WegramContactFolders.Folder old = contactFolders.get(i);
+            WegramContactFolders.Folder next = folders.get(i);
+            if (old.id != next.id || !old.name.equals(next.name)) return false;
+            if (next.id == selectedContactFolderId) selected = i + 1;
+        }
+        return selected >= 0 && selected == contactFolderTabs.getCurrentTabId();
     }
 
     private void rebuildContactFolderTabs() {

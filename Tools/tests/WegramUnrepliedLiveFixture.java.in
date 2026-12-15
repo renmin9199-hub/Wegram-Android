@@ -152,12 +152,17 @@ public final class UnrepliedLiveFixture {
             int id, date, send_state;
             boolean out, offline, legacy, unread;
             Object guestchat_via_from;
+            MessageAction action;
             long via_business_bot_id, dialog_id;
             Peer peer_id, from_id;
         }
         static final class TL_message extends Message {}
         static final class TL_messageEmpty extends Message {}
         static final class TL_messageService extends Message {}
+        static class MessageAction {}
+        static final class TL_messageActionPhoneCall extends MessageAction { boolean video; Object reason; }
+        static final class TL_phoneCallDiscardReasonMissed {}
+        static final class TL_phoneCallDiscardReasonBusy {}
         static class messages_Messages {
             boolean inexact;
             final List<Message> messages = new ArrayList<>();
@@ -176,8 +181,9 @@ public final class UnrepliedLiveFixture {
         }
     }
     static final class MessageObject {
+        final TLRPC.Message messageOwner;
         MessageObject(int account, TLRPC.Message message, Map<Long, TLRPC.User> users,
-                      Map<Long, TLRPC.Chat> chats, boolean generateLayout, boolean checkMediaExists) {}
+                      Map<Long, TLRPC.Chat> chats, boolean generateLayout, boolean checkMediaExists) { messageOwner = message; }
         /* PRODUCTION_MESSAGE_ID */
         static boolean isEphemeralMessageId(int id) { return false; }
     }
@@ -388,10 +394,21 @@ public final class UnrepliedLiveFixture {
         message.from_id = outgoing ? null : new TLRPC.TL_peerUser(PEER);
         return message;
     }
-    static void observe(int account, TLRPC.TL_message message) {
+    static TLRPC.TL_messageService missedCall(int id, boolean video) {
+        var message = new TLRPC.TL_messageService();
+        message.id = id;
+        message.date = 1_700_000_000 + id;
+        message.peer_id = message.from_id = new TLRPC.TL_peerUser(PEER);
+        var action = new TLRPC.TL_messageActionPhoneCall();
+        action.video = video;
+        action.reason = new TLRPC.TL_phoneCallDiscardReasonMissed();
+        message.action = action;
+        return message;
+    }
+    static void observe(int account, TLRPC.Message message) {
         observe(account, message, true);
     }
-    static void observe(int account, TLRPC.TL_message message, boolean authoritative) {
+    static void observe(int account, TLRPC.Message message, boolean authoritative) {
         WegramPrivateChatProtection.observe(account, List.of(message), authoritative, true);
         drain();
     }
@@ -434,7 +451,73 @@ public final class UnrepliedLiveFixture {
         require(WegramUnrepliedStore.snapshot(1).contains(PEER), "proof required before resolving");
     }
 
-    static void page(WegramUnreplied.DialogPage binding, TLRPC.TL_message message, int top) {
+    static void missedCalls() {
+        var dialog = MessagesController.getInstance(1).dialogs_dict.get(PEER);
+        dialog.unread_count = 1;
+        var voice = missedCall(1, false);
+        voice.unread = true;
+        observe(1, voice);
+        require(WegramUnrepliedStore.snapshot(1).contains(PEER), "missed voice call recorded");
+        checkBadge(1, 0, "unread voice call");
+        dialog.unread_count = 0;
+        dialog.unread_mark = true;
+        require(WegramUnreplied.visibleCount(1) == 0, "manual unread mark hides call");
+        dialog.unread_mark = false;
+        require(WegramUnreplied.visibleCount(1) == 1, "read voice call enters pending");
+        observe(1, message(2, true));
+        checkBadge(1, 0, "reply after missed call");
+        var video = missedCall(3, true);
+        video.from_id = null;
+        observe(1, video);
+        checkBadge(1, 1, "read missed video call");
+        var automatic = message(4, true);
+        automatic.offline = true;
+        observe(1, automatic);
+        checkBadge(1, 1, "away reply after call");
+        observe(1, message(5, true));
+        observe(1, video);
+        var outgoing = missedCall(6, true);
+        outgoing.out = true;
+        var declined = missedCall(7, false);
+        ((TLRPC.TL_messageActionPhoneCall) declined.action).reason = new TLRPC.TL_phoneCallDiscardReasonBusy();
+        var answered = missedCall(8, true);
+        ((TLRPC.TL_messageActionPhoneCall) answered.action).reason = null;
+        var other = missedCall(9, false);
+        other.action = new TLRPC.MessageAction();
+        var wrongSender = missedCall(10, false);
+        wrongSender.from_id = new TLRPC.TL_peerUser(PEER + 1);
+        for (var ignored : List.of(outgoing, declined, answered, other, wrongSender)) {
+            observe(1, ignored);
+        }
+        require(!WegramUnrepliedStore.snapshot(1).contains(PEER), "no revived, outgoing, declined, connected or invalid calls");
+        var controller = MessagesController.getInstance(1);
+        var login = LocalAccountSession.capture(1);
+        dialog.top_message = 11;
+        controller.dialogMessage.put(PEER, List.of(new MessageObject(1, missedCall(11, true), null, null, false, false)));
+        WegramUnreplied.onCallRead(login, dialog, 10);
+        WegramUnreplied.onCallRead(new LocalAccountSession(1, OWNER, 1), dialog, 11);
+        dialog.top_message = 12;
+        WegramUnreplied.onCallRead(login, dialog, 12);
+        dialog.top_message = 11;
+        dialog.unread_mark = true;
+        WegramUnreplied.onCallRead(login, dialog, 11);
+        dialog.unread_mark = false;
+        controller.blockePeers.put(PEER, 1);
+        WegramUnreplied.onCallRead(login, dialog, 11);
+        controller.blockePeers.delete(PEER);
+        drain();
+        checkBadge(1, 0, "partial, stale, marked unread or blocked chats cannot import old calls");
+        WegramUnreplied.onCallRead(login, dialog, 11);
+        drain();
+        checkBadge(1, 1, "previously unread missed call from before upgrade");
+        observe(1, message(12, true));
+        WegramUnreplied.onCallRead(login, dialog, 11);
+        drain();
+        checkBadge(1, 0, "read cannot undo a newer reply");
+        dialog.top_message = 0;
+        controller.dialogMessage.put(PEER, List.of());
+    }
+    static void page(WegramUnreplied.DialogPage binding, TLRPC.Message message, int top) {
         var d=new TLRPC.Dialog();d.id=PEER;d.peer=new TLRPC.TL_peerUser(PEER);d.top_message=top;
         binding.accept(List.of(d),List.of(message),List.of(MessagesController.getInstance(0).getUser(PEER)));
         drain();
@@ -483,6 +566,9 @@ public final class UnrepliedLiveFixture {
         require(!WegramUnrepliedStore.snapshot(0).contains(PEER), "marked as no reply needed");
         page(WegramUnreplied.capturePage(0, 0), message(28, false), 28);
         require(!WegramUnrepliedStore.snapshot(0).contains(PEER), "no-reply-needed watermark survives replays");
+        page(returned, missedCall(29, true), 29);
+        require(WegramUnrepliedStore.snapshot(0).get(PEER).messageId == 29, "missed call in a login gap");
+        page(returned, message(30, true), 30);
     }
 
     static TLRPC.messages_Messages history(TLRPC.Message... rows) {
@@ -519,6 +605,13 @@ public final class UnrepliedLiveFixture {
         gap.acceptHistory(PEER, 46, history(message(44, true), message(40, false)), true);
         drain();
         require(!WegramUnrepliedStore.snapshot(0).contains(PEER), "manual reply before automatic top closes pending row");
+        var hidden = message(48, true);
+        hidden.offline = true;
+        page(gap, hidden, 48);
+        gap.acceptHistory(PEER, 48, history(hidden, missedCall(47, false)), false);
+        drain();
+        require(WegramUnrepliedStore.snapshot(0).get(PEER).messageId == 47, "recover missed call under an auto-reply");
+        page(gap, message(49, true), 49);
         var recent = message(53, true);
         recent.offline = true;
         page(gap, recent, 53);
@@ -591,6 +684,7 @@ public final class UnrepliedLiveFixture {
         require(!WegramUnrepliedStore.snapshot(0).contains(PEER), "unblock does not resurrect a hidden row");
         observe(0, message(3000, false));
         observe(0, message(3003, false));
+        observe(0, missedCall(3004, true));
         require(!WegramUnrepliedStore.snapshot(0).contains(PEER), "late pre-block delivery ignored");
         dialog.top_message = 3006;
         dialog.unread_count = 1;
@@ -628,6 +722,7 @@ public final class UnrepliedLiveFixture {
     static void run() {
         initialize(1, OTHER_OWNER, 2);
         addNativeDialog(1);
+        missedCalls();
         observe(1, message(14, false));
         checkBadge(1, 1, "second account starts with a pending peer");
         initialize(0, OWNER, 1);

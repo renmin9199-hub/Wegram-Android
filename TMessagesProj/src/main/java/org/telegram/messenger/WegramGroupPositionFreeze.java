@@ -15,7 +15,6 @@ import java.util.function.Predicate;
 
 /** Stops muted groups from overtaking other chats in an enabled folder. */
 public final class WegramGroupPositionFreeze {
-    public static final int SYNTHETIC_GROUP_FILTER_ID = Integer.MAX_VALUE - 1;
     private static final String KEY_PREFIX = "freeze_muted_group_positions_";
 
     private WegramGroupPositionFreeze() {}
@@ -73,7 +72,7 @@ public final class WegramGroupPositionFreeze {
                     } catch (NumberFormatException error) {
                         continue;
                     }
-                    if (id <= 0 || id == SYNTHETIC_GROUP_FILTER_ID || hasNativeFolder.test(id)) continue;
+                    if (id <= 0 || hasNativeFolder.test(id)) continue;
                     if (editor == null) editor = preferences.edit();
                     editor.remove(key);
                 }

@@ -241,7 +241,7 @@ final class WegramKeywordSettingsActivity extends UniversalFragment {
             field.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
                     | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
             field.setSingleLine(false);
-            field.setTextSize(16);
+            field.setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP, 16);
             field.setMinLines(4);
             field.setMaxLines(8);
             field.setGravity(Gravity.START | Gravity.TOP);

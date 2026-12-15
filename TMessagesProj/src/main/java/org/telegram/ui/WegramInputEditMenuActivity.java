@@ -108,8 +108,7 @@ final class WegramInputEditMenuActivity extends UniversalFragment implements Not
 
     @Override
     protected void fillItems(ArrayList<UItem> items, UniversalAdapter adapter) {
-        items.add(UItem.asShadow(WegramSettingsCell.scaledHint(getContext(),
-                text(R.string.WgInputEditMenuInfo) + "\n" + text(R.string.WgDeviceScope))));
+        items.add(UItem.asShadow(text(R.string.WgInputEditMenuInfo) + "\n" + text(R.string.WgDeviceScope)));
         InputMenuPreferences.Layout layout = InputMenuPreferences.load();
         adapter.reorderSectionStart();
         for (Action action : layout.order) {
@@ -179,7 +178,7 @@ final class WegramInputEditMenuActivity extends UniversalFragment implements Not
             addView(checkbox, new LayoutParams(dp(18), dp(18)));
 
             label = new TextView(context);
-            label.setTextSize(16);
+            label.setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP, 16);
             label.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
             label.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
             ThemeBind.textColor(label, Theme.key_windowBackgroundWhiteBlackText, theme);

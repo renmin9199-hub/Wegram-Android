@@ -1,11 +1,10 @@
 #!/usr/bin/env python3
-"""Exercise the live folder actions against memory preferences, dialog maps and RecyclerView doubles."""
+"""Exercise native folder selection, pending-reply actions and swipe guards with production methods."""
 
 import argparse
 from pathlib import Path
 import subprocess
 import tempfile
-import xml.etree.ElementTree as ET
 
 
 MAIN = Path(__file__).resolve().parents[2] / "TMessagesProj/src/main"
@@ -18,7 +17,6 @@ def between(source, begin, end):
 
 
 def production():
-    folders = (JAVA / "ui/WegramDefaultFolders.java").read_text("utf-8")
     activity = (JAVA / "ui/DialogsActivity.java").read_text("utf-8")
     adapter = (JAVA / "ui/Adapters/DialogsAdapter.java").read_text("utf-8")
     cell = (JAVA / "ui/Cells/DialogCell.java").read_text("utf-8")
@@ -32,21 +30,18 @@ def production():
                           "copy.removeIf(", "if (copy.isEmpty()")
     assert "moveUnrepliedToFolder(copy, destination, owner, session)" in activity
     assert "moveUnrepliedToFolder(copy, 0, owner, session)" in activity
-    local = (between(folders, "final class WegramDefaultFolders", "static String getTitle(")
-             + between(folders, "static int getPosition(", "static void showRename(")
-             + folders[folders.index("private static Session sessionFor("):])
-    ui = (between(activity, "private boolean isUnrepliedPage()", "private void setLocalPinned(")
+    ui = (between(activity, "private boolean isUnrepliedPage()", "private void updateUnrepliedAfterRead(")
           + between(activity, "private boolean canSwipeArchive()", "@Override")
           + between(adapter, "private boolean freezeEligible(", "private ArrayList<TLRPC.Dialog> projectGroupPosition("))
     batch = between(activity, "boolean muteChanged = false;", "TLRPC.Chat chat;")
     assert "dialogForAction(selectedDialogs.get(a))" in activity
     assert "if (muteChanged)" in activity and "if (isUnrepliedPage() || (canPinCount" in activity
     assert "hasPinAction[0] = !isUnrepliedPage()" in activity
-    assert activity.index("setLocalPinned(pins, selectedDialogs") < activity.index("int pinnedActionCount = 0;")
-    assert "if (previewPins != null)" in activity and "setLocalPinned(previewPins," in activity
-    assert "parentFragment.projectLocalPins(dialogsType, nativeRows)" in adapter
-    assert "parentFragment.localPinOverride(dialogsType, dialog.id)" in adapter
-    assert "drawPin = localPinOverride" in cell
+    for retired in ("setLocalPinned(", "projectLocalPins(", "localPinOverride", "WegramDefaultFolders."):
+        assert retired not in activity + adapter + cell
+    assert "pinned = filter != null && filter.pinnedDialogs.indexOfKey(dialog.id) >= 0;" in adapter
+    assert "pinned = dialogsType != DialogsActivity.DIALOGS_TYPE_WEGRAM_UNREPLIED && dialog.pinned;" in adapter
+    assert "if (dialogsType == DialogsActivity.DIALOGS_TYPE_WEGRAM_UNREPLIED) { drawPin = false;" in " ".join(cell.split())
     deletion = between(activity, "public void onDeletePressed(int id)", "hideManagedFolder();")
     assert "persistLocalFolderTabOrder();" in deletion
     assert "persistLocalFolderTabOrder();" in between(activity, "private void updateFilterTabs(", "filterTabsView.removeTabs();")
@@ -54,15 +49,13 @@ def production():
     assert "restoreSwipe(viewHolder)" in swipe[swipe.index("if (dialog == null)"):]
     assert "if (!canSwipeArchive())" in swipe and "|| !canSwipeArchive()" in activity
     assert "dialogs.get(0) instanceof TLRPC.TL_dialogFolder" in activity
-    for key in ("WgShowGroupsFolder", "WgShowChannelsFolder"):
-        assert "text(R.string." + key + ")" in settings
-        for locale in ("values", "values-zh", "values-zh-rCN", "values-zh-rTW"):
-            tree = ET.parse(MAIN / "res" / locale / "wegram_local_folder_actions.xml")
-            assert tree.find(f"./string[@name='{key}']").text.strip()
-    assert settings.count("NotificationCenter.wegramChatTabsPreferenceChanged") >= 4
-    assert activity.count("::notifyLocalFolderVisibility") == 2
-    return (HARNESS.replace("// LOCAL", "static " + local)
-            .replace("// ARCHIVE", archive).replace("// MOVE", folder_action).replace("// TARGETS", move_filter)
+    for retired in ("SHOW_GROUPS", "SHOW_CHANNELS", "WgShowGroupsFolder", "WgShowChannelsFolder", "WegramDefaultFolders."):
+        assert retired not in settings
+    for retained in ("MANAGED", "UNREPLIED"):
+        assert "WegramSettingsRows.toggle(" + retained + "," in settings and "case " + retained + ":" in settings
+    assert "WegramUnrepliedStore.setVisible(currentAccount, owner, session, !item.checked)" in settings
+    assert "postNotificationName(NotificationCenter.wegramChatTabsPreferenceChanged)" in settings
+    return (HARNESS.replace("// ARCHIVE", archive).replace("// MOVE", folder_action).replace("// TARGETS", move_filter)
             .replace("// FREEZE", freeze[freeze.index("public static final class DisplayState"):freeze.rindex("}")])
             .replace("// UI", ui).replace("// BATCH", batch))
 
@@ -74,16 +67,6 @@ import java.util.function.*;
 public class LocalFolderActionsTest {
     static int checks;
     static void check(boolean ok) { if (!ok) throw new AssertionError("check " + checks); checks++; }
-    static class SharedPreferences extends HashMap<String, String> {
-        boolean contains(String key) { return containsKey(key); }
-        String getString(String key, String fallback) { return getOrDefault(key, fallback); }
-        Editor edit() { return new Editor(); }
-        class Editor {
-            Editor remove(String key) { SharedPreferences.this.remove(key); return this; }
-            Editor putString(String key, String value) { put(key, value); return this; }
-            void apply() {}
-        }
-    }
     static class UserConfig {
         static int selectedAccount;
         static UserConfig[] accounts = new UserConfig[30];
@@ -92,13 +75,6 @@ public class LocalFolderActionsTest {
         static boolean isAccountActivated(int account) { return getInstance(account).owner > 0; }
         long getClientUserId() { return owner; }
         long getLocalDataSession(long id) { return id == owner ? generation : 0; }
-    }
-    static class WegramLocal {
-        static Map<Long, SharedPreferences> prefs = new HashMap<>();
-        static SharedPreferences settings(String section, long owner) {
-            if (!"chat_behavior".equals(section)) throw new AssertionError();
-            return prefs.computeIfAbsent(owner, k -> new SharedPreferences());
-        }
     }
     static class TLRPC {
         static class Dialog {
@@ -138,8 +114,9 @@ public class LocalFolderActionsTest {
         boolean isDialogMuted(long id, int topic, TLRPC.Chat... chat) { return muted.contains(id); }
     }
     static class WegramUnreplied {
-        static TLRPC.Dialog pending = new TLRPC.Dialog(33);
-        static TLRPC.Dialog localDialog(int account, long id) { return account == 29 && id == 33 ? pending : null; }
+        static TLRPC.Dialog[] bySlot = new TLRPC.Dialog[30];
+        static TLRPC.Dialog pending;
+        static TLRPC.Dialog localDialog(int account, long id) { return id == 33 ? bySlot[account] : null; }
     }
     static class RecyclerView {
         static class ViewHolder { int index; int getAdapterPosition() { return index; } }
@@ -164,8 +141,6 @@ public class LocalFolderActionsTest {
     void setDialogNotificationsSettings(long id, int topic, int mode) {
         if (mode == 3) mc.muted.add(id); else mc.muted.remove(id);
     }
-    WegramDefaultFolders.Pins groupPins, channelPins;
-    // LOCAL
     // FREEZE
     // UI
     ArrayList<Long> moveTargets(int destination, Long... selected) {
@@ -182,51 +157,34 @@ public class LocalFolderActionsTest {
     }
 
     void run() {
-        int groups = WegramDefaultFolders.GROUPS_TAB_ID, channels = WegramDefaultFolders.CHANNELS_TAB_ID;
-        for (int slot=0; slot<30; slot++) {
-            UserConfig config = UserConfig.accounts[slot]=new UserConfig();
-            config.owner=(1L<<35)+slot;
-            UserConfig.selectedAccount=slot;
-            check(WegramDefaultFolders.isVisible(slot,groups,false));
-            check(!WegramDefaultFolders.isVisible(slot,groups,true));
-            check(WegramDefaultFolders.setPosition(slot,groups,2));
-            check(WegramDefaultFolders.setVisible(slot,groups,false));
-            check(!WegramDefaultFolders.isVisible(slot,groups,false));
-            check(WegramDefaultFolders.isVisible(slot,channels,false));
-            check(WegramDefaultFolders.setVisible(slot,groups,true));
-            check(!WegramLocal.prefs.get(config.owner).containsKey("local_default_groups_removed"));
-            check(WegramDefaultFolders.getPosition(slot,groups,8)==2);
-            check(WegramDefaultFolders.setVisible(slot,channels,false));
-            check(WegramLocal.prefs.get(config.owner).containsKey("local_default_channels_removed"));
-            check(WegramDefaultFolders.setVisible(slot,channels,true));
-            groupPins = new WegramDefaultFolders.Pins(slot,groups);
-            check(!groupPins.contains(-1L));
-            check(groupPins.setPinned(List.of(-1L,-2L,-3L,-4L,-5L,-6L,5L),true));
-            check(groupPins.contains(-6L) && !groupPins.contains(5L));
-            check(!new WegramDefaultFolders.Pins(slot,channels).contains(-1L));
+        for (int slot = 0; slot < UserConfig.accounts.length; slot++) {
+            UserConfig login = UserConfig.accounts[slot] = new UserConfig();
+            login.owner = (1L << 35) + slot;
+            WegramUnreplied.bySlot[slot] = new TLRPC.Dialog(33);
         }
-        groupPins = new WegramDefaultFolders.Pins(29,groups);
-        channelPins = new WegramDefaultFolders.Pins(29,channels);
-        TLRPC.Dialog a=new TLRPC.Dialog(-1), b=new TLRPC.Dialog(-2), c=new TLRPC.Dialog(-7);
-        c.pinned=true;
-        ArrayList<TLRPC.Dialog> rows=new ArrayList<>(List.of(c,b,a));
-        check(projectLocalPins(6,rows).equals(List.of(a,b,c)));
-        check(rows.equals(List.of(c,b,a)) && !a.pinned && c.pinned);
-        check(projectLocalPins(5,rows)==rows && projectLocalPins(0,rows)==rows && localPinOverride(0,-1)==null);
-        check(localPinOverride(6,-1) && !localPinOverride(6,-7) && !localPinOverride(17,-7));
-        check(channelPins.setPinned(List.of(-7L),true));
-        check(localPinOverride(5,-7) && !localPinOverride(6,-7));
-        check(channelPins.setPinned(List.of(-7L),false));
-        check(groupPins.setPinned(List.of(-1L),false));
-        check(projectLocalPins(6,rows).equals(List.of(b,c,a)));
-        UserConfig.selectedAccount=0;
-        check(!groupPins.setPinned(List.of(-7L),true) && !groupPins.contains(-2));
-        UserConfig.selectedAccount=29;
-        UserConfig config=UserConfig.accounts[29];
-        config.generation++;
-        check(!groupPins.setPinned(List.of(-7L),true));
-        config.owner++;
-        check(groupPins.project(rows)==rows && !new WegramDefaultFolders.Pins(29,groups).contains(-2));
+        ArrayList<Long> target = new ArrayList<>(List.of(33L));
+        for (int slot = 0; slot < UserConfig.accounts.length; slot++) {
+            UserConfig login = UserConfig.accounts[slot];
+            int other = (slot + 1) % UserConfig.accounts.length;
+            UserConfig.selectedAccount = currentAccount = mc.currentAccount = slot;
+            parentPage.dialogsType = DIALOGS_TYPE_WEGRAM_UNREPLIED;
+            TLRPC.Dialog pending = WegramUnreplied.bySlot[slot];
+            check(dialogForAction(33) == pending);
+            check(mc.moveUnrepliedToFolder(target, 1, login.owner, login.generation) == 1);
+            check(pending.folder_id == 1 && WegramUnreplied.bySlot[other].folder_id == 0);
+            UserConfig.selectedAccount = other;
+            check(mc.moveUnrepliedToFolder(target, 0, login.owner, login.generation) == 0);
+            UserConfig.selectedAccount = slot;
+            long stale = login.generation++;
+            check(mc.moveUnrepliedToFolder(target, 0, login.owner, stale) == 0);
+            check(mc.moveUnrepliedToFolder(target, 0, UserConfig.accounts[other].owner, login.generation) == 0);
+            check(pending.folder_id == 1);
+            check(mc.moveUnrepliedToFolder(target, 0, login.owner, login.generation) == 1);
+            check(pending.folder_id == 0);
+        }
+        UserConfig config = UserConfig.accounts[29];
+        WegramUnreplied.pending = WegramUnreplied.bySlot[29];
+        TLRPC.Dialog a=new TLRPC.Dialog(-1), b=new TLRPC.Dialog(-2);
 
         for (int type : new int[]{0,5,6,7,8,17}) {
             parentPage.dialogsType = parentPage.adapterType = type;

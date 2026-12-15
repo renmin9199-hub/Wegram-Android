@@ -9,10 +9,11 @@ on:
         options:
           - emulator
           - source
+          - candidate
         default: emulator
         required: true
       page_size:
-        description: Native x86_64 emulator page size
+        description: Test DC page size (candidate always uses 16384)
         type: choice
         options:
           - '4096'
@@ -21,6 +22,14 @@ on:
         required: true
       source_base:
         description: Source mode comparison base (full commit SHA, or blank for the first parent)
+        type: string
+        required: false
+      candidate_artifact_id:
+        description: Candidate mode requires the ID of a single-APK Actions artifact in this repository
+        type: string
+        required: false
+      candidate_sha256:
+        description: Candidate mode requires the SHA-256 of the signed x86_64 APK
         type: string
         required: false
 
@@ -96,11 +105,16 @@ jobs:
           retention-days: 3
 
   emulator-smoke:
-    if: inputs.mode == 'emulator'
+    if: inputs.mode == 'emulator' || inputs.mode == 'candidate'
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: read
     timeout-minutes: 85
     env:
-      QA_PAGE_SIZE: ${{ inputs.page_size }}
+      QA_PAGE_SIZE: ${{ inputs.mode == 'candidate' && '16384' || inputs.page_size }}
+      QA_MODE: ${{ inputs.mode }}
+      CANDIDATE_SHA256: ${{ inputs.candidate_sha256 }}
     steps:
       - name: Verify hosted acceleration is exposed
         run: |
@@ -112,6 +126,8 @@ jobs:
           fi
           test -r /dev/kvm
           test -w /dev/kvm
+          test -d "$ANDROID_SDK_ROOT"
+          test -x "$JAVA_HOME_21_X64/bin/java"
           df -h "$RUNNER_TEMP" "$GITHUB_WORKSPACE" "$ANDROID_SDK_ROOT"
 
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
@@ -119,11 +135,53 @@ jobs:
           persist-credentials: false
           fetch-depth: 1
 
-      - name: Check emulator tool guard rails and prepare Android build SDK
-        timeout-minutes: 10
+      - name: Fetch the exact signed candidate from this repository
+        id: candidate
+        if: inputs.mode == 'candidate'
+        timeout-minutes: 5
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CANDIDATE_ARTIFACT_ID: ${{ inputs.candidate_artifact_id }}
+        run: |
+          set -euo pipefail
+          [[ "$CANDIDATE_ARTIFACT_ID" =~ ^[1-9][0-9]{0,18}$ && "$CANDIDATE_SHA256" =~ ^[a-fA-F0-9]{64}$ ]] || {
+            echo 'Candidate mode requires a numeric artifact ID and the 64-hex SHA-256 of the APK.' >&2
+            exit 2
+          }
+          umask 077
+          # Bound the download as well as the uncompressed APK. Bash uses KiB for ulimit -f.
+          (ulimit -f 525312
+           gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$CANDIDATE_ARTIFACT_ID/zip" > "$RUNNER_TEMP/candidate.zip")
+          unset GH_TOKEN
+          python3 -I - "$RUNNER_TEMP/candidate.zip" "$RUNNER_TEMP/candidate.apk" <<'PY'
+          import shutil, stat, sys, zipfile
+          with zipfile.ZipFile(sys.argv[1]) as archive:
+              entries = archive.infolist()
+              if len(entries) != 1:
+                  sys.exit("The artifact must contain exactly one APK.")
+              entry = entries[0]
+              if (not entry.filename.lower().endswith(".apk") or entry.flag_bits & 1
+                      or stat.S_IFMT(entry.external_attr >> 16) not in (0, stat.S_IFREG)
+                      or not 0 < entry.file_size <= 512 * 1024 * 1024):
+                  sys.exit("Expected a single regular APK of at most 512 MiB.")
+              with archive.open(entry) as source, open(sys.argv[2], "xb") as target:
+                  shutil.copyfileobj(source, target, 1024 * 1024)
+          PY
+          printf '%s  %s\n' "$CANDIDATE_SHA256" "$RUNNER_TEMP/candidate.apk" | sha256sum --check --status || {
+            echo 'Candidate APK SHA-256 mismatch.' >&2
+            exit 1
+          }
+
+      - name: Check Test DC tool guard rails
+        if: inputs.mode == 'emulator'
         run: |
           python3 -B Tools/tests/android_emulator_smoke_test.py
           python3 -B Tools/tests/wegram_test_dc_builder_test.py
+
+      - name: Prepare the Android tools for the selected mode
+        timeout-minutes: 10
+        run: |
           export JAVA_HOME="$JAVA_HOME_21_X64"
           export PATH="$JAVA_HOME/bin:$PATH"
           sdk_tools="$ANDROID_SDK_ROOT/cmdline-tools/latest/bin"
@@ -134,11 +192,15 @@ jobs:
           test -x "$sdk_tools/sdkmanager"
           test -x "$sdk_tools/avdmanager"
           printf '%s\n' "$sdk_tools" >> "$GITHUB_PATH"
-          "$sdk_tools/sdkmanager" --sdk_root="$ANDROID_SDK_ROOT" --install \
-            'platforms;android-36' 'build-tools;36.0.0' 'ndk;27.2.12479018' 'cmake;3.22.1' </dev/null
+          packages=('build-tools;36.0.0' 'platform-tools')
+          if [[ "$QA_MODE" == emulator ]]; then
+            packages+=('platforms;android-36' 'ndk;27.2.12479018' 'cmake;3.22.1')
+          fi
+          "$sdk_tools/sdkmanager" --sdk_root="$ANDROID_SDK_ROOT" --install "${packages[@]}" </dev/null
 
       - name: Build isolated x86_64 Test DC APK with no Telegram login configuration
         id: test-apk
+        if: inputs.mode == 'emulator'
         timeout-minutes: 55
         run: |
           python3 -B Tools/tests/build_telegram_test_dc.py \
@@ -151,6 +213,11 @@ jobs:
         id: runtime
         timeout-minutes: 15
         run: |
+          if [[ "$QA_MODE" == candidate ]]; then
+            CANDIDATE_SHA256="${CANDIDATE_SHA256,,}"
+            exec bash Tools/tests/run_github_android_emulator.sh --candidate "$RUNNER_TEMP/candidate.apk" \
+              "$RUNNER_TEMP/wegram-android-evidence" x86_64 "$CANDIDATE_SHA256"
+          fi
           bash Tools/tests/run_github_android_emulator.sh \
             "$RUNNER_TEMP/wegram-testdc-build/Wegram-testdc-x86_64.apk" \
             "$RUNNER_TEMP/wegram-android-evidence" \
@@ -160,12 +227,16 @@ jobs:
         if: always()
         env:
           APK_OUTCOME: ${{ steps.test-apk.outcome }}
+          CANDIDATE_OUTCOME: ${{ steps.candidate.outcome }}
           RUNTIME_OUTCOME: ${{ steps.runtime.outcome }}
         run: |
           report="$RUNNER_TEMP/wegram-android-evidence/runtime/report.json"
           if [[ -f "$report" ]]; then
-            result="$(jq -r '.status' "$report")"
-          elif [[ "$RUNTIME_OUTCOME" == failure ]]; then
+            result="$(jq -er '.status' "$report")" || result=FAIL
+            if [[ "$result" == PASS && "$RUNTIME_OUTCOME" != success ]]; then
+              result=FAIL
+            fi
+          elif [[ "$RUNTIME_OUTCOME" == failure || "$CANDIDATE_OUTCOME" == failure ]]; then
             result=FAIL
           else
             result=PARTIAL
@@ -176,8 +247,16 @@ jobs:
             *) apk_result=PARTIAL ;;
           esac
           {
-            printf '## x86_64 Test DC emulator smoke · %s\n\n' "$result"
-            printf 'Isolated x86_64 APK build and preflight: %s.\n\n' "$apk_result"
+            if [[ "$QA_MODE" == candidate ]]; then
+              printf '## x86_64 candidate smoke · %s\n\n' "$result"
+              printf 'Artifact retrieval and SHA-256 check: %s. This run uses the supplied APK without building.\n\n' "$CANDIDATE_OUTCOME"
+              if [[ "$result" != PASS || "$RUNTIME_OUTCOME" != success ]]; then
+                printf 'Candidate smoke incomplete. Check the artifact, hash, SDK, KVM and runtime steps before retrying.\n\n'
+              fi
+            else
+              printf '## x86_64 Test DC emulator smoke · %s\n\n' "$result"
+              printf 'Isolated x86_64 APK build and preflight: %s.\n\n' "$apk_result"
+            fi
             printf 'Page size requested: %s bytes. See job steps and runtime report for evidence.\n\n' "$QA_PAGE_SIZE"
             printf 'PARTIAL: Telegram login, account switching with real sessions, message delivery, production-signed ARM64 and Play-distributed builds are outside this run.\n'
           } >> "$GITHUB_STEP_SUMMARY"
@@ -186,7 +265,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: wegram-android-smoke-${{ inputs.page_size }}-${{ github.run_attempt }}
+          name: wegram-android-smoke-${{ env.QA_PAGE_SIZE }}-${{ github.run_attempt }}
           path: |
             ${{ runner.temp }}/wegram-testdc-build/testdc-build.json
             ${{ runner.temp }}/wegram-android-evidence/kvm-check.txt
@@ -194,9 +273,10 @@ jobs:
             ${{ runner.temp }}/wegram-android-evidence/emulator.log
             ${{ runner.temp }}/wegram-android-evidence/testdc-runtime-marker.txt
             ${{ runner.temp }}/wegram-android-evidence/runtime/report.json
-            ${{ runner.temp }}/wegram-android-evidence/runtime/candidate.png
-            ${{ runner.temp }}/wegram-android-evidence/runtime/candidate-step-04.png
+            ${{ runner.temp }}/wegram-android-evidence/runtime/candidate*.png
+            ${{ runner.temp }}/wegram-android-evidence/runtime/failure.png
             ${{ runner.temp }}/wegram-android-evidence/runtime/new-crash-buffer.txt
+            ${{ runner.temp }}/wegram-android-evidence/runtime/runtime-acceptance.json
           if-no-files-found: ignore
           retention-days: 3
 

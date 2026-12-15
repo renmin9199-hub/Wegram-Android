@@ -88,17 +88,17 @@ final class WegramMessageMenuActivity extends UniversalFragment implements Notif
         for (int id = WegramMenu.DEFAULT; id <= WegramMenu.CUSTOM; id++) {
             items.add(WegramSettingsCell.Factory.of(MODE_ROW + id, text(WegramMenu.modeLabel(id)), null, WegramSettingsCell.RADIO).setChecked(mode == id));
         }
-        items.add(UItem.asShadow(WegramSettingsCell.scaledHint(getContext(), text(R.string.WgDeviceScope))));
+        items.add(UItem.asShadow(text(R.string.WgDeviceScope)));
         if (mode == WegramMenu.CUSTOM) {
             ArrayList<Integer> favorites = WegramMenu.order();
-            items.add(UItem.asHeader(WegramSettingsCell.scaledHint(getContext(), text(R.string.WgMenuFavorites))));
+            items.add(UItem.asHeader(text(R.string.WgMenuFavorites)));
             if (!favorites.isEmpty()) {
                 adapter.reorderSectionStart();
                 for (int id : favorites) addAction(items, id, true);
                 adapter.reorderSectionEnd();
             }
-            items.add(UItem.asShadow(WegramSettingsCell.scaledHint(getContext(), text(R.string.WgOrderHint))));
-            items.add(UItem.asHeader(WegramSettingsCell.scaledHint(getContext(), text(R.string.WgMenuExtra))));
+            items.add(UItem.asShadow(text(R.string.WgOrderHint)));
+            items.add(UItem.asHeader(text(R.string.WgMenuExtra)));
             for (int id : WegramMenu.catalog()) {
                 if (!favorites.contains(id)) addAction(items, id, false);
             }

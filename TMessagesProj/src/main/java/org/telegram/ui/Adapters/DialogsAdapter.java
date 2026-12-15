@@ -386,7 +386,7 @@ public class DialogsAdapter extends RecyclerListView.SelectionAdapter implements
                     MessagesController.DialogFilter filter = MessagesController.getInstance(currentAccount).selectedDialogFilter[dialogsType == 8 ? 1 : 0];
                     pinned = filter != null && filter.pinnedDialogs.indexOfKey(dialog.id) >= 0;
                 } else {
-                    pinned = listPinned(dialog);
+                    pinned = dialogsType != DialogsActivity.DIALOGS_TYPE_WEGRAM_UNREPLIED && dialog.pinned;
                 }
                 isFolder = dialog.isFolder;
                 isForumCell = MessagesController.getInstance(currentAccount).isForum(dialog.id);
@@ -1152,7 +1152,7 @@ public class DialogsAdapter extends RecyclerListView.SelectionAdapter implements
                     } else {
                         cell.setCustomMessage(null);
                     }
-                    cell.setDialog(dialog, dialogsType, folderId, parentFragment.localPinOverride(dialogsType, dialog.id));
+                    cell.setDialog(dialog, dialogsType, folderId);
                     cell.checkHeight();
                     if (cell.collapsed != collapsedView) {
                         cell.collapsed = collapsedView;
@@ -1758,13 +1758,7 @@ public class DialogsAdapter extends RecyclerListView.SelectionAdapter implements
         return parentFragment.supportsUnreadFirst(dialogsType) && UnreadFirstSettings.isEnabled();
     }
 
-    private boolean listPinned(TLRPC.Dialog dialog) {
-        Boolean override = parentFragment.localPinOverride(dialogsType, dialog.id);
-        return override != null ? override : dialog.pinned;
-    }
-
     private ArrayList<TLRPC.Dialog> projectUnreadFirst(ArrayList<TLRPC.Dialog> nativeRows, boolean freeze) {
-        nativeRows = parentFragment.projectLocalPins(dialogsType, nativeRows);
         final boolean enabled = isUnreadFirstEnabled();
         if (!parentFragment.supportsUnreadFirst(dialogsType)) {
             unreadFirstProjection.reset();
@@ -1786,7 +1780,7 @@ public class DialogsAdapter extends RecyclerListView.SelectionAdapter implements
         MessagesController controller = MessagesController.getInstance(currentAccount);
         return unreadFirstProjection.project(nativeRows,
                 dialog -> controller.isPromoDialog(dialog.id, false)
-                        || (filter == null ? listPinned(dialog) : filter.pinnedDialogs.indexOfKey(dialog.id) >= 0),
+                        || (filter == null ? dialog.pinned : filter.pinnedDialogs.indexOfKey(dialog.id) >= 0),
                 dialog -> UnreadFirstOrder.tier(currentAccount, dialog), enabled, defer);
     }
 
@@ -1817,7 +1811,7 @@ public class DialogsAdapter extends RecyclerListView.SelectionAdapter implements
         MessagesController controller = MessagesController.getInstance(currentAccount);
         return WegramGroupPositionFreeze.project(rows, state, dialogId -> freezeEligible(controller, dialogId),
                 dialog -> controller.isPromoDialog(dialog.id, false)
-                        || (filter == null ? listPinned(dialog) : filter.pinnedDialogs.indexOfKey(dialog.id) >= 0));
+                        || (filter == null ? dialog.pinned : filter.pinnedDialogs.indexOfKey(dialog.id) >= 0));
     }
 
     private void updateItemList() {

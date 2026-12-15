@@ -66,7 +66,14 @@ def check_catalog(english, chinese, traditional_chinese, entries):
     )
     card_views = page.split("private final class CategoryCard", 1)[1].split("private void openSettings", 1)[0]
     assert card_views.count("header = clickableRow(context)") == 2
-    assert "TextCell link = clickableRow(getContext())" in card_views
+    assert "link = clickableRow(getContext())" in card_views
+    assert "FeatureRows extends LinearLayout implements Theme.Colorable" in card_views
+    assert "link.setColors(key, key)" in card_views and "linkColorKey != key" in card_views
+    assert re.search(r"Theme\.isWegramMistyCeladon\(getResourceProvider\(\)\)\s*"
+                     r"\? Theme\.key_windowBackgroundWhiteBlueIcon : Theme\.key_windowBackgroundWhiteBlueText4", card_views)
+    celadon = (MAIN / "assets/misty_celadon.attheme").read_bytes().splitlines()
+    assert b"windowBackgroundWhiteBlueIcon=#FFB6DFD0" in celadon
+    assert "link.setTextAndIcon(" in card_views and "updateColors();" in card_views.split("link.setTextAndIcon(", 1)[1]
     assert "ThemeBind.fillBackground(card," in card_views
     assert "body.setVisibility(open ? VISIBLE : GONE)" in card_views
     assert "details.setVisibility(open ? VISIBLE : GONE)" in card_views
@@ -81,10 +88,13 @@ def check_catalog(english, chinese, traditional_chinese, entries):
     assert all(re.fullmatch(r"[a-z][a-z0-9_]*", key) for key in by_id)
     inventory = (REPO / "docs/WEGRAM_FEATURE_GUIDE.md").read_text(encoding="utf-8")
     assert set(re.findall(r"^\| `([a-z][a-z0-9_]*)` \|", inventory, re.M)) == by_id.keys()
-    assert {"unreplied", "folder_show_unread", "composer_undo", "forward_receipt",
+    assert {"unreplied", "folder_show_unread", "freeze_group_position", "composer_undo", "forward_receipt",
             "contact_folder_backup", "news_following", "private_chat_protection",
             "website_updates", "play_contacts_consent"} <= by_id.keys()
-    assert not ({"channel_videos", "liquid_glass", "test_updates"} & by_id.keys())
+    assert not ({"channel_videos", "liquid_glass", "test_updates", "local_dialog_categories"} & by_id.keys())
+    assert f"指南共收录 {len(entries)} 项" in inventory
+    for locale in (english, chinese, traditional_chinese):
+        assert not any(key.startswith("WgGuideLocalDialogCategories") for key in locale)
     assert by_id["website_updates"]["audience"] == "website"
     assert by_id["play_location_consent"]["audience"] == "play"
     assert not by_id["news_following"].get("audience")
@@ -181,6 +191,9 @@ class FeatureGuideCheck {
     scenarios = [
         ("unreplied", True, "ＮＯ ＲＥＰＬＹ", english),
         ("unreplied", True, "未回复", chinese),
+        ("unreplied", True, "未接来电", chinese),
+        ("unreplied", True, "missed video call", english),
+        ("unreplied", True, "未接視訊", traditional_chinese),
         ("folder_show_unread", True, "文件夹 只看未读", chinese),
         ("contact_folder_backup", True, "backup restore", english),
         ("news_following", True, "关注", chinese),

@@ -100,6 +100,7 @@ import org.telegram.messenger.R;
 import org.telegram.messenger.SavedMessagesController;
 import org.telegram.messenger.SendMessagesHelper;
 import org.telegram.messenger.SharedConfig;
+import org.telegram.messenger.LocalAccountSession;
 import org.telegram.messenger.UserConfig;
 import org.telegram.messenger.WegramChatPreferences;
 import org.telegram.messenger.UserObject;
@@ -799,6 +800,7 @@ public class SharedMediaLayout extends FrameLayout implements Theme.Colorable, N
     private long mergeDialogId;
     private TLRPC.ChatFull info;
     private TLRPC.UserFull userInfo;
+    private final LocalAccountSession profilePostLogin;
 
     private AnimatorSet tabsAnimation;
     private boolean tabsAnimationInProgress;
@@ -1643,6 +1645,8 @@ public class SharedMediaLayout extends FrameLayout implements Theme.Colorable, N
         }
 
         this.viewType = viewType;
+        profilePostLogin = viewType == VIEW_TYPE_PROFILE_ACTIVITY && isSelf()
+                ? LocalAccountSession.capture(parent.getCurrentAccount()) : null;
         this.resourcesProvider = resourcesProvider;
 
         globalGradientView = new FlickerLoadingView(context, resourcesProvider);
@@ -2084,7 +2088,7 @@ public class SharedMediaLayout extends FrameLayout implements Theme.Colorable, N
                 if (mediaPage != null && mediaPage.animationSupportingListView.getVisibility() == View.VISIBLE) {
                     animationSupportingStoriesAdapter.notifyDataSetChanged();
                 }
-                if (mediaPage != null) {
+                if (mediaPage != null && !updateProfilePostsEmpty(mediaPage, storiesList)) {
                     mediaPage.emptyView.showProgress(storiesList != null && (storiesList.isLoading() || hasInternet() && storiesList.getCount() > 0));
                 }
             }
@@ -6797,9 +6801,33 @@ public class SharedMediaLayout extends FrameLayout implements Theme.Colorable, N
         boolean stories_pinned_available = this.userInfo != null && this.userInfo.stories_pinned_available;
         this.userInfo = userInfo;
         updateTabs(true);
+        if (profilePostLogin != null && storiesAdapter != null) {
+            updateProfilePostsEmpty(getMediaPage(TAB_STORIES), storiesAdapter.storiesList);
+        }
         if (userInfo != null && (stories_pinned_available != userInfo.stories_pinned_available)) {
             scrollToPage(TAB_STORIES);
         }
+    }
+
+    private boolean isProfilePosts(StoriesController.StoriesList list) {
+        return profilePostLogin != null && list != null && list.type == StoriesController.StoriesList.TYPE_PINNED
+                && list.albumId <= 0 && list.currentAccount == profilePostLogin.account()
+                && list.dialogId == dialog_id && dialog_id == profilePostLogin.owner();
+    }
+
+    // A profile's pinned posts are independent of its active stories and archive.
+    private boolean updateProfilePostsEmpty(MediaPage page, StoriesController.StoriesList list) {
+        if (page == null || page.selectedType != TAB_STORIES || !isProfilePosts(list)) return false;
+        if (!profilePostLogin.isCurrent()) return true;
+        StickerEmptyView empty = page.emptyView;
+        empty.showProgress(false, false);
+        if (list.getCount() == 0) {
+            boolean knownEmpty = list.isFull() || userInfo != null && userInfo.id == dialog_id && !userInfo.stories_pinned_available;
+            empty.title.setText(getString(knownEmpty ? R.string.NoPublicStoriesTitle2
+                    : list.isError() && !list.isLoading() ? R.string.ErrorOccurred : R.string.Loading));
+            empty.subtitle.setText(knownEmpty ? getString(R.string.NoStoriesSubtitle2) : "");
+        }
+        return true;
     }
 
     public void setChatUsers(ArrayList<Integer> sortedUsers, TLRPC.ChatFull chatInfo) {
@@ -7515,7 +7543,9 @@ public class SharedMediaLayout extends FrameLayout implements Theme.Colorable, N
                 if (adapter != null) {
                     StoriesController.StoriesList storiesList = adapter.storiesList;
                     adapter.load(false);
-                    mediaPages[a].emptyView.showProgress(storiesList != null && (storiesList.isLoading() || hasInternet() && storiesList.getCount() > 0), animated);
+                    if (!isProfilePosts(storiesList)) {
+                        mediaPages[a].emptyView.showProgress(storiesList != null && (storiesList.isLoading() || hasInternet() && storiesList.getCount() > 0), animated);
+                    }
                     fastScrollVisible = storiesList != null && storiesList.getCount() > 0 && !isSearchingStories();
                 }
             } else if (mediaPages[a].selectedType == TAB_RECOMMENDED_CHANNELS) {
@@ -7567,7 +7597,7 @@ public class SharedMediaLayout extends FrameLayout implements Theme.Colorable, N
                 if (isAlbum) {
                     emptyView.title.setText(getString(R.string.StoriesAlbumOrganizeTitle));
                     emptyView.subtitle.setText(getString(R.string.StoriesAlbumOrganizeDescription));
-                } else {
+                } else if (!updateProfilePostsEmpty(mediaPages[a], storiesAdapter.storiesList)) {
                     emptyView.title.setText(!isSearchingStories() ? isStoriesView() ? getString(R.string.NoPublicStoriesTitle2) : getString(R.string.NoStoriesTitle) : getString(R.string.NoHashtagStoriesTitle));
                     emptyView.subtitle.setText(isStoriesView() ? getString(R.string.NoStoriesSubtitle2) : "");
                 }
@@ -10820,6 +10850,11 @@ public class SharedMediaLayout extends FrameLayout implements Theme.Colorable, N
         public int getItemCount() {
             if (storiesList == null) {
                 return 0;
+            }
+            if (isProfilePosts(storiesList)) {
+                if (!profilePostLogin.isCurrent()) return 0;
+                // Keep actual cached rows visible during the normal background refresh.
+                return uploadingStories.size() + (storiesList.isOnlyCache() ? storiesList.messageObjects.size() : storiesList.getCount());
             }
             return uploadingStories.size() + (storiesList.isOnlyCache() && hasInternet() ? 0 : storiesList.getCount());
         }

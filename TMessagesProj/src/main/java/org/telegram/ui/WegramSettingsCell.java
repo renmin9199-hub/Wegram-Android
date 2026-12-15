@@ -2,9 +2,6 @@ package org.telegram.ui;
 
 import android.content.Context;
 import android.graphics.Canvas;
-import android.text.SpannableString;
-import android.text.Spanned;
-import android.text.style.RelativeSizeSpan;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
@@ -60,12 +57,12 @@ final class WegramSettingsCell extends LinearLayout {
         text.setOrientation(VERTICAL);
         addView(text, new LayoutParams(0, LayoutParams.WRAP_CONTENT, 1));
         label = new TextView(context);
-        label.setTextSize(16);
+        label.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 16);
         ThemeBind.textColor(label, Theme.key_windowBackgroundWhiteBlackText, theme);
         text.addView(label, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
 
         value = new TextView(context);
-        value.setTextSize(13);
+        value.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13);
         ThemeBind.textColor(value, Theme.key_windowBackgroundWhiteGrayText2, theme);
         text.addView(value, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
 
@@ -109,15 +106,6 @@ final class WegramSettingsCell extends LinearLayout {
             info.setChecked(checked);
             info.setText(label.getText());
         }
-    }
-
-    static CharSequence scaledHint(Context context, String text) {
-        SpannableString result = new SpannableString(text);
-        android.util.DisplayMetrics metrics = context.getResources().getDisplayMetrics();
-        float scale = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 14, metrics) /
-                TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 14, metrics);
-        result.setSpan(new RelativeSizeSpan(scale), 0, result.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-        return result;
     }
 
     public static final class Factory extends UItem.UItemFactory<WegramSettingsCell> {

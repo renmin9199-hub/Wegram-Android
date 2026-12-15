@@ -59,8 +59,6 @@ public final class WegramSettingsActivity extends UniversalFragment implements N
     private static final int UNREPLIED = 25;
     private static final int FEATURE_GUIDE = 26;
     private static final int SYNC = 27;
-    private static final int SHOW_GROUPS = 28;
-    private static final int SHOW_CHANNELS = 29;
     private static final long CHANNEL_RESOLVE_TIMEOUT_MS = 20_000L;
 
     private long owner;
@@ -184,12 +182,6 @@ public final class WegramSettingsActivity extends UniversalFragment implements N
                 IconBackgroundColors.BLUE, R.drawable.wg_settings_managed));
         items.add(WegramSettingsRows.toggle(UNREPLIED, text(R.string.WgShowUnreplied), WegramUnrepliedStore.isVisible(currentAccount),
                 IconBackgroundColors.BLUE_LIGHT, R.drawable.msg_msgbubble));
-        items.add(WegramSettingsRows.toggle(SHOW_GROUPS, text(R.string.WgShowGroupsFolder),
-                WegramDefaultFolders.isVisible(currentAccount, WegramDefaultFolders.GROUPS_TAB_ID, false),
-                IconBackgroundColors.BLUE, R.drawable.msg_groups));
-        items.add(WegramSettingsRows.toggle(SHOW_CHANNELS, text(R.string.WgShowChannelsFolder),
-                WegramDefaultFolders.isVisible(currentAccount, WegramDefaultFolders.CHANNELS_TAB_ID, false),
-                IconBackgroundColors.BLUE_LIGHT, R.drawable.msg_channel));
         items.add(WegramSettingsRows.toggle(DISABLE_NEXT_CHANNEL, text(R.string.WgDisableNextChannel), WegramChatPreferences.isNextChannelDisabled(),
                 IconBackgroundColors.PURPLE, R.drawable.wg_settings_disable_next_channel));
         items.add(WegramSettingsRows.toggle(UNREAD_FIRST, text(R.string.WgUnreadFirst), UnreadFirstSettings.isEnabled(),
@@ -287,21 +279,6 @@ public final class WegramSettingsActivity extends UniversalFragment implements N
                     refreshSettings(false);
                 }
                 return;
-            case SHOW_GROUPS:
-            case SHOW_CHANNELS: {
-                if (currentAccount != UserConfig.selectedAccount || session == 0 || getUserConfig().getLocalDataSession(owner) != session) {
-                    return;
-                }
-                int tabId = item.id == SHOW_GROUPS ? WegramDefaultFolders.GROUPS_TAB_ID : WegramDefaultFolders.CHANNELS_TAB_ID;
-                if (item.checked != WegramDefaultFolders.isVisible(currentAccount, tabId, false)) {
-                    refreshSettings(false);
-                } else if (WegramDefaultFolders.setVisible(currentAccount, tabId, !item.checked)) {
-                    getNotificationCenter().postNotificationName(NotificationCenter.wegramChatTabsPreferenceChanged);
-                } else {
-                    BulletinFactory.of(this).createErrorBulletin(text(R.string.WgDefaultFolderSaveFailed)).show();
-                }
-                return;
-            }
             case UNREPLIED:
                 if (currentAccount != UserConfig.selectedAccount || session == 0 || getUserConfig().getLocalDataSession(owner) != session) {
                     return;

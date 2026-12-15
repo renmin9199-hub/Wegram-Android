@@ -159,7 +159,7 @@ import java.util.*;
 
 public class SortTest {
     private static final int ACTION = Integer.MAX_VALUE;
-    private static final int GROUPS = ACTION - 1, CHANNELS = ACTION - 2;
+    private static final int UNREPLIED = ACTION - 3;
     private static final int TAB_PADDING_WIDTH = 0;
     private final int currentAccount = 2;
     private final ArrayList<Tab> tabs = new ArrayList<>();
@@ -169,7 +169,7 @@ public class SortTest {
         idToPosition = new SparseIntArray();
     private int currentPosition, previousPosition, selectedTabId, previousId, allTabsWidth;
     private int lastActionPosition = -1, movesStarted;
-    private int localMoves, lastGroupsPosition, lastChannelsPosition;
+    private int localMoves, lastUnrepliedPosition;
     private boolean isEditing, editingForwardAnimation, orderChanged;
     private final ListView listView = new ListView();
     private final Object itemAnimator = new Object();
@@ -243,8 +243,7 @@ public class SortTest {
         void onActionTabMoved(int position) { lastActionPosition = position; }
         void onLocalFolderTabsMoved() {
             localMoves++;
-            lastGroupsPosition = getTabPosition(GROUPS);
-            lastChannelsPosition = getTabPosition(CHANNELS);
+            lastUnrepliedPosition = getTabPosition(UNREPLIED);
         }
     }
 
@@ -348,33 +347,34 @@ public class SortTest {
         check(ConnectionsManager.transmittedOrder.equals(Arrays.asList(32, 0, 33, 31)));
 
         view = new SortTest(0, 31, 32);
-        view.addLocalFolderTab(1, GROUPS, "My Groups", 7);
+        view.addLocalFolderTab(1, UNREPLIED, "Pending Replies", 7);
         view.addActionTab(2, ACTION, "managed", () -> {});
-        view.addLocalFolderTab(4, CHANNELS, "Channels", 2);
-        check(view.visualIds().equals(Arrays.asList(0, GROUPS, ACTION, 1031, CHANNELS, 1032)));
-        check(view.getNextPageId(false) == GROUPS && view.getNextPageId(true) == CHANNELS);
-        Tab groups = view.tabs.get(view.getTabPosition(GROUPS));
-        check(groups.isLocalFolder() && !groups.isActionTab() && groups.counter == 7 && groups.title.equals("My Groups"));
-        view.currentPosition = view.getTabPosition(GROUPS);
-        view.selectedTabId = GROUPS;
+        check(view.visualIds().equals(Arrays.asList(0, UNREPLIED, ACTION, 1031, 1032)));
+        check(view.getNextPageId(false) == UNREPLIED && view.getNextPageId(true) == 2);
+        Tab pending = view.tabs.get(view.getTabPosition(UNREPLIED));
+        check(pending.isLocalFolder() && !pending.isActionTab() && pending.counter == 7 && pending.title.equals("Pending Replies"));
+        view.currentPosition = view.getTabPosition(UNREPLIED);
+        view.selectedTabId = UNREPLIED;
         List<Integer> previousRequest = ConnectionsManager.transmittedOrder;
         int previousWrites = MessagesStorage.writes;
-        view.adapter.swapElements(view.currentPosition, 5);
-        check(view.visualIds().equals(Arrays.asList(0, ACTION, 1031, CHANNELS, 1032, GROUPS)));
-        check(view.currentPosition == 5 && view.selectedTabId == GROUPS && view.getStableId(GROUPS) == GROUPS);
-        check(view.localMoves == 1 && view.lastGroupsPosition == 5 && view.lastChannelsPosition == 3);
+        view.adapter.swapElements(view.currentPosition, 4);
+        check(view.visualIds().equals(Arrays.asList(0, ACTION, 1031, 1032, UNREPLIED)));
+        check(view.currentPosition == 4 && view.selectedTabId == UNREPLIED && view.getStableId(UNREPLIED) == UNREPLIED);
+        check(view.localMoves == 1 && view.lastUnrepliedPosition == 4);
         check(view.lastActionPosition == 1 && !view.orderChanged);
         view.setIsEditing(false);
         check(ConnectionsManager.transmittedOrder == previousRequest && MessagesStorage.writes == previousWrites);
+        view.adapter.swapElements(4, 3);
+        check(view.visualIds().equals(Arrays.asList(0, ACTION, 1031, UNREPLIED, 1032)));
         view.adapter.swapElements(2, 4);
-        check(view.visualIds().equals(Arrays.asList(0, ACTION, CHANNELS, 1032, 1031, GROUPS)));
-        check(view.localMoves == 2 && view.lastChannelsPosition == 2 && view.orderChanged);
+        check(view.visualIds().equals(Arrays.asList(0, ACTION, UNREPLIED, 1032, 1031)));
+        check(view.localMoves == 3 && view.lastUnrepliedPosition == 2 && view.orderChanged);
         view.setIsEditing(false);
         check(ConnectionsManager.transmittedOrder.equals(Arrays.asList(0, 32, 31)));
         check(MessagesStorage.writes == previousWrites + 1);
-        view.adapter.swapElements(view.getTabPosition(GROUPS), 0);
+        view.adapter.swapElements(view.getTabPosition(UNREPLIED), 0);
         view.adapter.moveElementToStart(view.getTabPosition(0));
-        check(view.getTabPosition(0) == 0 && view.getTabPosition(GROUPS) == 1 && !view.orderChanged);
+        check(view.getTabPosition(0) == 0 && view.getTabPosition(UNREPLIED) == 1 && !view.orderChanged);
         System.out.println("PASS " + checks + " sortable native folder strip assertions");
     }
 }
@@ -401,7 +401,8 @@ def main():
     assert "ManagedFolderPrefs.isVisible(currentAccount)" in snippet(dialogs, "private boolean isManagedFolderVisible(")
     assert "NotificationCenter.wegramManagedFolderVisibilityChanged" in dialogs
     delete_action = snippet(dialogs, "public void onDeletePressed(")
-    assert "WegramDefaultFolders.showRemove(DialogsActivity.this, id," in delete_action
+    assert "WegramUnreplied.TAB_ID" in delete_action and "WegramUnrepliedStore.setVisible(" in delete_action
+    assert "hideManagedFolder();" in delete_action and "WegramDefaultFolders" not in delete_action
     assert "id >= 0 && id < folders.size()" in delete_action
     assert "showDeleteAlert(folders.get(id))" in delete_action
     view_names = (

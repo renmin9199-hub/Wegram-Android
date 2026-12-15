@@ -24,6 +24,12 @@ def main():
     parser.add_argument("--jdk", type=Path, required=True)
     jdk = parser.parse_args().jdk.resolve()
     contacts = read("ui/ContactsActivity")
+    long_press = contacts.split("public boolean didSelectTab(", 1)[1].split("public boolean isTabMenuVisible()", 1)[0]
+    assert long_press.index("cancelClickRunnables(true)") < long_press.index("openContactFolderManager()")
+    assert "hideSelector(false)" not in long_press  # FilterTabsView has selector type 9 (null).
+    refresh = method(contacts, "private void showContactFolders(")
+    assert refresh.index("canReuseContactFolderTabs(folders)") < refresh.index("contactFolders = folders")
+    assert "if (!reuseTabs) rebuildContactFolderTabs();" in refresh and "updateFolderContacts();" in refresh
     profile = read("ui/ProfileActivity")
     share = read("ui/Components/ShareAlert")
     local = read("messenger/WegramLocal")
@@ -52,6 +58,7 @@ def main():
     assert "index == receiptIndex" in picker and "this::canUseTargetGroups" in picker
     assert "ForwardReceipt.latest(account) != receipt" in read("ui/ForwardGroups")
     src = HARNESS.replace("/*methods*/", "\n".join([
+        method(contacts, "private boolean canReuseContactFolderTabs("),
         method(contacts, "private void applyContactsAdapter()"),
         method(contacts, "private void checkUi_searchFieldHint()"),
         method(profile, "private boolean sameWegramProfileLogin()"),
@@ -110,6 +117,34 @@ class Checks {
     static class MessageObject {int currentAccount; MessageObject(int a){currentAccount=a;}}
     int currentAccount,wegramProfileAccount,hint;long wegramProfileOwner,userId=100,wegramProfileSession,session;
     long selectedContactFolderId=4;
+    static class WegramContactFolders {
+        record Folder(long id, String name, int members) {}
+    }
+    static class Tabs {
+        int count = 0, current = 0;
+        int getTabsCount(){return count;}
+        int getCurrentTabId(){return current;}
+    }
+    final Tabs contactFolderTabs = new Tabs();
+    List<WegramContactFolders.Folder> contactFolders=List.of();
+    void checkFolderTabs() {
+        selectedContactFolderId=0;
+        check(!canReuseContactFolderTabs(List.of()));
+        contactFolderTabs.count=1;
+        check(canReuseContactFolderTabs(List.of()));
+        var first = new WegramContactFolders.Folder(4,"Clients",2);
+        var second = new WegramContactFolders.Folder(5,"Team",1);
+        contactFolders=List.of(first,second);
+        selectedContactFolderId=4;
+        contactFolderTabs.count=3;contactFolderTabs.current=1;
+        check(canReuseContactFolderTabs(List.of(new WegramContactFolders.Folder(4,"Clients",9),second)));
+        check(!canReuseContactFolderTabs(List.of(second,first)));
+        check(!canReuseContactFolderTabs(List.of(first)));
+        check(!canReuseContactFolderTabs(List.of(new WegramContactFolders.Folder(4,"Renamed",2),second)));
+        check(!canReuseContactFolderTabs(List.of(new WegramContactFolders.Folder(9,"Clients",2),second)));
+        contactFolderTabs.current=0;
+        check(!canReuseContactFolderTabs(contactFolders));
+    }
     boolean searchWas,lastIsEmpty,hintSet,lastHintInFolder,isFinished,dismissed;
     RecyclerListView listView=new RecyclerListView();
     RecyclerView.Adapter<?> folderContactsAdapter=new RecyclerView.Adapter<>(),listViewAdapter=new RecyclerView.Adapter<>();
@@ -128,6 +163,7 @@ class Checks {
     static int checks;
     static void check(boolean b){if(!b)throw new AssertionError(++checks);checks++;}
     void test(int slot){
+        checkFolderTabs();
         currentAccount=wegramProfileAccount=UserConfig.selectedAccount=slot;
         wegramProfileOwner=WegramLocal.owner(slot);wegramProfileSession=session=8;
         TLRPC.User member=new TLRPC.User();member.id=userId;

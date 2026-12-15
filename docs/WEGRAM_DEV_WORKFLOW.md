@@ -52,6 +52,34 @@ python -B Tools/tests/android_emulator_smoke.py --adb "$sdk\platform-tools\adb.e
 - 预先在专用模拟器准备合成测试身份和界面。JSON 步骤可按确切文案或资源 ID 点击、断言和截图，例如 `[{"op":"tap","by":"text","value":"QA Account B"},{"op":"assert","by":"text","value":"QA Account B"}]`。只有验证了具体界面或目标账户身份才能将对应场景记为通过。
 - ARM64、16 KB 专项同时启用 `--require-native-abi arm64-v8a --require-page-size 16384 --require-no-16kb-compat`，将运行证据与签名包静态检查分开记录。
 
+### 已签名候选 APK 的独立 16 KB 验收
+
+官网候选包复用现有签名文件。运行前从可信的 `release-manifest.json` 取该 APK 的 `apkSha256`。矩阵里的每个文件都有自己的摘要，Universal 在两种架构上分别执行。脚本不调用 Gradle，不重新签名，不连接 Telegram 帐号。以下命令在项目根目录执行。
+
+| 入口 | 环境 | 镜像与范围 |
+| --- | --- | --- |
+| GitHub `emulator` | Linux x86_64 + KVM | 保留 API 35 隔离 Test DC。选择 4096 或 16384，后者使用 `google_apis_ps16k;x86_64`。 |
+| GitHub `candidate` 或本机 `--candidate` | Linux x86_64 + KVM | 接受含 x86_64 原生库的官网签名 APK。固定 API 36、16 KB。 |
+| 本机 `--candidate` | 原生 Apple Silicon macOS，支持 Hypervisor.framework | ARM64 官网包单独使用 `system-images;android-36;google_apis_ps16k;arm64-v8a`。 |
+
+专用测试机需要 Python 3.11+、JDK 21、Android SDK 命令行工具、可用的硬件加速、空闲的模拟器端口 5554 和已接受的相应 SDK 许可。先在测试机配置 `JAVA_HOME` 和 `ANDROID_SDK_ROOT`。命令中的 `apk` 与 `digest` 分别指向候选文件和可信清单中的 64 位十六进制摘要。
+
+```bash
+export PATH="$JAVA_HOME/bin:$ANDROID_SDK_ROOT/cmdline-tools/latest/bin:$PATH"
+sdkmanager --sdk_root="$ANDROID_SDK_ROOT" --install platform-tools 'build-tools;36.0.0' emulator
+"$ANDROID_SDK_ROOT/emulator/emulator" -accel-check
+bash Tools/tests/run_github_android_emulator.sh --candidate "$apk" \
+  "$HOME/wegram-qa-$(date +%Y%m%d-%H%M%S)" arm64-v8a "$digest"
+```
+
+在 Linux x86_64 上将最后一行的 ABI 换为 `x86_64` 并传该架构的 APK 与摘要。脚本校验包名、官网证书、摘要和原生库，安装对应官方镜像并建立一次性 AVD。只在匹配的新建 AVD 中调整兼容属性及飞行模式。初始化失败时检查 `preflight/report.json`、加速检查和模拟器日志。使用不可公开的 APK 时，测试机和证据目录必须保持私有。
+
+运行判定同时核对内核架构、主 ABI、已安装包选择的 ABI 和 `getconf PAGE_SIZE`。支持列表里有 ARM 翻译层不能替代原生 ARM。Android 16 候选在安装前读取两个全局开关，安装后和启动后检查指定包的 `pageSizeCompat`。未知或矛盾状态、未对齐库及开启兼容的包均不能通过。API 35 Test DC 记录实际系统属性，Android 16 新增的按包兼容模式记为 `NOT_APPLICABLE`。[Android 16 兼容模式](https://developer.android.com/about/versions/16/behavior-changes-all) · [AOSP 全局开关](https://source.android.com/docs/core/architecture/16kb-page-size/16kb-backcompat-option)
+
+每次使用新的证据目录。查看 `runtime/report.json`、`candidate*.png`、失败时可取得的 `failure.png` 及 `new-crash-buffer.txt`。离线范围包括安装、冷启动、四页英文引导、进程存活和本次崩溃缓冲区差量。没有可用设备时保留 `PARTIAL`，不会生成模拟截图。未执行的登录、切号、覆盖保留数据、网络与数据库、媒体及通话标为 `UNVERIFIED`。
+
+只有候选离线冒烟成功时，`runtime/runtime-acceptance.json` 才写入这份 APK 与实际 ABI 的记录。保留同目录证据，按[发布门禁](WEGRAM_RELEASE_GATE.md)补验其余项目。缺条件的检查不能改填通过，Test DC 的记录不能挪用于官网包。
+
 ### GitHub Actions 托管模拟器
 
 长期入口为 [Wegram Android Emulator smoke](../.github/workflows/android-emulator-smoke.yml)，使用标准 `ubuntu-24.04` 托管 Runner 和 KVM，按需触发。在 Actions 中选择要测的源码分支。界面或页大小改动选择 `emulator`，普通源码改动选择 `source`。源码模式按基准提交选测，默认比较当前提交的第一父提交。跨多个提交验收时传入完整的基准提交 SHA。
@@ -59,6 +87,14 @@ python -B Tools/tests/android_emulator_smoke.py --adb "$sdk\platform-tools\adb.e
 ```powershell
 gh workflow run android-emulator-smoke.yml -R renmin9199-hub/Wegram-Android --ref main -f mode=emulator -f page_size=16384
 gh workflow run android-emulator-smoke.yml -R renmin9199-hub/Wegram-Android --ref main -f mode=source
+```
+
+候选模式仅用于同仓库已经可以公开的单 APK Actions 制品。指定含新工作流的分支、制品数字 ID 和 APK 摘要。此模式固定使用 x86_64 的 16384 字节系统镜像，跳过构建、NDK 和 CMake。不要把内部候选、签名密钥、登录凭证或带真实会话的截图放入公开 Actions。
+
+```bash
+gh workflow run android-emulator-smoke.yml -R renmin9199-hub/Wegram-Android \
+  --ref "$qa_branch" -f mode=candidate -f candidate_artifact_id="$artifact_id" \
+  -f candidate_sha256="$digest"
 ```
 
 默认分支按改动选中的 10 个主机检查已通过。本轮只针对工作流、账号连接及 Test DC 隔离改动验收。[默认分支源码选测](https://github.com/renmin9199-hub/Wegram-Android/actions/runs/48937820501)

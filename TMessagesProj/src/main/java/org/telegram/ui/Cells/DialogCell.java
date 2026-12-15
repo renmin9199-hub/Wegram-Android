@@ -650,7 +650,6 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
     private boolean drawPinBackground;
     private boolean drawPin;
     private boolean drawPinForced;
-    private Boolean localPinOverride;
     private int pinTop;
     private int pinLeft;
     protected int translateY;
@@ -806,11 +805,6 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
     }
 
     public void setDialog(TLRPC.Dialog dialog, int type, int folder) {
-        setDialog(dialog, type, folder, null);
-    }
-
-    public void setDialog(TLRPC.Dialog dialog, int type, int folder, Boolean pinOverride) {
-        localPinOverride = pinOverride;
         if (currentDialogId != dialog.id) {
             if (statusDrawableAnimator != null) {
                 statusDrawableAnimator.removeAllListeners();
@@ -3440,8 +3434,8 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
                         markUnread = dialog.unread_mark;
                         currentEditDate = message != null ? message.messageOwner.edit_date : 0;
                         lastMessageDate = dialog.last_message_date;
-                        if (localPinOverride != null) {
-                            drawPin = localPinOverride;
+                        if (dialogsType == DialogsActivity.DIALOGS_TYPE_WEGRAM_UNREPLIED) {
+                            drawPin = false;
                         } else if (dialogsType == 7 || dialogsType == 8) {
                             MessagesController.DialogFilter filter = MessagesController.getInstance(currentAccount).selectedDialogFilter[dialogsType == 8 ? 1 : 0];
                             drawPin = filter != null && filter.pinnedDialogs.indexOfKey(dialog.id) >= 0;

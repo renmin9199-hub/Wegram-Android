@@ -705,7 +705,7 @@ final class WegramPrivateChatProtectionActivity extends UniversalFragment implem
         EditTextBoldCursor field = new EditTextBoldCursor(context);
         field.setSingleLine(true);
         field.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
-        field.setTextSize(16);
+        field.setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP, 16);
         field.setGravity(Gravity.START | Gravity.TOP);
         if (hint != null) field.setHint(hint);
         field.setFilters(new InputFilter[]{(source, start, end, dest, dstart, dend) -> {

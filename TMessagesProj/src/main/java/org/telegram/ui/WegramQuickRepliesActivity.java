@@ -162,7 +162,7 @@ final class WegramQuickRepliesActivity extends UniversalFragment implements Noti
         } else {
             hint = R.string.WgQuickReplyReadOnly;
         }
-        items.add(UItem.asShadow(WegramSettingsCell.scaledHint(getContext(), text(hint))));
+        items.add(UItem.asShadow(text(hint)));
         if (!replies.isEmpty()) {
             adapter.reorderSectionStart();
             for (Reply reply : replies) {
@@ -298,7 +298,7 @@ final class WegramQuickRepliesActivity extends UniversalFragment implements Noti
         };
         content.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE |
                 InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
-        content.setTextSize(16);
+        content.setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP, 16);
         content.setGravity(Gravity.TOP | Gravity.START);
         content.setMinLines(3);
         content.setMaxLines(6);
@@ -398,14 +398,14 @@ final class WegramQuickRepliesActivity extends UniversalFragment implements Noti
         Theme.ResourcesProvider resources = getResourceProvider();
         TextView labelView = new TextView(context);
         labelView.setText(text(label));
-        labelView.setTextSize(13);
+        labelView.setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP, 13);
         labelView.setLabelFor(View.generateViewId());
         field.setId(labelView.getLabelFor());
         ThemeBind.textColor(labelView, Theme.key_dialogTextGray, resources);
         fields.addView(labelView, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT,
                 0, 0, 10, 0, 0));
 
-        field.setTextSize(16);
+        field.setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP, 16);
         field.setPadding(0, dp(5), 0, dp(8));
         field.setBackground(Theme.createEditTextDrawable(context, Theme.getColor(Theme.key_dialogInputField, resources),
                 Theme.getColor(Theme.key_dialogInputFieldActivated, resources)));
@@ -417,7 +417,7 @@ final class WegramQuickRepliesActivity extends UniversalFragment implements Noti
         if (help != 0) {
             TextView helpView = new TextView(context);
             helpView.setText(text(help));
-            helpView.setTextSize(13);
+            helpView.setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP, 13);
             ThemeBind.textColor(helpView, Theme.key_dialogTextGray, resources);
             fields.addView(helpView, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT,
                     0, 0, 4, 0, 0));
@@ -496,14 +496,14 @@ final class WegramQuickRepliesActivity extends UniversalFragment implements Noti
             addView(labels, new LayoutParams(0, LayoutHelper.WRAP_CONTENT, 1));
 
             name = new TextView(context);
-            name.setTextSize(16);
+            name.setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP, 16);
             name.setMaxLines(1);
             name.setEllipsize(TextUtils.TruncateAt.END);
             ThemeBind.textColor(name, Theme.key_windowBackgroundWhiteBlackText, theme);
             labels.addView(name, new LayoutParams(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
 
             command = new TextView(context);
-            command.setTextSize(14);
+            command.setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP, 13);
             command.setMaxLines(1);
             command.setEllipsize(TextUtils.TruncateAt.END);
             ThemeBind.textColor(command, Theme.key_windowBackgroundWhiteGrayText2, theme);

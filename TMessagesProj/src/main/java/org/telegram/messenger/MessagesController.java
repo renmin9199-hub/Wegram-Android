@@ -173,9 +173,6 @@ public class MessagesController extends BaseController implements NotificationCe
     public ArrayList<TLRPC.Dialog> dialogsUsersOnly = new ArrayList<>();
     public ArrayList<TLRPC.Dialog> dialogsForBlock = new ArrayList<>();
     public ArrayList<TLRPC.Dialog> dialogsGroupsOnly = new ArrayList<>();
-    // Local chat tabs follow the visible main folder. Pickers still need the full lists above.
-    public final ArrayList<TLRPC.Dialog> dialogsMainGroups = new ArrayList<>();
-    public final ArrayList<TLRPC.Dialog> dialogsMainChannels = new ArrayList<>();
     public DialogFilter[] selectedDialogFilter = new DialogFilter[2];
     private int dialogsLoadedTillDate = Integer.MAX_VALUE;
     private boolean filterCachePreloaded;
@@ -4624,8 +4621,6 @@ public class MessagesController extends BaseController implements NotificationCe
         dialogsMyGroups.clear();
         dialogsChannelsOnly.clear();
         dialogsGroupsOnly.clear();
-        dialogsMainGroups.clear();
-        dialogsMainChannels.clear();
         dialogsUsersOnly.clear();
         dialogsForBlock.clear();
         dialogMessagesByIds.clear();
@@ -8253,8 +8248,6 @@ public class MessagesController extends BaseController implements NotificationCe
         dialogsCanAddUsers.remove(dialog);
         dialogsChannelsOnly.remove(dialog);
         dialogsGroupsOnly.remove(dialog);
-        dialogsMainGroups.remove(dialog);
-        dialogsMainChannels.remove(dialog);
         dialogsUsersOnly.remove(dialog);
         dialogsForBlock.remove(dialog);
         dialogsForward.remove(dialog);
@@ -13183,6 +13176,9 @@ public class MessagesController extends BaseController implements NotificationCe
                             getMessagesStorage().setDialogUnread(dialog.id, false);
                         }
                         if ((prevCount != 0 || wasUnread) && dialog.unread_count == 0) {
+                            if (prevCount > 0 && dialogId > 0) {
+                                WegramUnreplied.onCallRead(login, dialog, maxPositiveId);
+                            }
                             if (!isDialogMuted(dialogId, 0)) {
                                 unreadUnmutedDialogs--;
                             }
@@ -20831,8 +20827,6 @@ public class MessagesController extends BaseController implements NotificationCe
                 dialogsMyChannels.remove(dialog);
                 dialogsChannelsOnly.remove(dialog);
                 dialogsGroupsOnly.remove(dialog);
-                dialogsMainGroups.remove(dialog);
-                dialogsMainChannels.remove(dialog);
                 for (int a = 0; a < selectedDialogFilter.length; a++) {
                     if (selectedDialogFilter[a] != null) {
                         selectedDialogFilter[a].dialogs.remove(dialog);
@@ -21243,8 +21237,6 @@ public class MessagesController extends BaseController implements NotificationCe
         dialogsMyChannels.clear();
         dialogsChannelsOnly.clear();
         dialogsGroupsOnly.clear();
-        dialogsMainGroups.clear();
-        dialogsMainChannels.clear();
         dialogsUsersOnly.clear();
         dialogsForBlock.clear();
         dialogsForward.clear();
@@ -21530,14 +21522,6 @@ public class MessagesController extends BaseController implements NotificationCe
             folderId = 0;
         } else {
             folderId = dialog.folder_id;
-        }
-        // sortDialogs has already excluded collapsed children. Left promos are inserted
-        // separately into All Chats and must not become local mark-as-read targets.
-        if (folderId == 0 && dialog instanceof TLRPC.TL_dialog && DialogObject.isChatDialog(dialog.id)
-                && !isPromoDialog(dialog.id, true)) {
-            int category = localChatCategory(getChat(-dialog.id));
-            if (category == DIALOG_FILTER_FLAG_GROUPS) dialogsMainGroups.add(dialog);
-            else if (category == DIALOG_FILTER_FLAG_CHANNELS) dialogsMainChannels.add(dialog);
         }
         ArrayList<TLRPC.Dialog> dialogs = dialogsByFolder.get(folderId);
         if (dialogs == null) {

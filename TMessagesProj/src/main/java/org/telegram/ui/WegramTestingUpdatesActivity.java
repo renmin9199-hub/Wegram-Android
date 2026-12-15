@@ -315,7 +315,7 @@ public final class WegramTestingUpdatesActivity extends UniversalFragment {
         Theme.ResourcesProvider resources = getResourceProvider();
         EditTextBoldCursor address = new EditTextBoldCursor(activity);
         address.setSingleLine(true);
-        address.setTextSize(16);
+        address.setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP, 16);
         address.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
         address.setBackground(Theme.createEditTextDrawable(activity,
                 Theme.getColor(Theme.key_dialogInputField, resources),

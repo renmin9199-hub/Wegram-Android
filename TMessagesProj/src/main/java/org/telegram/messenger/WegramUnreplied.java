@@ -74,8 +74,17 @@ public final class WegramUnreplied {
                 && !UserObject.isUserSelf(user) && !UserObject.isDeleted(user) && !MessagesController.isSupportUser(user);
     }
 
+    private static boolean trackedMessage(TLRPC.Message message) {
+        // Both missed voice and video calls are service messages. Declined calls
+        // and other service actions are neither incoming requests nor replies.
+        return message instanceof TLRPC.TL_message
+                || message instanceof TLRPC.TL_messageService && !message.out
+                && message.action instanceof TLRPC.TL_messageActionPhoneCall call
+                && call.reason instanceof TLRPC.TL_phoneCallDiscardReasonMissed;
+    }
+
     static boolean incoming(TLRPC.Message message, long peer) {
-        if (!(message instanceof TLRPC.TL_message) || message.out
+        if (!trackedMessage(message) || message.out
                 || message.id <= 0 || message.date <= 0 || message.guestchat_via_from != null
                 || !(message.peer_id instanceof TLRPC.TL_peerUser)) {
             return false;
@@ -83,6 +92,24 @@ public final class WegramUnreplied {
         long sender = message.from_id == null ? message.peer_id.user_id
                 : message.from_id instanceof TLRPC.TL_peerUser ? message.from_id.user_id : 0;
         return sender == peer && MessageObject.getDialogId(message) == peer;
+    }
+
+    // A call received before this upgrade can still be unread, with no pending row.
+    // Only consider the top record actually covered by this read, never older history.
+    static void onCallRead(LocalAccountSession login, TLRPC.Dialog dialog, int readThrough) {
+        if (dialog.id <= 0 || dialog.top_message <= 0 || readThrough < dialog.top_message
+                || hasUnread(dialog) || !login.isCurrent()) return;
+        MessagesController controller = MessagesController.getInstance(login.account());
+        List<MessageObject> top = controller.dialogMessage.get(dialog.id);
+        if (top == null || top.size() != 1 || top.get(0) == null) return;
+        TLRPC.Message message = top.get(0).messageOwner;
+        if (!(message instanceof TLRPC.TL_messageService) || message.id != dialog.top_message
+                || !incoming(message, dialog.id) || controller.blockePeers.indexOfKey(dialog.id) >= 0) return;
+        WegramUnrepliedStore.Snapshot snapshot = WegramUnrepliedStore.snapshot(login.account());
+        WegramUnrepliedStore.Pending pending = snapshot == null ? null : snapshot.get(dialog.id);
+        if (pending == null || pending.messageId < message.id) {
+            observeBatch(login.account(), login.owner(), login.generation(), Collections.singletonList(message), true);
+        }
     }
 
     /** Identity of a native getDialogs request, captured before sending it. No history RPCs. */
@@ -134,7 +161,7 @@ public final class WegramUnreplied {
             int previous = top;
             boolean anchored = immediatelyBefore;
             for (TLRPC.Message message : history.messages) {
-                if (!(message instanceof TLRPC.TL_message) || message.id <= 0 || message.send_state != 0
+                if (!trackedMessage(message) || message.id <= 0 || message.send_state != 0
                         || MessageObject.isEphemeralMessageId(message.id) || !(message.peer_id instanceof TLRPC.TL_peerUser)
                         || MessageObject.getDialogId(message) != peer) return;
                 boolean automatic = WegramPrivateChatSenderHistory.classify(message, true)
@@ -175,7 +202,7 @@ public final class WegramUnreplied {
             for (TLRPC.User user : users) people.put(user.id, user);
             List<WegramUnrepliedStore.Event> fresh = new ArrayList<>(), tracked = new ArrayList<>();
             for (TLRPC.Message message : messages) {
-                if (!(message instanceof TLRPC.TL_message) || !(message.peer_id instanceof TLRPC.TL_peerUser)
+                if (!trackedMessage(message) || !(message.peer_id instanceof TLRPC.TL_peerUser)
                         || message.id <= 0 || MessageObject.isEphemeralMessageId(message.id)) continue;
                 long peer = MessageObject.getDialogId(message);
                 if (tops.getOrDefault(peer, 0) != message.id) continue;
@@ -216,7 +243,7 @@ public final class WegramUnreplied {
         // manual response must still prevent the older incoming from returning.
         Map<Long, TLRPC.Message> incoming = new HashMap<>(), outgoing = new HashMap<>();
         for (TLRPC.Message message : messages) {
-            if (!(message instanceof TLRPC.TL_message) || message.id <= 0
+            if (!trackedMessage(message) || message.id <= 0
                     || !(message.peer_id instanceof TLRPC.TL_peerUser) || MessageObject.isEphemeralMessageId(message.id)) continue;
             long peer = MessageObject.getDialogId(message);
             if (!MessagesStorage.isOrdinaryPrivateDialog(owner, peer)) continue;

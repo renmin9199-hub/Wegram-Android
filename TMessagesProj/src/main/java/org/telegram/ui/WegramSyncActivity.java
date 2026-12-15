@@ -286,7 +286,7 @@ public final class WegramSyncActivity extends UniversalFragment {
                 int hint = WegramSavedSnapshots.sectionHint(file);
                 android.widget.TextView row = new android.widget.TextView(getParentActivity());
                 row.setText(hint == 0 ? label : label + "\n" + list(hint).trim().replace("\n", " "));
-                row.setTextSize(15);
+                row.setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP, 16);
                 row.setTextColor(getThemedColor(org.telegram.ui.ActionBar.Theme.key_dialogTextBlack));
                 row.setBackground(org.telegram.ui.ActionBar.Theme.createSelectorDrawable(
                         getThemedColor(org.telegram.ui.ActionBar.Theme.key_listSelector), 2));

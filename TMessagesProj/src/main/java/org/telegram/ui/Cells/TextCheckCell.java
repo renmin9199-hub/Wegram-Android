@@ -146,10 +146,9 @@ public class TextCheckCell extends FrameLayout {
         return checkBox;
     }
 
-    /** Lets a plain settings switch wrap its label at the system font size. */
+    /** Wrap the label without overriding the native settings text size. */
     public void enableWrappingSettingTitle() {
         wrapSettingTitle = true;
-        textView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
         textView.setSingleLine(false);
         textView.setMaxLines(Integer.MAX_VALUE);
         textView.setEllipsize(null);

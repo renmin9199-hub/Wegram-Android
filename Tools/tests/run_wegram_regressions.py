@@ -115,8 +115,8 @@ SUITES = {
          "WegramChatPreferences.java", "WegramSettingsActivity.java", "wegram_tools.xml"),
         (Check("unread_first_projection_test.py"), Check("unread_first_dialogs_wiring_test.py"))),
     "group-freeze": Suite(
-        ("WegramGroup*.java", "WegramDefaultFolders.java", "DialogsActivity.java", "DialogsAdapter.java",
-         "MessagesController.java", "FilterTabsView.java", "wegram_group*.xml", "wegram_default_folders.xml"),
+        ("WegramGroup*.java", "DialogsActivity.java", "DialogsAdapter.java",
+         "MessagesController.java", "FilterTabsView.java", "wegram_group*.xml"),
         (Check("group_position_freeze_test.py"),),
         f"{MESSENGER}/WegramGroupPositionFreeze.java"),
     "news": Suite(
@@ -157,6 +157,9 @@ SUITES = {
          Check("wegram_inline_buttons_test.py", "bin"), Check("chat_tab_visibility_test.py"),
          Check("wegram_page_background_test.py", "bin")),
         "TMessagesProj/src/main/assets/book_pavilion.attheme"),
+    "profile-posts": Suite(
+        ("SharedMediaLayout.java", "StoriesController.java", "ProfileActivity.java", "LocalAccountSession.java"),
+        (Check("wegram_profile_posts_test.py"),)),
     "forwarding": Suite(
         ("Forward*.java", "LegacyForwardErrors.java", "AlertsCreator.java", "SendMessagesHelper.java", "ChatActivity.java",
          "ShareAlert.java", "DialogsActivity.java", "SharedMediaLayout.java", "SearchViewPager.java",
@@ -174,7 +177,8 @@ SUITES = {
     "local-settings": Suite(
         ("WegramLocal.java", "WegramSettings*.java", "WegramChatPreferences.java", "WegramDisplayPreferences.java",
          "ManagedFolderPrefs.java", "InputMenuPreferences.java", "QuickReply*.java", "WegramContactFolders*.java",
-         "WegramDefaultFolders.java", "WegramMenu.java", "MentionsAdapter.java", "wegram_local_folder_actions.xml",
+         "DialogsActivity.java", "DialogsAdapter.java", "FilterTabsView.java", "WegramMenu.java", "MentionsAdapter.java",
+         "TextCheckCell.java", "WegramInputEditMenuActivity.java", "WegramMessageMenuActivity.java",
          "wegram_input_edit_menu.xml", "wegram_quick_replies.xml", "wegram_display_reminders.xml", "wegram_tools.xml"),
         (Check("wegram_chat_preferences_test.py"), Check("wegram_birthday_preferences_test.py"),
          Check("managed_folder_test.py"), Check("wegram_input_menu_test.py"), Check("wegram_quick_reply_test.py", "gson"),

@@ -16,9 +16,6 @@
     <feature id="freeze_group_position" category="chats" title="@string/WgFreezeGroupPosition"
         purpose="@string/WgGuideFreezeGroupPositionPurpose" entry="@string/WgGuideFreezeGroupPositionEntry" usage="@string/WgGuideFreezeGroupPositionUsage"
         rules="@string/WgGuideFreezeGroupPositionRules" aliases="@string/WgGuideFreezeGroupPositionAliases" />
-    <feature id="local_dialog_categories" category="chats" title="@string/WgGuideLocalDialogCategoriesTitle"
-        purpose="@string/WgGuideLocalDialogCategoriesPurpose" entry="@string/WgGuideLocalDialogCategoriesEntry" usage="@string/WgGuideLocalDialogCategoriesUsage"
-        rules="@string/WgGuideLocalDialogCategoriesRules" aliases="@string/WgGuideLocalDialogCategoriesAliases" />
     <feature id="disable_next_channel" category="chats" title="@string/WgDisableNextChannel"
         purpose="@string/WgGuideDisableNextChannelPurpose" entry="@string/WgGuideDisableNextChannelEntry" usage="@string/WgGuideDisableNextChannelUsage"
         rules="@string/WgGuideDisableNextChannelRules" aliases="@string/WgGuideDisableNextChannelAliases" />

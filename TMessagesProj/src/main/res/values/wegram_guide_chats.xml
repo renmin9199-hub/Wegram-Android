@@ -6,11 +6,11 @@
     <string name="WgGuideManagedChatsRules">The tab and the results are scoped to the current account.</string>
     <string name="WgGuideManagedChatsAliases">managed folder owner creator admin group channel</string>
 
-    <string name="WgGuideUnrepliedPurpose">Find private conversations whose latest incoming message has been read and still needs a manual response.</string>
+    <string name="WgGuideUnrepliedPurpose">Find private chats that still need a reply after you read a message or view a missed voice or video call in the chat.</string>
     <string name="WgGuideUnrepliedEntry">Settings → WE Settings → Chat list → Show “Unreplied”.</string>
     <string name="WgGuideUnrepliedUsage">Open Unreplied to respond. To dismiss an item, long-press the chat and choose No Reply Needed from More. To dismiss all current items, long-press the Unreplied tab and confirm Mark All as No Reply Needed.</string>
     <string name="WgGuideUnrepliedRules">Unread messages hide the chat until you read them. A manual reply removes the chat. Automatic replies do not. Blocking someone removes the chat from Unreplied. Unblocking alone does not restore it. They must send a new message afterward, and you must read it. The list covers private chats on the current account and excludes bots, Saved Messages and deleted accounts.</string>
-    <string name="WgGuideUnrepliedAliases">pending replies no reply needed automatic business reply</string>
+    <string name="WgGuideUnrepliedAliases">pending replies no reply needed automatic business reply missed calls missed video call</string>
 
     <string name="WgGuideUnreadFirstPurpose">Bring unread chats with notifications and incoming mentions to the front of the eligible chat lists.</string>
     <string name="WgGuideUnreadFirstEntry">Settings → WE Settings → Chat list → Prioritize unread notification messages.</string>
@@ -19,17 +19,10 @@
     <string name="WgGuideUnreadFirstAliases">unread first unread notifications mentions priority sort</string>
 
     <string name="WgGuideFreezeGroupPositionPurpose">Keep muted groups in place in a folder when new messages arrive.</string>
-    <string name="WgGuideFreezeGroupPositionEntry">Chats → long-press Groups or a folder containing groups → Group Settings → Freeze Position.</string>
+    <string name="WgGuideFreezeGroupPositionEntry">Chats → long-press a folder containing groups → Group Settings → Freeze Position.</string>
     <string name="WgGuideFreezeGroupPositionUsage">Enable Freeze Position in each folder where you want it.</string>
     <string name="WgGuideFreezeGroupPositionRules">Only muted groups in this folder stay in place, even with Unread First on. A group can move up if you have unread mentions or reactions, have a draft, or sent the latest message.</string>
     <string name="WgGuideFreezeGroupPositionAliases">freeze pinned position muted groups folder reorder</string>
-
-    <string name="WgGuideLocalDialogCategoriesTitle">Local Groups and Channels</string>
-    <string name="WgGuideLocalDialogCategoriesPurpose">Browse groups and broadcast channels in their own local folders.</string>
-    <string name="WgGuideLocalDialogCategoriesEntry">In WE Settings → Chat List, turn on Show Groups folder or Show Channels folder to display or restore a tab.</string>
-    <string name="WgGuideLocalDialogCategoriesUsage">Long-press a tab to rename, reorder, mark all as read, remove it or open Group Settings for Groups. Long-press a chat and choose Pin to pin it only in that local folder. Pins in All Chats are unchanged.</string>
-    <string name="WgGuideLocalDialogCategoriesRules">These folders are local to the account on this device. If an equivalent Telegram folder exists, Wegram uses that entry instead of duplicating it. Removing a local folder leaves its conversations in Chats.</string>
-    <string name="WgGuideLocalDialogCategoriesAliases">groups channels local tabs edit reorder mark all read</string>
 
     <string name="WgGuideDisableNextChannelPurpose">Prevent an upward swipe at the end of a channel from opening the next unread channel.</string>
     <string name="WgGuideDisableNextChannelEntry">Settings → WE Settings → Chat list → Disable swiping to the next unread channel.</string>

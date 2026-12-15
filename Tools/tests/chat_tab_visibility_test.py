@@ -1,4 +1,4 @@
-"""Check folder visibility, native filter coverage, and live selector colors."""
+"""Check native filter visibility, selector routing, group settings and live selector colors."""
 
 import argparse
 from pathlib import Path
@@ -9,21 +9,11 @@ import tempfile
 HARNESS = """
 import java.util.ArrayList;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.List;
 
 public class ChatTabsTest {
-    static final int GROUPS_TAB_ID = 100, CHANNELS_TAB_ID = 101;
     static final int GROUPS = 1, CHANNELS = 2, PRIVATE = 4;
     static final int MUTED = 8, READ = 16, ARCHIVED = 32;
-    static final HashSet<String> removed = new HashSet<>();
-    record Session(int account) {}
-
-    static Session sessionFor(int account) { return account == 0 ? new Session(account) : null; }
-    static HashSet<String> preferences(Session session) { return removed; }
-    static String key(int id, String property) { return id + "_" + property; }
-    static boolean isLocalId(int id) { return id == GROUPS_TAB_ID || id == CHANNELS_TAB_ID; }
-    static boolean isGroups(int id) { return id == GROUPS_TAB_ID; }
     static final class TLRPC {
         static class Chat { boolean in_news; }
         static class TL_chat extends Chat {}
@@ -55,7 +45,6 @@ public class ChatTabsTest {
         final int currentAccount = 0;
         final HashMap<Long, TLRPC.Chat> chats = new HashMap<>();
         final HashMap<Integer, ArrayList<TLRPC.Dialog>> dialogsByFolder = new HashMap<>();
-        final ArrayList<TLRPC.Dialog> dialogsMainGroups = new ArrayList<>(), dialogsMainChannels = new ArrayList<>();
         final ArrayList<TLRPC.Dialog> dialogsGroupsOnly = new ArrayList<>(), dialogsChannelsOnly = new ArrayList<>();
         TLRPC.Dialog promoDialog;
         boolean isLeftPromoChannel;
@@ -85,17 +74,10 @@ public class ChatTabsTest {
     static final class ChatList {
         static final int DIALOGS_TYPE_DEFAULT = 0, DIALOGS_TYPE_GROUPS_ONLY = 6,
                 DIALOGS_TYPE_CHANNELS_ONLY = 5, DIALOGS_TYPE_IMPORT_HISTORY_GROUPS = 11;
-        int initialDialogsType, communityId, folderId;
-        boolean onlySelect;
         final MessagesController messagesController = new MessagesController();
-        MessagesController getMessagesController() { return messagesController; }
-        // PRODUCTION LIST METHODS
         ArrayList<TLRPC.Dialog> display(int dialogsType) {
             // PRODUCTION DISPLAY ROUTING
             throw new AssertionError();
-        }
-        void markDialogsAsRead(ArrayList<TLRPC.Dialog> rows) {
-            for (TLRPC.Dialog row : rows) row.unread = false;
         }
         void verify() {
             MessagesController c = messagesController;
@@ -120,25 +102,15 @@ public class ChatTabsTest {
             c.addDialogToItsFolder(-2, c.promoDialog);
             c.dialogsGroupsOnly.addAll(List.of(group, archivedGroup, supergroup, folded));
             c.dialogsChannelsOnly.addAll(List.of(channel, archived, news, expanded, c.promoDialog));
-            check(display(DIALOGS_TYPE_GROUPS_ONLY).equals(List.of(group, supergroup)));
-            check(display(DIALOGS_TYPE_CHANNELS_ONLY).equals(List.of(channel, expanded)));
-            check(countUnreadLocalFolder(GROUPS_TAB_ID) == 2 && countUnreadLocalFolder(CHANNELS_TAB_ID) == 2);
-            for (int tabId : new int[]{GROUPS_TAB_ID, CHANNELS_TAB_ID}) {
-                Runnable mark = /* PRODUCTION MARK READ */;
-                mark.run();
-                check(countUnreadLocalFolder(tabId) == 0);
-            }
-            check(archived.unread && archivedGroup.unread && news.unread && folded.unread && c.promoDialog.unread);
-            check(!channel.unread && !expanded.unread && !group.unread && !supergroup.unread);
-            c.isLeftPromoChannel = false;
-            c.addVisible(c.promoDialog);
-            check(countUnreadLocalFolder(CHANNELS_TAB_ID) == 1);
-            onlySelect = true;
+            // Native selection screens retain archived and hidden entries, independent of the main list.
             check(display(DIALOGS_TYPE_GROUPS_ONLY) == c.dialogsGroupsOnly);
             check(display(DIALOGS_TYPE_CHANNELS_ONLY) == c.dialogsChannelsOnly);
-            onlySelect = false;
-            initialDialogsType = DIALOGS_TYPE_GROUPS_ONLY;
-            check(display(DIALOGS_TYPE_GROUPS_ONLY) == c.dialogsGroupsOnly);
+            check(display(DIALOGS_TYPE_CHANNELS_ONLY).containsAll(List.of(news, archived)));
+            check(display(DIALOGS_TYPE_GROUPS_ONLY).containsAll(List.of(archivedGroup, folded)));
+            var all = c.dialogsByFolder.get(0);
+            check(all.containsAll(List.of(group, channel, supergroup, expanded, c.promoDialog)));
+            check(!all.contains(archived) && !all.contains(archivedGroup) && !all.contains(news) && !all.contains(folded));
+            check(c.dialogsByFolder.get(1).equals(List.of(archived, archivedGroup)));
             check(display(DIALOGS_TYPE_IMPORT_HISTORY_GROUPS) == c.dialogsGroupsOnly);
         }
     }
@@ -242,33 +214,21 @@ public class ChatTabsTest {
         chatList.verify();
         var controller = chatList.messagesController;
         var groupFilter = new MessagesController.DialogFilter(GROUPS);
-        check(matchesNativeCategory(controller, groupFilter, GROUPS_TAB_ID));
-        check(!matchesNativeCategory(controller, groupFilter, CHANNELS_TAB_ID));
-        check(matchesNativeCategory(controller, new MessagesController.DialogFilter(CHANNELS), CHANNELS_TAB_ID));
+        check(!containsGroups(controller, null));
+        check(containsGroups(controller, groupFilter));
+        check(!containsGroups(controller, new MessagesController.DialogFilter(CHANNELS)));
         for (int restriction : new int[]{MUTED, READ, ARCHIVED, CHANNELS}) {
-            var filtered = new MessagesController.DialogFilter(GROUPS | restriction);
-            check(!matchesNativeCategory(controller, filtered, GROUPS_TAB_ID));
-            check(containsGroups(controller, filtered));
+            check(containsGroups(controller, new MessagesController.DialogFilter(GROUPS | restriction)));
         }
-        groupFilter.alwaysShow.add(-1L);
-        check(matchesNativeCategory(controller, groupFilter, GROUPS_TAB_ID));
-        groupFilter.neverShow.add(-3L);
-        check(!matchesNativeCategory(controller, groupFilter, GROUPS_TAB_ID));
-        groupFilter.neverShow.clear();
-        groupFilter.alwaysShow.add(-2L);
-        check(!matchesNativeCategory(controller, groupFilter, GROUPS_TAB_ID));
         var explicit = new MessagesController.DialogFilter(0);
+        explicit.alwaysShow.addAll(List.of(-2L, -7L, -10L, 101L));
+        check(!containsGroups(controller, explicit));
         explicit.alwaysShow.add(-1L);
-        check(!matchesNativeCategory(controller, explicit, GROUPS_TAB_ID));
         check(containsGroups(controller, explicit));
-        check(!isVisible(1, GROUPS_TAB_ID, false));
-        check(!isVisible(0, GROUPS_TAB_ID, true));
-        check(isVisible(0, GROUPS_TAB_ID, false));
-        removed.add(key(GROUPS_TAB_ID, "covered_by_native"));
-        check(isVisible(0, GROUPS_TAB_ID, false));
-        removed.add(key(GROUPS_TAB_ID, "removed"));
-        check(!isVisible(0, GROUPS_TAB_ID, false));
-        check(isVisible(0, CHANNELS_TAB_ID, false));
+        explicit.neverShow.add(-1L);
+        check(!containsGroups(controller, explicit));
+        explicit.alwaysShow.add(-6L);
+        check(containsGroups(controller, explicit));
         var filters = new ArrayList<MessagesController.DialogFilter>();
         groupFilter.id = 30;
         filters.add(groupFilter);
@@ -345,7 +305,6 @@ def main():
     folder_tabs = (ui / "Components/FilterTabsView.java").read_text(encoding="utf-8")
     theme = (ui / "ActionBar/Theme.java").read_text(encoding="utf-8")
     settings = (ui / "WegramSettingsActivity.java").read_text(encoding="utf-8")
-    defaults = (ui / "WegramDefaultFolders.java").read_text(encoding="utf-8")
     controller = (ui.parent / "messenger/MessagesController.java").read_text(encoding="utf-8")
     for retired in ("HIDE_ALL_TAB", "HIDE_ALL_CHAT_TAB", "HIDE_CUSTOM_CHAT_TABS", "HIDE_FOLDER_TABS",
                     "showHiddenChatFolders", "applyChatTabVisibility", "WgHideAllTab", "WgHideFolderTabs"):
@@ -353,28 +312,28 @@ def main():
     refresh = method(dialogs, "private void updateFilterTabs(")
     assert "if (isMainAccountChatList() || filters.size() > 1" in refresh
     assert "if (filters.isEmpty()) filterTabsView.addTab(0, 0, getString(R.string.FilterAllChats)" in refresh
-    assert "addLocalDefaultFolderTabs(localFolders)" in refresh
+    assert refresh.count("filterTabsView.addLocalFolderTab(") == 1
+    assert "filterTabsView.addLocalFolderTab(position, WegramUnreplied.TAB_ID," in refresh
+    assert "addManagedFolderTab(position);" in refresh
+    assert "filterTabsView.addActionTab(" in method(dialogs, "private void addManagedFolderTab(")
+    for retired in ("WegramDefaultFolders.", "dialogsMainGroups", "dialogsMainChannels",
+                    "localFolderDialogs(", "countUnreadLocalFolder(", "addLocalDefaultFolderTabs("):
+        assert retired not in dialogs + controller + settings
     assert ".addIf(allChatsTab, R.drawable.msg_delete, WegramUi.text(context, R.string.WgClearDeletedAccounts)" in dialogs
-    assert "WegramDefaultFolders.containsGroups" in dialogs
+    assert ".addIf(containsGroups(getMessagesController(), dialogFilter)," in dialogs
     assert "contactFolderTabs.updateColors();" in method(contacts, "private void applyThemeColorsHook()")
     checks = [method(dialogs, "private static int chatFolderIndex(")]
-    checks.extend(method(defaults, marker) for marker in (
-        "static boolean matchesNativeCategory(", "static boolean containsGroups(", "static boolean isVisible(",
-        "static boolean matchesChat("))
+    checks.append(method(dialogs, "private static boolean containsGroups("))
     categories = [method(controller, marker) for marker in (
-        "public boolean isNewsOnlyDialog(", "public boolean isPromoDialog(", "public static int localChatCategory(",
-        "private void addDialogToItsFolder(")]
-    for name in ("dialogsMainGroups", "dialogsMainChannels"):
+        "public boolean isNewsOnlyDialog(", "public static int localChatCategory(", "private void addDialogToItsFolder(")]
+    for name in ("dialogsGroupsOnly", "dialogsChannelsOnly"):
         assert controller.count(name + ".clear();") == 2  # logout and sort
         assert controller.count(name + ".remove(dialog);") == 2  # deletion and migration
     route = controller.index("boolean addToFolder = true;", controller.index("public void sortDialogs("))
     route_end = controller.index("\n        }", controller.index("addDialogToItsFolder(-1, d);", route))
-    list_helpers = [method(dialogs, marker) for marker in (
-        "private static ArrayList<TLRPC.Dialog> localFolderDialogs(", "private int countUnreadLocalFolder(")]
-    display = dialogs.index("if (initialDialogsType == DIALOGS_TYPE_DEFAULT && !onlySelect", dialogs.index(
+    display = dialogs.index("if (dialogsType == DIALOGS_TYPE_CHANNELS_ONLY)", dialogs.index(
         "public ArrayList<TLRPC.Dialog> getDialogsArray("))
     display_end = dialogs.index(" else if (dialogsType == 7 || dialogsType == 8)", display)
-    mark = dialogs.index("() -> markDialogsAsRead(new ArrayList<>(localFolderDialogs(")
     color_checks = (method(folder_tabs, marker) for marker in (
         "private int selectorColor(", "private void setSelectorTint(",
         "public void updateColors(", "private void refreshTabColors("))
@@ -383,10 +342,7 @@ def main():
         harness = HARNESS.replace("// PRODUCTION METHODS", "\n".join(checks))
         harness = harness.replace("// PRODUCTION CATEGORY METHODS", "\n".join(categories))
         harness = harness.replace("// PRODUCTION MAIN FOLDER ROUTING", controller[route:route_end])
-        harness = harness.replace("// PRODUCTION LIST METHODS", "\n".join(list_helpers))
         harness = harness.replace("// PRODUCTION DISPLAY ROUTING", dialogs[display:display_end])
-        harness = harness.replace("/* PRODUCTION MARK READ */", dialogs[mark:dialogs.index("\n", mark) - 1])
-        harness = harness.replace("WegramDefaultFolders.", "ChatTabsTest.")
         harness = harness.replace("// PRODUCTION PROVIDER KEY PRESENCE", method(theme, "default boolean hasThemeKey("))
         harness = harness.replace("// PRODUCTION THEME KEY PRESENCE",
                                   method(theme, "public static boolean hasThemeKey(int key,").replace("@Nullable ", ""))

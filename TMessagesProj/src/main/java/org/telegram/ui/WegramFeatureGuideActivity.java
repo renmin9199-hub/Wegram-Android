@@ -275,11 +275,13 @@ final class WegramFeatureGuideActivity extends UniversalFragment implements Noti
         }
     }
 
-    private final class FeatureRows extends LinearLayout {
+    private final class FeatureRows extends LinearLayout implements Theme.Colorable {
         private final WegramFeatureGuide.Feature feature;
         private final boolean followedByFeature;
         private final TextCell header;
         private final LinearLayout details;
+        private TextCell link;
+        private int linkColorKey = -1;
 
         FeatureRows(Context context, WegramFeatureGuide.Feature feature, boolean followedByFeature) {
             super(context);
@@ -312,14 +314,25 @@ final class WegramFeatureGuideActivity extends UniversalFragment implements Noti
                     addDetail(R.string.WgGuideRules, feature.rules());
                 }
                 if (feature.action() != null) {
-                    TextCell link = clickableRow(getContext());
-                    link.setColors(Theme.key_windowBackgroundWhiteBlueText4, Theme.key_windowBackgroundWhiteBlueText4);
+                    link = clickableRow(getContext());
                     link.setTextAndIcon(text(R.string.WgGuideOpenSettings), R.drawable.msg_arrowright, followedByFeature);
+                    updateColors();
                     link.setOnClickListener(v -> openSettings(feature));
                     details.addView(link, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
                 }
             }
             details.setVisibility(open ? VISIBLE : GONE);
+        }
+
+        @Override
+        public void updateColors() {
+            if (link == null) return;
+            int key = Theme.isWegramMistyCeladon(getResourceProvider())
+                    ? Theme.key_windowBackgroundWhiteBlueIcon : Theme.key_windowBackgroundWhiteBlueText4;
+            if (linkColorKey != key) {
+                linkColorKey = key;
+                link.setColors(key, key);
+            }
         }
 
         private void addDetail(int title, String value) {

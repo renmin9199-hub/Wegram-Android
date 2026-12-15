@@ -1,6 +1,6 @@
 # Wegram 功能指南收录清单
 
-指南共收录 62 项。这里记录稳定 ID、功能名称、入口和额外的版本条件。具体用法、数据范围和权限限制由客户端随包加载。
+指南共收录 61 项。这里记录稳定 ID、功能名称、入口和额外的版本条件。具体用法、数据范围和权限限制由客户端随包加载。
 
 “共用”表示指南条目对官网 Beta 与 Google Play 都可见。功能本身仍受会话权限、账号状态或服务可用性影响。
 
@@ -31,8 +31,7 @@
 | `unreplied` | 显示「待回复」 / Show “Unreplied” | 设置 → WE设置 → 聊天列表 → 显示「待回复」。 | 共用 |
 | `unread_first` | 未读通知消息优先 / Prioritize unread notification messages | 设置 → WE设置 → 聊天列表 → 未读通知消息优先。 | 共用 |
 | `folder_show_unread` | 只看未读 / Show Unread | 聊天 → 长按「所有聊天」或支持此功能的文件夹 → 只看未读。 | 共用 |
-| `freeze_group_position` | 位置静止 / Freeze Position | 聊天列表 → 长按「群组」或包含群组的文件夹 → 群组设置 → 位置静止。 | 共用 |
-| `local_dialog_categories` | 本地群组及频道分类 / Local Groups and Channels | 聊天列表 → 「群组」或「频道」标签。长按标签打开文件夹操作。 | 共用 |
+| `freeze_group_position` | 位置静止 / Freeze Position | 聊天列表 → 长按包含群组的文件夹 → 群组设置 → 位置静止。 | 共用 |
 | `disable_next_channel` | 禁用上滑切换未读频道 / Disable swiping to the next unread channel | 设置 → WE设置 → 聊天列表 → 禁用上滑切换未读频道。 | 共用 |
 | `clear_deleted_accounts` | 清理已注销账户 / Clear Deleted Accounts | 聊天列表 → 长按「所有聊天」→ 清理已注销账户。聊天输入框的长按编辑菜单也可提供同一项操作。 | 共用 |
 

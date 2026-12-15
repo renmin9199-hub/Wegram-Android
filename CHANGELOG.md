@@ -1,5 +1,20 @@
 # Changelog
 
+<!-- wegram-release:74409 -->
+## 13.4.6 (74409)
+
+### English
+
+- Use Telegram folders for groups and channels. Keep contact category tabs steady on long press.
+- Match WE Settings text sizes to native settings and use the Misty Celadon accent for Feature Guide links.
+- Show missed voice and video calls in Unreplied once the chat is read. Show cached posts or a confirmed empty state while your profile refreshes.
+
+### 中文
+
+- 群组与频道沿用 Telegram 原生文件夹。修复长按联系人分类时的闪动。
+- WE 设置字号与原生设置对齐，烟雨青瓷功能指南链接使用主题强调色。
+- 未接语音和视频通话在私聊已读后进入待回复。个人资料页刷新时保留缓存贴文，已确认无贴文时直接显示空态。
+
 <!-- wegram-release:74399 -->
 ## 13.4.6 (74399)
 

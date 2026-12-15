@@ -311,6 +311,23 @@ def main():
     assert all(text in settings for text in ("ManagedFolderPrefs.setVisible(currentAccount", "wegramManagedFolderVisibilityChanged",
                                               "new WegramMessageMenuActivity(currentAccount)", "NotificationCenter.reloadInterface"))
     assert "AccountNotificationScope" not in settings
+    # Both navigation and toggle rows should retain Telegram's own dimensions,
+    # including on devices using a non-default system font scale.
+    native_row = java_file("ui/SettingsActivity.java").split("class SettingCell extends", 1)[1]
+    toggle = java_file("ui/Cells/TextCheckCell.java")
+    rows = java_file("ui/WegramSettingsRows.java")
+    assert "titleView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 16)" in native_row
+    assert "textView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 16)" in toggle
+    wrap = toggle.split("void enableWrappingSettingTitle()", 1)[1].split("private void", 1)[0]
+    assert "setTextSize" not in wrap and "setSingleLine(false)" in wrap
+    assert "setTextSize" not in rows and "enableWrappingSettingTitle()" in rows
+    for page in ("WegramSettingsCell", "WegramInputEditMenuActivity", "WegramMessageMenuActivity",
+                 "WegramQuickRepliesActivity", "WegramKeywordSettingsActivity", "WegramSyncActivity",
+                 "WegramPrivateChatProtectionActivity", "WegramTestingUpdatesActivity"):
+        source = java_file("ui/" + page + ".java")
+        assert not re.search(r"\.setTextSize\(\s*\d|COMPLEX_UNIT_SP|scaledHint\(", source), page
+    assert "label.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 16)" in java_file("ui/WegramSettingsCell.java")
+    assert "value.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13)" in java_file("ui/WegramSettingsCell.java")
     native = java_file("ui/NotificationsSettingsActivity.java")
     assert "NotificationsController.setAccountNotificationScope(!enabled)" in native
     assert "AccountNotificationScope.isAllAccounts()" in native
