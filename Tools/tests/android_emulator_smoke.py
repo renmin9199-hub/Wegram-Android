@@ -235,13 +235,32 @@ def verify_installed_digest(device, package, digest):
     return values[0]
 
 
+def verify_offline(device, report):
+    # Radio transitions are asynchronous. A saved Wi-Fi preference alone does
+    # not tell us whether ConnectivityService or the kernel has an active route.
+    for attempt in range(10):
+        if attempt:
+            time.sleep(1)
+        airplane = device.text("shell", "cmd", "connectivity", "airplane-mode")
+        connectivity = device.text("shell", "dumpsys", "connectivity")
+        match = re.search(r"(?im)^\s*Active default network:\s*(\S+)", connectivity)
+        active = match[1].lower() if match else None
+        routes = [device.text("shell", "ip", family, "route", "show", "table", "all") for family in ("-4", "-6")]
+        default = any(re.search(r"(?m)^\s*(?:unicast )?(?:default|0\.0\.0\.0/0|::/0)\s+(?:via|dev)\b", r) for r in routes)
+        loopback = bool(re.search(r"\bdev lo\b", routes[0]))
+        report["offline"] = {"airplaneMode": airplane in ("enabled", "1"), "activeDefaultNetwork": active,
+                             "defaultRoute": default, "routingTableObserved": loopback, "attempt": attempt+1}
+        if (report["offline"]["airplaneMode"] and not default and
+                (active in ("none", "null", "-1") or (active is None and loopback))):
+            return
+    raise Unavailable("Offline mode could not be confirmed from radio and default network state.")
+
+
 def verify_lane(device, args, report, *, installed=False):
     evidence = report["emulator"]
     if evidence["avd"] != args.expected_avd or evidence["api"] != args.image.split(";")[1].split("-")[1]:
         raise Unavailable("Unexpected AVD name or API level.")
-    if device.text("shell", "settings", "get", "global", "airplane_mode_on") != "1" or (
-            device.text("shell", "settings", "get", "global", "wifi_on") not in {"0", "3"}):
-        raise Unavailable("Offline mode could not be confirmed.")
+    verify_offline(device, report)
     if installed:
         state = installed_runtime(device.text("shell", "dumpsys", "package", args.package), args.package)
         report["installedPackage"] = state
