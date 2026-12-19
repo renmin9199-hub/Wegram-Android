@@ -79,6 +79,7 @@ import org.telegram.tgnet.tl.TL_keyboard;
 import org.telegram.ui.ActionBar.BottomSheet;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.ActionBar.ThemeBind;
+import org.telegram.ui.ActionBar.WegramBubblePalette;
 import org.telegram.ui.ArticleViewer;
 import org.telegram.ui.ChatActivity;
 import org.telegram.ui.Cells.ChatMessageCell;
@@ -294,7 +295,36 @@ public class RichMessageLayout {
         this.resourcesProvider = resourcesProvider;
     }
 
+    private boolean hasArticleContrast;
+    private int articleBubble;
+    private boolean articleDark;
+
+    // A layout can outlive its cell and be reused with a different theme or chat provider.
+    private int resolveArticleBubble() {
+        if (!(view instanceof ChatMessageCell host) || messageObject == null || messageObject.preview
+                || host.isCompactMode() || host.isDrawSelectionBackground() || messageObject.shouldDrawWithoutBackground()) return 0;
+        Theme.ResourcesProvider provider = host.getResourcesProvider();
+        Theme.ThemeInfo theme = Theme.getEffectiveTheme(provider);
+        if (theme == null || !theme.isWegramBuiltIn()) return 0;
+        articleDark = theme.isDark();
+        boolean out = isOut();
+        return WegramBubblePalette.articleSurface(theme,
+                Theme.getColor(out ? Theme.key_chat_outBubble : Theme.key_chat_inBubble, provider),
+                out ? Theme.getColor(Theme.key_chat_outBubbleGradient1, provider) : 0,
+                out ? Theme.getColor(Theme.key_chat_outBubbleGradient2, provider) : 0,
+                out ? Theme.getColor(Theme.key_chat_outBubbleGradient3, provider) : 0);
+    }
+
+    // Layouts are cached by MessageObject. Resolve the current chat at draw time without retaining its view.
+    private Theme.ResourcesProvider articleProvider() {
+        if (resourcesProvider == null && view instanceof ChatMessageCell host && Theme.hasWegramLinkPalette()) {
+            return host.getResourcesProvider();
+        }
+        return resourcesProvider;
+    }
+
     public void checkQuoteLine(TLRPC.User currentUser, TLRPC.Chat currentChat) {
+        articleBubble = hasArticleContrast ? resolveArticleBubble() : 0;
         quoteLine.check(messageObject, currentUser, currentChat, resourcesProvider, ReplyMessageLine.TYPE_QUOTE);
         if (messageObject == null || messageObject.isOutOwner() || messageObject.shouldDrawWithoutBackground()
                 || Theme.isWegramMistyCeladon(resourcesProvider) || ReplyMessageLine.hasCustomIncomingQuoteColor(messageObject, currentUser, currentChat)) {
@@ -330,6 +360,7 @@ public class RichMessageLayout {
             }
         }
 
+        hasArticleContrast = false;
         unsupportedBlocks.clear();
         unsupportedBlocksRoot.clear();
         blocks.clear();
@@ -695,6 +726,7 @@ public class RichMessageLayout {
             spoilerEffect2 = null;
         }
         this.view = null;
+        articleBubble = 0;
         for (int i = 0; i < blocks.size(); ++i)
             blocks.get(i).detach(view);
         if (view == cell) {
@@ -2211,7 +2243,18 @@ public class RichMessageLayout {
             out.append(" ");
             final int end = out.length();
 
-            out.setSpan(new TextPaintImageReceiverSpan(null, textLatex.bitmap, textLatex.w, textLatex.h, Theme.getColor(Theme.key_windowBackgroundWhiteBlackText, resourcesProvider), textLatex.depth), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            out.setSpan(new TextPaintImageReceiverSpan(null, textLatex.bitmap, textLatex.w, textLatex.h,
+                    getThemedColor(Theme.key_windowBackgroundWhiteBlackText), textLatex.depth) {
+                @Override
+                public void draw(Canvas canvas, CharSequence text, int from, int to, float x, int top, int y, int bottom, Paint paint) {
+                    int key = Theme.key_windowBackgroundWhiteBlackText;
+                    if (view instanceof ChatMessageCell && Theme.hasWegramLinkPalette(articleProvider())) {
+                        key = isOut() ? Theme.key_chat_messageTextOut : Theme.key_chat_messageTextIn;
+                    }
+                    updateBitmapTint(getThemedColor(key));
+                    super.draw(canvas, text, from, to, x, top, y, bottom, paint);
+                }
+            }, start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
             if (textLatex.source != null && !textLatex.source.isEmpty()) {
                 out.setSpan(new TextSelectionHelper.ReplaceCopyTextSpannable(textLatex.source), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
             }
@@ -2469,6 +2512,8 @@ public class RichMessageLayout {
         public final AtomicReference<Layout> spoilersPatchedTextLayout = new AtomicReference<>();
         public AnimatedEmojiSpan.EmojiGroupedSpans animatedEmojiStack;
 
+        private final WegramArticleContrast articleColors;
+        private boolean tableHeader, tableStripe;
         public LinkPath markPath;
         private static Paint markPaint;
 
@@ -2550,15 +2595,9 @@ public class RichMessageLayout {
                     }
                 }
             }
-            boolean paragraph = true;
-            if (text instanceof Spanned) {
-                for (StyleSpan span : ((Spanned) text).getSpans(0, text.length(), StyleSpan.class)) {
-                    if ((span.flags & TEXT_FLAG_BLOCKS) != 0) {
-                        paragraph = false;
-                        break;
-                    }
-                }
-            }
+            articleColors = root.messageObject != null && text instanceof Spannable
+                    ? WegramArticleContrast.attach((Spannable) text) : null;
+            if (articleColors != null) root.hasArticleContrast = true;
             layout = MessageObject.makeStaticLayout(text, root.textPaint, width, lineSpacingMultiplier, 0, false, alignment);
 
             left = width; right = 0;
@@ -2800,6 +2839,22 @@ public class RichMessageLayout {
             return -1;
         }
 
+        private int prepareArticleColors(boolean drawMarker) {
+            int marker = drawMarker && markPath != null ? (root.quoteLine.getColor() & 0xffffff) | 0x33000000 : 0;
+            if (articleColors == null) return marker;
+            int surface = root.articleBubble;
+            if (surface != 0 && articleColors.quote) {
+                surface = WegramBubblePalette.articleLayer(surface, root.quoteLine.getBackgroundColor(), root.articleDark);
+            }
+            if (surface != 0 && tableHeader) {
+                int header = root.getThemedColor(root.isOut() ? Theme.key_chat_outTableBackground : Theme.key_chat_inTableBackground);
+                surface = WegramBubblePalette.articleLayer(surface, header, root.articleDark);
+            } else if (surface != 0 && tableStripe) {
+                surface = WegramBubblePalette.articleLayer(surface, RichTableBlock.STRIPE_COLOR, root.articleDark);
+            }
+            return articleColors.prepare(surface, marker, root.articleDark);
+        }
+
         public void draw(Canvas canvas) {
             draw(canvas, view);
         }
@@ -2811,13 +2866,13 @@ public class RichMessageLayout {
             final int color = root.getThemedColor(root.isOut() ? Theme.key_chat_messageTextOut : Theme.key_chat_messageTextIn);
             root.textPaint.setColor(color);
             root.textPaint.linkColor = root.getMessageLinkColor();
+            final int markColor = prepareArticleColors(true);
             if (markPath != null) {
                 if (markPaint == null) {
                     markPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
                     markPaint.setPathEffect(LinkPath.getRoundedEffect());
                 }
-                final int markColor = root.quoteLine.getColor();
-                markPaint.setColor((markColor & 0x00ffffff) | 0x33000000);
+                markPaint.setColor(markColor);
                 canvas.drawPath(markPath, markPaint);
             }
             final View v = viewArg != null ? viewArg : view;
@@ -2881,6 +2936,7 @@ public class RichMessageLayout {
             root.textPaint.setColor(color);
             root.textPaint.linkColor = root.getMessageLinkColor();
             final View v = view;
+            prepareArticleColors(false);
             MultiLayoutTypingAnimator.drawLayoutWithLastLineFade(canvas, layout, lineIndex, xPosition, c -> {
                 SpoilerEffect.renderWithRipple(v, false, color, 0, spoilersPatchedTextLayout, 0, layout, spoilers, c, false);
                 SquigglyLinesSpan.drawOnText(c, layout);
@@ -4262,6 +4318,7 @@ public class RichMessageLayout {
         private final int maxScrollX;
         private int scrollX;
 
+        private static final int STRIPE_COLOR = 0x0a000000;
         private Paint linePaint, halfLinePaint, headerPaint, stripPaint;
         private void ensurePaints() {
             if (linePaint == null) {
@@ -4282,7 +4339,7 @@ public class RichMessageLayout {
             headerPaint.setColor(root.getThemedColor(
                 root.isOut() ? Theme.key_chat_outTableBackground : Theme.key_chat_inTableBackground
             ));
-            stripPaint.setColor(0x0a000000);
+            stripPaint.setColor(STRIPE_COLOR);
         }
 
         public RichTableBlock(
@@ -4364,7 +4421,10 @@ public class RichMessageLayout {
             for (int i = 0; i < tableLayout.getChildCount(); ++i) {
                 final TableLayout.Child child = tableLayout.getChildAt(i);
                 if (child.textLayout instanceof Text) {
-                    cellTexts.add((Text) child.textLayout);
+                    Text cellText = (Text) child.textLayout;
+                    // TableLayout.Child.rowspan stores the starting row, including merged cells.
+                    cellText.tableStripe = block.striped && child.rowspan % 2 == 0;
+                    cellTexts.add(cellText);
                     cellBlocks.add(new CellBlock(this, child));
                 }
             }
@@ -4486,6 +4546,7 @@ public class RichMessageLayout {
                 alignment = Layout.Alignment.ALIGN_NORMAL;
             }
             final Text text = new Text(root, formatted, maxWidth, alignment);
+            text.tableHeader = cell.header;
             text.setDrawAtOrigin(true);
             return text;
         }
@@ -5297,6 +5358,8 @@ public class RichMessageLayout {
 
         public final Paint backgroundPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final ForegroundColorSpanThemable colorSpan;
+        private int paletteGeneration, providerIdentity;
+        private boolean wasPreset, wasAnimating;
         private boolean needSaveLayer;
         private Drawable iconDrawable;
         public int backgroundColor;
@@ -5359,7 +5422,12 @@ public class RichMessageLayout {
             }
             this.styleKeys = styleKeys;
 
-            colorSpan = new ForegroundColorSpanThemable(styleKeys.getTextKey(out));
+            colorSpan = new ForegroundColorSpanThemable(styleKeys.getTextKey(out)) {
+                @Override
+                protected Theme.ResourcesProvider getResourcesProvider() {
+                    return Theme.hasWegramLinkPalette() ? layout.articleProvider() : null;
+                }
+            };
             colorSpan.setAlpha(isDisabled ? 0.5f : 1f);
             final SpannableStringBuilder formatted = new SpannableStringBuilder(formattedText);
             // applied last so it wins over whatever coloring formatText produced
@@ -5387,14 +5455,18 @@ public class RichMessageLayout {
         }
 
         public void updateColors() {
-            final Theme.ResourcesProvider resourcesProvider = layout.resourcesProvider;
+            final Theme.ResourcesProvider resourcesProvider = layout.articleProvider();
+            paletteGeneration = Theme.getThemeGenerationId();
+            providerIdentity = System.identityHashCode(resourcesProvider);
+            wasPreset = Theme.hasWegramLinkPalette();
+            wasAnimating = Theme.isAnimatingColor();
             final boolean isDark = resourcesProvider != null ? resourcesProvider.isDark() : Theme.isCurrentThemeDark();
             final boolean isOutInDarkWithGradient;
 
             if (out && isDark) {
-                final int gradientColor1 = layout.getThemedColor(Theme.key_chat_outBubbleGradient1);
-                final int gradientColor2 = layout.getThemedColor(Theme.key_chat_outBubbleGradient2);
-                final int gradientColor3 = layout.getThemedColor(Theme.key_chat_outBubbleGradient3);
+                final int gradientColor1 = Theme.getColor(Theme.key_chat_outBubbleGradient1, resourcesProvider);
+                final int gradientColor2 = Theme.getColor(Theme.key_chat_outBubbleGradient2, resourcesProvider);
+                final int gradientColor3 = Theme.getColor(Theme.key_chat_outBubbleGradient3, resourcesProvider);
                 if (gradientColor1 != 0 || gradientColor2 != 0 || gradientColor3 != 0) {
                     isOutInDarkWithGradient = true;
                 } else {
@@ -5413,22 +5485,22 @@ public class RichMessageLayout {
             final int backgroundPressedColorKey = colors.getBackgroundPressedKey(out);
             final int textColorKey = colors.getTextKey(out);
 
-            final int textColor = layout.getThemedColor(textColorKey);
+            final int textColor = Theme.getColor(textColorKey, resourcesProvider);
 
             needSaveLayer = false;
             if (isOutInDarkWithGradient && colors == Theme.IvButtonColors.PRIMARY) {
-                backgroundColor = backgroundPressedColor = layout.getThemedColor(textColorKey);
+                backgroundColor = backgroundPressedColor = Theme.getColor(textColorKey, resourcesProvider);
                 needSaveLayer = true;
             } else if (Theme.hasThemeKey(backgroundColorKey, resourcesProvider) || colors == Theme.IvButtonColors.PRIMARY) {
-                backgroundColor = layout.getThemedColor(backgroundColorKey);
+                backgroundColor = Theme.getColor(backgroundColorKey, resourcesProvider);
                 if (Theme.hasThemeKey(backgroundPressedColorKey, resourcesProvider)) {
-                    backgroundPressedColor = layout.getThemedColor(backgroundPressedColorKey);
+                    backgroundPressedColor = Theme.getColor(backgroundPressedColorKey, resourcesProvider);
                 } else {
                     backgroundPressedColor = ColorUtils.blendARGB(backgroundColor, textColor, 0.1f);
                 }
             } else {
-                backgroundColor = Theme.multAlpha(layout.getThemedColor(textColorKey), colors == Theme.IvButtonColors.DEFAULT ? 0.08f : 0.1f);
-                backgroundPressedColor = Theme.multAlpha(layout.getThemedColor(textColorKey), 0.16f);
+                backgroundColor = Theme.multAlpha(Theme.getColor(textColorKey, resourcesProvider), colors == Theme.IvButtonColors.DEFAULT ? 0.08f : 0.1f);
+                backgroundPressedColor = Theme.multAlpha(Theme.getColor(textColorKey, resourcesProvider), 0.16f);
             }
             setTextColorKey(textColorKey);
         }
@@ -5436,7 +5508,7 @@ public class RichMessageLayout {
         // the span resolves the key itself on every draw; color does not affect metrics, so no re-layout is needed
         public void setTextColorKey(int colorKey) {
             textColorKey = colorKey;
-            int textColorToSet = layout.getThemedColor(colorKey);
+            int textColorToSet = Theme.getColor(colorKey, layout.articleProvider());
             if (isDisabled) {
                 textColorToSet = Theme.multAlpha(textColorToSet, 0.5f);
             }
@@ -5541,6 +5613,13 @@ public class RichMessageLayout {
         }
 
         public void draw(Canvas canvas) {
+            // The label resolves its key per draw, but the native fill and icon filters are cached.
+            if ((wasPreset || Theme.hasWegramLinkPalette()) &&
+                    (paletteGeneration != Theme.getThemeGenerationId() || wasPreset != Theme.hasWegramLinkPalette()
+                    || providerIdentity != System.identityHashCode(layout.articleProvider())
+                    || wasAnimating && !Theme.isAnimatingColor())) {
+                updateColors();
+            }
             final float s = getPressScale();
             canvas.save();
 
@@ -6026,7 +6105,7 @@ public class RichMessageLayout {
                         final CodeHighlighting.Span[] codeSpans = fallback.getSpans(0, fallback.length(), CodeHighlighting.Span.class);
                         for (int i = 0; i < codeSpans.length; ++i) {
                             final int start = fallback.getSpanStart(codeSpans[i]);
-                            final int end   = fallback.getSpanStart(codeSpans[i]);
+                            final int end   = fallback.getSpanEnd(codeSpans[i]);
                             fallback.removeSpan(codeSpans[i]);
                             fallback.setSpan(codeSpans[i], start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
                         }
@@ -6038,6 +6117,7 @@ public class RichMessageLayout {
                 }
             }
 
+            root.hasArticleContrast = true;
             this.text = new Text(root, content, dp(5000), Layout.Alignment.ALIGN_NORMAL, 1.22f);
             this.texts = new Text[] { this.text };
 
@@ -6092,8 +6172,18 @@ public class RichMessageLayout {
             return Math.round(firstLineCenter - dp(COPY_SIZE) / 2f);
         }
 
+        private int lastSecondary, lastSurface, secondary;
+
         private int getSecondaryColor() {
-            return Theme.multAlpha(root.getThemedColor(root.isOut() ? Theme.key_chat_messageTextOut : Theme.key_chat_messageTextIn), .5f);
+            int ink = Theme.multAlpha(root.getThemedColor(root.isOut() ? Theme.key_chat_messageTextOut : Theme.key_chat_messageTextIn), .5f);
+            if (root.articleBubble == 0) return ink;
+            int surface = WegramBubblePalette.articleLayer(root.articleBubble, bgPaint.getColor(), root.articleDark);
+            if (ink != lastSecondary || surface != lastSurface) {
+                lastSecondary = ink;
+                lastSurface = surface;
+                secondary = WegramBubblePalette.articleText(ink, surface, root.articleDark);
+            }
+            return secondary;
         }
 
         private void drawBackground(Canvas canvas) {
@@ -7830,6 +7920,8 @@ public class RichMessageLayout {
                 layoutInner();
             }
 
+            // Stopped audio has no progress callbacks to refresh the cached StaticLayout paint.
+            audioTimePaint.setColor(root.getThemedColor(root.isOut() ? Theme.key_chat_messageTextOut : Theme.key_chat_messageTextIn));
             canvas.save();
             canvas.translate(-root.padLeft, 0);
 
@@ -9744,7 +9836,7 @@ public class RichMessageLayout {
             this.checkboxItem = sourceItem;
             if (checkbox == null) {
                 checkbox = new CheckBoxBase(null, 20, root.resourcesProvider);
-                checkbox.setColor(Theme.key_telegram_color, Theme.key_dialogCheckboxSquareDisabled, Theme.key_checkboxCheck);
+                updateArticleCheckbox(checkbox, root.articleProvider());
                 checkbox.setBackgroundType(10);
                 checkbox.setDrawUnchecked(true);
                 checkbox.setCustomRadius(dp(5));
@@ -9795,6 +9887,7 @@ public class RichMessageLayout {
                 canvas.save();
                 canvas.scale(scale, scale, checkboxX + dp(10), checkboxY + dp(10));
                 checkbox.setBounds(checkboxX, (int) checkboxY, dp(20), dp(20));
+                updateArticleCheckbox(checkbox, root.articleProvider());
                 checkbox.draw(canvas);
                 canvas.restore();
             }
@@ -10030,6 +10123,14 @@ public class RichMessageLayout {
         }
         public boolean isAttachedToWindow() {
             return this.view != null;
+        }
+    }
+
+    public static void updateArticleCheckbox(CheckBoxBase box, Theme.ResourcesProvider provider) {
+        if (Theme.hasWegramLinkPalette(provider)) {
+            box.setColor(Theme.key_checkbox, Theme.key_checkbox, Theme.key_checkboxCheck);
+        } else {
+            box.setColor(Theme.key_telegram_color, Theme.key_dialogCheckboxSquareDisabled, Theme.key_checkboxCheck);
         }
     }
 

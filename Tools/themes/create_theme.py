@@ -16,16 +16,15 @@ import localize
 import palette
 import registry
 
-# Header tint follows the selected layout. The artwork check can make the
-# search pill more opaque without changing the original six presets.
-# Values are footer, minimum search alpha, profile status blend, shade and curve.
+# Template footer, minimum search alpha and profile status blend.
+# WegramDialogsHeader owns the shared artwork gradient for generated themes.
 STYLES = {
-    "amber_sky": ("#DDEFF9", 51, .25, "#DDEFF9", "0, 0, 0, 0, 0, 0, 0"),
-    "book_pavilion": ("#F5F0DD", 115, .75, "#FCF6E8", "ROW_SHADE_STOPS, 0, 0, 26, 119, 147, 142, 55, 0, 0"),
-    "pistachio_cherry": ("#E6F0E8", 179, .60, "#FFFFFF", "120, 145, 204, 198, 110, 69, 0"),
-    "apricot_rose": ("#E9E8F6", 128, 0., "#F2EDFA", "0, 38, 188, 137, 26, 0, 0"),
-    "obsidian_gold": ("#18171C", 204, 0., "#18171C", "140, 170, 195, 182, 38, 0, 0"),
-    "misty_celadon": ("#3D4F53", 204, .35, "#34484B", "ROW_SHADE_STOPS, 0, 0, 26, 128, 129, 88, 66, 0, 0"),
+    "amber_sky": ("#DDEFF9", 51, .25),
+    "book_pavilion": ("#F5F0DD", 115, .75),
+    "pistachio_cherry": ("#E6F0E8", 179, .60),
+    "apricot_rose": ("#E9E8F6", 128, 0.),
+    "obsidian_gold": ("#18171C", 204, 0.),
+    "misty_celadon": ("#3D4F53", 204, .35),
 }
 RETIRED = {"soft_comfort", "midnight_soft", "twilight_rose", "frosted_glacier", "morning_amber",
            "spring_green", "crystal_glass", "glacier_amber"}
@@ -60,6 +59,11 @@ def valid_id(slug):
     require(not re.fullmatch(r"com[1-9]|lpt[1-9]|con|aux|prn|nul", slug), "Reserved file name")
 
 
+def page_brightness(value):
+    require(type(value) is int and 1 <= value <= 100, "pageBrightness must be an integer from 1 to 100")
+    return value
+
+
 def check_record(record, order):
     valid_id(record["id"])
     require(record["order"] == order and type(record["order"]) is int, "Invalid or duplicate sort order")
@@ -70,7 +74,7 @@ def check_record(record, order):
             "Invalid preview colors")
     require(type(record["searchAlpha"]) is int and 1 <= record["searchAlpha"] < 255, "Invalid search tint")
     style = STYLES[record["base"]]
-    return {**record, "profileStrength": style[2], "stops": style[4],
+    return {**record, "profileStrength": style[2], "pageBrightness": page_brightness(record.get("pageBrightness", 100)),
             "dark": record["base"] in ("misty_celadon", "obsidian_gold")}
 
 
@@ -98,8 +102,9 @@ def plan(repo, config):
     repo, config = Path(repo).resolve(), Path(config).resolve()
     source = read_json(config)
     required = {"id", "base", "names", "colors"}
-    require(isinstance(source, dict) and required <= source.keys() <= required | {"page", "wallpaper", "footer", "shade"},
-            "Expected id, base, names, colors and optional page, wallpaper, footer, shade")
+    optional = {"page", "wallpaper", "footer", "shade", "pageBrightness"}
+    require(isinstance(source, dict) and required <= source.keys() <= required | optional,
+            "Expected id, base, names, colors and optional page, wallpaper, footer, shade, pageBrightness")
     slug, base = source["id"], source["base"]
     valid_id(slug)
     require(base in STYLES, "Unknown template")
@@ -115,11 +120,14 @@ def plan(repo, config):
         path = (config.parent / source[key]).resolve()
         require(path != native and path != page_file, "Keep input artwork separate from generated output")
         return path.read_bytes()
-    footer, alpha, _, shade, _ = STYLES[base]
+    prior = original[pos] if pos < len(original) else {}
+    brightness = page_brightness(source.get("pageBrightness", prior.get("pageBrightness", 100)))
+    footer, alpha, _ = STYLES[base]
     page = picture("page") if "page" in source else asset_paths(assets, base)[1].read_bytes()
     wallpaper = picture("wallpaper") if "wallpaper" in source else None
     payload, colors = palette.render(assets, base, source["colors"], wallpaper)
     footer = source.get("footer", footer).upper()
+    shade = source.get("shade", prior.get("shade", footer)).upper()
     report = artwork.check(page, payload, colors, footer, alpha)
     # The six shipped picker swatches are deliberate. Reuse a swatch if
     # its underlying role has not been changed, even when the two differ.
@@ -136,8 +144,10 @@ def plan(repo, config):
             if colors.get(key) != previous.get(key):
                 preview[i] = colors[key]
                 break
-    record = dict(id=slug, order=12+pos, base=base, footer=footer, shade=source.get("shade", shade).upper(),
-                  preview=preview, searchAlpha=report["searchAlpha"], themeSha256=digest(payload), pageSha256=digest(page))
+    record = dict(id=slug, order=12+pos, base=base, footer=footer, shade=shade)
+    if "pageBrightness" in source or "pageBrightness" in prior:
+        record["pageBrightness"] = brightness
+    record.update(preview=preview, searchAlpha=report["searchAlpha"], themeSha256=digest(payload), pageSha256=digest(page))
     current = original[:]
     current[pos:pos+1] = [record]
     def runtime(items):
@@ -148,7 +158,8 @@ def plan(repo, config):
                     repo / INDEX: (json.dumps(current, ensure_ascii=False, indent=2)+"\n").encode()})
     for path in changes:
         require(path.resolve().is_relative_to(repo) and not path.is_symlink(), f"Invalid destination {path.name}")
-    return {f: b for f, b in changes.items() if not f.exists() or f.read_bytes() != b}, {**record, **report}
+    summary = {**record, "pageBrightness": brightness, **report}
+    return {f: b for f, b in changes.items() if not f.exists() or f.read_bytes() != b}, summary
 
 
 def _atomic(path, body):

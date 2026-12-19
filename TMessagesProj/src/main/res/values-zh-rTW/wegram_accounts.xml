@@ -8,4 +8,6 @@
     <string name="WgAccountSlotLimit">最多可登入30個帳號。</string>
     <string name="WgBackgroundConnectionLimit">最多允許10個帳號開啟背景連線，請先關閉其他帳號的背景連線。</string>
     <string name="WgBackgroundConnectionSaveError">無法儲存背景連線設定，請再試一次。</string>
+    <string name="WgNativeNotificationServiceInfo">開啟後會顯示常駐通知，協助 Wegram 在背景接收訊息。關閉後系統可能凍結應用程式，訊息可能要到重新開啟時才會送達。</string>
+    <string name="WgNativeAccountConnectionInfo">僅控制目前帳號的背景連線。關閉後帳號會休眠，切回該帳號時恢復同步。</string>
 </resources>

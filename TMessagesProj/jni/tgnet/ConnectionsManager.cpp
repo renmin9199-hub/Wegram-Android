@@ -247,10 +247,7 @@ void ConnectionsManager::select() {
             lastPushPingTime = 0;
             sendingPushPing = false;
             if (datacenter != nullptr) {
-                Connection *connection = datacenter->getPushConnection(false);
-                if (connection != nullptr) {
-                    connection->suspendConnection();
-                }
+                datacenter->suspendPushConnection();
             }
             if (LOGS_ENABLED) DEBUG_D("push ping timeout");
         }
@@ -733,12 +730,20 @@ void ConnectionsManager::clearLoginRequests(int32_t datacenterId) {
 
 void ConnectionsManager::cleanUp(bool resetKeys, int32_t datacenterId) {
     scheduleTask([&, resetKeys, datacenterId] {
+        const bool retirePush = datacenterId == -1 && (currentUserId != 0 || registeredForInternalPush || registeringForPush || sendingPushPing);
         clearLoginRequests(datacenterId);
         quickAckIdToRequestIds.clear();
+        if (retirePush) {
+            // The internal registerDevice token is the push session ID, independent of FCM.
+            RAND_bytes(reinterpret_cast<uint8_t *>(&pushSessionId), sizeof(pushSessionId));
+        }
 
         for (auto & datacenter : datacenters) {
             if (datacenterId != -1 && datacenter.second->getDatacenterId() != datacenterId) {
                 continue;
+            }
+            if (retirePush) {
+                datacenter.second->suspendPushConnection(pushSessionId);
             }
             if (resetKeys) {
                 datacenter.second->clearAuthKey(HandshakeTypeAll);
@@ -766,6 +771,9 @@ void ConnectionsManager::cleanUp(bool resetKeys, int32_t datacenterId) {
             currentUserId = 0;
             currentUserPremium = false;
             registeredForInternalPush = false;
+            registeringForPush = false;
+            sendingPushPing = false;
+            lastPushPingTime = sendingPushPingTime = 0;
         }
         saveConfig();
     });
@@ -1897,6 +1905,8 @@ void ConnectionsManager::sendPing(Datacenter *datacenter, bool usePushConnection
     if (usePushConnection) {
         request->disconnect_delay = 60 * 7;
         sendingPushPingTime = getCurrentTimeMonotonicMillis();
+        // A startup or login ping can satisfy the pending first ping before select() runs.
+        lastPushPingTime = sendingPushPingTime;
     } else {
         request->disconnect_delay = testBackend ? 10 : 35;
         pingTimeMs = getCurrentTimeMonotonicMillis();
@@ -3749,13 +3759,11 @@ void ConnectionsManager::setPushConnectionEnabled(bool value) {
             return;
         }
         if (value) {
-            // The network loop sends the initial ping after queued allowance and push updates are applied.
-            lastPushPingTime = 0;
+            // Make the first ping due after queued policy updates, even before one interval since boot.
+            sendingPushPing = false;
+            lastPushPingTime = getCurrentTimeMonotonicMillis() - nextPingTimeOffset;
         } else if (Datacenter *datacenter = getDatacenterWithId(currentDatacenterId)) {
-            Connection *connection = datacenter->getPushConnection(false);
-            if (connection != nullptr) {
-                connection->suspendConnection();
-            }
+            datacenter->suspendPushConnection();
         }
     });
 }
@@ -4082,7 +4090,10 @@ void ConnectionsManager::setBackgroundConnectionAllowed(bool allowed) {
             return;
         }
         if (allowed) {
-            lastPushPingTime = 0;
+            if (!engineMode && pushConnectionEnabled) {
+                sendingPushPing = false;
+                lastPushPingTime = getCurrentTimeMonotonicMillis() - nextPingTimeOffset;
+            }
             if (engineProxyUpdatePending) {
                 engineApplyProxy();
                 engineProxyUpdatePending = false;

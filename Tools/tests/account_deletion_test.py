@@ -64,6 +64,7 @@ def main():
     ]))
     java = java.replace("/* SLOT_PREFERENCES */", block(config, "private boolean persistDeletedSlotPreferences()"))
     deletion = local[local.index("private static final long DELETION_RETRY_DELAY"):local.index("public static long owner")]
+    assert "written &= WegramListBackgrounds.clearDeletedOwner(userId);" in deletion
     assert deletion.index("BotAccountState.clearDeletedOwner(userId)") < deletion.index('"bot_biometry"')
     java = java.replace("/* PREF_CLEANUP */", deletion.replace("org.telegram.ui.bots.BotAccountState", "BotAccountState"))
     java = java.replace("/* FOLDER_CLEANUP */", block(folders, "static boolean clearDeletedOwner"))
@@ -186,6 +187,17 @@ public final class DeletionGateTest {
     }
     static final class BotAccountState { static boolean clearDeletedOwner(long id) { check(id==111); return true; } }
     static final class FeedReports { static boolean clearDeletedOwner(long id) { check(id==111); return true; } }
+    static final class WegramListBackgrounds { static boolean clearDeletedOwner(long id) { check(id==111); return true; } }
+    static final class WegramMassSpam {
+        static final Set<Long> owners = new HashSet<>(List.of(111L,222L));
+        static boolean failOnce = true;
+        static boolean clearDeletedOwner(long id) {
+            check(id==111);
+            if (failOnce) { failOnce = false; return false; }
+            owners.remove(id);
+            return true;
+        }
+    }
     static final class SharedPreferences {
         final Map<String,Object> data = new HashMap<>(), disk = new HashMap<>();
         int failWrites;
@@ -478,6 +490,7 @@ public final class DeletionGateTest {
         check(replacement.working && AccountDeletionActivity.submittedDeletions.get(2) == replacement);
         check(Toast.shown == 1 && Toast.pending == 1 && folders.owners.containsKey(111L));
         check(WegramLocal.deletionJournal().disk.containsKey("111") && login.disk.get("count").equals(4));
+        check(WegramMassSpam.owners.contains(111L) && !WegramMassSpam.failOnce);
         check(WegramLocal.settings("quick_replies", 111).disk.isEmpty());
 
         // Simulate interruption after partial cleanup. The new process only has committed markers.
@@ -489,6 +502,7 @@ public final class DeletionGateTest {
         Utilities.globalQueue.drain();
         check(!folders.owners.containsKey(111L) && folders.owners.get(222L).equals(Set.of(2L)));
         check(WegramUnrepliedStore.owners.equals(Set.of(222L)) && WegramNewsFollowing.owners.equals(Set.of(222L)));
+        check(WegramMassSpam.owners.equals(Set.of(222L)));
         check(login.disk.equals(Map.of("count", 2,"log_in_token_0", "222", "log_in_token_1", "invalid")));
         check(WegramLocal.deletionJournal().disk.isEmpty() && loggedOut.disk.equals(Map.of("anonymous", "keep")));
         check(page.controller.clears == 0 && replacement.controller.clears == 0 && original.uid == 222);

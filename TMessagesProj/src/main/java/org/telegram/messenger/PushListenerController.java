@@ -102,6 +102,7 @@ public class PushListenerController {
 
     static void onAccountLoggedOut(int account) {
         firebaseState.clearAccount(account);
+        WegramPushObservation.stop();
     }
 
     static void onFirebaseRecoveryOpportunity() {
@@ -219,7 +220,7 @@ public class PushListenerController {
                 initializeAndProcessRemoteMessage(tag, () -> decodeRemoteMessage(data), time, countDownLatch);
                 return;
             }
-            if (!Utilities.stageQueue.postRunnable(() -> filterAndProcessPush(tag, data, time, countDownLatch))) {
+            if (!Utilities.stageQueue.postRunnable(() -> filterAndProcessPush(tag, data, time, countDownLatch, receiveTime))) {
                 countDownLatch.countDown();
             }
         })) {
@@ -237,7 +238,7 @@ public class PushListenerController {
         }
     }
 
-    private static void filterAndProcessPush(String tag, String data, long time, CountDownLatch countDownLatch) {
+    private static void filterAndProcessPush(String tag, String data, long time, CountDownLatch countDownLatch, long receiveTime) {
         final JSONObject json;
         try {
             json = decodeRemoteMessage(data);
@@ -248,6 +249,9 @@ public class PushListenerController {
         }
         try {
             int account = PushAccountRouter.findAccount(json.opt("user_id"));
+            if (account >= 0 && "FCM".equals(tag)) {
+                WegramPushObservation.fcm(account, receiveTime);
+            }
             // Match normal routing's default for a missing key, while deferring invalid field types.
             Object key = json.has("loc_key") ? json.opt("loc_key") : "";
             if (account >= 0 && json.opt("custom") instanceof JSONObject && key instanceof String

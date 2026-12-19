@@ -180,7 +180,8 @@ public class SettingsActivity extends BaseFragment implements NotificationCenter
             } else if (key == Theme.key_windowBackgroundWhiteGrayText) {
                 cardKey = Theme.key_wegram_settingsSecondaryText;
             }
-            return getThemedColor(!inPreviewMode && cardKey >= 0 && Theme.hasThemeKey(cardKey, getResourceProvider()) ? cardKey : key);
+            int original = getThemedColor(!inPreviewMode && cardKey >= 0 && Theme.hasThemeKey(cardKey, getResourceProvider()) ? cardKey : key);
+            return isThemedPage() ? WegramDialogsHeader.cardTextColor(key, original) : original;
         }
 
         @Override
@@ -330,6 +331,7 @@ public class SettingsActivity extends BaseFragment implements NotificationCenter
             builder.add(bottom);
             final float alpha = themedBackgroundAlpha();
             builder.addF(alpha);
+            builder.add(settingsCardColor());
             if (alpha < 1f) {
                 builder.add(getThemedColor(Theme.key_windowBackgroundGray));
             }
@@ -362,11 +364,12 @@ public class SettingsActivity extends BaseFragment implements NotificationCenter
         }
     }
 
+    private int settingsCardColor() {
+        return WegramDialogsHeader.cardColor(cardColors.getColor(Theme.key_windowBackgroundWhite), themedBackgroundAlpha());
+    }
+
     private void drawThemedSettingsCard(Canvas canvas, RectF rect, float topRadius, float bottomRadius, float alpha) {
-        // The dedicated settings palette has a narrower contrast margin on the brightest parts of its artwork.
-        final float transparency = Theme.hasThemeKey(Theme.key_wegram_settingsCardBackground, getResourceProvider()) ? 0.02f : 0.035f;
-        final float opacity = 1f - transparency * themedBackgroundAlpha();
-        RecyclerListView.drawBackgroundRect(canvas, rect, topRadius, bottomRadius, alpha * opacity, cardColors);
+        RecyclerListView.drawBackgroundRect(canvas, rect, topRadius, bottomRadius, alpha, settingsCardColor());
     }
 
     @Override

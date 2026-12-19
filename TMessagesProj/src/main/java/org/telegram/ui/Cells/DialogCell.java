@@ -1323,12 +1323,22 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
     private static final float BADGE_DRAWABLE_OFFSET = (BADGE_SIZE - BADGE_DRAWABLE_SIZE) / 2f;
 
     public void buildLayout() {
+        buildLayout(false);
+    }
+
+    public void refreshWallpaperText() {
+        if (!isAttachedToWindow() || currentDialogId == 0 && customDialog == null) return;
+        buildLayout(true);
+        invalidate();
+    }
+
+    private void buildLayout(boolean wallpaperChanged) {
         if (isTransitionSupport) {
             return;
         }
         if (isDialogCell) {
             boolean needUpdate = updateHelper.update();
-            if (!needUpdate && currentDialogFolderId == 0 && currentDialogCommunityId == 0 && encryptedChat == null) {
+            if (!wallpaperChanged && !needUpdate && currentDialogFolderId == 0 && currentDialogCommunityId == 0 && encryptedChat == null) {
                 return;
             }
         }

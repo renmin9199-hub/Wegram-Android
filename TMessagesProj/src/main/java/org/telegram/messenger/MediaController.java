@@ -3131,8 +3131,10 @@ public class MediaController implements AudioManager.OnAudioFocusChangeListener,
     private boolean traversePlaylist(ArrayList<MessageObject> playlist, int direction) {
         boolean last = false;
         final int wasCurrentPlaylistNum = currentPlaylistNum;
-        int connectionState = ConnectionsManager.getInstance(UserConfig.selectedAccount).getConnectionState();
-        boolean offline = connectionState == ConnectionsManager.ConnectionStateWaitingForNetwork;
+        final MessageObject track = currentPlaylistNum >= 0 && currentPlaylistNum < playlist.size()
+                ? playlist.get(currentPlaylistNum) : playingMessageObject;
+        boolean offline = track != null && ConnectionsManager.getInstance(track.currentAccount).getConnectionState()
+                == ConnectionsManager.ConnectionStateWaitingForNetwork;
         currentPlaylistNum += direction;
         if (offline) {
             while (currentPlaylistNum < playlist.size() && currentPlaylistNum >= 0) {

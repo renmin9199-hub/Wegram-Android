@@ -754,12 +754,23 @@ bool Datacenter::containsServerSalt(int64_t value, bool media) {
     return false;
 }
 
+void Datacenter::suspendPushConnection(int64_t nextSessionId) {
+    // A temporary auth key may already have been dropped. Only touch the existing socket.
+    if (pushConnection != nullptr) {
+        pushConnection->suspendConnection();
+        if (nextSessionId != 0) {
+            pushConnection->recreateSession();
+            pushConnection->setSessionId(nextSessionId);
+        }
+    }
+}
+
 void Datacenter::suspendConnections(bool suspendPush, bool suspendProxy) {
     if (genericConnection != nullptr) {
         genericConnection->suspendConnection();
     }
-    if (suspendPush && pushConnection != nullptr) {
-        pushConnection->suspendConnection();
+    if (suspendPush) {
+        suspendPushConnection();
     }
     if (genericMediaConnection != nullptr) {
         genericMediaConnection->suspendConnection();

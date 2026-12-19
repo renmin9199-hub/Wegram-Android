@@ -27,6 +27,9 @@ def extract_block(source, prefix):
 def persistence_harness(source):
     """Execute the real session getter and the real logout invalidation block."""
     config = (source/'UserConfig.java').read_text(encoding='utf-8')
+    session = extract_block((source/'LocalAccountSession.java').read_text(encoding='utf-8'), 'record LocalAccountSession(')
+    topic_guard = extract_block((source.parent/'ui/LaunchActivity.java').read_text(encoding='utf-8'),
+                                'private boolean canOpenNotificationTopic(')
     getter = extract_block(config, 'public String getNotificationSessionId()')
     selector = extract_block(config, 'public static void setSelectedAccount(int account)')
     logout = extract_block(config, 'public void clearConfig()')
@@ -49,8 +52,10 @@ class UserConfig {
  final Object sync=new Object(); String notificationSessionId; final Preferences prefs;
  long localDataSession=1; Object currentUser; long clientUserId;
  boolean wasActivated,accountStartupPending;
- static final int MAX_ACCOUNT_COUNT=10; static int selectedAccount;
- static final UserConfig[] instances=new UserConfig[10];
+ static final int MAX_ACCOUNT_COUNT=30; static int selectedAccount;
+ static final UserConfig[] instances=new UserConfig[MAX_ACCOUNT_COUNT];
+ long getClientUserId(){return clientUserId;}
+ long getLocalDataSession(long owner){return owner==clientUserId ? localDataSession : 0;}
  static UserConfig getInstance(int a){if(instances[a]==null)instances[a]=new UserConfig(a);return instances[a];}
  void loadConfig(boolean startAccount){selectedAccount=getPreferences().getInt("selectedAccount",0);}
  void markActivated(boolean active){} void resetSessionState(){}
@@ -63,30 +68,58 @@ class UserConfig {
 }
 class BackgroundConnectionPolicy { static void onSelectedAccountChanged(){} }
 class WegramPrivateChatProtection { static void onForegroundAccountChanged(){} }
+class AccountNotificationScope { static boolean all; static boolean isAllAccounts(){return all;} }
+class NotificationsController {
+ static int refreshes;
+ static void refreshAccountNotificationScope(){
+  if(Thread.holdsLock(UserConfig.getInstance(0).sync))throw new AssertionError("refresh under account lock");
+  refreshes++;
+ }
+}
+class SharedConfig { static boolean appLocked,isWaitingForPasscodeEnter; }
+class AndroidUtilities { static boolean needShowPasscode(boolean reset){return false;} }
+''' + session + '''
 public class SessionPersistenceHarness {
+ int currentAccount=29; Object actionBarLayout=new Object();
+ boolean isFinishing(){return false;} boolean isDestroyed(){return false;}
+''' + topic_guard + '''
  public static void main(String[] args){
-  String[] identities=new String[10];Set<String> unique=new HashSet<>();int checks=0;
-  for(int a=0;a<10;a++){
+  String[] identities=new String[UserConfig.MAX_ACCOUNT_COUNT];Set<String> unique=new HashSet<>();int checks=0;
+  for(int a=0;a<identities.length;a++){
    UserConfig c=new UserConfig(a);identities[a]=c.getNotificationSessionId();unique.add(identities[a]);
    if(!identities[a].equals(c.getNotificationSessionId()))throw new AssertionError("unstable session");checks++;
    if(!identities[a].equals(new UserConfig(a).getNotificationSessionId()))throw new AssertionError("restart changed session");checks++;
   }
-  if(unique.size()!=10)throw new AssertionError("session collision");checks++;
+  if(unique.size()!=identities.length)throw new AssertionError("session collision");checks++;
   UserConfig middle=new UserConfig(5);middle.clearConfig();
   if(identities[5].equals(middle.getNotificationSessionId()))throw new AssertionError("logout did not rotate");checks++;
   if(!middle.getNotificationSessionId().equals(new UserConfig(5).getNotificationSessionId()))throw new AssertionError("rotation not persisted");checks++;
-  for(int a=0;a<10;a++)if(a!=5){
+  for(int a=0;a<identities.length;a++)if(a!=5){
    if(!identities[a].equals(new UserConfig(a).getNotificationSessionId()))throw new AssertionError("another slot changed");checks++;
   }
-  for(int a=0;a<10;a++){
+  for(int a=0;a<identities.length;a++){
    UserConfig.setSelectedAccount(a);
    if(new UserConfig(0).getPreferences().getInt("selectedAccount",-1)!=a)throw new AssertionError("selection not persisted immediately");checks++;
+   if(NotificationsController.refreshes!=a)throw new AssertionError("current-only scope missed a change");checks++;
   }
-  for(int a:new int[]{-1,10}){
+  for(int a:new int[]{-1,30}){
    boolean rejected=false;try{UserConfig.setSelectedAccount(a);}catch(IllegalArgumentException expected){rejected=true;}
-   if(!rejected||new UserConfig(0).getPreferences().getInt("selectedAccount",-1)!=9)throw new AssertionError("invalid selection changed stored account");checks++;
+   if(!rejected||new UserConfig(0).getPreferences().getInt("selectedAccount",-1)!=29)throw new AssertionError("invalid selection changed stored account");checks++;
   }
-  System.out.println("PASS "+checks+" assertions: actual UserConfig session getter/logout block and selected-account setter; ten unique sessions, process reconstruction persistence, middle-slot rotation, other-slot isolation, immediate selected-slot persistence (preferences stubbed).");
+  UserConfig owner=UserConfig.getInstance(29);owner.clientUserId=9900000001L;
+  LocalAccountSession session=LocalAccountSession.capture(29);
+  var launch=new SessionPersistenceHarness();
+  if(!launch.canOpenNotificationTopic(session))throw new AssertionError("current topic blocked");checks++;
+  SharedConfig.appLocked=true;
+  if(launch.canOpenNotificationTopic(session))throw new AssertionError("topic opened behind passcode");checks++;
+  SharedConfig.appLocked=false;AccountNotificationScope.all=true;
+  UserConfig.setSelectedAccount(1);
+  if(NotificationsController.refreshes!=29 || launch.canOpenNotificationTopic(session))throw new AssertionError("topic followed account switch");checks++;
+  UserConfig.setSelectedAccount(29);owner.localDataSession++;
+  if(launch.canOpenNotificationTopic(session))throw new AssertionError("topic survived same-user relogin");checks++;
+  owner.clientUserId++;
+  if(launch.canOpenNotificationTopic(session))throw new AssertionError("topic survived slot reuse");checks++;
+  System.out.println("PASS "+checks+" assertions: 30 persisted sessions, logout rotation, selected account and scope refresh, delayed forum notification routing (preferences stubbed).");
  }
 }'''
 
@@ -131,6 +164,8 @@ def verify_open_chat_wiring(root):
     for handler in ('GiftInfoBottomSheet.handleIntent', 'GiftRecipientSheet.handleIntent', 'AndroidUtilities.handleProxyIntent'):
         assert open_intent.index('switchToAccount') < open_intent.index(handler)
     assert 'OpenChatReceiver.isOpenChatAction(intent)' in open_intent
+    topic = open_intent[open_intent.index('final LocalAccountSession topicSession = '):]
+    assert topic.index('.loadTopic(') < topic.index('if (!canOpenNotificationTopic(topicSession)) return;') < topic.index('ForumUtilities.applyTopic(')
     assert open_intent.index('OpenAttachedMenuBotReceiver.getShortcutBotId') < open_intent.index('switchToAccount')
     attached = extract_block(launcher, 'private void processAttachedMenuBotFromShortcut(')
     assert 'MessagesStorage.getInstance(account)' in attached and 'controller.openApp(destination, bot,' in attached
@@ -141,10 +176,107 @@ def verify_open_chat_wiring(root):
     print('PASS manifest and routing: internal services private, native media browser public, shortcut export by API, qualified widget/launch identity.')
 
 
+def private_message_entry(source):
+    """Run the notification identity/passcode gate and user-ID route with host UI doubles."""
+    launch = (source.parent/'ui/LaunchActivity.java').read_text(encoding='utf-8')
+    handle = extract_block(launch, 'private boolean handleIntent(Intent intent, boolean isNew, boolean restore, boolean fromPassword, Browser.Progress')
+    switch = extract_block(handle, 'if (!passcodeRequired)')
+    gate = handle[handle.index('final int requestedAccount ='):handle.index(switch)] + switch
+    direct = extract_block(handle, 'if (OpenChatReceiver.isOpenChatAction(intent))')
+    route = extract_block(direct[direct.index('push_chat_id = chatId;', direct.index('push_story_dids =')):],
+                          'if (userId != 0)')
+    assert 'long userId = intent.getLongExtra("userId", 0);' in direct
+    assert 'args.putLong("user_id", push_user_id);' in handle
+    assert 'handleIntent(passcodeSaveIntent, passcodeSaveIntentIsNew, passcodeSaveIntentIsRestore, true,' in launch
+    nc = (source/'NotificationsController.java').read_text(encoding='utf-8')
+    extra = nc[nc.index('private void showExtraNotifications('):]
+    publish = extra[extra.index('intent.setAction("com.tmessages.openchat"'):extra.index('PendingIntent contentIntent = PendingIntent.getActivity(')]
+    put = extract_block(publish[publish.index('} else if (DialogObject.isEncryptedDialog(dialogId))'):],
+                        'if (DialogObject.isUserDialog(dialogId))')
+    attach = 'NotificationAccountIdentity.attach(intent, currentAccount);'
+    assert publish.index(attach) > publish.index(put)
+    assert 'dialogPreviewEnabled' not in publish and 'EnablePreviewAll' not in publish
+    assert 'PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_ONE_SHOT' in extra
+    return (PRIVATE_MESSAGE_ROUTE.replace('@PUT_USER@', put).replace('@ATTACH@', attach)
+            .replace('@GATE@', gate).replace('@ROUTE@', route))
+
+
+PRIVATE_MESSAGE_ROUTE = """
+ static final class LaunchProbe {
+  int currentAccount;
+  long destination;
+  boolean passcodeSaveIntentIsNew, passcodeSaveIntentIsRestore, voipLaunchedInBackground;
+  Intent passcodeSaveIntent;
+  static final class NotificationCenter {
+   static int closeChats;
+   static NotificationCenter getInstance(int slot){check(slot==UserConfig.selectedAccount,"close chats on destination account");return new NotificationCenter();}
+   void postNotificationName(int id){}
+  }
+  void showPasscodeActivity(boolean a,boolean b,int c,int d,Object e,Object f){}
+  void switchToAccount(int slot,boolean removeAll){currentAccount=UserConfig.selectedAccount=slot;}
+  static Intent produce(int currentAccount,long dialogId){
+   Intent intent=new Intent().setAction("com.tmessages.openchat.testing");
+   @PUT_USER@
+   @ATTACH@
+   return intent;
+  }
+  boolean open(Intent intent,boolean fromPassword,boolean isNew){
+   boolean restore=false;
+   @GATE@
+   long userId=intent.getLongExtra("userId",0),push_user_id=0;
+   @ROUTE@
+   destination=push_user_id;
+   return destination>0;
+  }
+ }
+ static void verifyPrivateNotification(){
+  long peer=5_000_000_053L;
+  for(boolean background:new boolean[]{false,true}){
+   ApplicationLoader.mainInterfacePaused=background;
+   for(int target:new int[]{0,6,9}){
+    for(int origin:new int[]{target,2}){
+     UserConfig.selectedAccount=origin;
+     LaunchProbe probe=new LaunchProbe();probe.currentAccount=origin;
+     Intent intent=LaunchProbe.produce(target,peer);
+     check(probe.open(intent,false,!background)&&probe.currentAccount==target&&probe.destination==peer,"direct private notification");
+     UserConfig.selectedAccount=origin;
+     probe=new LaunchProbe();probe.currentAccount=origin;
+     SharedConfig.isWaitingForPasscodeEnter=true;
+     check(!probe.open(intent,false,!background)&&probe.passcodeSaveIntent==intent&&probe.destination==0
+       &&UserConfig.selectedAccount==origin,"no routing before passcode");
+     SharedConfig.isWaitingForPasscodeEnter=false;
+     check(probe.open(probe.passcodeSaveIntent,true,probe.passcodeSaveIntentIsNew)
+       &&probe.currentAccount==target&&probe.destination==peer,"resume to original user and slot");
+    }
+   }
+  }
+  ApplicationLoader.mainInterfacePaused=false;
+  UserConfig.selectedAccount=2;
+  UserConfig target=UserConfig.getInstance(6);
+  LaunchProbe probe=new LaunchProbe();probe.currentAccount=2;
+  Intent old=LaunchProbe.produce(6,peer);
+  SharedConfig.isWaitingForPasscodeEnter=true;
+  check(!probe.open(old,false,true)&&probe.passcodeSaveIntent==old,"defer old intent");
+  SharedConfig.isWaitingForPasscodeEnter=false;
+  target.session+="-new-login";
+  check(!probe.open(probe.passcodeSaveIntent,true,true)&&probe.destination==0&&probe.currentAccount==2,
+       "old private notification after same-user login");
+  Intent prior=LaunchProbe.produce(6,peer);
+  target.userId++;
+  check(!probe.open(prior,false,true)&&probe.destination==0&&probe.currentAccount==2,"replaced owner");
+  check(!probe.open(new Intent().setAction("com.tmessages.openchat.testing").putExtra("userId",peer),false,true)
+       &&probe.currentAccount==2,"unbound openchat must not use selected account");
+  System.out.println("PASS private notification route and passcode replay (host Intent, UI and app-state doubles).");
+ }
+"""
+
+
 STUBS = {
     'android/content/Intent.java': '''package android.content;
 public class Intent {
  private final java.util.Map<String,Object> extras = new java.util.HashMap<>();
+ public static final String ACTION_SEND="android.intent.action.SEND";
+ public int getFlags(){return 0;}
  public static final String CATEGORY_BROWSABLE="android.intent.category.BROWSABLE";
  private String category;
  public Intent addCategory(String value){category=value;return this;}
@@ -197,6 +329,7 @@ class UserConfig {
  static final UserConfig[] accounts=new UserConfig[10];
  static {for(int i=0;i<10;i++)accounts[i]=new UserConfig(i);}
  boolean active=true; long userId; String session;
+ void saveConfig(boolean ignored){}
  UserConfig(int a){userId=10000L+a;session="session-"+a;}
  static UserConfig getInstance(int a){return accounts[a];}
  static UserConfig getAccountForDisplay(int a){return accounts[a];}
@@ -205,8 +338,8 @@ class UserConfig {
  boolean isClientActivated(){return active;} long getClientUserId(){return userId;} String getNotificationSessionId(){return session;}
  long getLocalDataSession(long owner){return active&&owner==userId?1:0;}
 }
-class ApplicationLoader { static final Object applicationContext=new Object(); static void postInitApplication(){} }
-class SharedConfig { static boolean directShare=true; static String directShareHash="device-hash"; }
+class ApplicationLoader { static boolean mainInterfacePaused; static final Object applicationContext=new Object(); static void postInitApplication(){} }
+class SharedConfig { static boolean isWaitingForPasscodeEnter; static boolean directShare=true; static String directShareHash="device-hash"; }
 class ShortcutInfoCompat {
  final String id; final android.content.Intent intent;
  ShortcutInfoCompat(String id,android.content.Intent intent){this.id=id;this.intent=intent;}
@@ -219,7 +352,7 @@ class ShortcutManagerCompat {
 }
 class FileLog { static void e(Throwable error){} }
 class Queue { final ArrayDeque<Runnable> tasks=new ArrayDeque<>(); void postRunnable(Runnable r){tasks.add(r);} void drain(){while(!tasks.isEmpty())tasks.remove().run();} }
-class AndroidUtilities { static Queue ui=new Queue(); static void runOnUIThread(Runnable r){ui.postRunnable(r);} }
+class AndroidUtilities { static boolean needShowPasscode(boolean b){return false;} static Queue ui=new Queue(); static void runOnUIThread(Runnable r){ui.postRunnable(r);} }
 class Utilities { static Queue globalQueue=new Queue(); }
 class DialogObject { static boolean isUserDialog(long d){return d>0;} static boolean isChatDialog(long d){return d<0;} }
 class AccountInstance {
@@ -264,6 +397,7 @@ public class NotificationIdentityHarness {
  static int assertions;
  static void check(boolean b,String msg){assertions++;if(!b)throw new AssertionError(msg);}
  static Intent notification(int a){Intent i=new Intent();NotificationAccountIdentity.attach(i,a);return i;}
+ /* PRIVATE_MESSAGE_ENTRY */
  /* DIRECT_SHARE_RESOLVER */
  static void verifyDirectShare(){
   UserConfig.selectedAccount=8;
@@ -446,6 +580,7 @@ public class NotificationIdentityHarness {
   verifyShortcuts();
   verifyAttachedBotShortcuts();
   verifyDirectShare();
+  verifyPrivateNotification();
   System.out.println("PASS direct share: current login and hash required for shortcut IDs and inline targets.");
   System.out.println("PASS "+assertions+" assertions: ten slot identities, high-slot reply/read/callback routing, logout/reuse, same-user relogin, stale navigation, delayed reply/read/repeat rejection, strict 64-bit push account parsing/routing.");
  }
@@ -462,11 +597,13 @@ def main():
     source = root / 'TMessagesProj/src/main/java/org/telegram/messenger'
     resolver = extract_block((source.parent / 'ui/LaunchActivity.java').read_text(encoding='utf-8'),
                              'private static long resolveDirectShareDialog(')
+    private_entry = private_message_entry(source)
     with tempfile.TemporaryDirectory(prefix='notification-identity-') as temp:
         folder = Path(temp)
         for name, text in STUBS.items():
             path = folder/name
             path.parent.mkdir(parents=True, exist_ok=True)
+            text = text.replace('/* PRIVATE_MESSAGE_ENTRY */', private_entry)
             path.write_text(text.replace('/* DIRECT_SHARE_RESOLVER */', resolver), encoding='utf-8')
         persistence = folder/'persistence/SessionPersistenceHarness.java'
         persistence.parent.mkdir()

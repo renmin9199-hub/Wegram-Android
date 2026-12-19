@@ -35,6 +35,7 @@ public class TextPaintImageReceiverSpan extends ReplacementSpan {
     private boolean alignTop;
     private boolean baselineMode;
     private int depth;
+    private int bitmapTint;
 
     public TextPaintImageReceiverSpan(View parentView, TLRPC.Document document, Object parentObject, int w, int h, boolean top, boolean invert) {
         String filter = String.format(Locale.US, "%d_%d_i", w, h);
@@ -98,6 +99,7 @@ public class TextPaintImageReceiverSpan extends ReplacementSpan {
         imageReceiver = new ImageReceiver(parentView);
         imageReceiver.setInvalidateAll(true);
         imageReceiver.setImageBitmap(bitmap);
+        bitmapTint = color;
         imageReceiver.setColorFilter(new PorterDuffColorFilter(color, PorterDuff.Mode.SRC_IN));
         this.depth = depth;
         this.baselineMode = true;
@@ -119,6 +121,12 @@ public class TextPaintImageReceiverSpan extends ReplacementSpan {
             }
         }
         return width;
+    }
+
+    protected void updateBitmapTint(int color) {
+        if (bitmapTint == color) return;
+        bitmapTint = color;
+        imageReceiver.setColorFilter(new PorterDuffColorFilter(color, PorterDuff.Mode.SRC_IN));
     }
 
     @Override

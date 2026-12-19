@@ -12,7 +12,7 @@
       "#FFE7A45E"
     ],
     "searchAlpha": 204,
-    "themeSha256": "46f66bcd16742e40426b34d953d9b91575be5caef8701de9beb3fcb1922b7a6a",
+    "themeSha256": "9299e30cfdabfdf46964061a0f3c04700e38e4324ccbd1683c9a99efbfb76483",
     "pageSha256": "0264f86ae9f01e6fbc8cadb3e64f581ef99dbd165fa7a571a253495fdd384090"
   },
   {
@@ -28,7 +28,7 @@
       "#FF2D7289"
     ],
     "searchAlpha": 193,
-    "themeSha256": "f01428b27edfe363b995c2c1bddb90f90134d6aa7888c05e9783b4026f84778a",
+    "themeSha256": "3b3a6857ad5124128c9404fb21ec8c951059c29ef97ad240d181fe9d90a6e2f6",
     "pageSha256": "45a69bcdcb5b6e7febd7cfa540a44df8fb4770d41c64e12e4ead465dbf423201"
   },
   {
@@ -37,6 +37,7 @@
     "base": "obsidian_gold",
     "footer": "#0B1730",
     "shade": "#0B1730",
+    "pageBrightness": 78,
     "preview": [
       "#FF0B1730",
       "#FF1B2C48",
@@ -44,7 +45,7 @@
       "#FFE7C77F"
     ],
     "searchAlpha": 204,
-    "themeSha256": "8c53e0958a27e0bc9a84d49335b28bfadab7b7811d48fd5cff7cc36b99487173",
+    "themeSha256": "3f4ba5c9ed8cdc39c8aa24c2e02b55311ca34086850b9399c7040660068ff9dd",
     "pageSha256": "89d3b32e1090b5e69687045019e61b1750db6e1780f472e21b5a7da893243d89"
   },
   {
@@ -60,7 +61,7 @@
       "#FF755822"
     ],
     "searchAlpha": 135,
-    "themeSha256": "a2bcfca8c1c4ff9458d94e16a53eae9809572359a1f814db18888b7787b7368e",
+    "themeSha256": "d7029e1cf1c1a8e2305777f996a955927ea7cd0ebf59486ababb060aa2a70726",
     "pageSha256": "64a2bae9271a31ca49fd8d7ffe051c9c3bb991e291a9b9dbb3b51efaae7fb370"
   }
 ]

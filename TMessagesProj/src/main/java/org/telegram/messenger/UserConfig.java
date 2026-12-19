@@ -197,13 +197,18 @@ public class UserConfig extends BaseController {
         }
         UserConfig primary = getInstance(0);
         primary.loadConfig(false);
+        final boolean changed;
         synchronized (primary.sync) {
+            changed = selectedAccount != account;
             selectedAccount = account;
             // Do not defer the selected slot behind NotificationCenter animation callbacks.
             primary.getPreferences().edit().putInt("selectedAccount", account).commit();
         }
         BackgroundConnectionPolicy.onSelectedAccountChanged();
         WegramPrivateChatProtection.onForegroundAccountChanged();
+        if (changed && !AccountNotificationScope.isAllAccounts()) {
+            NotificationsController.refreshAccountNotificationScope();
+        }
     }
 
     public int getNewMessageId() {

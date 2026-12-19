@@ -39,6 +39,7 @@ import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.AnimationNotificationsLocker;
 import org.telegram.messenger.LocaleController;
 import org.telegram.messenger.R;
+import org.telegram.messenger.WegramListBackgrounds;
 import org.telegram.ui.ActionBar.ActionBarMenuItem;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.Adapters.FiltersView;
@@ -296,7 +297,10 @@ public class FragmentSearchField extends FrameLayout implements FactorAnimator.T
         return overThemePageArtwork ? Theme.getWegramPageBackground(resourcesProvider) : null;
     }
 
-    private static int getArtworkSearchFillAlpha(Theme.WegramPageBackground artwork) {
+    private static int getArtworkSearchFillAlpha(Theme.WegramPageBackground artwork, boolean isDark) {
+        if (WegramListBackgrounds.isPhoto(artwork.asset())) {
+            return isDark ? 204 : 165;
+        }
         return switch (artwork.asset()) {
             // BEGIN generated Wegram search
             case "wegram_root_bg_dragon_rider.jpg" -> 204;
@@ -330,7 +334,7 @@ public class FragmentSearchField extends FrameLayout implements FactorAnimator.T
                 // Strengthen the hint first so the search field needs less tint over the image.
                 searchForeground = ColorUtils.blendARGB(searchForeground, textColor, ARTWORK_SEARCH_HINT_BLEND);
                 searchBackground = ColorUtils.setAlphaComponent(searchBackground,
-                        Math.min(Color.alpha(searchBackground), getArtworkSearchFillAlpha(artwork)));
+                        Math.min(Color.alpha(searchBackground), getArtworkSearchFillAlpha(artwork, isDark)));
             }
         } else if (!isSectionBackground && !isWhiteBackground) {
             searchBackground = Theme.multAlpha(textColor, isDark ? 0.07f : 0.05f);

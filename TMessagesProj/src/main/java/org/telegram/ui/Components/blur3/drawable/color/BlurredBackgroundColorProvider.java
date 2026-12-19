@@ -6,6 +6,12 @@ import androidx.annotation.Px;
 public interface BlurredBackgroundColorProvider {
     @ColorInt int getShadowColor();
     @ColorInt int getBackgroundColor();
+
+    /** A snapshot may be pending or unavailable. Keep the original tint unless this surface needs a solid fallback. */
+    default @ColorInt int getBackgroundColorWithoutSource(@ColorInt int tint) {
+        return tint;
+    }
+
     @ColorInt int getStrokeColorTop();
     @ColorInt int getStrokeColorBottom();
 

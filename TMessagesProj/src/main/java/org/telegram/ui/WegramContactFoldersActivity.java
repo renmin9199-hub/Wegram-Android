@@ -67,6 +67,14 @@ public final class WegramContactFoldersActivity extends ContactFolderPage {
         super(account);
     }
 
+    WegramContactFoldersActivity(int account, List<WegramContactFolders.Folder> displayed) {
+        this(account);
+        // The contact strip already has an immutable snapshot for the active login.
+        // Keep the first card in place while onResume verifies it against storage.
+        folders = displayed;
+        animateFolderRows = false;
+    }
+
     public static void showAssignment(BaseFragment parent, long userId, Runnable onChanged) {
         int account = parent.getCurrentAccount();
         WegramContactFolders store = WegramContactFolders.forAccount(account);
@@ -106,7 +114,8 @@ public final class WegramContactFoldersActivity extends ContactFolderPage {
         items.add(UItem.asButton(ROW_EXPORT, text(R.string.WgContactFolderExport)));
         items.add(UItem.asButton(ROW_IMPORT, text(R.string.WgContactFolderImport)));
         items.add(UItem.asShadow(text(R.string.WgContactFolderBackupHelp)));
-        loadUnavailableMembers(members, this::refreshRows);
+        // A late count change also changes UItem identity. It is not a folder insertion.
+        loadUnavailableMembers(members, () -> refreshRows(false));
     }
 
     @Override
@@ -560,6 +569,7 @@ abstract class ContactFolderPage extends UniversalFragment implements Notificati
     protected final WegramContactFolders store;
     protected List<WegramContactFolders.Folder> folders = Collections.emptyList();
     protected boolean foldersLoaded;
+    protected boolean animateFolderRows = true;
     private boolean mutationInProgress;
     private final LinkedHashSet<Long> requestedMembers = new LinkedHashSet<>();
 
@@ -627,7 +637,11 @@ abstract class ContactFolderPage extends UniversalFragment implements Notificati
     }
 
     protected void refreshRows() {
-        if (listView != null && store != null && store.isActive()) listView.adapter.update(true);
+        refreshRows(animateFolderRows);
+    }
+
+    protected void refreshRows(boolean animated) {
+        if (listView != null && store != null && store.isActive()) listView.adapter.update(animated);
     }
 
     protected boolean canShowResult() {
@@ -647,6 +661,7 @@ abstract class ContactFolderPage extends UniversalFragment implements Notificati
                 onFoldersLoaded();
             }
             if (!isFinished) refreshRows();
+            animateFolderRows = true;
         });
     }
 

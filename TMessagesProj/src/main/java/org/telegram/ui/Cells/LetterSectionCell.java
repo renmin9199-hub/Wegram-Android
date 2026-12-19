@@ -27,13 +27,17 @@ public class LetterSectionCell extends FrameLayout {
     private TextView textView;
 
     public LetterSectionCell(Context context) {
+        this(context, null);
+    }
+
+    public LetterSectionCell(Context context, Theme.ResourcesProvider resourcesProvider) {
         super(context);
         setLayoutParams(new ViewGroup.LayoutParams(dp(12 + 64), dp(64)));
 
         textView = new TextView(getContext());
         textView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 22);
         textView.setTypeface(AndroidUtilities.bold());
-        ThemeBind.textColor(textView, Theme.key_windowBackgroundWhiteGrayText4);
+        ThemeBind.textColor(textView, Theme.key_windowBackgroundWhiteGrayText4, resourcesProvider);
         textView.setGravity(Gravity.CENTER);
         addView(textView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT, Gravity.FILL, 12, 0, 0, 0));
     }

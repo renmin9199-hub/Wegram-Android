@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="WgListBackground">List Background</string>
+    <string name="WgListBackgroundInfo">For this account and theme on this device. Changes Chats, Contacts, News, Settings and Profile. Your chat wallpaper stays the same.</string>
+    <string name="WgListBackgroundPhoto">Choose a photo</string>
+    <string name="WgListBackgroundPreset">Use a built-in background</string>
+    <string name="WgListBackgroundReset">Restore theme default</string>
+    <string name="WgListBackgroundApply">Apply</string>
+    <string name="WgListBackgroundSaved">List background updated.</string>
+    <string name="WgListBackgroundError">Could not update the list background. Try a different image up to 24 MB.</string>
+</resources>

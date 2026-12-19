@@ -22,12 +22,18 @@ On Windows use a short checkout directory to keep native build paths within tool
 
 ## Local inputs
 
-Copy `wegram.local.properties.example` to `wegram.local.properties` and configure your own Telegram client application credentials and local signing key. The example contains placeholders. Maintainers building an upgrade must retain the existing app ID and distribution certificate. Independent builds have their own signing relationship. Optional Firebase and Maps configuration is supplied locally when enabled. Never commit a keystore, its password, session files, device backups or production configuration.
+### Direct push configuration
+
+For website and GitHub release builds, provide the Android client JSON for `app.wegram.android.beta` at `TMessagesProj_App/src/websiteRelease/google-services.json` or set `ORG_GRADLE_PROJECT_WEGRAM_DIRECT_GOOGLE_SERVICES_FILE` to a private absolute path. Use the same project configured for the Telegram application. Keep all service account private keys outside the checkout and APK. The Google Services plugin supplies the client resources. Analytics stays disabled. The Direct release gate checks the signed package, the approved package/project/sender/app ID fingerprint, the client API key resource and the messaging components. If rotating the application identity, reverify the Telegram binding and update the approved fingerprint after acceptance.
+
+The maintained Direct build commands enable FCM explicitly. Independent builds without a Firebase project can use `-PWEGRAM_FIREBASE_ENABLED=false` for native push. The app retains the native fallback for eligible accounts without Google services or without a current Telegram registration acknowledgement. The local development, offline Test DC and Play variants use their own configuration.
+
+Copy `wegram.local.properties.example` to `wegram.local.properties` and configure your own Telegram client application credentials and local signing key. The example contains placeholders. Maintainers building an upgrade must retain the existing app ID and distribution certificate. Independent builds have their own signing relationship. Supply the Firebase Android client and any Maps settings locally. Never commit a keystore, its password, session files, device backups or production configuration.
 
 ## Build the ARM64 candidate
 
 ```sh
-./gradlew :TMessagesProj_App:assembleAfatRelease -PwegramPublicBeta=true -Pandroid.injected.build.abi=arm64-v8a -Pandroid.injected.testOnly=false
+./gradlew :TMessagesProj_App:assembleAfatRelease -PwegramPublicBeta=true -PWEGRAM_FIREBASE_ENABLED=true -Pandroid.injected.build.abi=arm64-v8a -Pandroid.injected.testOnly=false
 ```
 
 On Windows use `gradlew.bat` with those same arguments. This checkout builds `TMessagesProj_App/build/intermediates/apk/afat/release/app.apk`. AGP versions can also place the artifact under `TMessagesProj_App/build/outputs/apk/afat/release/`. The opt-in build retains application ID `app.wegram.android.beta` and the afat version code mapping. `gradle.properties` supplies the version. Build options, source snapshot, embedded client configuration and signer all need to match to reproduce the release artifact.
@@ -40,7 +46,7 @@ The Public Beta build uses the Android client path without the optional GSA veri
 
 The Google Play package is `app.wegram.android`. The website Public Beta uses `app.wegram.android.beta`. They install separately and keep their own Android app data. Sign in again on the Play installation. Set the first Play `versionCode` above the highest code already used under the Play package, if any.
 
-In your ignored local configuration, supply the Wegram Telegram API settings, `WEGRAM_PLAY_UPLOAD_STORE_FILE`, `WEGRAM_PLAY_UPLOAD_STORE_PASSWORD`, `WEGRAM_PLAY_UPLOAD_KEY_ALIAS`, `WEGRAM_PLAY_UPLOAD_KEY_PASSWORD`, and `WEGRAM_PLAY_MAPS_KEY`. Enable `WEGRAM_FIREBASE_ENABLED` and supply a `TMessagesProj_App/google-services.json` with a Firebase Android client for `app.wegram.android`. If both packages use Firebase in one checkout, the configuration must contain both clients or be provisioned separately per build. Restrict the Maps key to the Play app ID and the production app signing certificate. Google Play uses the upload key for the AAB and the app signing key for Play-distributed APKs. [Android app signing](https://developer.android.com/studio/publish/app-signing)
+In your ignored local configuration, supply the Wegram Telegram API settings, `WEGRAM_PLAY_UPLOAD_STORE_FILE`, `WEGRAM_PLAY_UPLOAD_STORE_PASSWORD`, `WEGRAM_PLAY_UPLOAD_KEY_ALIAS`, `WEGRAM_PLAY_UPLOAD_KEY_PASSWORD`, and `WEGRAM_PLAY_MAPS_KEY`. Enable `WEGRAM_FIREBASE_ENABLED` and supply a `TMessagesProj_App/google-services.json` with a Firebase Android client for `app.wegram.android`. The Direct client override only applies to website release variants. Keep Play credentials separate. Restrict the Maps key to the Play app ID and the production app signing certificate. Google Play uses the upload key for the AAB and the app signing key for Play-distributed APKs. [Android app signing](https://developer.android.com/studio/publish/app-signing)
 
 ```powershell
 .\gradlew.bat :TMessagesProj_App:bundleAfatRelease -PwegramPlayRelease=true

@@ -74,10 +74,9 @@ def native_files(repo: Path, old: list, new: list) -> dict[Path, bytes]:
          '            case "wegram_root_bg_amber_sky.jpg" -> .25f;', "profile",
          lambda p: [f'case {header(p)} -> {p["profileStrength"]}f;'])
 
-    # Each new artwork inherits the template's opacity curve but supplies its own RGB.
-    dialogs = ui / "DialogsActivity.java"
-    edit(dialogs, "            BOOK_PAVILION(0xFCF6E8, ROW_SHADE_STOPS, 0, 0, 26, 119, 147, 142, 55, 0, 0),",
-         "headerShades", lambda p: [f'{symbol(p)}(0x{p["shade"][1:]}, {p["stops"]}),'])
-    edit(dialogs, '                case "wegram_root_bg_book_pavilion.jpg" -> Palette.BOOK_PAVILION;',
+    artwork = ui / "WegramDialogsHeader.java"
+    edit(artwork, "        BOOK_PAVILION(0xFCF6E8, ROW_SHADE_STOPS, 0, 0, 26, 119, 147, 142, 55, 0, 0),",
+         "headerShades", lambda p: [f'{symbol(p)}(0x{p["shade"][1:]}, {p["pageBrightness"]}),'])
+    edit(artwork, '                case "wegram_root_bg_book_pavilion.jpg" -> Palette.BOOK_PAVILION;',
          "headerLookup", lambda p: [f"case {header(p)} -> Palette.{symbol(p)};"])
     return changes

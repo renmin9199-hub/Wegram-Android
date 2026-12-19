@@ -153,6 +153,10 @@ public class ConnectionsManager {
     @interface Nullable {}
     @interface Keep {}
     static class BuildVars { static boolean LOGS_ENABLED, DEBUG_PRIVATE_VERSION; }
+    static class WegramPushObservation {
+        static long nativeStart() { return 0; }
+        static void nativeUpdate(int slot, TLRPC.Updates update, long start) {}
+    }
     static class FileLog {
         static void d(Object m) {}
         static void e(Object m) {}
@@ -203,6 +207,7 @@ public class ConnectionsManager {
     static class TL_account { static class unregisterDevice extends TLObject {} }
     static class TLRPC {
         static class TL_error extends TLObject { int code; String text; }
+        static class TL_updates_getChannelDifference extends TLObject {}
         static class UrlAuthResult extends TLObject {}
         static class TL_messages_requestUrlAuth extends TLMethod<UrlAuthResult> {}
         static class TL_messages_acceptUrlAuth extends TLMethod<UrlAuthResult> {}
@@ -228,7 +233,9 @@ public class ConnectionsManager {
     }
     static final List<String> sent = new ArrayList<>();
     static boolean failNative;
+    static boolean clearDuringSubmit;
     static void native_sendRequest(int account, long address, int flags, int dc, int type, boolean now, int token, int size) {
+        if (clearDuringSubmit) onRequestClear(account, token, false);
         if (failNative) throw new IllegalStateException("test failure");
         sent.add(account + "/" + token);
     }
@@ -421,6 +428,59 @@ public class ConnectionsManager {
         failNative = false;
         empty();
     }
+    static void channelDifferences() {
+        var cm = getInstance(A);
+        List<String> results = new ArrayList<>();
+        RequestDelegate delegate = (response, error) -> {
+            check((response == null) != (error == null), "expected one response or error");
+            results.add(error == null ? "ok" : error.text);
+        };
+        for (String path : List.of("cancel", "clear", "submit", "serialize", "clearAndThrow",
+                "parse", "empty", "success", "error", "replace", "lateClear")) {
+            results.clear();
+            var req = new TLRPC.TL_updates_getChannelDifference() {
+                @Override TLObject deserializeResponse(NativeByteBuffer b, int magic, boolean strict) {
+                    if (path.equals("parse")) throw new IllegalStateException("malformed response");
+                    return super.deserializeResponse(b, magic, strict);
+                }
+            };
+            if (path.equals("serialize")) req.duringSerialize = () -> { throw new IllegalStateException(); };
+            clearDuringSubmit = path.equals("clearAndThrow");
+            failNative = path.equals("submit") || clearDuringSubmit;
+            int token = cm.sendRequest(req, delegate);
+            stage.drain();
+            clearDuringSubmit = failNative = false;
+            if (path.equals("success") || path.equals("parse")) {
+                // The release logger returns on parse failure. Preserve fail-fast logging for other tests.
+                if (path.equals("parse")) {
+                    try {
+                        answer(A, token);
+                        fail("expected the host logger to report a malformed response");
+                    } catch (AssertionError e) {
+                        if (!(e.getCause() instanceof IllegalStateException)) throw e;
+                    }
+                } else {
+                    answer(A, token);
+                }
+            } else if (path.equals("error") || path.equals("empty")) {
+                onRequestComplete(A, token, 0L, 400, path.equals("error") ? "CHANNEL_PRIVATE" : null, 0, 0, 0, 0);
+            }
+            if (path.equals("lateClear")) replace(A, NEXT);
+            onRequestClear(A, token, path.equals("cancel"));
+            onRequestClear(A, token, true);
+            answer(A, token);
+            if (path.equals("replace")) replace(A, FIRST);
+            if (!path.equals("serialize") && !path.equals("submit") && !path.equals("clearAndThrow")) {
+                check(results.isEmpty(), "callback ran off the stage queue: " + path);
+            }
+            stage.drain();
+            String expected = path.equals("success") ? "ok" :
+                    path.equals("error") ? "CHANNEL_PRIVATE" : "CHANNEL_DIFFERENCE_ABORTED";
+            boolean stale = path.equals("replace") || path.equals("lateClear");
+            check(results.equals(stale ? List.of() : List.of(expected)), "channel difference " + path + ": " + results);
+            empty();
+        }
+    }
     public static void main(String[] args) {
         for (int slot : new int[]{A,B}) {
             AccountInstance.slots[slot] = new AccountInstance();
@@ -435,6 +495,7 @@ public class ConnectionsManager {
         logout();
         nativeEvents();
         failures();
+        channelDifferences();
         new Diagnostics().test();
         System.out.println("PASS " + checks + " request/session assertions (production Java bridge, simulated JNI and queues)");
     }

@@ -64,6 +64,8 @@ class MultiAbiBuilderTests(unittest.TestCase):
         self.assertEqual(website[0], ":TMessagesProj_App:assembleAfatRelease")
         self.assertIn("-PwegramWebsiteApkMatrix=true", website)
         self.assertIn("-PwegramPublicBeta=true", website)
+        self.assertIn("-PWEGRAM_FIREBASE_ENABLED=true", website)
+        self.assertNotIn("-PWEGRAM_FIREBASE_ENABLED=true", play)
         self.assertNotIn("-PwegramPlayRelease=true", website)
         self.assertEqual(play[0], ":TMessagesProj_App:bundleAfatRelease")
         self.assertIn("-PwegramPlayRelease=true", play)

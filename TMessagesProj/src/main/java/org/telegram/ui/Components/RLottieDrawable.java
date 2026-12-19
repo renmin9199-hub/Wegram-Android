@@ -177,9 +177,13 @@ public class RLottieDrawable extends BitmapDrawable implements Animatable, Bitma
             BitmapsCache.incrementTaskCounter();
             lottieCacheGenerateQueue.postRunnable(cacheGenerateTask = () -> {
                 try {
-                    BitmapsCache bitmapsCacheFinal = bitmapsCache;
-                    if (bitmapsCacheFinal != null) {
-                        bitmapsCacheFinal.createCache();
+                    final BitmapsCache cache = beginCacheUse();
+                    if (cache != null) {
+                        try {
+                            cache.createCache();
+                        } finally {
+                            endCacheUse(cache);
+                        }
                     }
                 } catch (Throwable ignoreThrowable) {
 
@@ -207,7 +211,34 @@ public class RLottieDrawable extends BitmapDrawable implements Animatable, Bitma
 
     public Runnable whenCacheDone;
 
-    BitmapsCache bitmapsCache;
+    volatile BitmapsCache bitmapsCache;
+    // Removing a queued callback does not stop a worker which already dequeued it.
+    // On recycle, the last active reader or generator owns the detached cache.
+    private int cacheUsers;
+
+    private synchronized BitmapsCache beginCacheUse() {
+        if (isRecycled || bitmapsCache == null) return null;
+        cacheUsers++;
+        return bitmapsCache;
+    }
+
+    private void endCacheUse(BitmapsCache cache) {
+        synchronized (this) {
+            if (--cacheUsers != 0 || bitmapsCache != null) return;
+        }
+        cache.recycle();
+    }
+
+    private void retireCache() {
+        final BitmapsCache cache;
+        synchronized (this) {
+            cache = bitmapsCache;
+            bitmapsCache = null;
+            if (cacheUsers != 0 || cache == null) return;
+        }
+        cache.recycle();
+    }
+
     int generateCacheFramePointer;
 
     // BitmapsCache keeps shared static generator state, so there must be exactly one generator thread
@@ -228,7 +259,8 @@ public class RLottieDrawable extends BitmapDrawable implements Animatable, Bitma
             BitmapsCache.decrementTaskCounter();
             cacheGenerateTask = null;
         }
-        if (!hasParentView() && nextRenderingBitmap != null && loadFrameTask != null) {
+        // A retired frame will never be swapped by draw(), even if a parent is still registered.
+        if (nextRenderingBitmap != null && loadFrameTask != null && (isRecycled || !hasParentView())) {
             loadFrameTask = null;
             nextRenderingBitmap = null;
         }
@@ -237,7 +269,9 @@ public class RLottieDrawable extends BitmapDrawable implements Animatable, Bitma
     protected void decodeFrameFinishedInternal() {
         if (destroyWhenDone) {
             checkRunningTasks();
-            if (loadFrameTask == null && cacheGenerateTask == null && nativePtr != null) {
+            // A generator completion can arrive while a frame still uses backgroundBitmap.
+            if (loadFrameTask != null) return;
+            if (cacheGenerateTask == null && nativePtr != null) {
                 recycleNativePtr(true);
             }
         }
@@ -344,8 +378,9 @@ public class RLottieDrawable extends BitmapDrawable implements Animatable, Bitma
 
             final int result = loadFrameRunnableImpl(bitmap, needClearBitmap);
             if (result == LOAD_FRAME_RESULT_OK) {
-                nextRenderingBitmap = bitmap;
                 afterLoadFrameImpl();
+                // checkRunningTasks may retire the frame as soon as it sees this volatile write.
+                nextRenderingBitmap = bitmap;
             }
             return result;
         } catch (Exception e) {
@@ -383,20 +418,28 @@ public class RLottieDrawable extends BitmapDrawable implements Animatable, Bitma
         final RLottieNative ptrToUse = nativePtr;
         int result = 0;
         int framesPerUpdates = shouldLimitFps ? 2 : 1;
-        if (precache && bitmapsCache != null) {
+        final BitmapsCache cache = precache ? beginCacheUse() : null;
+        boolean needsCache = false;
+        if (cache != null) {
             try {
-                result = bitmapsCache.getFrame(currentFrame / framesPerUpdates, bitmap);
-                if (!bitmapsCache.needGenCache() && allowDrawFramesWhileCacheGenerating && nativePtr != null) {
+                result = cache.getFrame(currentFrame / framesPerUpdates, bitmap);
+                needsCache = cache.needGenCache();
+                if (!needsCache && allowDrawFramesWhileCacheGenerating && nativePtr != null) {
                     nativePtr.recycle();
                     nativePtr = null;
                 }
             } catch (Exception e) {
                 FileLog.e(e);
+                needsCache = cache.needGenCache();
+            } finally {
+                endCacheUse(cache);
             }
+        } else if (precache && isRecycled) {
+            return LOAD_FRAME_RESULT_RECYCLED;
         } else {
             result = ptrToUse.getFrame(currentFrame, bitmap, needClearBitmap);
         }
-        if (bitmapsCache != null && bitmapsCache.needGenCache()) {
+        if (needsCache && !isRecycled) {
             if (!genCacheSend) {
                 genCacheSend = true;
                 AndroidUtilities.runOnUIThread(uiRunnableGenerateCache);
@@ -791,12 +834,10 @@ public class RLottieDrawable extends BitmapDrawable implements Animatable, Bitma
         isRecycled = true;
         checkChoreographer();
         checkRunningTasks();
-        if (loadFrameTask == null && cacheGenerateTask == null && !generatingCache) {
+        retireCache();
+        generatingCache = false;
+        if (loadFrameTask == null && cacheGenerateTask == null) {
             recycleNativePtr(uiThread);
-            if (bitmapsCache != null) {
-                bitmapsCache.recycle();
-                bitmapsCache = null;
-            }
             recycleResources();
         } else {
             destroyWhenDone = true;

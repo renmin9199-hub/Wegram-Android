@@ -97,6 +97,7 @@ import org.telegram.messenger.R;
 import org.telegram.messenger.SharedConfig;
 import org.telegram.messenger.SvgHelper;
 import org.telegram.messenger.UserConfig;
+import org.telegram.messenger.WegramListBackgrounds;
 import org.telegram.messenger.Utilities;
 import org.telegram.messenger.time.SunDate;
 import org.telegram.utils.wallpaper.WallpaperBitmapHolder;
@@ -633,7 +634,7 @@ public class Theme {
             } else {
                 currentColors.put(key_chat_outCodeBackground, codeBackground(outBubble, isDarkTheme));
             }
-            applyCalculatedTableColors(currentColorsNoAccent, currentColors, isDarkTheme);
+            applyCalculatedTableColors(currentColorsNoAccent, currentColors, isDarkTheme, parentTheme != null && parentTheme.isWegramBuiltIn());
             applyCalculatedArticleCodeColors(currentColorsNoAccent, currentColors, isDarkTheme);
 
             return !isMyMessagesGradientColorsNear;
@@ -5983,13 +5984,15 @@ public class Theme {
         return Color.HSVToColor(Color.alpha(bubbleColor), hsv);
     }
 
-    private static int tableOutBubble(SparseIntArray colors) {
+    private static int tableOutBubble(SparseIntArray colors, boolean activeStopsOnly) {
         int r = 0, g = 0, b = 0, count = 0;
         final int[] keys = {
             key_chat_outBubble, key_chat_outBubbleGradient1,
             key_chat_outBubbleGradient2, key_chat_outBubbleGradient3
         };
         for (int key : keys) {
+            // Wegram presets store unused gradient stops as 0. MessageDrawable stops at the first one.
+            if (activeStopsOnly && key != key_chat_outBubble && colors.get(key) == 0) break;
             if (key != key_chat_outBubble && colors.indexOfKey(key) < 0) {
                 continue;
             }
@@ -6002,9 +6005,9 @@ public class Theme {
         return Color.rgb(r / count, g / count, b / count);
     }
 
-    private static void applyCalculatedTableColors(SparseIntArray sourceColors, SparseIntArray colors, boolean isDarkTheme) {
+    private static void applyCalculatedTableColors(SparseIntArray sourceColors, SparseIntArray colors, boolean isDarkTheme, boolean wegram) {
         final int inBubble = colors.get(key_chat_inBubble, defaultColors[key_chat_inBubble]);
-        final int outBubble = tableOutBubble(colors);
+        final int outBubble = tableOutBubble(colors, wegram);
         if (sourceColors.indexOfKey(key_chat_inTableBackground) < 0) {
             colors.put(key_chat_inTableBackground, calculatedTableBackground(inBubble, isDarkTheme, false));
         }
@@ -6032,7 +6035,7 @@ public class Theme {
             colors.put(key_chat_inArticleCodeBackground, multAlpha(Color.WHITE, .10f));
         }
         final int inBubble = colors.get(key_chat_inBubble, defaultColors[key_chat_inBubble]);
-        final int outBubble = tableOutBubble(colors);
+        final int outBubble = tableOutBubble(colors, false);
         if (sourceColors.indexOfKey(key_chat_inArticleCodeScrollbarBackground) < 0) {
             colors.put(key_chat_inArticleCodeScrollbarBackground, calculatedArticleCodeScrollbar(inBubble, isDarkTheme, false));
         }
@@ -6092,8 +6095,19 @@ public class Theme {
         if (accent != null) {
             gradientIcons = accent.fillAccentColors(currentColorsNoAccent, colors);
         }
-        applyCalculatedTableColors(currentColorsNoAccent, colors, currentTheme.isDark());
+        applyCalculatedTableColors(currentColorsNoAccent, colors, currentTheme.isDark(), currentTheme.isWegramBuiltIn());
         applyCalculatedArticleCodeColors(currentColorsNoAccent, colors, currentTheme.isDark());
+        if (currentTheme.isWegramBuiltIn()) {
+            // Some light presets inherit venue details directly from the default palette.
+            // Resolve them on this copy so they use the same contrast check as explicit text.
+            if (colors.indexOfKey(key_chat_inVenueInfoText) < 0) {
+                colors.put(key_chat_inVenueInfoText, getColorFromTable(colors, key_chat_inVenueInfoText, null));
+            }
+            if (colors.indexOfKey(key_chat_outVenueInfoText) < 0) {
+                colors.put(key_chat_outVenueInfoText, getColorFromTable(colors, key_chat_outVenueInfoText, null));
+            }
+            WegramBubblePalette.apply(currentTheme, colors);
+        }
         shouldDrawGradientIcons = gradientIcons;
         currentColors = colors;
         invalidateTheme();
@@ -6487,6 +6501,13 @@ public class Theme {
     @Nullable
     public static WegramPageBackground getWegramPageBackground(@Nullable ResourcesProvider resourcesProvider) {
         final ThemeInfo theme = getEffectiveTheme(resourcesProvider);
+        WegramPageBackground fallback = getBuiltInPageBackground(theme);
+        if (theme == null || theme.name == null || theme != getActiveTheme() || hasPreviousTheme) return fallback;
+        return WegramListBackgrounds.resolve(theme, fallback);
+    }
+
+    @Nullable
+    public static WegramPageBackground getBuiltInPageBackground(@Nullable ThemeInfo theme) {
         if (theme == null || theme.pathToFile != null || theme.assetName == null || theme.name == null) {
             return null;
         }
@@ -6869,6 +6890,7 @@ public class Theme {
         if (themeInfo.pathToFile == null) {
             return false;
         }
+        WegramListBackgrounds.forgetTheme(themeInfo);
         themeInfo.removeObservers();
         otherThemes.remove(themeInfo);
         themesDict.remove(themeInfo.getKey());
@@ -9816,7 +9838,7 @@ public class Theme {
                             settings.wallpaper = settings.themedWallpaper = new WegramEdgeWallpaperDrawable(bitmap);
                             settings.isWallpaperMotion = false;
                         } else {
-                            settings.wallpaper = settings.themedWallpaper = new BitmapDrawable(bitmap);
+                            settings.wallpaper = settings.themedWallpaper = embeddedChatWallpaper(bitmap, currentTheme);
                         }
                         settings.wallpaper.setFilterBitmap(true);
                         settings.isCustomTheme = true;
@@ -10030,6 +10052,21 @@ public class Theme {
         return null;
     }
 
+    private static BitmapDrawable embeddedChatWallpaper(Bitmap bitmap, ThemeInfo theme) {
+        BitmapDrawable drawable = new BitmapDrawable(bitmap);
+        if (theme != null && theme.pathToFile == null && "silver_dunes.attheme".equals(theme.assetName)) {
+            // Reduce the warm highlights equally in RGB, anchored at the cool sand (R=190, B=220).
+            // The bitmap and its alpha stay intact, including when shared with the preview.
+            drawable.setColorFilter(new ColorMatrixColorFilter(new float[] {
+                 .75f, 0,  .125f, 0, 20,
+                -.25f, 1,  .125f, 0, 20,
+                -.25f, 0, 1.125f, 0, 20,
+                    0, 0,      0, 1,  0
+            }));
+        }
+        return drawable;
+    }
+
     public static Drawable getThemedWallpaper(boolean thumb, View ownerView) {
         int backgroundColor = currentColors.get(key_chat_wallpaper);
         File file = null;
@@ -10066,7 +10103,7 @@ public class Theme {
             try {
                 if (!thumb) {
                     final Bitmap bitmap = loadScreenSizedBitmap(new FileInputStream(file), offset);
-                    return bitmap != null ? new BitmapDrawable(bitmap) : null;
+                    return bitmap != null ? embeddedChatWallpaper(bitmap, currentTheme) : null;
                 }
                 stream = new FileInputStream(file);
                 BitmapFactory.Options opts = new BitmapFactory.Options();
@@ -10087,7 +10124,7 @@ public class Theme {
                 stream.getChannel().position(offset);
                 Bitmap bitmap = BitmapFactory.decodeStream(stream, null, opts);
                 if (bitmap != null) {
-                    return new BitmapDrawable(bitmap);
+                    return embeddedChatWallpaper(bitmap, currentTheme);
                 }
             } catch (Throwable e) {
                 FileLog.e(e);

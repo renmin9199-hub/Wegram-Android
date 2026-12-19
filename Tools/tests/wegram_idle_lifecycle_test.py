@@ -16,6 +16,20 @@ class Idle {
     static void check(boolean ok) { if (!ok) throw new AssertionError(); }
     int currentAccount = -1;
     long dialogId;
+    boolean bubbleResumed;
+    LocalAccountSession bubbleSession;
+    BackgroundConnectionPolicy.WorkLease bubbleLease;
+    static class SharedConfig { static boolean appLocked, isWaitingForPasscodeEnter; }
+    static class BackgroundConnectionPolicy {
+        static int leases;
+        static class WorkLease {
+            void close() { check(--leases == 0); }
+        }
+        static WorkLease acquireBubbleLease(int account, long owner, long session) {
+            check(owner == account + 1 && session == LocalAccountSession.version && ++leases == 1);
+            return new WorkLease();
+        }
+    }
     static class AccountInstance {
         static Map<Integer, AccountInstance> slots = new HashMap<>();
         static AccountInstance getInstance(int slot) {
@@ -45,6 +59,7 @@ class Idle {
     static class Context { static int MODE_PRIVATE; }
     static class FileLog { static void e(Exception e) { throw new AssertionError(e); } }
     static class ApplicationLoader {
+        static boolean isScreenOn = true;
         static ApplicationLoader applicationContext = new ApplicationLoader();
         static String disabled;
         String name;
@@ -66,7 +81,12 @@ class Idle {
         @CONFIG@
     }
     @WIDGET@
-    record LocalAccountSession(int account, int generation) {}
+    record LocalAccountSession(int account, int generation) {
+        static int version = 1;
+        static LocalAccountSession capture(int account) { return new LocalAccountSession(account, version); }
+        long owner() { return account + 1; }
+        boolean isCurrent() { return generation == version; }
+    }
     static class Cache {
         final LocalAccountSession login;
         Cache(LocalAccountSession login) { this.login = login; }
@@ -115,12 +135,38 @@ class Idle {
         bubble.setBubbleTarget(-1, 0);
         check(AccountInstance.slots.isEmpty());
         bubble.setBubbleTarget(0, 1);
+        check(AccountInstance.getInstance(0).count == 0);
+        bubble.bubbleResumed = true;
+        bubble.updateBubbleNetwork();
+        bubble.updateBubbleNetwork();
         bubble.setBubbleTarget(0, 1);
         bubble.setBubbleTarget(0, 2);
         AccountInstance zero = AccountInstance.getInstance(0);
         check(zero.resumes == 1 && zero.open == 2);
         bubble.setBubbleTarget(29, 3);
         check(zero.count == 0 && zero.open == 0);
+        var last = AccountInstance.getInstance(29);
+        check(last.count == 1 && last.open == 3);
+        ApplicationLoader.isScreenOn = false;
+        bubble.updateBubbleNetwork();
+        check(last.count == 0 && last.open == 3 && BackgroundConnectionPolicy.leases == 0);
+        SharedConfig.appLocked = true;
+        ApplicationLoader.isScreenOn = true;
+        bubble.updateBubbleNetwork();
+        check(last.count == 0);
+        SharedConfig.appLocked = false;
+        bubble.updateBubbleNetwork();
+        check(last.count == 1);
+        bubble.bubbleResumed = false;
+        bubble.pauseBubbleNetwork();
+        bubble.pauseBubbleNetwork();
+        check(last.count == 0);
+        LocalAccountSession.version++;
+        bubble.bubbleResumed = true;
+        bubble.updateBubbleNetwork();
+        check(last.count == 0);
+        bubble.setBubbleTarget(29, 3);
+        check(last.count == 1);
         bubble.setBubbleTarget(-1, 0);
         bubble.setBubbleTarget(-1, 0);
         check(AccountInstance.getInstance(29).count == 0 && AccountInstance.getInstance(29).open == 0);
@@ -142,7 +188,12 @@ class Idle {
 CPP = """
 using int64_t = long long;
 static int64_t llabs(int64_t value) { return value < 0 ? -value : value; }
-struct Flag { bool value; bool load() { return value; } bool empty() { return !value; } };
+struct Flag {
+    bool value;
+    bool load() { return value; }
+    bool empty() { return !value; }
+    bool exchange(bool next) { bool old = value; value = next; return old; }
+};
 struct EventObject { int64_t time; void onEvent(int) {} };
 struct Events : Flag {
     EventObject *event;
@@ -150,16 +201,146 @@ struct Events : Flag {
     EventObject **end() { return &event + (value ? 1 : 0); }
     EventObject **erase(EventObject **) { value = false; return end(); }
 };
+using uint8_t = unsigned char;
+constexpr bool LOGS_ENABLED = false;
+void DEBUG_D(const char *) {}
+void RAND_bytes(uint8_t *offset, int) { *offset = 20; }
+struct Connection {
+    int suspended, reset;
+    int64_t id;
+    void suspendConnection() { ++suspended; }
+    void recreateSession() { ++reset; id = 999; }
+    void setSessionId(int64_t value) { id = value; }
+};
+struct Datacenter {
+    Connection *pushConnection;
+    bool authorized;
+    int getDatacenterId() { return 1; }
+    void recreateSessions(int) {}
+    void clearAuthKey(int) {}
+    void suspendPushConnection(int64_t nextSessionId = 0);
+    Connection* getPushConnection(bool) { return nullptr; }
+    void suspendConnections(bool, bool) {}
+};
+@SUSPEND_PUSH@
+struct Retirement {
+    using int32_t = int;
+    using uint32_t = unsigned;
+    bool engineMode, registeredForInternalPush, registeringForPush, sendingPushPing, currentUserPremium;
+    int64_t currentUserId, lastPushPingTime, sendingPushPingTime, pushSessionId, saved;
+    struct Entry { Datacenter *second; } datacenters[2];
+    struct Empty {
+        int first;
+        Empty *begin() { return nullptr; }
+        Empty *end() { return nullptr; }
+        Empty *erase(Empty*) { return nullptr; }
+        void clear() {}
+    } sessionsToDestroy, deferredAddressRefreshes, quickAckIdToRequestIds, temporaryKeys;
+    Retirement *engine = this;
+    static constexpr int HandshakeTypeAll = 1;
+    template<class F> void scheduleTask(F task) { task(); }
+    void clearLoginRequests(int) { registeringForPush = false; }
+    void engineDestroySessions(int) {}
+    void engineSaveTemporaryKeys() {}
+    void saveConfig() { saved = pushSessionId; }
+    @CLEANUP@
+};
+extern "C" int checkRetirement() {
+    Connection socket{};
+    Datacenter dc{&socket}, empty{};
+    Retirement c{};
+    c.datacenters[0].second = &dc;
+    c.datacenters[1].second = &empty;
+    c.pushSessionId = socket.id = 7;
+    c.cleanUp(true, -1); // anonymous login reset
+    if (socket.suspended || c.saved != 7) return 1;
+    c.currentUserId = 29;
+    c.sendingPushPing = c.registeredForInternalPush = true;
+    c.lastPushPingTime = c.sendingPushPingTime = 100;
+    c.cleanUp(true, 1); // one DC, not a logout
+    if (socket.suspended || c.saved != 7 || !c.registeredForInternalPush || !c.sendingPushPing) return 2;
+    c.cleanUp(false, -1); // confirmed logout, even when keys are kept
+    if (socket.suspended != 1 || socket.reset != 1 || c.saved != 20 || socket.id != c.saved) return 3;
+    if (c.currentUserId || c.registeredForInternalPush || c.sendingPushPing || c.lastPushPingTime || c.sendingPushPingTime) return 4;
+    if (empty.pushConnection) return 5;
+    c.cleanUp(true, -1);
+    if (socket.suspended != 1) return 6;
+    dc.suspendPushConnection(); // missing temporary key may block getter but not teardown
+    if (socket.suspended != 2 || socket.reset != 1 || socket.id != c.saved) return 7;
+    return 0;
+}
+template<class T> struct EmptyMap {
+    struct Entry { int first; T second; };
+    Entry* begin() { return nullptr; }
+    Entry* end() { return nullptr; }
+    void clear() {}
+};
 struct ConnectionsManager {
     Flag backgroundConnectionAllowed, activeConnections, proxyActiveChecks, proxyChecks;
     ConnectionsManager *engine = this;
     Events events;
     bool networkPaused, engineMode, pushConnectionEnabled, sendingPushPing;
     int nextPingTimeOffset = 180000;
-    int64_t lastPushPingTime;
+    int64_t lastPushPingTime, sendingPushPingTime;
     int callEvents(int64_t now);
+    int64_t now, lastPauseTime, currentUserId = 1;
+    int pings, currentDatacenterId, connectionState, instanceNum;
+    bool engineProxyUpdatePending, paused;
+    static constexpr int ConnectionTypeGeneric = 1, ConnectionStateWaitingForNetwork = 2;
+    ConnectionsManager *config = nullptr, *delegate = nullptr;
+    Datacenter dc;
+    EmptyMap<Datacenter*> datacenters;
+    EmptyMap<bool> deferredAddressRefreshes;
+    bool hasUnverifiedAccountBackend() { return true; }
+    template<class F> void scheduleTask(F task) { task(); }
+    int64_t getCurrentTimeMonotonicMillis() { return now; }
+    Datacenter* getDatacenterWithId(int) { return &dc; }
+    void refreshAfterAddressChange(Datacenter*, bool) {}
+    void resumeNetworkInternal(bool) { networkPaused = false; }
+    void onConnectionStateChanged(int, int) {}
+    bool engineSessionSleeps(bool) { return false; }
+    void getEngineSession(Datacenter*, int) {}
+    void engineApplyPause() {}
+    void engineApplyProxy() {}
+    void engineSetOnline(bool) {}
+    void engineSetPaused(bool next) { paused = next; }
+    void setBackgroundConnectionAllowed(bool allowed);
+    void setPushConnectionEnabled(bool value);
+    void sendPing(Datacenter *datacenter, bool usePushConnection) {
+        @PING_GUARDS@
+        @PING_TIME@
+        ++pings;
+        sendingPushPing = true;
+    }
+    void tick() {
+        @ALLOW_GATE@
+        Datacenter *datacenter = &dc;
+        @PUSH_STEP@
+    }
 };
 @CALL@
+@TOGGLE@
+@ALLOW@
+extern "C" int checkPush(int uptime, int flags) {
+    ConnectionsManager c{};
+    c.now = uptime;
+    c.networkPaused = true;
+    c.engineMode = flags & 4;
+    c.currentUserId = flags & 8 ? 0 : 1;
+    c.backgroundConnectionAllowed.value = !(flags & 2);
+    c.pushConnectionEnabled = !(flags & 1);
+    c.sendingPushPing = flags & 128;
+    if (flags & 64) c.config = &c;
+    if (flags & 1) c.setPushConnectionEnabled(true);
+    if (flags & 2) c.setBackgroundConnectionAllowed(true);
+    if (flags & 16) c.setPushConnectionEnabled(false);
+    if (flags & 32) c.setBackgroundConnectionAllowed(false);
+    if (flags & 256) return c.callEvents(c.now);
+    if (flags & 512) c.sendPing(&c.dc, true); // another queued task already sent the login ping
+    c.tick();
+    c.tick(); // no second send on another event in the same millisecond
+    return c.pings && !c.sendingPushPing ? -1 : c.pings;
+}
 extern "C" int checkIdle(int flags, int deadline, int elapsed) {
     ConnectionsManager c{};
     c.backgroundConnectionAllowed.value = flags & 1;
@@ -210,7 +391,11 @@ def main():
     assert "setBubbleTarget(-1, 0)" in source_block(bubble, "protected void onDestroy(")
     handler = source_block(bubble, "private boolean handleIntent(")
     assert handler.index("NotificationAccountIdentity.isStale") < handler.index("setBubbleTarget(account, nextDialogId)")
-    java = JAVA.replace("@BUBBLE@", source_block(bubble, "private void setBubbleTarget("))
+    assert source_block(bubble, "protected void onResume(").count("actionBarLayout.onResume()") == 1
+    assert "pauseBubbleNetwork();" in source_block(bubble, "protected void onPause(")
+    assert "removeObserver(screenObserver, NotificationCenter.screenStateChanged)" in bubble
+    java = JAVA.replace("@BUBBLE@", "\n".join(source_block(bubble, "private void " + name + "(")
+                        for name in ("setBubbleTarget", "pauseBubbleNetwork", "updateBubbleNetwork")))
     java = java.replace("@KEY@", next(line for line in config.splitlines() if "String WIDGETS_DISABLED =" in line))
     java = java.replace("@CONFIG@", source_block(config, "public static boolean widgetsDisabledForAccount("))
     java = java.replace("@WIDGET@", source_block(widget, "public static boolean disabledByConfig("))
@@ -243,13 +428,27 @@ def main():
             return
         check_login_queue(cm, args, tmp)
         source = tmp / "idle.cpp"
-        source.write_text(CPP.replace("@CALL@", source_block(cm, "int ConnectionsManager::callEvents(")), encoding="utf8")
+        loop = source_block(cm, "void ConnectionsManager::select()")
+        ping = source_block(cm, "void ConnectionsManager::sendPing(")
+        dc = (PROJECT / "jni/tgnet/Datacenter.cpp").read_text(encoding="utf8")
+        fixture = (CPP.replace("@CALL@", source_block(cm, "int ConnectionsManager::callEvents("))
+                   .replace("@CLEANUP@", cleanup.replace("ConnectionsManager::", ""))
+                   .replace("@SUSPEND_PUSH@", source_block(dc, "void Datacenter::suspendPushConnection("))
+                   .replace("@TOGGLE@", source_block(cm, "void ConnectionsManager::setPushConnectionEnabled("))
+                   .replace("@ALLOW@", source_block(cm, "void ConnectionsManager::setBackgroundConnectionAllowed("))
+                   .replace("@PING_GUARDS@", ping[ping.index("{") + 1:ping.index("Connection *connection")])
+                   .replace("@PING_TIME@", ping[ping.index("sendingPushPingTime ="):ping.index("} else {", ping.index("sendingPushPingTime ="))])
+                   .replace("@ALLOW_GATE@", source_block(loop, "if (!backgroundConnectionAllowed.load())"))
+                   .replace("@PUSH_STEP@", source_block(loop, "if (pushConnectionEnabled && !engineMode)")))
+        source.write_text(fixture, encoding="utf8")
         wasm = tmp / "idle.wasm"
-        subprocess.run([args.clang, "--target=wasm32-unknown-unknown", "-std=c++17", "-O2", "-nostdlib",
-                        "-Wl,--no-entry", "-Wl,--export=checkIdle", "-o", wasm, source], check=True)
+        subprocess.run([args.clang, "--target=wasm32-unknown-unknown", "-std=c++17", "-O2", "-nostdlib", "-mbulk-memory",
+                        "-Wl,--no-entry", "-Wl,--export=checkIdle", "-Wl,--export=checkPush",
+                        "-Wl,--export=checkRetirement", "-o", wasm, source], check=True)
         subprocess.run([args.node, "-e", """
-const check = new WebAssembly.Instance(new WebAssembly.Module(require('fs').readFileSync(process.argv[1]))).exports.checkIdle;
+const {checkIdle: check, checkPush: push, checkRetirement} = new WebAssembly.Instance(new WebAssembly.Module(require('fs').readFileSync(process.argv[1]))).exports;
 const eq = require('assert').strictEqual;
+eq(checkRetirement(), 0, "push session retirement, keyless suspend, DC and login isolation");
 eq(check(1, -1, -1), 1000);       // awake
 eq(check(2, -1, -1), -1);         // dormant
 eq(check(3, -1, -1), -1);         // paused without a native push
@@ -261,8 +460,20 @@ eq(check(3, 270, -1), 270);       // local timer
 eq(check(7, -1, -1), 1000);       // overdue after more than 24.8 days
 eq(check(7, -1, 150000), 30000);  // push
 eq(check(71, -1, 29800), 200);    // push in flight
+for (const uptime of [45000, 179999, 180000, 86400000]) {
+    for (const enable of [1, 2, 3]) { // push, account allowance, or both during one queue drain
+        eq(push(uptime, enable), 1, 'first ping at uptime ' + uptime + ', transition ' + enable);
+        eq(push(uptime, enable | 128), 1); // a stale in-flight ping must not cause a timeout
+        eq(push(uptime, enable | 256), 1000); // due now, no wait for the next interval
+        eq(push(uptime, enable | 512), 1, 'login ping must stay in flight without another send');
+        for (const blocked of [4, 8, 16, 32]) { // engine, logged out, disabled, dormant
+            eq(push(uptime, enable | blocked), 0);
+        }
+    }
+    eq(push(uptime, 2 | 64), 0); // unverified backend stays dormant
+}
 """, wasm], check=True)
-        print("PASS native wait calculation under WebAssembly with simulated sockets and timers")
+        print("PASS native wait, first ping, keyless suspend, logout session rotation and DC isolation (WebAssembly)")
 
 
 if __name__ == "__main__":

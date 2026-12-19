@@ -209,16 +209,18 @@ public class ButtonWithCounterView extends FrameLayout implements Loadable, Them
             backgroundColor = Theme.getColor(neutral ? Theme.key_buttonNeutral : Theme.key_featuredStickers_addButton, resourcesProvider);
         }
         if (!customTextColor) {
-            final int key = textColorKey >= 0 ? textColorKey : filled ? (neutral ? Theme.key_buttonNeutralText : Theme.key_featuredStickers_buttonText) : Theme.key_featuredStickers_addButton;
-            text.setTextColor(Theme.getColor(key, resourcesProvider));
+            final int defaultKey = filled ? (neutral ? Theme.key_buttonNeutralText : Theme.key_featuredStickers_buttonText)
+                    : Theme.isWegramMistyCeladon(resourcesProvider) ? Theme.key_dialogButton : Theme.key_featuredStickers_addButton;
+            text.setTextColor(Theme.getColor(textColorKey >= 0 ? textColorKey : defaultKey, resourcesProvider));
+            subText.setTextColor(Theme.getColor(defaultKey, resourcesProvider));
         }
         if (filled) {
             setRippleColor(Theme.getColor(Theme.key_listSelector, resourcesProvider));
         } else if (!customTextColor) {
             setRippleColor(Theme.multAlpha(text.getTextColor(), .10f));
         }
-        if (!customTextColor) {
-            subText.setTextColor(Theme.getColor(filled ? (neutral ? Theme.key_buttonNeutralText : Theme.key_featuredStickers_buttonText) : Theme.key_featuredStickers_addButton, resourcesProvider));
+        if (loadingDrawable != null) {
+            loadingDrawable.setColor(text.getTextColor());
         }
         countText.setTextColor(backgroundColor);
         paint.setColor(Theme.getColor(Theme.key_featuredStickers_buttonText, resourcesProvider));

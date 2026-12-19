@@ -116,8 +116,8 @@ chat_inBubble=#FF465E65
 chat_inBubbleSelected=#FF40575F
 chat_inBubbleShadow=940580645
 chat_outBubble=#FF3E5B5B
-chat_outBubbleGradient2=#FF3E5B5B
-chat_outBubbleGradient3=#FF3E5B5B
+chat_outBubbleGradient2=#00000000
+chat_outBubbleGradient3=#00000000
 chat_outBubbleSelected=#FF385453
 chat_outBubbleShadow=940580645
 chat_selectedBackground=#38386C61
@@ -382,11 +382,11 @@ key_chat_messagePanelVoiceLock=#FFB6DFD0
 key_chat_messagePanelVoiceLockBackground=#DA455D64
 key_chat_messagePanelVoiceLockShadow=940580645
 chat_outAudioPerfomerText=#FFFFFFFF
-chat_outBubbleGradient=#FF3E5B5B
+chat_outBubbleGradient=#00000000
 calls_callReceivedGreenIcon=-9508937
 calls_callReceivedRedIcon=#FFFFC1B9
-chat_inlineBotButtonBackground=#ADB8E3D4
-chat_inlineBotButtonText=#153F3C
+chat_inlineBotButtonBackground=#B3B8E3D4
+chat_inlineBotButtonText=#FF153F3C
 text_RedRegular=#FFFFD7D2
 text_RedBold=#FFFFD7D2
 chat_messagePanelSendForeground=#FF203B40
@@ -511,11 +511,11 @@ chat_msgIvButtonDangerOutText=#FFF1B2AD
 chat_msgIvButtonDefaultIn=#FF374C52
 chat_msgIvButtonDefaultInPressed=#FF40565D
 chat_msgIvButtonDefaultInText=#FFFFC8B6
-chat_msgIvButtonDefaultInlineIn=#17FFFFFF
-chat_msgIvButtonDefaultInlineInPressed=#29FFFFFF
+chat_msgIvButtonDefaultInlineIn=#FF374C52
+chat_msgIvButtonDefaultInlineInPressed=#FF40565D
 chat_msgIvButtonDefaultInlineInText=#FFF5F7F6
-chat_msgIvButtonDefaultInlineOut=#17FFFFFF
-chat_msgIvButtonDefaultInlineOutPressed=#29FFFFFF
+chat_msgIvButtonDefaultInlineOut=#FF374C52
+chat_msgIvButtonDefaultInlineOutPressed=#FF40565D
 chat_msgIvButtonDefaultInlineOutText=#FFF5F7F6
 chat_msgIvButtonDefaultOut=#FF374C52
 chat_msgIvButtonDefaultOutPressed=#FF40565D
@@ -649,6 +649,9 @@ chat_inBubbleLocationPlaceholder=#FF374C52
 chat_outBubbleLocationPlaceholder=#FF374C52
 wegram_folderSelectedText=#FF29454A
 wegram_contentTabSelectedBackground=#40000000
+buttonNeutral=#FF536970
+buttonNeutralText=#FFF5F7F6
+iv_ab_progress=#FFB6DFD0
 WPS
 ÿØÿà JFIF      ÿÛ C 	
 	

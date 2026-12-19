@@ -289,8 +289,9 @@ public class ClippingImageView extends View {
 
     public void setImageBitmap(ImageReceiver.BitmapHolder bitmap) {
         if (bmp != null) {
-            bmp.release();
+            roundPaint.setShader(null);
             bitmapShader = null;
+            bmp.release();
         }
         if (bitmap != null && bitmap.isRecycled()) {
             bitmap = null;

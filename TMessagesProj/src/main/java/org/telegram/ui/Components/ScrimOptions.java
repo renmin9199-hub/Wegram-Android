@@ -399,6 +399,10 @@ public class ScrimOptions extends Dialog {
             return;
         }
         AndroidUtilities.makeGlobalBlurBitmap(bitmap -> {
+            if (bitmap == null) {
+                bitmaps.run(null, null);
+                return;
+            }
             if (cutToContainer.getWidth() > 0 && cutToContainer.getHeight() > 0) {
                 int[] pos = new int[2];
                 cutToContainer.getLocationOnScreen(pos);

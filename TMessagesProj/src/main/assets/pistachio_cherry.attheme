@@ -256,9 +256,9 @@ switchTrackBlueChecked=-4703413
 switchTrackBlueThumb=-1
 switchTrackBlueThumbChecked=-1
 
-chat_inlineBotButtonBackground=#DDFDEFF2
-chat_inlineBotButtonText=#B8324A
-chat_inlineBotButtonBorder=#26B8324A
+chat_inlineBotButtonBackground=#80F2F8F0
+chat_inlineBotButtonText=#FF7B2135
+chat_inlineBotButtonBorder=#267B2135
 
 avatar_nameInMessageBlue=-4703413
 key_graySectionText=-9536917
@@ -315,6 +315,21 @@ featuredStickers_unread=#FFB83B4B
 chat_emojiPanelNewTrending=#FFB83B4B
 chats_archivePullDownBackground=#FF526052
 chats_archivePullDownBackgroundActive=#FFB83B4B
+code_keyword=#FF873033
+code_operator=#FF205270
+code_constant=#FF49458A
+code_string=#FF195910
+code_number=#FF1D4C8A
+code_comment=#FF474E50
+code_function=#FF724119
+buttonNeutral=#FFEEEFED
+buttonNeutralText=#FF253322
+chat_msgIvButtonDangerInText=#FF893030
+chat_msgIvButtonSuccessInText=#FF235C12
+chat_msgIvButtonDefaultInlineInText=#FF19547E
+chat_msgIvButtonDangerOutText=#FF702727
+chat_msgIvButtonSuccessOutText=#FF1B470E
+chat_msgIvButtonDefaultInlineOutText=#FF144364
 WPS
 ÿØÿà JFIF      ÿÛ C 	
 	

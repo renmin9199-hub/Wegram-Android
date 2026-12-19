@@ -38,6 +38,16 @@ def check_sql(receipt):
         db.execute('UPDATE messages_v2 SET send_state = 0 WHERE mid = 8')
         assert db.execute(sql, (2, 7)).fetchone() == (8,)
         assert db.execute(sql, (4, 7)).fetchone() == (2,)
+        storage = (MESSENGER / 'MessagesStorage.java').read_text(encoding='utf-8')
+        definition = block(storage, 'TLRPC.Message failedForwardInternal(').split('dialogId, localId, randomId);')[0]
+        retry = ''.join(re.findall(r'"([^"]*)"', definition))
+        db.execute('ALTER TABLE messages_v2 ADD COLUMN out INT DEFAULT 1')
+        db.execute('UPDATE messages_v2 SET send_state=2 WHERE mid=-1')
+        assert db.execute(retry, (7, -1, 1)).fetchone() == (1,)
+        assert db.execute(retry, (8, -1, 1)).fetchone() is None
+        assert db.execute(retry, (7, -1, 9)).fetchone() is None
+        db.execute('INSERT INTO randoms_v2 VALUES(9,-1,7)')
+        assert db.execute(retry, (7, -1, 1)).fetchone() is None
 
 
 def main():
@@ -75,6 +85,7 @@ def main():
 
 TL = '''package org.telegram.tgnet;
 public class TLRPC {
+    public static class Chat { public long access_hash; }
     public static class Message {
         public long random_id, dialogId;
         public int id, send_state;
@@ -105,7 +116,26 @@ import java.util.*;
 import org.telegram.SQLite.SQLiteCursor;
 import org.telegram.tgnet.TLRPC;
 
-class UserConfig { static final int MAX_ACCOUNT_COUNT = 10; }
+class UserConfig {
+    static final int MAX_ACCOUNT_COUNT = 30;
+    static final Map<Integer, UserConfig> configs = new HashMap<>();
+    static UserConfig getInstance(int account) { return configs.computeIfAbsent(account, ignored -> new UserConfig()); }
+    long owner = 5000000123L, generation = 1;
+    String login = "first", saved;
+    boolean isClientActivated() { return owner != 0; }
+    long getClientUserId() { return owner; }
+    long getLocalDataSession(long id) { return id == owner ? generation : 0; }
+    String getNotificationSessionId() { return login; }
+    boolean matchesLoginSession(long id, String session) { return owner == id && login.equals(session); }
+    boolean runForLocalDataSession(long id, long version, java.util.function.BooleanSupplier block) {
+        return generation == version && owner == id && block.getAsBoolean();
+    }
+    UserConfig getPreferences() { return this; }
+    UserConfig edit() { return this; }
+    String getString(String key, String fallback) { return saved; }
+    UserConfig putString(String key, String data) { saved = data; return this; }
+    void apply() {}
+}
 class DispatchQueue {
     final Queue<Runnable> tasks = new ArrayDeque<>();
     void postRunnable(Runnable task) { tasks.add(task); }
@@ -124,7 +154,9 @@ class MessagesController {
     static int differenceRequests;
     static MessagesController getInstance(int account) { return new MessagesController(); }
     void getDifference() { differenceRequests++; }
+    TLRPC.Chat getChat(long id) { return null; }
 }
+class ChatObject { static boolean isChannel(TLRPC.Chat chat) { return true; } }
 class DialogObject { static boolean isEncryptedDialog(long id) { return id == 1L << 32; } }
 class FileLog { static void e(Exception error) { throw new AssertionError(error); } }
 class MessageObject {
@@ -136,6 +168,10 @@ class MessageObject {
         messageOwner.dialogId = dialogId;
         messageOwner.id = id;
         messageOwner.random_id = randomId;
+    }
+    MessageObject(int account, TLRPC.Message row, boolean generateLayout, boolean checkMedia) {
+        this(account, row.dialogId, row.id, row.random_id);
+        messageOwner.send_state = row.send_state;
     }
     int getId() { return messageOwner.id; }
     long getDialogId() { return messageOwner.dialogId; }
@@ -174,6 +210,11 @@ class MessagesStorage {
     static MessagesStorage getInstance(int account) { return store; }
     final DispatchQueue queue = new DispatchQueue();
     final Set<String> confirmed = new HashSet<>();
+    TLRPC.Message failed;
+    TLRPC.Message failedForwardInternal(long dialogId, int localId, long randomId) {
+        return failed != null && failed.id == localId && failed.dialogId == dialogId && failed.random_id == randomId
+                && failed.send_state == 2 ? failed : null;
+    }
     DispatchQueue getStorageQueue() { return queue; }
     MessagesStorage getDatabase() { return this; }
     SQLiteCursor queryFinalized(String sql, long randomId, long dialogId) {
@@ -181,9 +222,9 @@ class MessagesStorage {
     }
     static class TopicKey {
         final long dialogId;
-        final int topicId;
-        TopicKey(long dialog, int topic) { dialogId = dialog; topicId = topic; }
-        static TopicKey of(long dialog, int topic) { return new TopicKey(dialog, topic); }
+        final long topicId;
+        TopicKey(long dialog, long topic) { dialogId = dialog; topicId = topic; }
+        static TopicKey of(long dialog, long topic) { return new TopicKey(dialog, topic); }
     }
 }
 class ForwardingOptions {
@@ -198,7 +239,7 @@ class ForwardingOptions {
 }
 class NotificationCenter {
     static final int messageReceivedByServer2 = 1, appDidLogout = 2;
-    static final NotificationCenter[] instances = new NotificationCenter[10];
+    static final NotificationCenter[] instances = new NotificationCenter[UserConfig.MAX_ACCOUNT_COUNT];
     final Map<Integer, List<NotificationCenterDelegate>> observers = new HashMap<>();
     interface NotificationCenterDelegate { void didReceivedNotification(int id, int account, Object... args); }
     static NotificationCenter getInstance(int account) {
@@ -235,12 +276,75 @@ public class ForwardReceiptRegression {
         return targetEntries.get(targetEntries.size() - 1);
     }
 
+    static void restart() {
+        int slot = 29;
+        UserConfig cfg = UserConfig.getInstance(slot);
+        var events = NotificationCenter.getInstance(slot);
+        var a = MessagesStorage.TopicKey.of(PEER, 0);
+        var b = MessagesStorage.TopicKey.of(OTHER, 7000000123L);
+        var batch = new ForwardingOptions.Snapshot(slot, List.of(a, b));
+        var receipt = ForwardReceipt.start(batch, 2);
+        var ok = new MessageObject(slot, PEER, -11, 32001);
+        var fail = new MessageObject(slot, OTHER, -12, 32002);
+        var unknown = new MessageObject(slot, OTHER, -13, 32003);
+        fail.messageOwner.send_state = unknown.messageOwner.send_state = 2;
+        capture(receipt, a, ok, 0);
+        receipt.recordLocalRejection(a, 4);
+        capture(receipt, b, fail, 0);
+        capture(receipt, b, unknown, 0);
+        ForwardReceipt.confirmedByServer(slot, ok.messageOwner, 45);
+        ForwardReceipt.rejected(slot, fail.messageOwner, new TLRPC.TL_error(403, "TEST_PRIVATE_FAILURE"));
+        ForwardReceipt.rejected(slot, unknown.messageOwner, new TLRPC.TL_error(500, "TIMEOUT"));
+        AndroidUtilities.ui.drain();
+        String data = cfg.saved;
+        check(data != null && !data.contains("TEST_PRIVATE_FAILURE"), "receipt excludes raw errors and message data");
+        events.post(NotificationCenter.appDidLogout, slot); // discard static state, retain this login's disk image
+        cfg.generation++;
+        int before = SendMessagesHelper.helper.submitted;
+        var loaded = ForwardReceipt.latest(slot);
+        check(loaded != null && loaded != receipt && loaded.targets.size() == 2, "recreate latest batch with no source objects");
+        var keys = new ArrayList<>(loaded.targets.keySet());
+        check(keys.get(1).topicId == b.topicId && loaded.localRejectionCount(keys.get(0)) == 1, "topic and local refusal restored");
+        var entries = loaded.targets.get(keys.get(1));
+        check(loaded.targets.get(keys.get(0)).get(0).sent() && entries.get(0).rejection() != null
+                && !entries.get(0).canRetry() && !entries.get(1).sent() && entries.get(1).rejection() == null,
+                "sent, rejected and unknown stay distinct without authorizing retry");
+        MessagesStorage.store.failed = unknown.messageOwner;
+        loaded.sync(); MessagesStorage.store.queue.drain(); AndroidUtilities.ui.drain();
+        check(!entries.get(0).canRetry(), "a different native row cannot authorize retry");
+        MessagesStorage.store.failed = fail.messageOwner;
+        loaded.sync(); MessagesStorage.store.queue.drain(); AndroidUtilities.ui.drain();
+        check(entries.get(0).canRetry() && !entries.get(1).canRetry() && before == SendMessagesHelper.helper.submitted,
+                "only native exact rejection restores retry, no implicit sends");
+        loaded.retry(entries.get(0), 0);loaded.retry(entries.get(1), 0);
+        check(SendMessagesHelper.helper.submitted == before + 1 && SendMessagesHelper.helper.lastRandom == 32002,
+                "only the explicitly selected rejection reuses its original random ID");
+        var newer = ForwardReceipt.start(batch, 1);
+        capture(newer, a, new MessageObject(slot, PEER, -15, 32005), 0);
+        String secondData = cfg.saved;
+        AndroidUtilities.ui.drain();
+        check(cfg.saved.equals(secondData) && !data.equals(cfg.saved), "late saves cannot replace a newer receipt");
+        events.post(NotificationCenter.appDidLogout, slot);
+        cfg.saved = data;
+        cfg.owner++;
+        check(ForwardReceipt.latest(slot) == null, "slot reuse rejects old owner");
+        cfg.owner--; cfg.login = "new-session";
+        check(ForwardReceipt.latest(slot) == null, "same user fresh login rejects old session");
+        cfg.login = "first"; cfg.saved = data.substring(0, data.lastIndexOf(' '));
+        check(ForwardReceipt.latest(slot) == null, "truncated record ignored");
+        cfg.saved = data;
+        var restored = ForwardReceipt.latest(slot);
+        MessagesStorage.store.confirmed.add("32003:444");
+        restored.sync(); MessagesStorage.store.queue.drain(); AndroidUtilities.ui.drain();
+        check(new ArrayList<>(restored.targets.values()).get(1).get(1).sent(), "network recovery promotes exact pending row");
+    }
+
     public static void main(String[] args) {
         var helper = SendMessagesHelper.getInstance(ACCOUNT);
         var persisted = new MessageObject(ACCOUNT, PEER, -1, 777);
         persisted.messageOwner.send_state = 1;
         persisted.messageOwner.params = new HashMap<>(Map.of("wg_owner", "123", "wg_paid", "12"));
-        check(ForwardReceipt.latest(ACCOUNT) == null, "after process restart the previous receipt is absent");
+        check(ForwardReceipt.latest(ACCOUNT) == null, "first use has no receipt");
         var locallySubmitted = new MessageObject(ACCOUNT, PEER, -5, 1082);
         var submission = ForwardReceipt.submitBody(ACCOUNT, PEER, () -> {
             check(ForwardReceipt.isSubmittingBody(ACCOUNT, PEER) && !ForwardReceipt.capturing(),
@@ -312,6 +416,8 @@ public class ForwardReceiptRegression {
         var events = NotificationCenter.getInstance(ACCOUNT);
         events.post(NotificationCenter.messageReceivedByServer2, ACCOUNT, -2, 99, null, OTHER);
         check(!row.sent(), "wrong dialog cannot settle a receipt");
+        events.post(NotificationCenter.messageReceivedByServer2, ACCOUNT, -2, 99, rejected.messageOwner, PEER);
+        check(!row.sent(), "a conflicting random id cannot confirm a reused local id");
         events.post(NotificationCenter.messageReceivedByServer2, ACCOUNT, -2, 99, null, PEER);
         AndroidUtilities.ui.drain();
         check(row.sent() && refreshes > 1, "matching delayed native server acknowledgement refreshes visible receipt");
@@ -320,6 +426,10 @@ public class ForwardReceiptRegression {
 
         rejected.messageOwner.send_state = 2;
         ForwardReceipt.rejected(ACCOUNT, rejected.messageOwner, new TLRPC.TL_error(403, "CHAT_WRITE_FORBIDDEN"));
+        rejected.messageOwner.params.put("fwd_id", "7");
+        rejected.messageOwner.params.put("fwd_peer", "-111");
+        check(!rejectionRow.canRetry(), "cold channel source cannot retry with an empty source peer");
+        rejected.messageOwner.params.put("fwd_peer", "123");
         int beforeRetry = helper.submitted;
         check(rejectionRow.canRetry(), "only explicit native rejection exposes receipt retry");
         receipt.retry(rejectionRow, 7);
@@ -339,11 +449,16 @@ public class ForwardReceiptRegression {
         receipt.sync();
         MessagesStorage.store.queue.drain();
         snapshot.valid = false;
+        UserConfig cfg = UserConfig.getInstance(ACCOUNT);
+        cfg.generation++;
+        cfg.login = "after-logout";
+        cfg.saved = null;
         AndroidUtilities.ui.drain();
         check(!previousRow.sent(), "a result from the old account session is ignored");
         events.post(NotificationCenter.appDidLogout, ACCOUNT);
         check(ForwardReceipt.latest(ACCOUNT) == null && events.observers.values().stream().allMatch(List::isEmpty),
                 "logout drops the receipt and observer registrations");
+        restart();
         System.out.println("PASS " + assertions + " receipt, recovery, timeout, exact acknowledgement and logout assertions.");
     }
 }

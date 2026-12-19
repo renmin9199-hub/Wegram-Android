@@ -39,6 +39,7 @@ public class InviteUserCell extends FrameLayout implements Theme.Colorable {
     private final BackupImageView avatarImageView;
     private final SimpleTextView nameTextView;
     private final SimpleTextView statusTextView;
+    private final Theme.ResourcesProvider resourcesProvider;
     private final AvatarDrawable avatarDrawable;
     private @Nullable final ProgressButton button;
     private @Nullable final CheckBox2 checkBox;
@@ -46,7 +47,12 @@ public class InviteUserCell extends FrameLayout implements Theme.Colorable {
     private CharSequence currentName;
 
     public InviteUserCell(Context context, boolean needCheck) {
+        this(context, needCheck, null);
+    }
+
+    public InviteUserCell(Context context, boolean needCheck, Theme.ResourcesProvider resourcesProvider) {
         super(context);
+        this.resourcesProvider = resourcesProvider;
         avatarDrawable = new AvatarDrawable();
 
         avatarImageView = new BackupImageView(context);
@@ -62,7 +68,7 @@ public class InviteUserCell extends FrameLayout implements Theme.Colorable {
         nameAndButton.addView(namesLayout, LayoutHelper.createLinear(0, 58, 1f));
 
         nameTextView = new SimpleTextView(context);
-        ThemeBind.textColor(nameTextView, Theme.key_windowBackgroundWhiteBlackText);
+        ThemeBind.textColor(nameTextView, Theme.key_windowBackgroundWhiteBlackText, resourcesProvider);
         nameTextView.setTypeface(AndroidUtilities.bold());
         nameTextView.setTextSize(15);
         nameTextView.setGravity((LocaleController.isRTL ? Gravity.RIGHT : Gravity.LEFT) | Gravity.TOP);
@@ -131,7 +137,7 @@ public class InviteUserCell extends FrameLayout implements Theme.Colorable {
         }
 
         statusTextView.setTag(Theme.key_windowBackgroundWhiteGrayText);
-        ThemeBind.textColor(statusTextView, Theme.key_windowBackgroundWhiteGrayText);
+        ThemeBind.textColor(statusTextView, Theme.key_windowBackgroundWhiteGrayText, resourcesProvider);
         if (currentContact.imported > 0) {
             statusTextView.setText(LocaleController.formatPluralString("TelegramContacts", currentContact.imported));
         } else {

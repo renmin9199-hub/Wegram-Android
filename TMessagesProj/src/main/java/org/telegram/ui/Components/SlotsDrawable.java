@@ -390,7 +390,7 @@ public final class SlotsDrawable extends RLottieDiceDrawable {
         if (loadingInBackground || secondLoadingInBackground) {
             destroyAfterLoading = true;
         } else if (loadFrameTask == null) {
-            recycleInternal(true);
+            recycleInternal();
             recycleResources();
         } else {
             destroyWhenDone = true;
@@ -402,7 +402,7 @@ public final class SlotsDrawable extends RLottieDiceDrawable {
         if (destroyWhenDone) {
             checkRunningTasks();
             if (loadFrameTask == null) {
-                recycleInternal(false);
+                recycleInternal();
             }
         }
         if (nativePtr == null && secondNativePtr == null) {
@@ -416,10 +416,14 @@ public final class SlotsDrawable extends RLottieDiceDrawable {
         scheduleNextGetFrame();
     }
 
-    private void recycleInternal(boolean resetParent) {
+    private void recycleInternal() {
+        if (backgroundBitmapTmp != null) {
+            AndroidUtilities.recycleBitmap(backgroundBitmapTmp);
+            backgroundBitmapTmp = null;
+        }
         for (int a = 0; a < lottieNatives.length; a++) {
             if (lottieNatives[a] != null) {
-                if (resetParent && lottieNatives[a] == nativePtr) {
+                if (lottieNatives[a] == nativePtr) {
                     nativePtr = null;
                 }
                 lottieNatives[a].recycle();
@@ -428,7 +432,7 @@ public final class SlotsDrawable extends RLottieDiceDrawable {
         }
         for (int a = 0; a < secondLottieNatives.length; a++) {
             if (secondLottieNatives[a] != null) {
-                if (resetParent && secondLottieNatives[a] == secondNativePtr) {
+                if (secondLottieNatives[a] == secondNativePtr) {
                     secondNativePtr = null;
                 }
                 secondLottieNatives[a].recycle();

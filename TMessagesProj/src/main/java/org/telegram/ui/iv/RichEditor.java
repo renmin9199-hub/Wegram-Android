@@ -321,6 +321,7 @@ public class RichEditor extends BaseFragment implements NotificationCenter.Notif
 
     private ChatActivityEnterViewAnimatedIconView emojiButton;
     private ImageView aiButton;
+    private FrameLayout blocksContainer, formattingStylesContainer;
     private HorizontalScrollView blocksScrollView;
     private LinearLayout blocksLayout;
     private final ArrayList<Button> blockButtons = new ArrayList<>();
@@ -638,7 +639,7 @@ public class RichEditor extends BaseFragment implements NotificationCenter.Notif
         blocksContainer2.setClipToPadding(false);
         blocksContainer2.setClipChildren(false);
 
-        final FrameLayout blocksContainer = new FrameLayout(context);
+        blocksContainer = new FrameLayout(context);
         blocksContainer.setBackground(withShadow(Theme.createRoundRectDrawable(dp(22), getThemedColor(Theme.key_windowBackgroundWhite))));
         blocksContainer2.addView(blocksContainer, LayoutHelper.createFrame(LayoutHelper.WRAP_CONTENT, 44, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL));
 
@@ -867,7 +868,7 @@ public class RichEditor extends BaseFragment implements NotificationCenter.Notif
         trashPanelIcon.setBackground(withShadow(Theme.createRoundRectDrawable(dp(22), getThemedColor(Theme.key_windowBackgroundWhite))));
         trashPanel.addView(trashPanelIcon, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT, Gravity.FILL));
 
-        final FrameLayout formattingStylesContainer = new FrameLayout(context);
+        formattingStylesContainer = new FrameLayout(context);
         formattingStylesContainer.setBackground(withShadow(Theme.createRoundRectDrawable(dp(22), getThemedColor(Theme.key_windowBackgroundWhite))));
         formattingPanel.addView(formattingStylesContainer, LayoutHelper.createFrame(LayoutHelper.WRAP_CONTENT, 44));
 
@@ -1536,7 +1537,9 @@ public class RichEditor extends BaseFragment implements NotificationCenter.Notif
         @Override
         public void updateColors() {
             if (selected) {
-                final int color = Theme.getColor(accent ? Theme.key_featuredStickers_addButton : Theme.key_windowBackgroundWhiteBlackText);
+                final int color = accent && RichBlockChrome.usesPreset(resourcesProvider)
+                        ? RichBlockChrome.editorAccent(resourcesProvider)
+                        : Theme.getColor(accent ? Theme.key_featuredStickers_addButton : Theme.key_windowBackgroundWhiteBlackText);
                 setBackground(Theme.createRadSelectorDrawable(Theme.blendOver(Theme.getColor(backgroundColorKey, resourcesProvider), Theme.multAlpha(color, .10f)), Theme.multAlpha(color, .10f), dp(roundRadius), dp(roundRadius)));
                 setColorFilter(new PorterDuffColorFilter(color, PorterDuff.Mode.SRC_IN));
             } else {
@@ -1547,6 +1550,7 @@ public class RichEditor extends BaseFragment implements NotificationCenter.Notif
         @Override
         public void addColorKeys(HashSet<Integer> colors) {
             colors.add(Theme.key_featuredStickers_addButton);
+            colors.add(Theme.key_windowBackgroundWhiteValueText);
             colors.add(Theme.key_windowBackgroundWhiteBlackText);
             colors.add(Theme.key_listSelector);
             colors.add(backgroundColorKey);
@@ -2667,6 +2671,8 @@ public class RichEditor extends BaseFragment implements NotificationCenter.Notif
             if (historyButtons != null) historyButtons.setBackground(withShadow(Theme.createRoundRectDrawable(dp(22), getThemedColor(Theme.key_windowBackgroundWhite))));
             if (aiButton != null) aiButton.setBackground(withShadow(Theme.createRadSelectorDrawable(getThemedColor(Theme.key_windowBackgroundWhite), Theme.blendOver(getThemedColor(Theme.key_windowBackgroundWhite), getThemedColor(Theme.key_listSelector)), dp(22), dp(22))));
             if (trashPanelIcon != null) trashPanelIcon.setBackground(withShadow(Theme.createRoundRectDrawable(dp(22), getThemedColor(Theme.key_windowBackgroundWhite))));
+            if (blocksContainer != null) blocksContainer.setBackground(withShadow(Theme.createRoundRectDrawable(dp(22), white)));
+            if (formattingStylesContainer != null) formattingStylesContainer.setBackground(withShadow(Theme.createRoundRectDrawable(dp(22), white)));
             if (formattingLayout2 != null) formattingLayout2.setBackground(withShadow(Theme.createRoundRectDrawable(dp(22), getThemedColor(Theme.key_windowBackgroundWhite))));
             if (formattingLayout3 != null) formattingLayout3.setBackground(withShadow(Theme.createRoundRectDrawable(dp(22), getThemedColor(Theme.key_windowBackgroundWhite))));
             if (formattingLayout1 != null) formattingLayout1.setBackground(withShadow(Theme.createRoundRectDrawable(dp(22), getThemedColor(Theme.key_windowBackgroundWhite))));

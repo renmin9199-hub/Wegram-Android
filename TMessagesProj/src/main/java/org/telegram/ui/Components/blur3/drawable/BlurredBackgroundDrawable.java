@@ -975,7 +975,9 @@ public class BlurredBackgroundDrawable extends GlassDrawable implements Theme.Co
             final GlassSource unwrapped = unwrap(source);
             final int sourceColor = Color.alpha(backgroundColor) != 255 && unwrapped instanceof GlassSourceColor
                 ? ((GlassSourceColor) unwrapped).getColor() : 0;
-            drawFill(canvas, ColorUtils.compositeColors(backgroundColor, sourceColor));
+            final int tint = Color.alpha(sourceColor) < 255 && colorProvider != null
+                    ? colorProvider.getBackgroundColorWithoutSource(backgroundColor) : backgroundColor;
+            drawFill(canvas, ColorUtils.compositeColors(tint, sourceColor));
         }
 
         /** The fill (may be transparent: the shadow alone) in the shape. */
@@ -1070,7 +1072,8 @@ public class BlurredBackgroundDrawable extends GlassDrawable implements Theme.Co
                 colorImpl.drawFill(canvas, 0);
             }
 
-            if (bitmapShader != null && newBitmap != null && !newBitmap.isRecycled() && alpha > 0) {
+            final boolean hasSnapshot = bitmapShader != null && newBitmap != null && !newBitmap.isRecycled();
+            if (hasSnapshot && alpha > 0) {
                 shaderMatrix.set(source.getMatrix());
                 shaderMatrix.postTranslate(-getSourceOffsetX(), -getSourceOffsetY());
                 bitmapShader.setLocalMatrix(shaderMatrix);
@@ -1078,7 +1081,11 @@ public class BlurredBackgroundDrawable extends GlassDrawable implements Theme.Co
                 boundProps.draw(canvas, bitmapPaint);
             }
 
-            final int backgroundColor = Theme.multAlpha(BlurredBackgroundDrawable.this.backgroundColor, alpha / 255f);
+            int tint = BlurredBackgroundDrawable.this.backgroundColor;
+            if (!hasSnapshot && colorProvider != null) {
+                tint = colorProvider.getBackgroundColorWithoutSource(tint);
+            }
+            final int backgroundColor = Theme.multAlpha(tint, alpha / 255f);
             if (Color.alpha(backgroundColor) > 0) {
                 fillPaint.setColor(backgroundColor);
                 boundProps.draw(canvas, fillPaint);

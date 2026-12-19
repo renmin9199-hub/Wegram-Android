@@ -30,6 +30,7 @@ import org.telegram.ui.Components.Bulletin;
 import org.telegram.ui.LaunchActivity;
 
 import java.io.File;
+import java.lang.ref.ReferenceQueue;
 import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -69,7 +70,18 @@ public class DownloadController extends BaseController implements NotificationCe
     private HashMap<Pair<Long, Integer>, DownloadObject> downloadQueuePairs = new HashMap<>();
 
     private HashMap<String, ArrayList<WeakReference<FileDownloadProgressListener>>> loadingFileObservers = new HashMap<>();
-    private HashMap<String, ArrayList<MessageObject>> loadingFileMessagesObservers = new HashMap<>();
+    // A message can outlive its visible row, and an undownloaded file may never complete.
+    private static final class LoadingMessage extends WeakReference<MessageObject> {
+        final String fileName;
+
+        LoadingMessage(String fileName, MessageObject message, ReferenceQueue<MessageObject> queue) {
+            super(message, queue);
+            this.fileName = fileName;
+        }
+    }
+    private final HashMap<String, ArrayList<LoadingMessage>> loadingFileMessagesObservers = new HashMap<>();
+    private final ReferenceQueue<MessageObject> collectedMessages = new ReferenceQueue<>();
+
     private SparseArray<String> observersByTag = new SparseArray<>();
     private boolean listenerInProgress = false;
     private HashMap<String, FileDownloadProgressListener> addLaterArray = new HashMap<>();
@@ -415,6 +427,7 @@ public class DownloadController extends BaseController implements NotificationCe
 
     public void prepareLogin(long userId) {
         if (userId <= 0) return;
+        clearMessageObservers();
         lastCheckMask = -1;
         loadingAutoDownloadConfig = false;
         presetRevision++;
@@ -521,6 +534,7 @@ public class DownloadController extends BaseController implements NotificationCe
     }
 
     public void cleanup() {
+        clearMessageObservers();
         photoDownloadQueue.clear();
         audioDownloadQueue.clear();
         documentDownloadQueue.clear();
@@ -1337,11 +1351,45 @@ public class DownloadController extends BaseController implements NotificationCe
         return lastTag++;
     }
 
+    private void pruneMessageObservers() {
+        LoadingMessage ref;
+        while ((ref = (LoadingMessage) collectedMessages.poll()) != null) {
+            ArrayList<LoadingMessage> messages = loadingFileMessagesObservers.get(ref.fileName);
+            if (messages != null && messages.remove(ref) && messages.isEmpty()) {
+                loadingFileMessagesObservers.remove(ref.fileName);
+            }
+        }
+    }
+
+    private void clearMessageObservers() {
+        loadingFileMessagesObservers.clear();
+        pruneMessageObservers();
+    }
+
+    private void trackMessage(String fileName, MessageObject message) {
+        ArrayList<LoadingMessage> messages = loadingFileMessagesObservers.get(fileName);
+        if (messages == null) {
+            messages = new ArrayList<>();
+            loadingFileMessagesObservers.put(fileName, messages);
+        }
+        for (int i = messages.size() - 1; i >= 0; i--) {
+            MessageObject current = messages.get(i).get();
+            if (current == message) return;
+            if (current == null) messages.remove(i);
+        }
+        messages.add(new LoadingMessage(fileName, message, collectedMessages));
+    }
+
     public void addLoadingFileObserver(String fileName, FileDownloadProgressListener observer) {
         addLoadingFileObserver(fileName, null, observer);
     }
 
     public void addLoadingFileObserver(String fileName, MessageObject messageObject, FileDownloadProgressListener observer) {
+        pruneMessageObservers();
+        // Deferred listener registration replays only the listener, without the message.
+        if (messageObject != null) {
+            trackMessage(fileName, messageObject);
+        }
         if (listenerInProgress) {
             addLaterArray.put(fileName, observer);
             return;
@@ -1354,14 +1402,6 @@ public class DownloadController extends BaseController implements NotificationCe
             loadingFileObservers.put(fileName, arrayList);
         }
         arrayList.add(new WeakReference<>(observer));
-        if (messageObject != null) {
-            ArrayList<MessageObject> messageObjects = loadingFileMessagesObservers.get(fileName);
-            if (messageObjects == null) {
-                messageObjects = new ArrayList<>();
-                loadingFileMessagesObservers.put(fileName, messageObjects);
-            }
-            messageObjects.add(messageObject);
-        }
 
         observersByTag.put(observer.getObserverTag(), fileName);
     }
@@ -1428,13 +1468,15 @@ public class DownloadController extends BaseController implements NotificationCe
         } else if (id == NotificationCenter.fileLoaded || id == NotificationCenter.httpFileDidLoad) {
             listenerInProgress = true;
             String fileName = (String) args[0];
-            ArrayList<MessageObject> messageObjects = loadingFileMessagesObservers.get(fileName);
+            pruneMessageObservers();
+            ArrayList<LoadingMessage> messageObjects = loadingFileMessagesObservers.remove(fileName);
             if (messageObjects != null) {
                 for (int a = 0, size = messageObjects.size(); a < size; a++) {
-                    MessageObject messageObject = messageObjects.get(a);
-                    messageObject.mediaExists = true;
+                    MessageObject messageObject = messageObjects.get(a).get();
+                    if (messageObject != null) {
+                        messageObject.mediaExists = true;
+                    }
                 }
-                loadingFileMessagesObservers.remove(fileName);
             }
             ArrayList<WeakReference<FileDownloadProgressListener>> arrayList = loadingFileObservers.get(fileName);
             if (arrayList != null) {

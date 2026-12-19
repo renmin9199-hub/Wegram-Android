@@ -44,6 +44,7 @@ public final class WegramPrivateChatProtectionStore {
 
     public enum Action { DELETE_MESSAGES, DELETE_CHAT, BLOCK_AND_DELETE_CHAT }
     public enum Target { NAME, MESSAGE }
+    public enum MassSpamReason { TEXT, TARGET, JOINT_TEXT, JOINT_TARGET }
     public enum Status { PENDING, FAILED, SUCCESS, PARTIAL }
     public enum Error { STALE, STORAGE, STORAGE_UNKNOWN, TOO_MANY_RULES, TOO_LONG, INVALID_PATTERN, INVALID_LITERAL, CONSENT_REQUIRED }
 
@@ -56,19 +57,35 @@ public final class WegramPrivateChatProtectionStore {
         public final boolean enabled;
         public final Action action;
         public final boolean dangerConsent;
+        public final boolean massSpamDetectionEnabled;
+        public final boolean massSpamDangerConsent;
         public final String nameRules;
         public final String messageRules;
         public final Set<Long> allowlist;
 
         public Settings(boolean enabled, Action action, boolean dangerConsent,
                 String nameRules, String messageRules, Set<Long> allowlist) {
+            this(enabled, action, dangerConsent, nameRules, messageRules, allowlist, false, false);
+        }
+
+        public Settings(boolean enabled, Action action, boolean dangerConsent,
+                String nameRules, String messageRules, Set<Long> allowlist,
+                boolean massSpamDetectionEnabled, boolean massSpamDangerConsent) {
             this.enabled = enabled;
+            this.massSpamDetectionEnabled = massSpamDetectionEnabled;
+            this.massSpamDangerConsent = massSpamDetectionEnabled && enabled && dangerConsent
+                    && action != Action.DELETE_MESSAGES && massSpamDangerConsent;
             this.action = action;
             this.dangerConsent = dangerConsent;
             this.nameRules = nameRules == null ? "" : nameRules;
             this.messageRules = messageRules == null ? "" : messageRules;
             this.allowlist = allowlist == null ? Collections.emptySet()
                     : Collections.unmodifiableSet(new LinkedHashSet<>(allowlist));
+        }
+
+        Settings withRules(String names, String messages) {
+            return new Settings(enabled, action, dangerConsent, names, messages, allowlist,
+                    massSpamDetectionEnabled, massSpamDangerConsent);
         }
     }
 
@@ -77,12 +94,29 @@ public final class WegramPrivateChatProtectionStore {
         public final int line;
         public final boolean regex;
         public final String rule;
+        public final MassSpamReason massSpamReason;
 
         private Match(Target target, int line, boolean regex, String rule) {
+            this(target, line, regex, rule, null);
+        }
+
+        private Match(Target target, int line, boolean regex, String rule, MassSpamReason reason) {
+            massSpamReason = reason;
             this.target = target;
             this.line = line;
             this.regex = regex;
             this.rule = rule;
+        }
+
+        public static Match massSpam(boolean target, boolean joint) {
+            MassSpamReason reason = joint
+                    ? (target ? MassSpamReason.JOINT_TARGET : MassSpamReason.JOINT_TEXT)
+                    : (target ? MassSpamReason.TARGET : MassSpamReason.TEXT);
+            return new Match(Target.MESSAGE, 0, false, "", reason);
+        }
+
+        public boolean isMassSpam() {
+            return massSpamReason != null;
         }
     }
 
@@ -96,15 +130,16 @@ public final class WegramPrivateChatProtectionStore {
         public final Match match;
         public final Status status;
         private final boolean visible;
-        private final long attemptId;
+        final long attemptId;
+        private final long massSpamGeneration;
 
         public HistoryEntry(long userId, int messageId, int date, String displayName, String username,
                 Action action, Match match, Status status, long attemptId) {
-            this(userId, messageId, date, displayName, username, action, match, status, true, attemptId);
+            this(userId, messageId, date, displayName, username, action, match, status, true, attemptId, 0);
         }
 
         private HistoryEntry(long userId, int messageId, int date, String displayName, String username,
-                Action action, Match match, Status status, boolean visible, long attemptId) {
+                Action action, Match match, Status status, boolean visible, long attemptId, long massSpamGeneration) {
             this.userId = userId;
             this.messageId = messageId;
             this.date = date;
@@ -115,23 +150,32 @@ public final class WegramPrivateChatProtectionStore {
             this.status = status;
             this.visible = visible;
             this.attemptId = attemptId;
+            this.massSpamGeneration = massSpamGeneration;
         }
 
-        private HistoryEntry completed(Status status, int completedAt) {
-            return new HistoryEntry(userId, messageId, completedAt, displayName, username, action, match, status, visible, attemptId);
+        private HistoryEntry withState(Action action, Status status, int date, long generation) {
+            return new HistoryEntry(userId, messageId, date, displayName, username, action, match, status, visible, attemptId, generation);
         }
 
         private HistoryEntry hide() {
             return new HistoryEntry(userId, messageId, date, "", "", action,
-                    new Match(match.target, match.line, match.regex, ""), status, false, attemptId);
+                    match.isMassSpam() ? match : new Match(match.target, match.line, match.regex, ""),
+                    status, false, attemptId, massSpamGeneration);
         }
     }
+
+    // The login token survives process restarts. A new login or either switch being
+    // turned off retires this generation, even if the server clock is in the same second.
+    private record MassActivation(int enabledAt, long generation, String loginToken) {}
 
     public static final class Snapshot {
         public final long owner;
         public final long session;
         public final long revision;
         public final int enabledAt;
+        public final int massSpamEnabledAt;
+        public final long massSpamGeneration;
+        private final MassActivation massActivation;
         public final Settings settings;
         public final List<HistoryEntry> history;
         private final List<HistoryEntry> receipts;
@@ -140,12 +184,15 @@ public final class WegramPrivateChatProtectionStore {
         private final List<Rule> names;
         private final List<Rule> messages;
 
-        private Snapshot(Login login, long revision, int enabledAt, Settings settings, List<Rule> names,
+        private Snapshot(Login login, long revision, int enabledAt, MassActivation activation, Settings settings, List<Rule> names,
                 List<Rule> messages, List<HistoryEntry> receipts, int statsDay, long todaySuccesses) {
             owner = login.owner;
             session = login.session;
             this.revision = revision;
             this.enabledAt = enabledAt;
+            massActivation = activation;
+            massSpamEnabledAt = activation == null ? 0 : activation.enabledAt;
+            massSpamGeneration = activation == null ? 0 : activation.generation;
             this.settings = settings;
             this.names = names;
             this.messages = messages;
@@ -163,18 +210,36 @@ public final class WegramPrivateChatProtectionStore {
             return statsDay == dayAt(System.currentTimeMillis()) ? todaySuccesses : 0;
         }
 
-        boolean blocksAttempt(long userId, int messageId) {
+        public HistoryEntry receipt(long userId, int messageId) {
             int index = receiptIndex(userId, messageId);
-            return index >= 0 && receipts.get(index).status != Status.FAILED;
+            return index < 0 ? null : receipts.get(index);
+        }
+
+        boolean blocksAttempt(long userId, int messageId) {
+            HistoryEntry entry = receipt(userId, messageId);
+            return entry != null && entry.status != Status.FAILED;
         }
 
         boolean wasHandledSuccessfully(long userId, int messageId) {
-            int index = receiptIndex(userId, messageId);
-            return index >= 0 && receipts.get(index).status == Status.SUCCESS;
+            HistoryEntry entry = receipt(userId, messageId);
+            return entry != null && entry.status == Status.SUCCESS;
         }
 
         public boolean hasRules() {
-            return !names.isEmpty() || !messages.isEmpty();
+            return !names.isEmpty() || !messages.isEmpty() || massSpamActive();
+        }
+
+        public boolean massSpamActive() {
+            return settings.enabled && settings.massSpamDetectionEnabled && massActivation != null;
+        }
+
+        public Action massSpamAction() {
+            return massSpamActive() && settings.massSpamDangerConsent ? settings.action : Action.DELETE_MESSAGES;
+        }
+
+        private boolean allowsAction(HistoryEntry entry) {
+            if (!entry.match.isMassSpam()) return entry.action == settings.action;
+            return massSpamActive() && (entry.action == Action.DELETE_MESSAGES || entry.action == massSpamAction());
         }
 
         private int receiptIndex(long userId, int messageId) {
@@ -207,7 +272,7 @@ public final class WegramPrivateChatProtectionStore {
         }
 
         private Snapshot withReceipts(Login login, List<HistoryEntry> entries, int day, long successes) {
-            return new Snapshot(login, revision, enabledAt, settings, names, messages, entries, day, successes);
+            return new Snapshot(login, revision, enabledAt, massActivation, settings, names, messages, entries, day, successes);
         }
     }
 
@@ -268,6 +333,7 @@ public final class WegramPrivateChatProtectionStore {
         captureGates.set(account, null);
         cache.set(account, null);
         warmRequests.set(account, null);
+        WegramPrivateChatProtection.onMassAccountRetired(account);
     }
 
     public static void warm(int account) {
@@ -309,7 +375,8 @@ public final class WegramPrivateChatProtectionStore {
                 }
                 JSONObject policy = new JSONObject(value);
                 int enabledAt = policy.getBoolean("enabled")
-                        && (!policy.getString("name_rules").trim().isEmpty() || !policy.getString("message_rules").trim().isEmpty())
+                        && (policy.optBoolean("massSpamDetectionEnabled", false)
+                            || !policy.getString("name_rules").trim().isEmpty() || !policy.getString("message_rules").trim().isEmpty())
                         ? policy.getInt("enabled_at") : 0;
                 if (!login.current()) return 0;
                 if (stamp != fence.current()) continue;
@@ -350,9 +417,8 @@ public final class WegramPrivateChatProtectionStore {
                 return;
             }
             Settings prior = old.settings;
-            Settings draft = new Settings(prior.enabled, prior.action, prior.dangerConsent,
-                    target == Target.NAME ? source : prior.nameRules,
-                    target == Target.MESSAGE ? source : prior.messageRules, prior.allowlist);
+            Settings draft = prior.withRules(target == Target.NAME ? source : prior.nameRules,
+                    target == Target.MESSAGE ? source : prior.messageRules);
             completePolicySave(login, writePolicy(login, old, revision, draft), callback);
         });
     }
@@ -375,12 +441,22 @@ public final class WegramPrivateChatProtectionStore {
             List<Rule> names = compile(draft.nameRules, Target.NAME);
             List<Rule> messages = compile(draft.messageRules, Target.MESSAGE);
             int enabledAt = 0;
+            MassActivation activation = null;
             if (draft.enabled) {
                 ConnectionsManager clock = ConnectionsManager.getInstanceIfCreated(login.account);
-                enabledAt = old.settings.enabled ? old.enabledAt : clock == null ? 0 : clock.getCurrentTime();
+                int now = clock == null ? 0 : clock.getCurrentTime();
+                enabledAt = old.settings.enabled ? old.enabledAt : now;
                 if (enabledAt <= 0) return error(old, Error.STORAGE);
+                if (draft.massSpamDetectionEnabled) {
+                    activation = old.massActivation;
+                    if (activation == null) {
+                        if (now <= 0 || !login.current()) return error(old, Error.STORAGE);
+                        activation = new MassActivation(now, revision + 1,
+                                UserConfig.getInstance(login.account).getNotificationSessionId());
+                    }
+                }
             }
-            Snapshot next = new Snapshot(login, revision + 1, enabledAt, draft, names, messages, old.receipts,
+            Snapshot next = new Snapshot(login, revision + 1, enabledAt, activation, draft, names, messages, old.receipts,
                     old.statsDay, old.todaySuccesses);
             SharedPreferences preferences = WegramLocal.settings(SECTION, login.owner);
             String previousPolicy = preferences.getString(POLICY, null);
@@ -438,21 +514,32 @@ public final class WegramPrivateChatProtectionStore {
         if (snapshot == null || snapshot.revision != revision || !snapshot.settings.enabled
                 || entry == null || entry.userId <= 0 || entry.userId == login.owner || entry.messageId <= 0
                 || entry.date <= 0 || snapshot.settings.allowlist.contains(entry.userId)
-                || entry.action != snapshot.settings.action || entry.match == null || entry.status != Status.PENDING
+                || entry.match == null || !snapshot.allowsAction(entry) || entry.status != Status.PENDING
                 || snapshot.blocksAttempt(entry.userId, entry.messageId)) {
             return false;
         }
         ArrayList<HistoryEntry> entries = new ArrayList<>(snapshot.receipts);
         int oldIndex = snapshot.receiptIndex(entry.userId, entry.messageId);
         if (oldIndex >= 0) entries.remove(oldIndex);
-        entries.add(0, entry);
-        // The engine serializes actions. A pending entry displaced here is historical, such as after a restart.
-        if (entries.size() > MAX_HISTORY) entries.remove(entries.size() - 1);
+        if (entries.size() >= MAX_HISTORY) {
+            // An outstanding automatic request must be reconciled before it may be sent again.
+            int index = entries.size() - 1;
+            while (index >= 0 && snapshot.massSpamActive() && entries.get(index).status == Status.PENDING
+                    && entries.get(index).massSpamGeneration == snapshot.massSpamGeneration) {
+                index--;
+            }
+            if (index < 0) return false;
+            entries.remove(index);
+        }
+        entries.add(0, entry.match.isMassSpam()
+                ? entry.withState(entry.action, entry.status, entry.date, snapshot.massSpamGeneration) : entry);
         return storeReceipts(login, snapshot, entries, snapshot.statsDay, snapshot.todaySuccesses);
     }
 
     public static void record(int account, long owner, long session, HistoryEntry entry) {
-        if (entry == null || entry.status == null || entry.status == Status.PENDING) return;
+        if (entry == null || entry.status == null) return;
+        if (entry.status == Status.PENDING && (entry.match == null || !entry.match.isMassSpam()
+                || entry.action != Action.DELETE_MESSAGES)) return;
         Login login = new Login(account, owner, session);
         Utilities.globalQueue.postRunnable(() -> {
             Snapshot snapshot = load(login);
@@ -461,8 +548,20 @@ public final class WegramPrivateChatProtectionStore {
             if (index < 0) return;
             HistoryEntry previous = snapshot.receipts.get(index);
             if (previous.status != Status.PENDING || previous.attemptId != entry.attemptId) return;
+            // A final check can find unrelated messages or a draft after reservation.
+            // Record the safer action, never upgrade the original authorization.
+            boolean downgrade = previous.match.isMassSpam() && entry.match != null
+                    && previous.match.massSpamReason == entry.match.massSpamReason
+                    && previous.action != Action.DELETE_MESSAGES && entry.action == Action.DELETE_MESSAGES;
+            if (entry.status == Status.PENDING && !downgrade) return;
             ArrayList<HistoryEntry> entries = new ArrayList<>(snapshot.receipts);
-            HistoryEntry completed = previous.completed(entry.status, entry.date);
+            HistoryEntry completed = previous.withState(downgrade ? Action.DELETE_MESSAGES : previous.action,
+                    entry.status, entry.date, previous.massSpamGeneration);
+            if (entry.status == Status.PENDING) {
+                entries.set(index, completed);
+                storeReceipts(login, snapshot, entries, snapshot.statsDay, snapshot.todaySuccesses);
+                return;
+            }
             if (previous.visible) {
                 entries.remove(index);
                 entries.add(0, completed);
@@ -537,8 +636,18 @@ public final class WegramPrivateChatProtectionStore {
                 }
             }
             Snapshot snapshot = policy == null
-                    ? new Snapshot(login, 0, 0, DEFAULT, Collections.emptyList(), Collections.emptyList(), entries, statsDay, successes)
+                    ? new Snapshot(login, 0, 0, null, DEFAULT, Collections.emptyList(), Collections.emptyList(), entries, statsDay, successes)
                     : readPolicy(login, new JSONObject(policy), entries, statsDay, successes);
+            if (snapshot.settings.enabled && snapshot.settings.massSpamDetectionEnabled && !snapshot.massSpamActive()) {
+                // A sleeping slot may still be in the index under an old login. Retire its
+                // participation without starting the network or caching a stale activation.
+                if (ConnectionsManager.getInstanceIfCreated(login.account) == null) {
+                    return login.current() ? snapshot : null;
+                }
+                // The same owner signed in again. Renew before accepting evidence.
+                SaveResult renewed = writePolicy(login, snapshot, snapshot.revision, snapshot.settings);
+                return renewed.error == null ? renewed.snapshot : null;
+            }
             return publish(login, snapshot) ? snapshot : null;
         } catch (JSONException | InvalidRule | RuntimeException error) {
             // A damaged policy or ledger cannot safely authorize further actions.
@@ -575,10 +684,18 @@ public final class WegramPrivateChatProtectionStore {
         Settings policy = snapshot.settings;
         JSONArray allowlist = new JSONArray();
         for (long id : policy.allowlist) allowlist.put(id);
-        return new JSONObject().put("revision", snapshot.revision).put("enabled_at", snapshot.enabledAt)
+        JSONObject data = new JSONObject().put("revision", snapshot.revision).put("enabled_at", snapshot.enabledAt)
+                .put("massSpamDetectionEnabled", policy.massSpamDetectionEnabled)
                 .put("enabled", policy.enabled).put("action", policy.action.name())
                 .put("danger_consent", policy.dangerConsent).put("name_rules", policy.nameRules)
-                .put("message_rules", policy.messageRules).put("allowlist", allowlist).toString();
+                .put("message_rules", policy.messageRules).put("allowlist", allowlist);
+        if (snapshot.massSpamActive()) {
+            data.put("mass_spam_enabled_at", snapshot.massSpamEnabledAt)
+                    .put("mass_spam_generation", snapshot.massSpamGeneration)
+                    .put("mass_spam_login", snapshot.massActivation.loginToken);
+            if (policy.massSpamDangerConsent) data.put("mass_spam_confirmed_action", policy.action.name());
+        }
+        return data.toString();
     }
 
     private static Snapshot readPolicy(Login login, JSONObject data, List<HistoryEntry> entries,
@@ -590,28 +707,46 @@ public final class WegramPrivateChatProtectionStore {
             long id = ids.getLong(i);
             if (id > 0) allowlist.add(id);
         }
-        Settings settings = new Settings(data.getBoolean("enabled"), Action.valueOf(data.getString("action")),
-                data.getBoolean("danger_consent"), data.getString("name_rules"),
-                data.getString("message_rules"), allowlist);
+        boolean enabled = data.getBoolean("enabled");
+        boolean detect = data.optBoolean("massSpamDetectionEnabled", false);
+        Action action = Action.valueOf(data.getString("action"));
         int enabledAt = data.getInt("enabled_at");
         long revision = data.getLong("revision");
+        MassActivation activation = null;
+        if (enabled && detect && login.current()) {
+            String token = data.optString("mass_spam_login", "");
+            long generation = data.optLong("mass_spam_generation");
+            long started = data.optLong("mass_spam_enabled_at");
+            if (generation > 0 && generation <= revision && started > 0 && started <= Integer.MAX_VALUE
+                    && token.equals(UserConfig.getInstance(login.account).getNotificationSessionId())) {
+                activation = new MassActivation((int) started, generation, token);
+            }
+        }
+        Settings settings = new Settings(enabled, action, data.getBoolean("danger_consent"), data.getString("name_rules"),
+                data.getString("message_rules"), allowlist, detect,
+                activation != null && action.name().equals(data.optString("mass_spam_confirmed_action", "")));
         if (revision < 0 || revision == Long.MAX_VALUE || settings.enabled && (enabledAt <= 0
                 || settings.action != Action.DELETE_MESSAGES && !settings.dangerConsent)) {
             throw new JSONException("Invalid policy");
         }
-        return new Snapshot(login, revision, enabledAt, settings, compile(settings.nameRules, Target.NAME),
+        return new Snapshot(login, revision, enabledAt, activation, settings, compile(settings.nameRules, Target.NAME),
                 compile(settings.messageRules, Target.MESSAGE), entries, statsDay, successes);
     }
 
     private static JSONArray encodeReceipts(List<HistoryEntry> entries) throws JSONException {
         JSONArray items = new JSONArray();
         for (HistoryEntry entry : entries) {
-            items.put(new JSONObject().put("user_id", entry.userId).put("message_id", entry.messageId)
+            JSONObject item = new JSONObject().put("user_id", entry.userId).put("message_id", entry.messageId)
                     .put("date", entry.date).put("display_name", entry.displayName).put("username", entry.username)
                     .put("action", entry.action.name()).put("status", entry.status.name()).put("visible", entry.visible)
                     .put("attempt_id", entry.attemptId)
                     .put("target", entry.match.target.name()).put("line", entry.match.line)
-                    .put("regex", entry.match.regex).put("rule", entry.match.rule));
+                    .put("regex", entry.match.regex).put("rule", entry.match.rule);
+            if (entry.match.isMassSpam()) {
+                item.put("mass_spam_reason", entry.match.massSpamReason.name());
+                if (entry.status == Status.PENDING) item.put("mass_spam_generation", entry.massSpamGeneration);
+            }
+            items.put(item);
         }
         return items;
     }
@@ -621,11 +756,15 @@ public final class WegramPrivateChatProtectionStore {
         ArrayList<HistoryEntry> entries = new ArrayList<>();
         for (int i = 0; i < items.length(); i++) {
             JSONObject data = items.getJSONObject(i);
-            Match match = new Match(Target.valueOf(data.getString("target")), data.getInt("line"),
-                    data.getBoolean("regex"), bounded(data.getString("rule"), MAX_RULE_LENGTH));
+            String reason = data.optString("mass_spam_reason", "");
+            Match match = reason.isEmpty()
+                    ? new Match(Target.valueOf(data.getString("target")), data.getInt("line"),
+                        data.getBoolean("regex"), bounded(data.getString("rule"), MAX_RULE_LENGTH))
+                    : new Match(Target.MESSAGE, 0, false, "", MassSpamReason.valueOf(reason));
             entries.add(new HistoryEntry(data.getLong("user_id"), data.getInt("message_id"), data.getInt("date"),
                     data.getString("display_name"), data.getString("username"), Action.valueOf(data.getString("action")),
-                    match, Status.valueOf(data.getString("status")), data.getBoolean("visible"), data.optLong("attempt_id")));
+                    match, Status.valueOf(data.getString("status")), data.getBoolean("visible"), data.optLong("attempt_id"),
+                    match.isMassSpam() ? data.optLong("mass_spam_generation") : 0));
         }
         return entries;
     }

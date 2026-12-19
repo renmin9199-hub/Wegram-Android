@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="WgListBackground">列表背景</string>
+    <string name="WgListBackgroundInfo">仅对本机当前账号和主题生效。聊天列表、联系人、新闻、设置和个人资料共用此背景，聊天壁纸保持不变。</string>
+    <string name="WgListBackgroundPhoto">从手机选择图片</string>
+    <string name="WgListBackgroundPreset">使用内置主题背景</string>
+    <string name="WgListBackgroundReset">恢复主题默认背景</string>
+    <string name="WgListBackgroundApply">应用</string>
+    <string name="WgListBackgroundSaved">已更新列表背景</string>
+    <string name="WgListBackgroundError">未能更新列表背景，请尝试其他不超过 24 MB 的图片。</string>
+</resources>

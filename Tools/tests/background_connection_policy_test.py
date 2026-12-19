@@ -526,6 +526,30 @@ public class BackgroundPolicyHarness {
         ApplicationLoader.foreground.onActivityStarted(new Activity());
         flush();
         check(context().foregroundStarts == 3, "later real foreground transition recovers promotion failure");
+
+        reset(false);
+        activate(1 << 9, 9);
+        Build.VERSION.SDK_INT = 33;
+        context().rejectStart = true;
+        update();
+        context().rejectStart = false;
+        setServiceEnabled(false);
+        setServiceEnabled(true);
+        flush();
+        check(context().foregroundStarts == 1, "a background settings change cannot retry a blocked start");
+        ApplicationLoader.mainInterfacePaused = false;
+        ApplicationLoader.mainInterfaceStopped = false;
+        setServiceEnabled(true);
+        flush();
+        check(context().foregroundStarts == 1, "writing an unchanged preference does not bypass the block");
+        setServiceEnabled(false);
+        flush();
+        setServiceEnabled(true);
+        flush();
+        check(context().foregroundStarts == 2, "explicit foreground re-enable retries a rejected service start");
+        setServiceEnabled(true);
+        flush();
+        check(context().foregroundStarts == 2, "an accepted start is not duplicated");
     }
 
     private static void nativeRegistration() {
@@ -620,6 +644,8 @@ public class BackgroundPolicyHarness {
         for (int account = 0; account < 10; account++) {
             check(PushListenerController.isFirebaseReady(account) == (account < 7), "current server acknowledgement is per account");
             check(isConnectionEnabled(account) == (account != 8), "Firebase readiness does not change a background-slot choice");
+            check(shouldUseNativePushConnection(account) == (account == 7 || account == 9),
+                    "only failed and rate-limited enabled accounts need the default native fallback");
         }
         check(context().foregroundStarts == 1 && context().stops == 0, "partial registration preserves one service");
         int calls = ConnectionsManager.totalCalls();
@@ -627,7 +653,8 @@ public class BackgroundPolicyHarness {
         check(ConnectionsManager.totalCalls() == calls, "repeated apply sends no duplicate native transitions");
         setConnectionEnabled(0, true);
         flush();
-        check(isConnectionEnabled(0) && PushListenerController.isFirebaseReady(0), "user connection on wins over healthy FCM");
+        check(isConnectionEnabled(0) && PushListenerController.isFirebaseReady(0) && shouldUseNativePushConnection(0),
+                "explicit native connection stays available even with healthy FCM");
         SystemClock.now += 61_000;
         PushListenerController.onFirebaseRecoveryOpportunity(); flush();
         check(FirebaseMessaging.calls == 2, "healthy current token is reused instead of requested repeatedly");
@@ -949,6 +976,17 @@ public class BackgroundPolicyHarness {
         check(oauth != null && allowsNetwork(29) && !isConnectionEnabled(29), "a matched foreground request obtains only a temporary grant");
         oauth.close();
         check(!allowsNetwork(29), "completing OAuth restores dormancy");
+        ApplicationLoader.mainInterfacePaused = true;
+        ApplicationLoader.isScreenOn = false;
+        check(acquireBubbleLease(29, 129, 1) == null, "locked bubble stays dormant");
+        ApplicationLoader.isScreenOn = true;
+        check(acquireBubbleLease(29, 128, 1) == null && acquireBubbleLease(29, 129, 2) == null,
+                "a bubble cannot resume a replacement login");
+        WorkLease bubble = acquireBubbleLease(29, 129, 1);
+        check(bubble != null && allowsNetwork(29) && !isConnectionEnabled(29) && !allowsAutomaticNetwork(29),
+                "visible bubble opens its own temporary connection without push or automatic work");
+        bubble.close();
+        check(!allowsNetwork(29), "collapsed bubble restores dormancy");
     }
 
     private static void playDoesNotUseLegacyPush() {
@@ -1101,7 +1139,8 @@ public class ConnectionsManager {
     private volatile boolean backgroundConnectionAllowed;
     private final int currentAccount;
     private final Queue<Request> pending = new ArrayDeque<>();
-    public int calls, networkChecks, cleanups;
+    public int calls, networkChecks, cleanups, partialResumes;
+    public void resumeNetworkMaybe() { if (backgroundConnectionAllowed) partialResumes++; }
     public boolean resetKeys;
     public boolean enabled;
     public String nativeRegId;
@@ -1170,6 +1209,7 @@ import org.telegram.tgnet.ConnectionsManager;
 public class PushListenerController {
     public static final int PUSH_TYPE_FIREBASE = 2, PUSH_TYPE_HUAWEI = 13;
     public @interface PushType {}
+    static class WegramPushObservation { static void stop() {} }
     private static FirebasePushState firebaseState = new FirebasePushState(UserConfig.MAX_ACCOUNT_COUNT);
     static void sendTokenStat(int account, int pushType) {}
     static void reset() {
@@ -1196,7 +1236,7 @@ class MessagesController {
     static int instances;
     private final int currentAccount;
     private boolean registeringForPush;
-    private long lastPushRegisterSendTime, pushRegistrationSerial, lastPushRegistrationGeneration, nextPushRegistrationAttempt, pushRegistrationFloodUntil;
+    private long lastPushRegisterSendTime, pushRegistrationSession, pushRegistrationSerial, lastPushRegistrationGeneration, nextPushRegistrationAttempt, pushRegistrationFloodUntil;
     private String lastPushRegistrationToken;
     private MessagesController(int account) { currentAccount = account; }
     static MessagesController getInstance(int account) {

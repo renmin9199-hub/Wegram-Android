@@ -148,6 +148,37 @@ defaultConfig.versionCode * 10 + variant.productFlavors.get(0).abiVersionCode
             finally:
                 dirty.unlink()
 
+    def test_direct_firebase_matches_approved_client_and_private_service(self):
+        from xml.etree import ElementTree as ET
+        from verify_release import check_direct_firebase
+        xml = f"""<manifest package="{PACKAGE}" xmlns:android="http://schemas.android.com/apk/res/android">
+          <application>
+            <service android:name="org.telegram.messenger.GcmPushListenerService" android:exported="false">
+              <intent-filter><action android:name="com.google.firebase.MESSAGING_EVENT"/></intent-filter>
+            </service>
+            <provider android:authorities="{PACKAGE}.firebaseinitprovider" android:exported="false"/>
+            <meta-data android:name="firebase_analytics_collection_deactivated" android:value="true"/>
+            <meta-data android:name="google_analytics_adid_collection_enabled" android:value="false"/>
+          </application></manifest>"""
+        fields = {'project_id': 'sample', 'gcm_defaultSenderId': '123', 'google_app_id': '1:123:android:decaf',
+                  'google_api_key': 'test-only'}
+        dump = ''.join(f'    resource 0x7f12000{i} string/{k}\n        () "{v}"\n'
+                       for i, (k, v) in enumerate(fields.items()))
+        fingerprint = hashlib.sha256('\n'.join([PACKAGE, *list(fields.values())[:3]]).encode()).hexdigest()
+        with patch('verify_release.DIRECT_FIREBASE_IDENTITY', fingerprint):
+            check_direct_firebase(ET.fromstring(xml), dump)
+            for value in fields.values():
+                with self.assertRaises(ValueError):
+                    check_direct_firebase(ET.fromstring(xml), dump.replace(f'"{value}"', '""'))
+            for change in [dump.replace('123', '124'), dump.replace('sample', 'other'), dump + dump]:
+                with self.assertRaises(ValueError):
+                    check_direct_firebase(ET.fromstring(xml), change)
+            for change in [xml.replace(PACKAGE, 'wrong'), xml.replace('exported="false"', 'exported="true"'),
+                           xml.replace('MESSAGING_EVENT', 'bad'), xml.replace('firebaseinitprovider', 'bad'),
+                           xml.replace('value="true"', 'value="false"')]:
+                with self.assertRaises(ValueError):
+                    check_direct_firebase(ET.fromstring(change), dump)
+
     def test_signed_website_manifest_requires_installer_private_push_and_maps(self):
         from xml.etree import ElementTree as ET
         from verify_release import check_website_manifest

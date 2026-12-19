@@ -35,7 +35,7 @@ public final class KeywordFeedbackFixture {
         EditTextBoldCursor(Context context) {}
         void setInputType(int flags) {}
         void setSingleLine(boolean singleLine) {}
-        void setTextSize(int size) {}
+        void setTextSize(int unit, float size) {}
         void setMinLines(int lines) {}
         void setMaxLines(int lines) {}
         void setGravity(int gravity) {}
@@ -285,6 +285,25 @@ public final class KeywordFeedbackFixture {
         require(screen.getVisibleDialog() != null, "keyword dialog opened");
         return screen.getVisibleDialog();
     }
+    static void switchDuringSave() {
+        bulletins.clear();
+        var backend = new Backend();
+        var screen = new WegramKeywordSettingsActivity(0, R.string.WgKeywordCurrent, false, 100, 256, backend);
+        require(screen.onFragmentCreate(), "initialize account-bound keyword page");
+        screen.onResume();
+        var add = open(screen, WegramKeywordSettingsActivity.ADD);
+        add.content.editor.setText("account zero");
+        add.positive.click();
+        screen.onPause();
+        UserConfig.selectedAccount = 29;
+        backend.finish(WegramKeywordSettingsActivity.SaveStatus.SAVED);
+        require(screen.state.words().equals(List.of("old", "kept")) && bulletins.isEmpty(),
+                "a late save cannot publish the original owner's keywords in the new account");
+        UserConfig.selectedAccount = 0;
+        screen.onResume();
+        require(screen.state.words().equals(List.of("old", "kept", "account zero")) && bulletins.isEmpty(),
+                "returning to the owner reloads saved words without replaying a stale notice");
+    }
     static void pauseDuringSave() {
         bulletins.clear();
         var backend = new Backend();
@@ -438,6 +457,7 @@ public final class KeywordFeedbackFixture {
         screen.config.session++;
         backend.finish(WegramKeywordSettingsActivity.SaveStatus.SAVED);
         require(screen.state.words().isEmpty() && bulletins.size() == 3, "retired login cannot update the screen or report success");
+        switchDuringSave();
         pauseDuringSave();
         followingSettingsInOnePage();
         System.out.println("PASS keyword editor save, pause, validation, retry, confirmation, login guards and Following settings");
@@ -523,7 +543,9 @@ def main():
     with tempfile.TemporaryDirectory(prefix="wegram-keyword-feedback-") as folder:
         fixture = Path(folder) / "KeywordFeedbackFixture.java"
         fixture.write_text(source, encoding="utf-8")
-        subprocess.run([args.javac, "-encoding", "UTF-8", "-d", folder, fixture], check=True, timeout=35)
+        typed_value = Path(folder) / "TypedValue.java"
+        typed_value.write_text("package android.util; public class TypedValue { public static final int COMPLEX_UNIT_DIP = 1; }", encoding="utf-8")
+        subprocess.run([args.javac, "-encoding", "UTF-8", "-d", folder, typed_value, fixture], check=True, timeout=35)
         subprocess.run([args.java, "-cp", folder, "KeywordFeedbackFixture"], check=True, timeout=35)
 
 

@@ -79,6 +79,7 @@ class Utilities {
     }
 }
 class BuildConfig { static boolean WEGRAM_FIREBASE_ENABLED, WEGRAM_PLAY_RELEASE; }
+class WegramPushObservation { static void stop() {} static void fcm(int slot, long time) {} }
 class BuildVars {
     static final boolean LOGS_ENABLED = false;
     static final boolean DEBUG_VERSION = false;
@@ -219,7 +220,8 @@ class ConnectionsManager {
     static String publishedToken;
     static int wakeups;
     static void onInternalPushReceived(int account) { wakeups++; }
-    void resumeNetworkMaybe() {}
+    int partialResumes;
+    void resumeNetworkMaybe() { partialResumes++; }
     static void setRegId(String token, int type, String status) { publishedToken = token; }
     final List<Registration> sent = new ArrayList<>();
     void sendRequest(Object request, Callback callback) {
@@ -289,6 +291,73 @@ public class PushRegistrationIntegrationHarness {
         later.join(5_000);
         check(!later.isAlive() && later.isInterrupted(), "interrupted callback preserves interrupt status");
         AndroidUtilities.ui.runNext();
+    }
+
+    private static void checkPendingRegistrationRecovery() {
+        BuildConfig.WEGRAM_PLAY_RELEASE = false;
+        UserConfig.selectedAccount = 0;
+        BackgroundConnectionPolicy.extraEnabled = 27;
+        for (int slot : new int[] {3, 5, 6, 7, 8, 27}) {
+            UserConfig.getInstance(slot).login(100 + slot);
+        }
+        refreshToken("direct-recovery");
+        ConnectionsManager loggedOut = ConnectionsManager.getInstance(3);
+        ConnectionsManager replaced = ConnectionsManager.getInstance(5);
+        ConnectionsManager limited = ConnectionsManager.getInstance(6);
+        ConnectionsManager ready = ConnectionsManager.getInstance(7);
+        ConnectionsManager pending = ConnectionsManager.getInstance(8);
+        ConnectionsManager sleeping = ConnectionsManager.getInstance(27);
+        for (ConnectionsManager manager : List.of(loggedOut, replaced, limited, ready, pending, sleeping)) {
+            check(manager.sent.size() == 1 && manager.partialResumes == 0,
+                    "a new registration sends one RPC without an extra network wake");
+        }
+        ConnectionsManager.Registration original = pending.sent.get(0);
+        limited.sent.get(0).fail("FLOOD_WAIT_180");
+        ready.sent.get(0).succeed();
+        drain();
+        BackgroundConnectionPolicy.extraEnabled = -1;
+        UserConfig.getInstance(3).login(0);
+        MessagesController.getInstance(3).resetRegistrationForTest();
+        PushListenerController.onAccountLoggedOut(3);
+        UserConfig.getInstance(5).login(105); // Same user, different login while an old callback is pending.
+
+        SystemClock.now += 59_999;
+        PushListenerController.registerEnabledAccounts();
+        drain();
+        check(pending.partialResumes == 0 && pending.sent.size() == 1, "no wake before the first deadline");
+        SystemClock.now++;
+        PushListenerController.onFirebaseRecoveryOpportunity();
+        drain();
+        check(pending.partialResumes == 1 && pending.sent.size() == 1 && pending.sent.get(0) == original,
+                "a recovery opportunity resumes the outstanding Direct RPC at 60 seconds");
+        check(!PushListenerController.isFirebaseReady(8) && !UserConfig.getInstance(8).registeredForPush,
+                "a partial network resume does not acknowledge a registration");
+        PushListenerController.registerEnabledAccounts();
+        drain();
+        SystemClock.now += 59_999;
+        PushListenerController.registerEnabledAccounts();
+        drain();
+        check(pending.partialResumes == 1 && pending.sent.size() == 1, "no second wake within the next minute");
+        check(ready.partialResumes == 0 && ready.sent.size() == 1 && PushListenerController.isFirebaseReady(7),
+                "a healthy account keeps its acknowledgement without a network wake");
+        check(limited.partialResumes == 0 && limited.sent.size() == 1, "resume cannot bypass a flood wait");
+        check(sleeping.partialResumes == 0 && sleeping.sent.size() == 1, "a demoted account stays asleep");
+        check(loggedOut.partialResumes == 0 && loggedOut.sent.size() == 1, "logout retires the pending registration");
+        check(replaced.partialResumes == 0 && replaced.sent.size() == 1, "do not wake an earlier login's request");
+        original.succeed();
+        drain();
+        check(PushListenerController.isFirebaseReady(8) && pending.sent.size() == 1,
+                "the original RPC can still confirm the resumed account");
+
+        BuildConfig.WEGRAM_PLAY_RELEASE = true;
+        UserConfig.getInstance(4).login(104);
+        ConnectionsManager play = ConnectionsManager.getInstance(4);
+        refreshToken("play-recovery");
+        SystemClock.now += 60_000;
+        PushListenerController.onFirebaseRecoveryOpportunity();
+        drain();
+        check(play.partialResumes == 0 && play.sent.size() == 1 && !PushListenerController.isFirebaseReady(4),
+                "Play does not use Direct's partial resume for a pending registration");
     }
 
     public static void main(String[] args) throws InterruptedException {
@@ -601,6 +670,7 @@ public class PushRegistrationIntegrationHarness {
         }
         checkIndependentCompletion(false);
         checkIndependentCompletion(true);
+        checkPendingRegistrationRecovery();
 
         System.out.println("PASS " + checks + " integration assertions using actual FCM and registration callbacks.");
     }
@@ -664,7 +734,7 @@ class PushListenerController {
     static CountDownLatch preflightForTest(JSONObject data) {
         testPayload = data;
         CountDownLatch completion = new CountDownLatch(1);
-        filterAndProcessPush("FCM", "test", 0, completion);
+        filterAndProcessPush("FCM", "test", 0, completion, SystemClock.elapsedRealtime());
         return completion;
     }
     private static JSONObject decodeRemoteMessage(String data) {

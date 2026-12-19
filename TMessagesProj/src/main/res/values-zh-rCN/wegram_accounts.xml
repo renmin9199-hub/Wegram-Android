@@ -8,4 +8,6 @@
     <string name="WgAccountSlotLimit">最多可登录30个账号。</string>
     <string name="WgBackgroundConnectionLimit">最多允许10个账号开启后台连接，请先关闭其他账号的后台连接。</string>
     <string name="WgBackgroundConnectionSaveError">无法保存后台连接设置，请重试。</string>
+    <string name="WgNativeNotificationServiceInfo">开启后会显示常驻通知，帮助 Wegram 在后台收信。关闭后系统可能冻结应用，消息可能在重新打开时才到达。</string>
+    <string name="WgNativeAccountConnectionInfo">仅控制当前账号的后台连接。关闭后账号会休眠，切回该账号时恢复同步。</string>
 </resources>

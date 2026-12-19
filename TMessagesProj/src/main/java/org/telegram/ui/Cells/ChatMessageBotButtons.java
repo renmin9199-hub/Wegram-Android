@@ -128,7 +128,7 @@ class ChatMessageBotButtons {
                         botButton.animatedEmojiDrawable = new AnimatedEmojiDrawable(AnimatedEmojiDrawable.CACHE_TYPE_MESSAGES, cell.currentAccount, emojiId);
                         botButton.animatedEmojiDrawable.addView(cell::invalidateOutbounds);
                     } else if (iconRes != 0) {
-                        botButton.iconDrawable = cell.getResources().getDrawable(iconRes);
+                        botButton.iconDrawable = cell.getResources().getDrawable(iconRes).mutate();
                         botButton.iconDrawable.setColorFilter(new PorterDuffColorFilter(0xFFFFFFFF, PorterDuff.Mode.SRC_IN));
                     }
 

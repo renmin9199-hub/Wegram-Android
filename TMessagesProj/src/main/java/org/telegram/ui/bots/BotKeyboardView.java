@@ -256,6 +256,15 @@ public class BotKeyboardView extends LinearLayout implements InAppKeyboardInsetV
                 }
             }
 
+            if (button.style != null && (button.style.bg_primary || button.style.bg_danger || button.style.bg_success)
+                    && Theme.hasWegramLinkPalette(resourcesProvider)
+                    && (resourcesProvider == null || resourcesProvider.usesAppThemeForInlineBotButtons())) {
+                // The keyboard sits over the chat input panel. Preserve the sender's fill and pressed state.
+                int panel = getThemedColor(Theme.key_chat_messagePanelBackground) | 0xff000000;
+                if (ColorUtils.calculateContrast(Color.WHITE, ColorUtils.compositeColors(color, panel)) < 4.5) {
+                    textColor = Color.BLACK;
+                }
+            }
             icon.setColorFilter(textColor);
             textView.setTextColor(textColor);
             setBackground(Theme.createSimpleSelectorRoundRectDrawable(

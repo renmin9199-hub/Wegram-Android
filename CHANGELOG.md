@@ -1,5 +1,24 @@
 # Changelog
 
+<!-- wegram-release:74429 -->
+## 13.4.6 (74429)
+
+### English
+
+- Turn on mass spam detection in Private Chat Protection to compare repeated messages and shared promotion targets across participating accounts on this device. Four different strangers within 24 hours can trigger a review of earlier matches. Each account applies its own safeguards and action settings.
+- Choose a list background for each account and theme on this device. Chats, Contacts, News, Settings and Profile share it. Your conversation wallpaper stays unchanged.
+- Improve background notifications on the website build with Firebase Cloud Messaging and retain Telegram’s native fallback. Fix notification cleanup and account switching.
+- Fix scrolling after opening an empty Unreplied tab. Connected voice and video calls clear earlier requests. Unanswered callbacks stay pending.
+- Improve forwarding receipts for failed albums and recovery after restart. Reduce resources held after viewing photos, videos and animated emoji.
+
+### 中文
+
+- 私聊防骚扰新增可选的「群发广告识别」。本机已开启的账号可联合识别重复内容和相同推广目标。24 小时内有 4 个不同陌生人命中时，会回查此前的相关消息，各账号分别按自己的保护规则和处理方式执行。
+- 可按当前账号和主题单独设置本机列表背景，聊天列表、联系人、新闻、设置和个人资料共用，聊天壁纸保持不变。
+- 官网版接入 Firebase 云消息推送，保留 Telegram 原生推送兜底。改进切换账号后的通知清理和后台收件。
+- 修复进入空「待回复」后列表可能无法滚动的问题。语音或视频通话接通后可移除此前的待回复记录，回拨未接仍保留。
+- 改进相册发送失败后的转发回执与重启恢复，减少浏览图片、视频和动态表情后的资源占用。
+
 <!-- wegram-release:74419 -->
 ## 13.4.6 (74419)
 

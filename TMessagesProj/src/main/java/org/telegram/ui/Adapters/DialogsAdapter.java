@@ -14,7 +14,6 @@ import static org.telegram.messenger.LocaleController.getString;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.graphics.PorterDuff;
-import android.graphics.PorterDuffColorFilter;
 import android.graphics.Rect;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
@@ -161,6 +160,8 @@ public class DialogsAdapter extends RecyclerListView.SelectionAdapter implements
     private boolean forceShowEmptyCell;
 
     private DialogsActivity parentFragment;
+    private final Theme.ResourcesProvider newChatHintColors = key ->
+            parentFragment == null ? Theme.getColor(key) : parentFragment.getNewChatHintColor(key);
     private boolean isTransitionSupport;
 
     private TLRPC.RequestPeerType requestPeerType;
@@ -221,6 +222,10 @@ public class DialogsAdapter extends RecyclerListView.SelectionAdapter implements
 
     public void setDialogsType(int type) {
         dialogsType = type;
+        if (type == DialogsActivity.DIALOGS_TYPE_WEGRAM_UNREPLIED) {
+            // A recycled All Chats page can still have its suggested contacts.
+            onlineContacts = null;
+        }
         notifyDataSetChanged();
     }
 
@@ -710,6 +715,22 @@ public class DialogsAdapter extends RecyclerListView.SelectionAdapter implements
 
     private static final int SLOT_SHADOW_BACKGROUND = 101;
 
+    private void applySectionShadow(View view) {
+        Drawable divider = Theme.getThemedDrawableByKey(mContext, R.drawable.greydivider, Theme.key_windowBackgroundGrayShadow);
+        CombinedDrawable background = new CombinedDrawable(new ColorDrawable(Theme.getColor(Theme.key_windowBackgroundGray)), divider);
+        background.setFullsize(true);
+        view.setBackground(background);
+        bindShadowBackground(view, divider);
+    }
+
+    private void updateNewChatHintBackground(View view) {
+        if (parentFragment != null && parentFragment.hasDialogListArtwork()) {
+            if (view.getBackground() != null) view.setBackground(null);
+        } else if (view.getBackground() == null) {
+            applySectionShadow(view);
+        }
+    }
+
     // keeps a gray CombinedDrawable(ColorDrawable, greydivider) background following the theme
     private static void bindShadowBackground(View view, Drawable shadowDrawable) {
         try {
@@ -880,11 +901,7 @@ public class DialogsAdapter extends RecyclerListView.SelectionAdapter implements
                 break;
             case VIEW_TYPE_SHADOW: {
                 view = new ShadowSectionCell(mContext);
-                Drawable drawable = Theme.getThemedDrawableByKey(mContext, R.drawable.greydivider, Theme.key_windowBackgroundGrayShadow);
-                CombinedDrawable combinedDrawable = new CombinedDrawable(new ColorDrawable(Theme.getColor(Theme.key_windowBackgroundGray)), drawable);
-                combinedDrawable.setFullsize(true);
-                view.setBackgroundDrawable(combinedDrawable);
-                bindShadowBackground(view, drawable);
+                applySectionShadow(view);
                 break;
             }
             case VIEW_TYPE_ARCHIVE_FULLSCREEN:
@@ -900,13 +917,26 @@ public class DialogsAdapter extends RecyclerListView.SelectionAdapter implements
                 break;
             }
             case VIEW_TYPE_NEW_CHAT_HINT: {
-                view = new TextInfoPrivacyCell(mContext) {
+                view = new TextInfoPrivacyCell(mContext, newChatHintColors) {
 
                     private int movement;
                     private float moveProgress;
                     private long lastUpdateTime;
                     private int originalX;
                     private int originalY;
+
+                    @Override
+                    public void updateColors() {
+                        super.updateColors();
+                        updateNewChatHintBackground(this);
+                    }
+
+                    @Override
+                    protected void onAttachedToWindow() {
+                        super.onAttachedToWindow();
+                        // Cached rows can return after a wallpaper or account switch without a rebind.
+                        ThemeBind.updateTree(this, false);
+                    }
 
                     @Override
                     protected void afterTextDraw() {
@@ -948,11 +978,6 @@ public class DialogsAdapter extends RecyclerListView.SelectionAdapter implements
                         }
                     }
                 };
-                Drawable drawable = Theme.getThemedDrawableByKey(mContext, R.drawable.greydivider, Theme.key_windowBackgroundGrayShadow);
-                CombinedDrawable combinedDrawable = new CombinedDrawable(new ColorDrawable(Theme.getColor(Theme.key_windowBackgroundGray)), drawable);
-                combinedDrawable.setFullsize(true);
-                view.setBackgroundDrawable(combinedDrawable);
-                bindShadowBackground(view, drawable);
                 break;
             }
             case VIEW_TYPE_FOLDER_UPDATE_HINT:
@@ -995,6 +1020,9 @@ public class DialogsAdapter extends RecyclerListView.SelectionAdapter implements
     }
 
     public int dialogsEmptyType() {
+        if (dialogsType == DialogsActivity.DIALOGS_TYPE_WEGRAM_UNREPLIED) {
+            return DialogsEmptyCell.TYPE_FILTER_NO_CHATS_TO_DISPLAY;
+        }
         if (isUnreadOnlyList()) {
             if (dialogsType == 0 || MessagesController.getInstance(currentAccount).isDialogsEndReached(folderId)) {
                 return DialogsEmptyCell.TYPE_FILTER_NO_UNREAD_CHATS;
@@ -1168,7 +1196,7 @@ public class DialogsAdapter extends RecyclerListView.SelectionAdapter implements
                 DialogsEmptyCell cell = (DialogsEmptyCell) holder.itemView;
                 int fromDialogsEmptyType = lastDialogsEmptyType;
                 cell.setType(lastDialogsEmptyType = dialogsEmptyType(), isOnlySelect);
-                if (dialogsType != 7 && dialogsType != 8 && lastDialogsEmptyType != DialogsEmptyCell.TYPE_FILTER_NO_UNREAD_CHATS) {
+                if (lastDialogsEmptyType == DialogsEmptyCell.TYPE_WELCOME_WITH_CONTACTS || lastDialogsEmptyType == DialogsEmptyCell.TYPE_WELCOME_NO_CONTACTS) {
                     cell.setOnUtyanAnimationEndListener(() -> parentFragment.setScrollDisabled(false));
                     cell.setOnUtyanAnimationUpdateListener(progress -> parentFragment.setContactsAlpha(progress));
                     if (!cell.isUtyanAnimationTriggered() && dialogsCount == 0) {
@@ -1186,6 +1214,9 @@ public class DialogsAdapter extends RecyclerListView.SelectionAdapter implements
                     } else if (cell.isUtyanAnimationTriggered() && lastDialogsEmptyType == DialogsEmptyCell.TYPE_WELCOME_NO_CONTACTS) {
                         cell.startUtyanExpandAnimation();
                     }
+                } else {
+                    cell.setOnUtyanAnimationEndListener(null);
+                    cell.setOnUtyanAnimationUpdateListener(null);
                 }
                 break;
             }
@@ -1267,14 +1298,14 @@ public class DialogsAdapter extends RecyclerListView.SelectionAdapter implements
             }
             case VIEW_TYPE_NEW_CHAT_HINT: {
                 TextInfoPrivacyCell cell = (TextInfoPrivacyCell) holder.itemView;
+                updateNewChatHintBackground(cell);
                 cell.setText(getString(R.string.TapOnThePencilButton));
                 if (arrowDrawable == null) {
                     arrowDrawable = mContext.getResources().getDrawable(R.drawable.arrow_newchat);
-                    arrowDrawable.setColorFilter(new PorterDuffColorFilter(Theme.getColor(Theme.key_windowBackgroundWhiteGrayText4), PorterDuff.Mode.MULTIPLY));
                 }
                 TextView textView = cell.getTextView();
                 if (textView != null) {
-                    ThemeBind.drawableColorFilter(textView, arrowDrawable, Theme.key_windowBackgroundWhiteGrayText4, PorterDuff.Mode.MULTIPLY);
+                    ThemeBind.drawableColorFilter(textView, arrowDrawable, Theme.key_windowBackgroundWhiteGrayText4, newChatHintColors, PorterDuff.Mode.MULTIPLY);
                 }
                 textView.setCompoundDrawablePadding(AndroidUtilities.dp(4));
                 textView.setCompoundDrawablesWithIntrinsicBounds(null, null, parentFragment != null && parentFragment.storiesEnabled ? null : arrowDrawable, null);
@@ -1795,7 +1826,13 @@ public class DialogsAdapter extends RecyclerListView.SelectionAdapter implements
                 || !controller.isDialogMuted(dialogId, 0, chat)) return false;
         TLRPC.Dialog dialog = controller.dialogs_dict.get(dialogId);
         if (dialog == null || dialog.unread_mentions_count > 0 || dialog.unread_reactions_count > 0
+                || dialog.unread_poll_votes_count > 0
                 || MediaDataController.getInstance(currentAccount).getDraft(dialogId, 0) != null) return false;
+        if (chat.forum) {
+            int[] counts = controller.getTopicsController().getForumUnreadCount(chat.id);
+            // Ordinary unread posts in muted topics still keep their group in place.
+            if (counts[1] > 0 || counts[2] > 0 || counts[3] > 0 || counts[4] > 0) return false;
+        }
         ArrayList<MessageObject> messages = controller.dialogMessage.get(dialogId);
         MessageObject topMessage = messages == null || messages.isEmpty() ? null : messages.get(0);
         return topMessage == null || !topMessage.isOut();
@@ -1945,7 +1982,8 @@ public class DialogsAdapter extends RecyclerListView.SelectionAdapter implements
         }
 
         boolean stopUpdate = false;
-        if (dialogsCount == 0 && forceUpdatingContacts && !unreadOnly) {
+        final boolean unreplied = dialogsType == DialogsActivity.DIALOGS_TYPE_WEGRAM_UNREPLIED;
+        if (dialogsCount == 0 && forceUpdatingContacts && !unreadOnly && !unreplied) {
             isEmpty = true;
             if (requestPeerType != null) {
                 itemInternals.add(new ItemInternal(VIEW_TYPE_REQUIRED_EMPTY));
@@ -1955,7 +1993,7 @@ public class DialogsAdapter extends RecyclerListView.SelectionAdapter implements
             itemInternals.add(new ItemInternal(VIEW_TYPE_SHADOW));
             itemInternals.add(new ItemInternal(VIEW_TYPE_HEADER));
             itemInternals.add(new ItemInternal(VIEW_TYPE_CONTACTS_FLICKER));
-        } else if (onlineContacts != null && !onlineContacts.isEmpty() && dialogsType != 7 && dialogsType != 8 && !unreadOnly) {
+        } else if (onlineContacts != null && !onlineContacts.isEmpty() && dialogsType != 7 && dialogsType != 8 && !unreadOnly && !unreplied) {
             if (dialogsCount == 0) {
                 isEmpty = true;
                 if (requestPeerType != null) {
@@ -2012,7 +2050,7 @@ public class DialogsAdapter extends RecyclerListView.SelectionAdapter implements
                 }
             }
 
-            if (communityId == 0 && !forceShowEmptyCell && dialogsType != 7 && dialogsType != 8 && !MessagesController.getInstance(currentAccount).isDialogsEndReached(folderId)) {
+            if (communityId == 0 && !forceShowEmptyCell && dialogsType != 7 && dialogsType != 8 && !unreplied && !MessagesController.getInstance(currentAccount).isDialogsEndReached(folderId)) {
                 if (dialogsCount != 0) {
                     itemInternals.add(new ItemInternal(VIEW_TYPE_FLICKER));
                 }

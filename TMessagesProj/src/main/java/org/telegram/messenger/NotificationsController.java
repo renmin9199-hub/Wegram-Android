@@ -109,6 +109,8 @@ public class NotificationsController extends BaseController implements Notificat
     public static final String EXTRA_VOICE_REPLY = "extra_voice_reply";
     public static String OTHER_NOTIFICATIONS_CHANNEL = null;
     private static final String WEGRAM_NEWS_FOLLOWING_CHANNEL = "wegram_news_following";
+    private static final String SUMMARY_TAG_PREFIX = "chelp_summary_";
+    private static final String DIALOG_TAG_PREFIX = "chelp_dialog_";
 
     private static final DispatchQueue2 notificationsQueue = new DispatchQueue2("notificationsQueue");
     private final ArrayList<MessageObject> pushMessages = new ArrayList<>();
@@ -220,8 +222,8 @@ public class NotificationsController extends BaseController implements Notificat
         notificationId = currentAccount + 1;
         notificationGroup = "messages" + (currentAccount == 0 ? "" : currentAccount);
         // Keep accounts and message summaries separate from untagged service notifications.
-        summaryNotificationTag = "chelp_summary_" + currentAccount;
-        dialogNotificationTag = "chelp_dialog_" + currentAccount;
+        summaryNotificationTag = SUMMARY_TAG_PREFIX + currentAccount;
+        dialogNotificationTag = DIALOG_TAG_PREFIX + currentAccount;
         SharedPreferences preferences = getAccountInstance().getNotificationsSettings();
         inChatSoundEnabled = preferences.getBoolean("EnableInChatSound", true);
         showBadgeNumber = preferences.getBoolean("badgeNumber", true);
@@ -506,23 +508,34 @@ public class NotificationsController extends BaseController implements Notificat
                 || !AccountNotificationScope.allowsAccount(currentAccount)) {
             return;
         }
-        String tag = wegramNewsFollowingNotificationPrefix() + owner + "_" + session + "_" + channelId;
+        String tag = wegramNewsFollowingNotificationPrefix(currentAccount) + owner + "_" + session + "_" + channelId;
         notificationManager.notify(tag, messageId, notification);
         if (getUserConfig().getLocalDataSession(owner) != session || !AccountNotificationScope.allowsAccount(currentAccount)) {
             notificationManager.cancel(tag, messageId);
         }
     }
 
-    private String wegramNewsFollowingNotificationPrefix() {
-        return WEGRAM_NEWS_FOLLOWING_CHANNEL + "_" + currentAccount + "_";
+    private static String wegramNewsFollowingNotificationPrefix(int account) {
+        return WEGRAM_NEWS_FOLLOWING_CHANNEL + "_" + account + "_";
     }
 
-    private void cancelWegramNewsFollowingNotifications() {
+    // Android keeps posted notifications across process death, while wearNotificationsIds starts empty.
+    // Sweep once on a scope change (-1), or for the slot being logged out. Never initialize a dormant slot.
+    private static void cancelPostedNotifications(int account) {
+        if (systemNotificationManager == null || account < 0 && AccountNotificationScope.isAllAccounts()) return;
         try {
-            String prefix = wegramNewsFollowingNotificationPrefix();
-            for (StatusBarNotification notification : systemNotificationManager.getActiveNotifications()) {
-                if (notification.getTag() != null && notification.getTag().startsWith(prefix)) {
-                    notificationManager.cancel(notification.getTag(), notification.getId());
+            StatusBarNotification[] active = systemNotificationManager.getActiveNotifications();
+            if (active == null || active.length == 0) return;
+            for (int slot = 0; slot < UserConfig.MAX_ACCOUNT_COUNT; slot++) {
+                if (account >= 0 ? account != slot : AccountNotificationScope.allowsAccount(slot)) continue;
+                String dialog = DIALOG_TAG_PREFIX + slot;
+                String summary = SUMMARY_TAG_PREFIX + slot;
+                String news = wegramNewsFollowingNotificationPrefix(slot);
+                for (StatusBarNotification notification : active) {
+                    String tag = notification.getTag();
+                    if (tag != null && (tag.equals(dialog) || tag.equals(summary) || tag.startsWith(news))) {
+                        notificationManager.cancel(tag, notification.getId());
+                    }
                 }
             }
         } catch (RuntimeException e) {
@@ -559,7 +572,7 @@ public class NotificationsController extends BaseController implements Notificat
         channelGroupsCreated = false;
         notificationsQueue.postRunnable(() -> {
             notificationManager.cancel("wallet_tonconnect", currentAccount);
-            cancelWegramNewsFollowingNotifications();
+            cancelPostedNotifications(currentAccount);
             openedDialogId = 0;
             openedTopicId = 0;
             total_unread_count = 0;
@@ -1241,7 +1254,7 @@ public class NotificationsController extends BaseController implements Notificat
             }
         }
 
-        if (messageObjects.isEmpty()) {
+        if (messageObjects == null || messageObjects.isEmpty()) {
             if (countDownLatch != null) {
                 countDownLatch.countDown();
             }
@@ -1250,7 +1263,7 @@ public class NotificationsController extends BaseController implements Notificat
 
         ArrayList<MessageObject> popupArrayAdd = new ArrayList<>(0);
         String popupSession = getPopupSession();
-        notificationsQueue.postRunnable(() -> {
+        notificationsQueue.postRunnable(withMessageCompletion(countDownLatch, () -> {
             boolean added = false;
             boolean edited = false;
             boolean storiesUpdated = false;
@@ -1553,10 +1566,18 @@ public class NotificationsController extends BaseController implements Notificat
             if (storiesUpdated) {
                 updateStoryPushesRunnable();
             }
-            if (countDownLatch != null) {
-                countDownLatch.countDown();
+        }));
+    }
+
+    private static Runnable withMessageCompletion(CountDownLatch latch, Runnable task) {
+        if (latch == null) return task;
+        return () -> {
+            try {
+                task.run();
+            } finally {
+                latch.countDown();
             }
-        });
+        };
     }
 
     private void appendMessage(MessageObject messageObject) {
@@ -3491,6 +3512,7 @@ public class NotificationsController extends BaseController implements Notificat
 
     public static void refreshAccountNotificationScope() {
         AndroidUtilities.executeOnUIThread(() -> {
+            notificationsQueue.postRunnable(() -> cancelPostedNotifications(-1));
             boolean popupChanged = false;
             NotificationsController badgeController = null;
             for (int account = 0; account < UserConfig.MAX_ACCOUNT_COUNT; account++) {
@@ -3538,7 +3560,6 @@ public class NotificationsController extends BaseController implements Notificat
 
     private void cancelDisplayedNotifications() {
         try {
-            cancelWegramNewsFollowingNotifications();
             notificationManager.cancel(summaryNotificationTag, notificationId);
             lastWearNotifiedMessageId.clear();
             for (int a = 0; a < wearNotificationsIds.size(); a++) {

@@ -98,6 +98,7 @@ public abstract class JobIntentService extends Service {
     interface CompatJobEngine {
         IBinder compatGetBinder();
         GenericWorkItem dequeueWork();
+        boolean hasPendingJob();
     }
 
     /**
@@ -144,6 +145,8 @@ public abstract class JobIntentService extends Service {
                         }
                     }
                 }
+            } else {
+                throw new IllegalStateException("Service did not accept work");
             }
         }
 
@@ -206,9 +209,11 @@ public abstract class JobIntentService extends Service {
         JobParameters mParams;
 
         final class WrapperWorkItem implements GenericWorkItem {
+            final JobParameters mOwner;
             final JobWorkItem mJobWork;
 
-            WrapperWorkItem(JobWorkItem jobWork) {
+            WrapperWorkItem(JobParameters owner, JobWorkItem jobWork) {
+                mOwner = owner;
                 mJobWork = jobWork;
             }
 
@@ -220,7 +225,7 @@ public abstract class JobIntentService extends Service {
             @Override
             public void complete() {
                 synchronized (mLock) {
-                    if (mParams != null) {
+                    if (mParams == mOwner) {
                         mParams.completeWork(mJobWork);
                     }
                 }
@@ -240,7 +245,9 @@ public abstract class JobIntentService extends Service {
         @Override
         public boolean onStartJob(JobParameters params) {
             if (DEBUG) Log.d(TAG, "onStartJob: " + params);
-            mParams = params;
+            synchronized (mLock) {
+                mParams = params;
+            }
             // We can now start dequeuing work!
             mService.ensureProcessorRunningLocked(false);
             return true;
@@ -249,13 +256,19 @@ public abstract class JobIntentService extends Service {
         @Override
         public boolean onStopJob(JobParameters params) {
             if (DEBUG) Log.d(TAG, "onStartJob: " + params);
-            boolean result = mService.doStopCurrentWork();
             synchronized (mLock) {
                 // Once we return, the job is stopped, so its JobParameters are no
                 // longer valid and we should not be doing anything with them.
                 mParams = null;
             }
-            return result;
+            return mService.doStopCurrentWork();
+        }
+
+        @Override
+        public boolean hasPendingJob() {
+            synchronized (mLock) {
+                return mParams != null;
+            }
         }
 
         /**
@@ -264,19 +277,23 @@ public abstract class JobIntentService extends Service {
         @Override
         public GenericWorkItem dequeueWork() {
             JobWorkItem work = null;
+            final JobParameters owner;
             synchronized (mLock) {
-                if (mParams == null) {
+                if (mParams == null || mService.mCurProcessor.isCancelled()) {
                     return null;
                 }
+                owner = mParams;
                 try {
-                    work = mParams.dequeueWork();
+                    work = owner.dequeueWork();
                 } catch (Throwable ignore) {
 
                 }
+                // An empty dequeue completes the job. A subsequent start owns new parameters.
+                if (work == null) mParams = null;
             }
             if (work != null) {
                 work.getIntent().setExtrasClassLoader(mService.getClassLoader());
-                return new JobServiceEngineImpl.WrapperWorkItem(work);
+                return new JobServiceEngineImpl.WrapperWorkItem(owner, work);
             } else {
                 return null;
             }
@@ -300,7 +317,9 @@ public abstract class JobIntentService extends Service {
         @Override
         void enqueueWork(Intent work) {
             if (DEBUG) Log.d(TAG, "Enqueueing work: " + work);
-            mJobScheduler.enqueue(mJobInfo, new JobWorkItem(work));
+            if (mJobScheduler.enqueue(mJobInfo, new JobWorkItem(work)) != JobScheduler.RESULT_SUCCESS) {
+                throw new IllegalStateException("JobScheduler did not accept work");
+            }
         }
     }
 
@@ -569,6 +588,7 @@ public abstract class JobIntentService extends Service {
 
     void ensureProcessorRunningLocked(boolean reportStarted) {
         if (mCurProcessor == null) {
+            mStopped = false;
             mCurProcessor = new CommandProcessor();
             if (mCompatWorkEnqueuer != null && reportStarted) {
                 mCompatWorkEnqueuer.serviceProcessingStarted();
@@ -595,6 +615,12 @@ public abstract class JobIntentService extends Service {
                 } else if (!mDestroyed) {
                     mCompatWorkEnqueuer.serviceProcessingFinished();
                 }
+            }
+        } else {
+            // onStartJob may have arrived between the final dequeue and this main-thread callback.
+            mCurProcessor = null;
+            if (mJobImpl != null && mJobImpl.hasPendingJob()) {
+                ensureProcessorRunningLocked(false);
             }
         }
     }

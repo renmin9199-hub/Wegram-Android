@@ -377,7 +377,7 @@ chat_compact_actionBackground=-1202702301
 chat_compact_actionText=-1
 chat_compact_actionIcon=-1
 chat_compact_botButtonText=-1
-chat_inlineBotButtonBorder=#269A673A
+chat_inlineBotButtonBorder=#26754822
 
 actionBarDefaultSearchArchivedPlaceholder=-9083309
 chat_inAudioPerfomerText=-10727354
@@ -388,8 +388,8 @@ chat_outAudioPerfomerText=-10727354
 chat_outBubbleGradient=0
 calls_callReceivedGreenIcon=-12424369
 calls_callReceivedRedIcon=-3662306
-chat_inlineBotButtonBackground=#D9F7EFE2
-chat_inlineBotButtonText=#426B4F
+chat_inlineBotButtonBackground=#80F9F2E8
+chat_inlineBotButtonText=#FF754822
 text_RedRegular=-3662306
 text_RedBold=-3662306
 chat_messagePanelSendForeground=#FFFFFF
@@ -416,6 +416,21 @@ featuredStickers_unread=#FF9A673A
 chat_emojiPanelNewTrending=#FF9A673A
 chats_archivePullDownBackground=#FF756653
 chats_archivePullDownBackgroundActive=#FF9A673A
+code_keyword=#FF873033
+code_operator=#FF205270
+code_constant=#FF49458A
+code_string=#FF195910
+code_number=#FF1D4C8A
+code_comment=#FF474E50
+code_function=#FF724119
+buttonNeutral=#FFEEECE8
+buttonNeutralText=#FF302A23
+chat_msgIvButtonDangerInText=#FF993535
+chat_msgIvButtonSuccessInText=#FF266413
+chat_msgIvButtonDefaultInlineInText=#FF1B5B88
+chat_msgIvButtonDangerOutText=#FF802C2C
+chat_msgIvButtonSuccessOutText=#FF205410
+chat_msgIvButtonDefaultInlineOutText=#FF164B71
 WPS
 ÿØÿà JFIF      ÿÛ C 	
 

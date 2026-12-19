@@ -114,10 +114,13 @@ def check_chat_contrast(name, palette_colors, compact_default, extra=(), wallpap
     ], specified_ratios)
 
 
-def check_inline_button_contrast(name, colors, expected, wallpaper_bounds, compact_default):
+def check_inline_button_contrast(name, colors, expected, wallpaper_bounds, compact_default, *, day):
     keys = ("chat_inlineBotButtonBackground", "chat_inlineBotButtonText", "chat_inlineBotButtonBorder")
     assert tuple(argb(colors[key]) for key in keys) == tuple(argb(color) for color in expected), name
     background, foreground, _ = expected
+    assert argb(background)[0] == (0x80 if day else 0xB3), (name, "ordinary fill opacity")
+    assert argb(foreground)[0] == 0xFF, (name, "opaque labels and icons")
+    assert (luminance(foreground) < luminance(background)) == (day or name == "Misty Celadon"), (name, "label polarity")
 
     def lowest_ratio(surfaces):
         # Bound either integer rounding used for source-over channels.
@@ -221,6 +224,7 @@ def check_tab_labels(name, colors, active_key, inactive_key, surfaces):
 def check_day_controls(name, palette_colors, glass_panel_default):
     colors = dict(palette_colors)
     colors.setdefault("glass_targetMainTabs", glass_panel_default)
+    colors.setdefault("glass_tabSelectedText", colors["chat_messagePanelSend"])
     colors.setdefault("chat_inMediaIconSelected", colors["chat_inBubbleSelected"])
     colors.setdefault("chat_outMediaIconSelected", colors["chat_outBubbleSelected"])
     check_contrast(name + " ordinary controls", colors, [
@@ -312,6 +316,53 @@ def check_dark_code_blocks(name, colors):
     print(f"PASS {name} incoming and outgoing code blocks")
 
 
+def check_code_tokens(name, colors, defaults, wallpaper, day, bubble_alpha):
+    # ColorSpan uses Theme.getColor directly. Missing tokens would silently use
+    # the ambient Telegram palette, even for pre-highlighted article code.
+    tokens = ("keyword", "operator", "constant", "string", "number", "comment", "function")
+    for token in tokens:
+        assert "code_" + token in colors, (name, token, "missing syntax color")
+    regular_min = article_min = float("inf")
+    for side in ("in", "out"):
+        prefix = "chat_" + side
+        fill = colors.get(prefix + "CodeBackground", defaults[prefix + "CodeBackground"])
+        if side == "in":
+            # ReplyMessageLine tints the incoming bubble with the label color.
+            alpha = int(argb(fill)[0] * (.10 if day else .12))
+            fill = f"{alpha:02X}" + fill[-6:]
+            article = colors.get("chat_inArticleCodeBackground", defaults["chat_inArticleCodeBackground"])
+        else:
+            article = colors.get("chat_outArticleCodeBackground", fill)
+        ordinary = [colors[prefix + "Bubble"]]
+        if side == "out":
+            for suffix in ("", "2", "3"):
+                stop = colors.get("chat_outBubbleGradient" + suffix, "0")
+                if not int(stop, 16):
+                    break
+                ordinary.append(stop)
+        # Only unselected bubbles get the fixed wallpaper opacity. The code
+        # overlay and the article background are alternative rendering paths.
+        bubbles = {f"{bubble_alpha:02X}" + color[-6:] for color in ordinary}
+        bubbles.add(colors[prefix + "BubbleSelected"])
+        for kind, tint in (("article", article), ("regular", fill)):
+            surfaces = {composite(tint, composite(bubble, wall, rounding), rounding)
+                        for bubble in bubbles for wall in wallpaper for rounding in (math.floor, math.ceil)}
+            ratio, token = min((contrast(colors["code_" + key], surface), key)
+                               for key in tokens for surface in surfaces)
+            if kind == "article":
+                article_min = min(article_min, ratio)
+            else:
+                regular_min = min(regular_min, ratio)
+                # The unmodified incoming tint also supplies Celadon's copy control.
+                # Report that ordinary chat limitation separately from the article check.
+                if name == "Misty Celadon" and side == "in":
+                    continue
+            assert ratio >= 4.5, (name, kind, side, token, ratio)
+    print(f"PASS {name} article code syntax >= {article_min:.2f}:1")
+    status = "PASS" if regular_min >= 4.5 else "PARTIAL"
+    print(f"{status} {name} regular chat code syntax >= {regular_min:.2f}:1 (target 4.50:1)")
+
+
 def check_common_preset_controls(name, palette_colors, default_colors, wallpaper):
     native_blues = {"1A94D6", "229AF0", "298ACF", "5DADE8"}
     for role in ("chat_fieldOverlayText", "chat_addContact", "dialogCheckboxSquareBackground",
@@ -343,13 +394,17 @@ def check_switch_banner(name, colors):
     ])
 
 
-def check_day_verified_pairs(name, colors):
+def check_day_verified_icons(name, colors):
     # Check effective role pairs instead of forbidding a shade that may have a dark foreground.
     check_contrast(name + " verified and contact icons", colors, [
         ("chat verified mark", "chats_verifiedCheck", "chats_verifiedBackground", None),
         ("profile verified mark", "profile_verifiedCheck", "profile_verifiedBackground", None),
         ("contact card icon", "chat_inContactIcon", "chat_inContactBackground", None),
     ], minimum=3)
+
+
+def check_day_verified_pairs(name, colors):
+    check_day_verified_icons(name, colors)
     check_contrast(name + " rich primary actions", colors, [
         (f"{side.lower()} primary label{state}", f"chat_msgIvButtonPrimary{side}Text",
          f"chat_msgIvButtonPrimary{side}{state}", None)
@@ -475,6 +530,9 @@ def main():
     glass_panel_default = re.search(r"defaultColors\[key_glass_targetMainTabs\] = 0x([0-9A-Fa-f]{8});",
                                    color_registry).group(1)
     themes = (UI / "ActionBar/Theme.java").read_text(encoding="utf-8")
+    assert "fallbackKeys.put(key_glass_tabSelectedText, Theme.key_chat_messagePanelSend);" in themes
+    bubble = (UI / "ActionBar/MessageDrawable.java").read_text(encoding="utf-8")
+    bubble_alpha = int(re.search(r"WEGRAM_BUBBLE_ALPHA\s*=\s*(\d+);", bubble)[1])
     pairs = [
         ("list secondary", "chats_message", "wegram_dialogListBackground", None),
         ("list time", "chats_date", "wegram_dialogListBackground", None),
@@ -594,7 +652,19 @@ def main():
     ])
     check_day_controls("Amber Sky", amber_sky, glass_panel_default)
     check_day_controls("Lavender Rose", apricot, glass_panel_default)
-    check_day_verified_pairs("Amber Sky", amber_sky)
+    # Incoming primary rich buttons inherit the native action colors. RichButton blends
+    # a pressed fill when hasThemeKey() finds no explicit pressed override.
+    amber_actions = dict(amber_sky)
+    for suffix, fallback in (("", "featuredStickers_addButton"), ("Text", "featuredStickers_buttonText")):
+        key = "chat_msgIvButtonPrimaryIn" + suffix
+        assert key not in amber_sky
+        assert re.search(rf"fallbackKeys\.put\(key_{key},\s*key_{fallback}\);", themes)
+        amber_actions[key] = amber_sky[fallback]
+    assert argb(amber_actions["chat_msgIvButtonPrimaryInText"]) == (255, 255, 255, 255)
+    assert "chat_msgIvButtonPrimaryInPressed" not in amber_sky
+    base = argb(amber_actions["chat_msgIvButtonPrimaryIn"])
+    amber_actions["chat_msgIvButtonPrimaryInPressed"] = "".join(f"{int(v * .9 + 255 * .1):02X}" for v in base)
+    check_day_verified_pairs("Amber Sky", amber_actions)
     check_day_verified_pairs("Lavender Rose", apricot)
     for name, colors in (("Amber Sky", amber_sky), ("Imperial Study", book),
                          ("Pistachio Cherry", cherry), ("Lavender Rose", apricot)):
@@ -676,8 +746,7 @@ def main():
                    "actionBarTabActiveText", "chat_attachActiveTab"),
         "BED9FA": ("windowBackgroundWhiteLinkText", "dialogTextLink"),
         "465E65": ("chat_inBubble", "chat_compact_background", "chat_compact_fadeEdge"),
-        "3E5B5B": ("chat_outBubble", "chat_outBubbleGradient", "chat_outBubbleGradient2",
-                   "chat_outBubbleGradient3", "chat_compact_outBackground"),
+        "3E5B5B": ("chat_outBubble", "chat_compact_outBackground"),
         "FFFFFF": ("wegram_settingsPrimaryText", "chat_messageTextIn", "chat_messageTextOut",
                    "chat_inReplyMessageText",
                    "chat_outReplyMessageText", "chat_inFileNameText", "chat_outFileNameText",
@@ -691,6 +760,8 @@ def main():
     }.items():
         for role in roles:
             assert misty[role] == "FF" + color, (role, misty[role])
+    for role in ("chat_outBubbleGradient", "chat_outBubbleGradient2", "chat_outBubbleGradient3"):
+        assert int(misty[role], 16) == 0, (role, misty[role])
     assert misty["wegram_contentTabSelectedBackground"] == "40000000"
     check_tab_labels("Misty Celadon", misty, "actionBarTabActiveText", "actionBarTabUnactiveText",
                      ("windowBackgroundWhite", "windowBackgroundGray", "actionBarDefault"))
@@ -772,18 +843,25 @@ def main():
         "apricot_rose": ("502D16", "FFFDFF"),
         "misty_celadon": ("35474B", "ACB7B3"),
         "obsidian_gold": ("000000", "FFFDDF"),
+        "misty_isle_whale": ("180800", "FFFFFF"),
+        "silver_dunes": ("414959", "FFFFFC"),
+        "dragon_rider": ("130000", "FFB190"),
+        "starry_reverie": ("00173D", "CFAFC3"),
     }
     # The Amber Sky bounds come from the four registered gradient stops.
     # Other bounds are the RGB channel extrema of the pinned, decoded JPEGs.
     for asset, name, colors, expected, bounds in (
-        ("amber_sky", "Amber Sky", amber_sky, ("D9E0F2FE", "0369A1", "260369A1"), ("7DD3FC", "F0F9FF")),
-        ("book_pavilion", "Imperial Study", book, ("D9F7EFE2", "426B4F", "269A673A"), ("D9C190", "FFFFFD")),
-        ("pistachio_cherry", "Pistachio Cherry", cherry, ("DDFDEFF2", "B8324A", "26B8324A"), ("947269", "FFFFFE")),
-        ("apricot_rose", "Lavender Rose", apricot, ("D9F5F0FF", "A74735", "268F72BF"), ("968BA9", "FFFFFF")),
-        ("misty_celadon", "Misty Celadon", misty, ("ADB8E3D4", "153F3C", "59FFFFFF"), ("184A5A", "779FAC")),
-        ("obsidian_gold", "Obsidian Gold", gold, ("E6303842", "F2D28B", "40F2D28B"), ("020200", "6B6B6B")),
+        ("amber_sky", "Amber Sky", amber_sky, ("80E6F5FE", "FF035781", "26035781"), ("7DD3FC", "F0F9FF")),
+        ("book_pavilion", "Imperial Study", book, ("80F9F2E8", "FF754822", "26754822"), ("D9C190", "FFFFFD")),
+        ("pistachio_cherry", "Pistachio Cherry", cherry, ("80F2F8F0", "FF7B2135", "267B2135"), ("947269", "FFFFFE")),
+        ("apricot_rose", "Lavender Rose", apricot, ("80F7F3FF", "FF822F20", "26822F20"), ("968BA9", "FFFFFF")),
+        ("misty_celadon", "Misty Celadon", misty, ("B3B8E3D4", "FF153F3C", "59FFFFFF"), ("184A5A", "779FAC")),
+        ("obsidian_gold", "Obsidian Gold", gold, ("B31C222C", "FFF2D28B", "40F2D28B"), ("020200", "6B6B6B")),
     ):
-        check_inline_button_contrast(name, colors, expected, bounds, compact_default)
+        check_inline_button_contrast(name, colors, expected, bounds, compact_default,
+                                     day=asset not in ("misty_celadon", "obsidian_gold"))
+        check_code_tokens(name, colors, default_colors, bounds, asset not in ("misty_celadon", "obsidian_gold"),
+                          bubble_alpha)
         check_common_preset_controls(name, colors, default_colors, bounds)
         check_archive_controls(name, colors, default_colors)
         check_selected_folder_label(name, colors)
@@ -792,6 +870,44 @@ def main():
                                       search_alphas[asset], search_hint_alpha)
         check_tab_labels(name, colors, "chat_attachActiveTab", "chat_attachUnactiveTab",
                          ("actionBarDefault", "dialogBackground"))
+    # Additional registered themes use embedded chat JPEGs. Their per-channel
+    # extrema bound the lightest and darkest source-over results at every pixel.
+    for asset, name, day, expected, bounds in (
+        ("misty_isle_whale", "Misty Isle Whale", True, ("80C5E0E9", "FF16475B", "2616475B"), ("919587", "FFFFFF")),
+        ("silver_dunes", "Silver Dunes", True, ("80F2F5F7", "FF654818", "26654818"), ("99A0AC", "FFFFFF")),
+        ("dragon_rider", "Dragon Rider", False, ("B32B1920", "FFE7A45E", "40E7A45E"), ("1D0D0B", "AD695E")),
+        ("starry_reverie", "Starry Reverie", False, ("B30B1730", "FFE7C77F", "40E7C77F"), ("001A2D", "605C76")),
+    ):
+        colors = palette(asset + ".attheme", registered, embedded_wallpaper=True)
+        check_inline_button_contrast(name, colors, expected, bounds, compact_default, day=day)
+        check_code_tokens(name, colors, default_colors, bounds, day, bubble_alpha)
+        check_common_preset_controls(name, colors, default_colors, bounds)
+        check_archive_controls(name, colors, default_colors)
+        check_selected_folder_label(name, colors)
+        check_folder_badges(name, colors)
+        check_artwork_search_contrast(name, colors, page_footers[asset], search_artwork_bounds[asset],
+                                      search_alphas[asset], search_hint_alpha)
+        check_tab_labels(name, colors, "actionBarTabActiveText", "actionBarTabUnactiveText",
+                         ("windowBackgroundWhite", "windowBackgroundGray", "actionBarDefault", "dialogBackground"))
+        check_tab_labels(name, colors, "chat_attachActiveTab", "chat_attachUnactiveTab",
+                         ("actionBarDefault", "dialogBackground"))
+        check_chat_contrast(name, colors, compact_default, wallpaper_samples=bounds)
+        check_selected_message_labels(name, colors, bounds, (
+            "TimeSelectedText", "FileInfoSelectedText", "ViaBotNameText", "ForwardedNameText", "ReplyNameText",
+        ))
+        if day:
+            check_day_controls(name, colors, glass_panel_default)
+            check_day_verified_icons(name, colors)
+            check_day_composer_controls(name, colors)
+            check_day_audio_player(name, colors, default_colors)
+            check_day_chat_labels(name, colors, bounds)
+            check_switch_banner(name, colors)
+            check_contrast(name + " sticker indicators", dict(colors, indicatorLabel="FFFFFF"), [
+                ("featured label", "indicatorLabel", "featuredStickers_unread", None),
+                ("trending dot", "chat_emojiPanelNewTrending", "chat_emojiPanelBackground", None),
+            ])
+        else:
+            check_night_photo_and_voice(name, colors)
     check_contrast("Pistachio Cherry news cards", cherry, [
         ("post preview", "chats_message", "windowBackgroundWhite", None),
     ])

@@ -1,0 +1,818 @@
+package org.telegram.messenger;
+
+import android.telephony.PhoneNumberUtils;
+import org.telegram.ui.Wallet.WalletEngine2;
+import org.telegram.messenger.WegramMassSpamLedger.Row;
+import java.util.*;
+import java.util.concurrent.atomic.*;
+import java.util.function.Function;
+import java.util.regex.*;
+import java.io.File;
+import java.nio.charset.StandardCharsets;
+import java.net.*;
+import java.security.*;
+import java.math.BigInteger;
+
+/** All accounts and inbox rows are synthetic. All outgoing calls terminate at the local recorder. */
+public final class SpamAcceptance {
+    // PRODUCTION
+
+    static final long A = 8000000011L, B = A + 1, X = 7200000441L;
+    static final int NOW = 1800000000;
+    static final String AD = "限时优惠活动点击领取测试礼券", OFFER = "@sampleoffers";
+    static final String KEYWORD="blocked-keyword";
+    static final Set<Integer> asleep = new HashSet<>();
+    static final List<String> deleted = new ArrayList<>();
+    static int histories, reservations;
+    static Runnable beforeNetworkResult, firstPageReceipt;
+    static boolean pauseHistoryPage;
+    static boolean failReserve;
+    static final List<HistoryEntry> receipts = new ArrayList<>();
+
+    // DATABASE
+    static int replyOnJob,rollbacks;
+    static final Bridge bridge = new Bridge(){
+        @Override public List<String[]> rows(String sql,Object... args){
+            List<String[]> result=super.rows(sql,args);
+            if(sql.equals("ROLLBACK"))rollbacks++;
+            if(replyOnJob>0 && sql.startsWith("INSERT OR IGNORE INTO j_") && --replyOnJob==0){
+                assert super.rows("SELECT id FROM rules WHERE local=''").size()==1;
+                assert super.rows("SELECT * FROM sources").size()==4;
+                injectOutgoing("manual");
+            }
+            return result;
+        }
+    };
+    static final class SystemClock {
+        static long clock;
+        static long elapsedRealtime() { return clock; }
+    }
+    static final class AndroidUtilities {
+        static void runOnUIThread(Runnable r) { r.run(); }
+    }
+    static final class ApplicationLoader {
+        static final ApplicationLoader applicationContext = new ApplicationLoader();
+        File getNoBackupFilesDir() { return new File("."); }
+        static boolean mainInterfacePaused, isScreenOn = true;
+        static boolean isNetworkOnline() {
+            if (beforeNetworkResult != null) {
+                Runnable write = beforeNetworkResult;
+                beforeNetworkResult = null;
+                write.run();
+            }
+            return true;
+        }
+    }
+    static final class Utilities {
+        interface Callback<T> { void run(T value); }
+        static final Random random = new Random(1);
+        static final Queue globalQueue = new Queue(), stageQueue = new Queue();
+        static int parseInt(String s) { return 1; }
+    }
+    static final class Queue {
+        record Task(Runnable r, long at) {}
+        final List<Task> tasks = new ArrayList<>();
+        void postRunnable(Runnable r) { postRunnable(r, 0L); }
+        void postRunnable(Runnable r, long delay) { tasks.add(new Task(r,SystemClock.clock+delay)); }
+        void cancelRunnable(Runnable r) { tasks.removeIf(task -> task.r == r); }
+        boolean one() {
+            if (tasks.isEmpty()) return false;
+            Task t = Collections.min(tasks,Comparator.comparingLong(Task::at));
+            if (t.at > SystemClock.clock) return false;
+            tasks.remove(t);
+            t.r.run();
+            return true;
+        }
+    }
+    static void run(boolean holdStage) {
+        for (int limit=0; limit<2000; ++limit) {
+            if (Utilities.globalQueue.one()) continue;
+            if (!Utilities.stageQueue.tasks.isEmpty()) {
+                if (holdStage) return;
+                assert Utilities.stageQueue.one();
+                continue;
+            }
+            if (Utilities.globalQueue.tasks.isEmpty()) return;
+            SystemClock.clock = Utilities.globalQueue.tasks.stream().mapToLong(Queue.Task::at).min().orElseThrow();
+        }
+        throw new AssertionError("unbounded retry");
+    }
+    static class UserConfig {
+        static final int MAX_ACCOUNT_COUNT=30;
+        static final Map<Integer,UserConfig> slots = new LinkedHashMap<>();
+        static int selectedAccount;
+        final long owner, session;
+        final TLRPC.User self = new TLRPC.User();
+        UserConfig(long id, long stamp) { owner=id;session=stamp;self.id=id; }
+        static int[] getActivatedAccounts(){ return slots.keySet().stream().mapToInt(x->x).toArray(); }
+        static boolean isAccountActivated(int n){return slots.containsKey(n);}
+        static UserConfig getAccountForDisplay(int n){return slots.get(n);}
+        static UserConfig getInstance(int n){return slots.get(n);}
+        TLRPC.User getCurrentUser(){return self;}
+        long getClientUserId(){return owner;}
+        String getNotificationSessionId(){return "login-"+session;}
+        long getLocalDataSession(long id){return id==owner ? session : 0;}
+        boolean runForLocalDataSession(long id,long stamp,java.util.function.BooleanSupplier run){
+            return id==owner && stamp==session && run.getAsBoolean();
+        }
+    }
+    static class BackgroundConnectionPolicy {
+        static boolean allowsAutomaticNetwork(int account){return !asleep.contains(account);}
+    }
+    enum Status {PENDING,SUCCESS,FAILED,PARTIAL}
+    enum Action {DELETE_MESSAGES,DELETE_CHAT,BLOCK_AND_DELETE_CHAT}
+    record Match(boolean target,boolean joint,boolean isMassSpam){
+        static Match massSpam(boolean target,boolean joint){ return new Match(target,joint,true); }
+    }
+    record HistoryEntry(long uid,int mid,int date,String displayName,String username,Action action,
+                        Match match,Status status,long attemptId){}
+    static final class Settings {
+        boolean enabled=true;
+        Action action=Action.DELETE_MESSAGES;
+        Set<Long> allowlist=new HashSet<>();
+    }
+    static final class Snapshot {
+        final Settings settings = new Settings();
+        final int enabledAt=NOW-100, massSpamEnabledAt=NOW-100;
+        final long owner,session;
+        long revision=1,massSpamGeneration=1;
+        boolean mass=true,keyword;
+        Snapshot(UserConfig c){owner=c.owner;session=c.session;}
+        boolean massSpamActive(){return settings.enabled && mass;}
+        Action massSpamAction(){return settings.action;}
+        Match match(String name,String username,String body,List<String> links){
+            return keyword && KEYWORD.equals(body)?new Match(false,false,false):null;
+        }
+        boolean wasHandledSuccessfully(long p,int m){return false;}
+        boolean blocksAttempt(long p,int m){return false;}
+        HistoryEntry receipt(long p,int m){return null;}
+        boolean hasRules(){return keyword || massSpamActive();}
+    }
+    static final Snapshot[] policyBySlot = new Snapshot[30];
+    static Snapshot cached(int a){return policyBySlot[a];}
+    static Snapshot readForProcessing(int a,long owner,long session) {
+        Snapshot p=cached(a);
+        return p!=null && p.owner==owner && p.session==session ? p:null;
+    }
+    static void begin(int a,long o,long s,long revision, HistoryEntry h,Utilities.Callback<Boolean> done) {
+        reservations++;
+        done.run(!failReserve && readForProcessing(a,o,s)!=null && revision==cached(a).revision);
+    }
+    static void record(int a,long o,long s,HistoryEntry h){receipts.add(h);}
+    static final class ContactsController {
+        static ContactsController getInstance(int a){return new ContactsController();}
+        boolean isContact(long id){return false;}
+        static String formatName(String first,String last){return "test";}
+    }
+    static final class UserObject {
+        static String getPublicUsername(TLRPC.User u){return null;}
+        static boolean isUserSelf(TLRPC.User u){return false;}
+        static boolean isDeleted(TLRPC.User u){return u.deleted;}
+    }
+    static final class PrivateChatProtectionInboxEntry {
+        final long peer,sequence;
+        final int messageId;
+        final TLRPC.Message message;
+        final TLRPC.User user;
+        PrivateChatProtectionInboxEntry(long p,int id,String body) {
+            peer=p;messageId=id;sequence=id;
+            message=msg(p,id,body);
+            user=new TLRPC.User(); user.id=p;user.access_hash=id;
+        }
+    }
+    static final class MessagesStorage {
+        static final MessagesStorage[] slots=new MessagesStorage[30];
+        static MessagesStorage getInstance(int a){return slots[a];}
+        static MessagesStorage getInstanceIfCreated(int a){return slots[a];}
+        static final class PrivateChatProtectionCheck {
+            int bound;
+            boolean needsFullHistory;
+            final ArrayList<Integer> unresolvedOutgoing = new ArrayList<>();
+        }
+        final int account;
+        final Map<Integer,PrivateChatProtectionInboxEntry> inbox=new LinkedHashMap<>(), rows=new LinkedHashMap<>();
+        final Map<Long,List<TLRPC.Message>> remote=new HashMap<>();
+        boolean corrupt,complete;
+        MessagesStorage(int a){account=a;}
+        Queue worker=Utilities.globalQueue;
+        int boundReads;
+        Runnable afterRemoval,afterGoneRead;
+        Queue getStorageQueue(){return worker;}
+        void loadPrivateChatProtectionPage(long o,long s,int date,long cursor,int n,Utilities.Callback<List<PrivateChatProtectionInboxEntry>> cb){
+            cb.run(inbox.values().stream().filter(x->x.sequence>cursor).limit(n).toList());
+        }
+        void acknowledgePrivateChatProtection(long o,long s,long seq){inbox.remove((int)seq);}
+        void acknowledgePrivateChatProtection(long o,long s,List<Long> ids){ids.forEach(x->inbox.remove(x.intValue()));}
+        void capturePrivateChatProtection(long o,long s,int date,List<TLRPC.Message> in,Utilities.Callback<Boolean> cb){throw new AssertionError();}
+        void discardPrivateChatProtectionInboxWhenDisabled(long o,long s){inbox.clear();}
+        PrivateChatProtectionInboxEntry readMassSpamEntry(long o,long s,long p,int id){
+            var row=rows.get(id);
+            return !corrupt && readForProcessing(account,o,s)!=null && row!=null && row.peer==p?row:null;
+        }
+        PrivateChatProtectionCheck readPrivateChatProtectionBound(long o,long s,long p,int id,int edit,boolean whole,Set<Integer> proof){
+            boundReads++;
+            var row=readMassSpamEntry(o,s,p,id);
+            if (row==null || row.message.edit_date!=edit) return null;
+            var check=new PrivateChatProtectionCheck();
+            check.bound=id;
+            check.needsFullHistory=remote.containsKey(p) && proof==null;
+            return check;
+        }
+        boolean canDeleteMassSpamDialog(long o,long s,long p, Set<Integer> ids){return complete;}
+        final Set<Long> removedDialogs=new HashSet<>();
+        boolean removalFailed;
+        boolean massSpamDialogGone(long o,long s,long p){
+            boolean gone=readForProcessing(account,o,s)!=null && removedDialogs.contains(p);
+            if(afterGoneRead!=null){
+                Runnable next=afterGoneRead;
+                afterGoneRead=null;
+                next.run();
+            }
+            return gone;
+        }
+        void deleteAcknowledgedProtectedDialogIfUnchanged(long o,long s,long p,int id){
+            if(!removalFailed)removedDialogs.add(p);
+        }
+        void checkDeletedPrivateDialogRemoved(long p,Utilities.Callback<Boolean> cb){
+            cb.run(removedDialogs.contains(p));
+            if(afterRemoval!=null){
+                Runnable next=afterRemoval;
+                afterRemoval=null;
+                next.run();
+            }
+        }
+        void reconcileWegramUnrepliedDeletedMessage(long o,long s,long p,int id){}
+        void removeEmptyMassSpamDialog(long o,long s,long p,int id,Utilities.Callback<Boolean> cb){}
+    }
+
+    static class TLObject {}
+    static final class TLRPC {
+        // TL
+        static class TL_message extends Message {}
+        static class TL_messageService extends Message {}
+        static class TL_messageEmpty extends Message {}
+        static class TL_peerUser extends Peer {}
+        static class TL_userEmpty extends User {}
+        static class Dialog { Object draft; }
+        static class TL_draftMessageEmpty {}
+        static class InputPeer { long id; }
+        static class messages_Messages extends TLObject {
+            List<Message> messages = new ArrayList<>();
+            boolean inexact;
+            int count;
+        }
+        static class TL_messages_messages extends messages_Messages {}
+        static class TL_messages_messagesSlice extends messages_Messages {}
+        static class TL_messages_getMessages extends TLObject { List<Integer> id=new ArrayList<>(); }
+        static class TL_messages_getHistory extends TLObject { InputPeer peer; int limit; }
+        static class TL_messages_deleteMessages extends TLObject { List<Integer> id=new ArrayList<>();boolean revoke; }
+        static class TL_messages_deleteHistory extends TLObject {InputPeer peer;int max_id;}
+        static class TL_messages_affectedMessages extends TLObject {int pts,pts_count;}
+        static class TL_messages_affectedHistory extends TLObject {int pts,pts_count,offset;}
+        static class TL_contacts_block extends TLObject { InputPeer id; }
+        static class TL_boolTrue extends TLObject {}
+        static class TL_boolFalse extends TLObject {}
+    }
+    static class MessageObject {
+        TLRPC.Message messageOwner;
+        static long getDialogId(TLRPC.Message m){return m.peer_id.user_id;}
+        boolean isFcmMessage(){return false;}
+        int getId(){return 0;}
+    }
+    static final class MessagesController {
+        final int account;
+        MessagesController(int a){account=a;}
+        static MessagesController getInstance(int a){return new MessagesController(a);}
+        Map<Long,TLRPC.Dialog> dialogs_dict=new HashMap<>();
+        static boolean isSupportUser(TLRPC.User u){return false;}
+        TLRPC.User getUser(long id){return null;}
+        static TLRPC.InputPeer getInputPeer(TLRPC.User u){TLRPC.InputPeer peer=new TLRPC.InputPeer();peer.id=u.id;return peer;}
+        static TLObject makeDeleteHistoryRequest(TLRPC.InputPeer p,int max,boolean clear,boolean revoke){
+            assert !revoke;var msg=new TLRPC.TL_messages_deleteHistory();msg.peer=p;msg.max_id=max;return msg;
+        }
+        void processNewDifferenceParams(int seq,int pts,int date,int count){}
+        void deleteMessages(ArrayList<Integer> ids,Object o,Object e,long p,int m,boolean revoke,int z,boolean local){assert !revoke && local;}
+        void applyAcknowledgedDeletedPrivateDialogRemoval(long p,int i){}
+        void applyAcknowledgedPeerBlock(long p){}
+    }
+    static final class WegramUnreplied {
+        static void observeBatch(int a,long o,long s,List<TLRPC.Message> messages,boolean full){}
+        static void messageRemoved(int a,long o,long s,long p,int id){}
+        static void historyRemoved(int a,long o,long s,long p,int id){}
+    }
+    static class LongSparseArray<T>{void put(long id,T row){}}
+    static class NotificationsController {
+        static NotificationsController getInstance(int a){return new NotificationsController();}
+        void removeDeletedMessagesFromNotifications(LongSparseArray<ArrayList<Integer>> map,boolean scheduled){}
+    }
+    static final class SendMessagesHelper {
+        static SendMessagesHelper getInstance(int a){return new SendMessagesHelper();}
+        boolean isSendingMessageIdDialog(long p){return false;}
+        boolean isUploadingMessageIdDialog(long p){return false;}
+    }
+    static final class MediaDataController {
+        static MediaDataController getInstance(int a){return new MediaDataController();}
+        Object getOneThreadDraft(long p){return null;}
+        Object getDraftVoice(long p,int t){return null;}
+    }
+    static class ConnectionsManager {
+        static final int RequestFlagFailOnServerErrors=1,DEFAULT_DATACENTER_ID=0,ConnectionTypeGeneric=1;
+        final int account;
+        ConnectionsManager(int a){account=a;}
+        static ConnectionsManager getInstanceIfCreated(int a){return new ConnectionsManager(a);}
+        int getCurrentTime(){return NOW;}
+        void cancelRequest(int token,boolean notify){}
+        interface Reply{void run(TLObject result,Failure error);}
+        static class Failure{int code;String text;}
+        int sendRequestSync(TLObject req,Reply cb,Object quick,Object write,int flags,int dc,int type,boolean immediate){
+            assert !asleep.contains(account) && account==UserConfig.selectedAccount;
+            MessagesStorage store=MessagesStorage.slots[account];
+            if(req instanceof TLRPC.TL_messages_getHistory request){
+                histories++;
+                var history = new TLRPC.TL_messages_messages();
+                history.messages.addAll(store.remote.get(request.peer.id));
+                cb.run(history,null);
+            }else if(req instanceof TLRPC.TL_messages_deleteMessages request){
+                assert !request.revoke && request.id.size()==1;
+                int id=request.id.get(0);
+                assert store.rows.containsKey(id);
+                deleted.add(account+":"+id);
+                cb.run(new TLRPC.TL_messages_affectedMessages(),null);
+            }else if(req instanceof TLRPC.TL_messages_deleteHistory request){
+                deleted.add(account+":chat:"+request.max_id);
+                var history = new TLRPC.TL_messages_affectedHistory();
+                if (pauseHistoryPage) {
+                    pauseHistoryPage = false;
+                    history.offset = 1;
+                    firstPageReceipt = () -> cb.run(history,null);
+                } else cb.run(history,null);
+            }else if(req instanceof TLRPC.TL_contacts_block request){
+                assert cached(account).keyword && cached(account).settings.action==Action.BLOCK_AND_DELETE_CHAT;
+                deleted.add(account+":block:"+request.id.id);
+                cb.run(new TLRPC.TL_boolTrue(),null);
+            }else throw new AssertionError("Unexpected RPC type "+req.getClass());
+            return 1;
+        }
+    }
+    static TLRPC.Message msg(long id,int mid,String text){
+        var m=new TLRPC.TL_message();
+        m.peer_id=new TLRPC.TL_peerUser(); m.peer_id.user_id=id;
+        m.id=mid;m.date=NOW;m.message=text;
+        return m;
+    }
+    static void select(int a){
+        UserConfig.selectedAccount=a;
+        WegramPrivateChatProtection.onForegroundAccountChanged();
+    }
+    static void login(int a,long uid,long session){
+        UserConfig config=new UserConfig(uid,session);
+        UserConfig.slots.put(a,config);
+        policyBySlot[a]=new Snapshot(config);
+        MessagesStorage.slots[a]=new MessagesStorage(a);
+        WegramMassSpam.changed(a,policyBySlot[a]);
+    }
+    static void reset(){
+        run(false);
+        ApplicationLoader.mainInterfacePaused=true;
+        WegramPrivateChatProtection.onForegroundAccountChanged();
+        run(false);
+        WegramMassSpam.reset();
+        bridge.exec("@new");
+        UserConfig.slots.clear();
+        asleep.clear();deleted.clear();receipts.clear();
+        histories=reservations=0;failReserve=false;
+        login(0,A,1);login(29,B,1);
+        UserConfig.getInstance(0).self.username="MyMain";
+        UserConfig.getInstance(29).self.usernames.add(new TLRPC.TL_username("MyAlias"));
+        ApplicationLoader.mainInterfacePaused=false;
+        select(0);run(false);
+    }
+    static PrivateChatProtectionInboxEntry inbox(int a,int mid,long sender,String text) {
+        var e=new PrivateChatProtectionInboxEntry(sender,mid,text);
+        var s=MessagesStorage.slots[a];
+        s.rows.put(mid,e); s.inbox.put(mid,e);
+        WegramPrivateChatProtection.observe(a,List.of(e.message),true,true);
+        return e;
+    }
+    static void hit(int a,int mid,long sender,String text){inbox(a,mid,sender,text);run(false);}
+    static void firstThree(){
+        for (int i=0;i<3;i++)hit(0,i+1,X+i,AD);
+        assert deleted.isEmpty();
+    }
+    static void expect(String... refs){
+        assert deleted.size()==refs.length && new HashSet<>(deleted).equals(Set.of(refs))
+                : "expected "+List.of(refs)+" got "+deleted;
+    }
+    static void checkTargets(){
+        reset();firstThree();hit(0,4,X+3,AD);
+        expect("0:1","0:2","0:3","0:4");
+        assert receipts.size()==4;
+        reset();
+        hit(0,1,X,"A "+OFFER);
+        hit(0,2,X+1,"B https://t.me/SAMPLEOFFERS");
+        hit(0,3,X+2,"C tg://resolve?domain=sampleoffers");
+        hit(0,4,X+3,"D t.me/unrelated");expect();
+        hit(0,5,X+4,"E t.me/sampleoffers");
+        expect("0:1","0:2","0:3","0:5");
+        assert receipts.stream().allMatch(r->r.match.target && !r.match.joint);
+        System.err.println("PASS 01,02 exact campaign and target variants retroactively queue exactly four local message removals");
+    }
+    static void checkAcross(){
+        reset();
+        login(9,B+1,1);login(18,B+2,1);
+        for(int a:new int[]{0,9,18,29})hit(a,1,X,AD);
+        hit(0,2,X,AD);hit(0,3,X+1,AD);hit(29,2,X+2,AD);
+        expect();
+        hit(29,3,X+3,AD);
+        expect("0:1","0:2","0:3");
+        cached(29).settings.action=Action.DELETE_CHAT;
+        MessagesStorage.slots[29].complete=true;
+        for(int a:new int[]{29,9,18}){select(a);run(false);}
+        expect("0:1","0:2","0:3","29:chat:1","29:chat:2","29:chat:3","9:1","18:1");
+        assert receipts.stream().allMatch(r->r.match.joint);
+        System.err.println("PASS 03,07 four recipients of one sender count once, fourth distinct sender promotes all, local recipient action on activation");
+    }
+    static void checkProtected(){
+        reset();firstThree();
+        hit(0,4,B,AD);
+        expect();
+        hit(0,5,X+4,AD);
+        expect("0:1","0:2","0:3","0:5");
+        reset();
+        for(int i=0;i<5;i++){
+            hit(0,10+i,X+i,"Hi @MyMain "+i);
+            hit(0,20+i,X+i,"你好 https://t.me/MyAlias "+i);
+            hit(0,30+i,X+i,"联络本人 " + A);
+        }
+        expect();
+        reset();firstThree();
+        cached(29).settings.allowlist.add(X);
+        hit(29,11,X,AD);
+        inbox(29,12,X+1,AD).user.contact=true;run(false);
+        inbox(29,13,X+2,AD).user.mutual_contact=true;run(false);
+        hit(29,14,X+3,AD);
+        expect("0:1","0:2","0:3");
+        select(29);run(false);
+        expect("0:1","0:2","0:3","29:14");
+        System.err.println("PASS 04,05 local sender, self aliases, contacts, mutual contacts, per-recipient allowlist");
+    }
+    static void checkHistory(){
+        for(String kind:List.of("manual","business","away","empty","missing","wrong-peer","unknown")){
+            reset();
+            firstThree();
+            var row=inbox(0,4,X+3,AD);
+            TLRPC.Message response=msg(X+3,5,"reply");
+            response.out=true;response.via_business_bot_id=kind.equals("business")?908:0;
+            response.offline=kind.equals("away") || kind.equals("missing") || kind.equals("wrong-peer");
+            response.legacy=kind.equals("unknown");
+            var list=new ArrayList<TLRPC.Message>();
+            if(!kind.equals("missing")&&!kind.equals("empty"))
+                list.add(kind.equals("wrong-peer")?msg(X+11,4,AD):row.message);
+            if(!kind.equals("empty"))list.add(response);
+            MessagesStorage.slots[0].remote.put(X+3,list);
+            run(false);
+            assert histories>0 : kind;
+            if(kind.equals("business")||kind.equals("away"))expect("0:1","0:2","0:3","0:4");
+            else expect();
+        }
+        System.err.println("PASS 05,06,11 real history classifier protects manual replies and fails closed on missing, wrong or uncertain evidence");
+    }
+    static void checkNoise(){
+        reset();int id=0;
+        for(String s:List.of("你好","在吗","hi","Hello there","你好，请问你在吗？","How are you?",
+            "订单编号 123456789","验证码：12345678","请发一下报价","明天几点发货","请问还有货吗")){
+            for(int who=0;who<4;who++)hit(0,++id,X+who,s);
+            assert deleted.isEmpty() : s;
+        }
+        for(int who=0;who<4;who++)hit(0,++id,X+who,"请查询我的订单号 "+(83740+who));
+        expect();
+        for(String body:List.of("您好，请问这款产品有现货吗", "你好，请问这个商品还有库存吗？",
+                "您好，請問這款產品有現貨嗎？", "请问这款产品多少钱？", "您好，请问这款商品价格是多少？",
+                "您好，请问这个什么时候可以发货？", "Hello, is this product in stock?",
+                "Do you have this item in stock?", "How much is this item?", "What's the price of this product?",
+                "May I ask when you can ship this order?", "When will it be shipped, please?")){
+            reset();
+            for(int who=0;who<4;who++)hit(0,who+1,X+who,body);
+            assert bridge.rows("SELECT k FROM evidence").isEmpty():body;
+            expect();
+        }
+        reset();
+        for(int who=0;who<4;who++)hit(0,who+1,X+who,"您好，请问这款产品有现货吗？领取限时优惠");
+        expect("0:1","0:2","0:3","0:4");
+        reset();
+        for(int who=0;who<4;who++)hit(0,who+1,X+who,"Is this item in stock? Join now for free!");
+        expect("0:1","0:2","0:3","0:4");
+        reset();
+        int n=0;
+        for(String body:List.of("您好，请问这款产品有现货吗？","How much is this item?",
+                "你好，请问什么时候可以发货？","Hello, when can you ship this order?")){
+            var item=inbox(0,n+1,X+n,body);
+            var link=new TLRPC.TL_messageEntityTextUrl();
+            link.offset=0;link.length=body.length();link.url="https://t.me/sampleoffers";
+            item.message.entities.add(link);n++;
+            run(false);
+        }
+        expect("0:1","0:2","0:3","0:4");
+        assert receipts.stream().allMatch(r->r.match.target);
+        System.err.println("PASS 08 twelve independent stock, price and dispatch questions, Chinese and English promotional suffixes, shared hidden promotion");
+        System.err.println("PASS 08 common short messages, common greetings, order IDs and verification codes");
+    }
+    static void checkInterruption(){
+        for(String kind:List.of("disable","rotate","switch","sleep","allow","contact","reset","logout","offline")){
+            reset();firstThree();
+            var hit=inbox(0,4,X+3,AD);
+            run(true);
+            assert !Utilities.stageQueue.tasks.isEmpty() && reservations==1 : kind;
+            switch(kind){
+                case "disable" -> {
+                    cached(0).mass=false;cached(0).revision++;
+                    WegramPrivateChatProtection.onPolicyChanged(0);
+                }
+                case "rotate" -> login(0,A,2);
+                case "switch" -> select(29);
+                case "sleep" -> asleep.add(0);
+                case "allow" -> cached(0).settings.allowlist=Set.of(X,X+1,X+2,X+3);
+                case "contact" -> MessagesStorage.slots[0].rows.values().forEach(t->t.user.contact=true);
+                case "reset" -> {MessagesStorage.slots[0].corrupt=true;WegramMassSpam.reset();}
+                case "logout" -> login(0,B+7,2);
+                case "offline" -> ApplicationLoader.mainInterfacePaused=true;
+            }
+            run(false);expect();
+        }
+        reset();firstThree();failReserve=true;hit(0,4,X+3,AD);expect();
+        reset();firstThree();
+        bridge.failOnJob=2;
+        inbox(0,4,X+3,AD);
+        run(true);
+        assert deleted.isEmpty();
+        System.err.println("PASS 09,10,11 staged final RPC veto, slot reuse, disabled policy, reservation failure and authority loss");
+    }
+
+    // A compact outgoing row makes the next local bound check require the full history.
+    // Authenticated automatic replies are already classified locally by MessagesStorage.
+    static void injectOutgoing(String kind){
+        int account=kind.equals("other-account")?29:0;
+        long peer=kind.equals("other-peer")?X+10:X;
+        var store=MessagesStorage.slots[account];
+        var reply=msg(peer,12,"response");
+        reply.out=true;
+        reply.offline=kind.equals("welcome");
+        reply.via_business_bot_id=kind.equals("business")?199:0;
+        WegramPrivateChatProtection.beforePrivateMessageWrite(account,List.of(reply));
+        store.removedDialogs.remove(peer);
+        if(!reply.offline && reply.via_business_bot_id==0){
+            var history=new ArrayList<TLRPC.Message>();
+            for(var row:store.rows.values())if(row.peer==peer)history.add(row.message);
+            history.add(reply);
+            store.remote.put(peer,history);
+        }
+        WegramPrivateChatProtection.observe(account,List.of(reply),true,true);
+    }
+
+    static void checkJointReviewRace(){
+        for(String kind:List.of("other-peer","other-account","welcome","business","early","manual")){
+            reset();firstThree();
+            if(kind.equals("early"))injectOutgoing(kind);
+            var first=MessagesStorage.slots[0];
+            var last=MessagesStorage.slots[29];
+            int prior=first.boundReads;
+            // Let the fourth sender pass initial background collection. Leave this
+            // recipient's second storage read queued while the first three finish.
+            Queue held=last.worker=new Queue();
+            inbox(29,4,X+3,AD);
+            run(false);
+            assert held.one() : "missing initial storage check";
+            run(false);
+            assert first.boundReads==prior+3 && held.tasks.size()==1 : "not between review callbacks";
+            assert bridge.rows("SELECT * FROM rules").isEmpty() && reservations==0;
+            if(!kind.equals("early"))injectOutgoing(kind);
+            last.worker=Utilities.globalQueue;
+            assert held.one() && held.tasks.isEmpty();
+            run(false);
+            select(29);run(false);
+            boolean protectedVote=kind.equals("manual")||kind.equals("early");
+            if(protectedVote){
+                assert bridge.rows("SELECT * FROM rules").isEmpty() : kind+" stale vote created a rule: "+deleted;
+                assert reservations==0 : "protected vote authorized a reservation";
+                expect();
+                // The three eligible votes must still count towards a later true fourth sender.
+                select(0);run(false);
+                hit(0,5,X+4,AD);
+                select(29);run(false);
+                expect("0:2","0:3","29:4","0:5");
+            }else{
+                expect("0:1","0:2","0:3","29:4");
+            }
+            assert bridge.rows("SELECT id FROM rules WHERE local=''").size()==1 : kind;
+            assert bridge.rows("SELECT * FROM sources").size()==4 : kind;
+        }
+        System.err.println("PASS joint review excludes replies between recipient callbacks and retains unrelated votes");
+    }
+
+    static void checkJointCommitRace(){
+        reset();firstThree();
+        int before=rollbacks;
+        // Wait until both recipients' job rows have reached SQLite, still inside promote().
+        replyOnJob=4;
+        hit(29,4,X+3,AD);
+        assert replyOnJob==0 : "injection did not reach the final job write";
+        assert rollbacks==before+1 : "stale review committed";
+        assert bridge.rows("SELECT * FROM rules").isEmpty();
+        assert bridge.rows("SELECT * FROM sources").isEmpty();
+        var recipients=bridge.rows("SELECT scope FROM members");
+        assert recipients.size()==2;
+        for(String[] row:recipients)assert bridge.rows("SELECT * FROM j_"+row[0]).isEmpty();
+        assert reservations==0;
+        expect();
+        select(29);run(false);
+        expect();
+        // A later eligible fourth sender must still be able to activate the original three.
+        hit(29,5,X+4,AD);
+        select(0);run(false);
+        expect("0:2","0:3","29:4","29:5");
+        System.err.println("PASS late manual reply rolls back both recipients' jobs and rule before commit");
+    }
+
+    static void checkReverseJointReview(){
+        reset();firstThree();
+        // Complete the fourth sender's review before releasing the first recipient.
+        var first=MessagesStorage.slots[0];
+        var last=MessagesStorage.slots[29];
+        int prior=last.boundReads;
+        Queue held=first.worker=new Queue();
+        inbox(29,4,X+3,AD);run(false);
+        assert held.tasks.size()==1 && last.boundReads>=prior+2;
+        var reply=msg(X+3,12,"response");reply.out=true;
+        WegramPrivateChatProtection.beforePrivateMessageWrite(29,List.of(reply));
+        last.remote.put(X+3,List.of(last.rows.get(4).message,reply));
+        WegramPrivateChatProtection.observe(29,List.of(reply),true,true);
+        first.worker=Utilities.globalQueue;
+        assert held.one() && held.tasks.isEmpty();
+        run(false);select(29);run(false);
+        assert bridge.rows("SELECT * FROM rules").isEmpty() && reservations==0;
+        expect();
+        select(0);run(false);
+        hit(0,5,X+4,AD);select(29);run(false);
+        expect("0:1","0:2","0:3","0:5");
+        assert bridge.rows("SELECT * FROM sources").size()==4;
+        System.err.println("PASS reverse recipient completion excludes the protected fourth sender");
+    }
+
+    static void pauseKeywordAction(Action action){
+        reset();
+        Snapshot policy=cached(0);
+        policy.mass=false;
+        policy.keyword=true;
+        policy.settings.action=action;
+        WegramPrivateChatProtection.onPolicyChanged(0);
+        run(false);
+        inbox(0,1,X,KEYWORD);
+        run(true);
+        assert reservations==1 && !Utilities.stageQueue.tasks.isEmpty() && histories==0;
+        expect();
+    }
+
+    static void checkKeywordHandoff(){
+        for(Action action:List.of(Action.DELETE_MESSAGES,Action.BLOCK_AND_DELETE_CHAT)){
+            pauseKeywordAction(action);
+            beforeNetworkResult=()->injectOutgoing("manual");
+            assert Utilities.stageQueue.one() && beforeNetworkResult==null;
+            run(false);
+            expect();
+        }
+        System.err.println("PASS manual write during the last connectivity probe vetoes keyword deletion");
+    }
+
+    static void checkKeywordPages(){
+        for(String scenario:List.of("control","manual","timeout","switch","new-login")){
+            pauseKeywordAction(Action.BLOCK_AND_DELETE_CHAT);
+            pauseHistoryPage=true;
+            assert Utilities.stageQueue.one() && firstPageReceipt!=null;
+            expect("0:chat:1");
+            if(scenario.equals("timeout"))run(false);
+            if(scenario.equals("switch"))select(29);
+            if(scenario.equals("new-login")){login(0,A+100,2);select(0);}
+            if(scenario.equals("manual")||scenario.equals("timeout"))injectOutgoing("manual");
+            // Duplicate completion cannot cause a second page to be dispatched twice.
+            firstPageReceipt.run();firstPageReceipt.run();firstPageReceipt=null;
+            run(false);
+            if(scenario.equals("control")){
+                assert deleted.equals(List.of("0:chat:1","0:chat:1","0:block:"+X));
+                assert receipts.size()==1 && receipts.get(0).status==Status.SUCCESS;
+            }else{
+                expect("0:chat:1");
+                if(scenario.equals("new-login"))assert receipts.isEmpty();
+                else assert receipts.get(receipts.size()-1).status==Status.PARTIAL;
+                if(scenario.equals("timeout"))assert receipts.get(0).status==Status.PENDING;
+            }
+        }
+        System.err.println("PASS history pagination, manual reply, duplicate and late receipts, account and session changes");
+    }
+
+    static void checkKeywordRace(Action action, boolean afterDeletion){
+        List<String> kinds=afterDeletion
+            ?List.of("other-peer","other-account","manual","after-last-read","incomplete","reappeared","welcome","business")
+            :action==Action.DELETE_MESSAGES
+                ?List.of("other-peer","other-account","welcome","business","manual")
+                :List.of("other-peer","other-account","manual");
+        for(String kind:kinds){
+            pauseKeywordAction(action);
+            if(afterDeletion){
+                // Once deletion has been acknowledged the peer may have a new
+                // conversation before the follow-up contacts.block call.
+                var store=MessagesStorage.slots[0];
+                if(kind.equals("incomplete"))store.removalFailed=true;
+                else if(kind.equals("reappeared"))store.afterRemoval=()->store.removedDialogs.remove(X);
+                else if(kind.equals("after-last-read"))store.afterGoneRead=()->injectOutgoing("manual");
+                else store.afterRemoval=()->injectOutgoing(kind);
+            }else{
+                injectOutgoing(kind);
+            }
+            run(false);
+            assert MessagesStorage.slots[0].afterRemoval==null && MessagesStorage.slots[0].afterGoneRead==null : kind;
+            if(afterDeletion && !kind.equals("other-peer") && !kind.equals("other-account")){
+                expect("0:chat:1");
+                assert receipts.size()==1 && receipts.get(0).status==Status.PARTIAL : kind;
+            }else if(kind.equals("manual")){
+                expect();
+            }else if(action==Action.DELETE_MESSAGES){
+                expect("0:1");
+            }else{
+                expect("0:chat:1","0:block:"+X);
+                assert receipts.size()==1 && receipts.get(0).status==Status.SUCCESS : kind;
+            }
+        }
+        System.err.println("PASS keyword "+action+" reply veto "+(afterDeletion?"before block":"before first write"));
+    }
+
+    static void checkRaces(){
+        reset();firstThree();
+        // The server may have a newer edit while messages_v2 is still processing a prior update.
+        var server = msg(X+3,4,"please keep this real inquiry");
+        server.edit_date=NOW+1;
+        MessagesStorage.slots[0].remote.put(X+3,List.of(server));
+        hit(0,4,X+3,AD);
+        expect();
+        for(String race:List.of("new-login","manual","edit")){
+            reset();firstThree();
+            inbox(0,4,X+3,AD);
+            run(true);
+            var store=MessagesStorage.slots[0];
+            if (race.equals("new-login")){
+                // Activation of a previously empty local slot does not retire an existing owner.
+                UserConfig.slots.put(15,new UserConfig(X,1));
+            }else if(race.equals("manual")){
+                var manual=msg(X,12,"actual human answer");manual.out=true;
+                store.remote.put(X,List.of(store.rows.get(1).message,manual));
+                WegramPrivateChatProtection.beforePrivateMessageWrite(0,List.of(manual));
+                WegramPrivateChatProtection.observe(0,List.of(manual),true,true);
+            }else{
+                var edit=msg(X,1,"please keep this real inquiry");
+                edit.edit_date=NOW+1;
+                store.rows.get(1).message.edit_date=edit.edit_date;
+                store.rows.get(1).message.message=edit.message;
+                var o=new MessageObject();o.messageOwner=edit;
+                WegramPrivateChatProtection.beforePrivateMessageWrite(0,List.of(edit));
+                WegramPrivateChatProtection.observeEdit(0,new ArrayList<>(List.of(o)),true);
+            }
+            run(false);
+            assert !deleted.contains("0:1"):race+" allowed stale removal";
+            expect("0:2","0:3","0:4");
+        }
+        for(String kind:List.of("other-account","other-peer","welcome","business")){
+            reset();firstThree();
+            inbox(0,4,X+3,AD);run(true);
+            var late=msg(kind.equals("other-peer")?X+7:X,12,"reply");late.out=true;
+            late.offline=kind.equals("welcome");
+            late.via_business_bot_id=kind.equals("business")?199:0;
+            WegramPrivateChatProtection.beforePrivateMessageWrite(kind.equals("other-account")?29:0,List.of(late));
+            run(false);
+            expect("0:1","0:2","0:3","0:4");
+        }
+        reset();firstThree();
+        cached(0).settings.action=Action.DELETE_CHAT;
+        MessagesStorage.slots[0].complete=true;
+        inbox(0,4,X+3,AD);run(true);
+        var welcome=msg(X,12,"welcome");
+        welcome.out=true;welcome.offline=true;
+        WegramPrivateChatProtection.beforePrivateMessageWrite(0,List.of(welcome));
+        run(false);
+        expect("0:chat:2","0:chat:3","0:chat:4");
+        System.err.println("PASS 11 changed server trigger, local login, late manual reply and edit before destructive handoff");
+        System.err.println("PASS 06,10 unrelated clients and authenticated automation cannot suppress message-only handling");
+    }
+
+    public static void main(String[] args){
+        assert args.length==0;
+        checkJointReviewRace();
+        checkReverseJointReview();
+        checkJointCommitRace();
+        checkKeywordHandoff();
+        checkKeywordPages();
+        checkKeywordRace(Action.DELETE_MESSAGES,false);
+        checkKeywordRace(Action.BLOCK_AND_DELETE_CHAT,false);
+        checkKeywordRace(Action.BLOCK_AND_DELETE_CHAT,true);
+        checkRaces();checkTargets();checkAcross();checkProtected();checkHistory();checkNoise();checkInterruption();
+    }
+}
+

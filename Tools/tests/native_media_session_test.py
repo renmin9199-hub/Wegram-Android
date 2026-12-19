@@ -7,6 +7,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[2] / "TMessagesProj/src/main/java/org/telegram"
 
 HARNESS = r"""
+import java.io.File;
 import java.util.*;
 import java.nio.charset.StandardCharsets;
 
@@ -14,6 +15,7 @@ class NativeMediaCheck {
     static int checks;
     static void check(boolean ok){checks++;if(!ok) throw new AssertionError("check " + checks);}
     static class UserConfig {
+        static int selectedAccount;
         void migratePresentationSettings(long owner, long session, SharedPreferences settings) {}
         static final int MAX_ACCOUNT_COUNT=30;
         static UserConfig[] users=new UserConfig[30];
@@ -94,6 +96,9 @@ class NativeMediaCheck {
     @STATS@
     static class MessageObject {
         int currentAccount;
+        boolean mediaExists;
+        static boolean isVoiceDocument(TLRPC.Document d){return false;}
+        static boolean isVideoDocument(TLRPC.Document d){return false;}
         long eventId;
         MessageObject(int a){currentAccount=a;}
         int getId(){return 71;}
@@ -101,10 +106,77 @@ class NativeMediaCheck {
     }
     static class Player {
         MessageObject playingMessageObject;
+        int currentPlaylistNum;
         @MATCH@
+        @TRAVERSE@
+    }
+    static class ConnectionsManager {
+        static final int ConnectionStateWaitingForNetwork=1;
+        static final ConnectionsManager[] accounts=new ConnectionsManager[30];
+        static ConnectionsManager getInstance(int slot){return accounts[slot];}
+        int state;
+        int getConnectionState(){return state;}
+    }
+    static class TLObject {}
+    static class TLRPC {
+        static class Document extends TLObject {String localPath; Object key; long id; int dc_id;}
+        static class Photo extends TLObject {ArrayList<PhotoSize> sizes;}
+        static class FileLocation extends TLObject {Object key; long volume_id; int dc_id, local_id;}
+        static class PhotoSize extends TLObject {FileLocation location; int size;}
+        static class TL_photoStrippedSize extends PhotoSize {}
+        static class TL_photoPathSize extends PhotoSize {}
+        static class TL_videoSize extends TLObject {FileLocation location; int size;}
+        static class UserProfilePhoto extends TLObject {}
+        static class ChatPhoto extends TLObject {}
+        static class TL_secureFile extends TLObject {}
+    }
+    static class WebFile extends TLObject {String mime_type;}
+    static class SecureDocument extends TLObject {}
+    static class AndroidUtilities {static int getPhotoSize(boolean big){return 1280;}}
+    static class TextUtils {static boolean isEmpty(String s){return s==null || s.isEmpty();}}
+    static class Loader {
+        static final int MEDIA_DIR_CACHE=0,MEDIA_DIR_AUDIO=1,MEDIA_DIR_VIDEO=2,MEDIA_DIR_DOCUMENT=3,MEDIA_DIR_IMAGE=4;
+        static final Loader[] accounts=new Loader[30];
+        static Loader getInstance(int slot){return accounts[slot];}
+        final int slot;
+        Loader(int slot){this.slot=slot;}
+        Loader getFileDatabase(){return this;}
+        String getPath(long id,int dc,int type,boolean queued){return slot+"-"+dc+"-"+id+"-"+type+"-"+queued;}
+        File getDirectory(int type){return new File("media-"+type);}
+        String getAttachFileName(TLObject attach,String ext){return "default";}
+        TLRPC.PhotoSize getClosestPhotoSizeWithSize(ArrayList<TLRPC.PhotoSize> sizes,int max){return sizes.get(0);}
+        @PATHS@
+    }
+
+    static void switchedPlayback() {
+        for(int slot:new int[]{0,29}){
+            Loader.accounts[slot]=new Loader(slot);
+            ConnectionsManager.accounts[slot]=new ConnectionsManager();
+        }
+        var d=new TLRPC.Document();d.id=12345678901L;d.dc_id=4;
+        for(int slot:new int[]{0,29}){
+            var loader=Loader.getInstance(slot);
+            var player=new Player();
+            var tracks=new ArrayList<>(List.of(new MessageObject(slot),new MessageObject(slot),new MessageObject(slot)));
+            tracks.get(2).mediaExists=true;
+            player.playingMessageObject=tracks.get(0);
+            UserConfig.selectedAccount=29-slot;
+            ConnectionsManager.getInstance(slot).state=0;
+            ConnectionsManager.getInstance(29-slot).state=ConnectionsManager.ConnectionStateWaitingForNetwork;
+            check(!player.traversePlaylist(tracks,1) && player.currentPlaylistNum==1);
+            player.currentPlaylistNum=0;
+            ConnectionsManager.getInstance(slot).state=ConnectionsManager.ConnectionStateWaitingForNetwork;
+            ConnectionsManager.getInstance(29-slot).state=0;
+            check(!player.traversePlaylist(tracks,1) && player.currentPlaylistNum==2);
+            for(boolean queued:new boolean[]{false,true}){
+                check(loader.getPathToAttach(d,null,false,queued).getName().equals(slot+"-4-12345678901-3-"+queued));
+            }
+        }
+        UserConfig.selectedAccount=0;
     }
 
     public static void main(String[] args) {
+        switchedPlayback();
         UserConfig.getInstance(1).login(12345678901L);
         UserConfig.getInstance(10).login(12345678902L);
         var a=NativeAccountCache.get(1);
@@ -179,6 +251,11 @@ def main():
     media = java("messenger/MediaController")
     first = media.index("private boolean isSamePlayingMessage(")
     fixture = fixture.replace("@MATCH@", media[first:media.index("\n    }", first)+6])
+    first = media.index("private boolean traversePlaylist(")
+    fixture = fixture.replace("@TRAVERSE@", media[first:media.index("\n    }", first)+6])
+    loader = java("messenger/FileLoader")
+    first = loader.index("public File getPathToAttach(TLObject attach, String ext, boolean forceCache, boolean useFileDatabaseQueue)")
+    fixture = fixture.replace("@PATHS@", loader[first:loader.index("public FilePathDatabase getFileDatabase()", first)])
     cleanup = media[media.index("public void cleanup(int account)"):media.index("public void cleanup()")]
     assert "getInstanceIfCreated(account)" in cleanup and "MAX_ACCOUNT_COUNT" not in cleanup
     assert "videoConvertQueue.clear()" not in cleanup and "playingMessageObject.currentAccount == account" in cleanup

@@ -9,6 +9,7 @@ _GRADIENT = ("chat_wallpaper", "chat_wallpaper_gradient_to",
              "key_chat_wallpaper_gradient_to2", "key_chat_wallpaper_gradient_to3")
 _MIN_RATIO = 4.5
 _HINT_BLEND = 153  # FragmentSearchField.ARTWORK_SEARCH_HINT_BLEND = .60f
+_BUILTIN_BUBBLE_ALPHA = 191  # Ordinary Wegram built-in bubbles use round(255 * 0.75).
 
 
 def _argb(value, name):
@@ -46,6 +47,15 @@ def _contrast(text, bases):
         low, high = sorted((foreground, background))
         ratios.append((high + .05) / (low + .05))
     return min(ratios)
+
+
+def _builtin_bubble_contrast(text, fills, wallpaper):
+    # The client replaces the saved alpha. Check all gradient stops together
+    # so a polarity reversal between two individually readable stops fails.
+    surfaces = set()
+    for fill in fills:
+        surfaces.update(_surfaces((_BUILTIN_BUBBLE_ALPHA, *fill[1:]), wallpaper))
+    return _contrast(text, surfaces)
 
 
 def check(page: bytes, theme: bytes, colors: dict[str, str], footer: str, min_search_alpha: int) -> dict:
@@ -103,15 +113,20 @@ def check(page: bytes, theme: bytes, colors: dict[str, str], footer: str, min_se
     text = color("windowBackgroundWhiteBlackText")
     button = color("chat_inlineBotButtonBackground")
     label = color("chat_inlineBotButtonText")
-    outgoing = [color("chat_outBubble")]
-    for key in ("chat_outBubbleGradient", "chat_outBubbleGradient2", "chat_outBubbleGradient3"):
-        if key in colors and color(key)[0]:
-            outgoing.append(color(key))
+    incoming, outgoing = color("chat_inBubble"), color("chat_outBubble")
+    in_text, out_text = color("chat_messageTextIn"), color("chat_messageTextOut")
+    gradient_keys = ("chat_outBubbleGradient", "chat_outBubbleGradient2", "chat_outBubbleGradient3")
+    stops = [color(key) for key in gradient_keys if key in colors]
+    saved_fills = [outgoing] + [stop for stop in stops if stop[0]]
+    # A packed color of zero disables a stop. Other colors receive the built-in alpha.
+    builtin_fills = [outgoing] + [stop for stop in stops if any(stop)]
     ratios = {
         "inlineWallpaper": _contrast(label, _surfaces(button, wallpaper)),
         "inlineCompact": _contrast(label, _surfaces(button, [color("chat_compact_background", "windowBackgroundWhite")])),
-        "incomingText": _contrast(color("chat_messageTextIn"), _surfaces(color("chat_inBubble"), wallpaper)),
-        "outgoingText": min(_contrast(color("chat_messageTextOut"), _surfaces(fill, wallpaper)) for fill in outgoing),
+        "incomingText": _contrast(in_text, _surfaces(incoming, wallpaper)),
+        "outgoingText": min(_contrast(out_text, _surfaces(fill, wallpaper)) for fill in saved_fills),
+        "builtInIncomingText": _builtin_bubble_contrast(in_text, [incoming], wallpaper),
+        "builtInOutgoingText": _builtin_bubble_contrast(out_text, builtin_fills, wallpaper),
         "settingsText": _contrast(color("wegram_settingsPrimaryText", "windowBackgroundWhiteBlackText"),
                                   [color("wegram_settingsCardBackground", "windowBackgroundWhite")]),
         "listText": _contrast(color("chats_message"), [color("wegram_dialogListBackground", "windowBackgroundWhite")]),

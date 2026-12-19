@@ -17501,7 +17501,7 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
             }
             for (int i = 0; i < botButtons.size(); ++i) {
                 BotButton btn = botButtons.get(i);
-                buttonMostLeft = Math.max(buttonMostLeft, addX + (int) (btn.x * widthForButtons));
+                buttonMostLeft = Math.min(buttonMostLeft, addX + (int) (btn.x * widthForButtons));
             }
             left = Math.min(left, buttonMostLeft);
         }

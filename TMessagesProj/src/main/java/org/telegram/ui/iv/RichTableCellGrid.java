@@ -93,17 +93,27 @@ public class RichTableCellGrid extends ViewGroup {
         int r = Color.red(tint);
         int g = Color.green(tint);
         int b = Color.blue(tint);
-        headerPaint.setColor(Theme.getColor(Theme.key_table_background, resourcesProvider));
+        int header = Theme.getColor(Theme.key_table_background, resourcesProvider);
+        if (RichBlockChrome.usesPreset(resourcesProvider)
+                && header == Theme.getColor(Theme.key_windowBackgroundWhite, resourcesProvider)) {
+            // Separate same-color headers from body rows without lightening a dark text surface.
+            int shade = Theme.isWegramMistyCeladon(resourcesProvider) ? 0x28000000
+                    : Theme.multAlpha(RichBlockChrome.editorAccent(resourcesProvider), .10f);
+            header = Theme.blendOver(header, shade);
+        }
+        headerPaint.setColor(header);
         stripPaint.setColor(Color.argb(20, r, g, b));
         selectedFillBaseAlpha = 80;
         selectedStrokeBaseAlpha = 0xFF;
-        selectedStrokePaint.setColor(Theme.getColor(Theme.key_featuredStickers_addButton, resourcesProvider));
+        int accent = RichBlockChrome.editorAccent(resourcesProvider);
+        selectedStrokePaint.setColor(accent);
         dotPaint.setStyle(Paint.Style.FILL);
         dotColor = Theme.getColor(Theme.key_windowBackgroundWhiteGrayText7, resourcesProvider);
-        dotOnSelectionColor = Theme.getColor(Theme.key_featuredStickers_buttonText, resourcesProvider);
+        dotOnSelectionColor = Theme.getColor(Theme.isWegramMistyCeladon(resourcesProvider)
+                ? Theme.key_checkboxCheck : Theme.key_featuredStickers_buttonText, resourcesProvider);
         dotPaint.setColor(dotColor);
         bulgeFillPaint.setStyle(Paint.Style.FILL);
-        bulgeFillPaint.setColor(Theme.getColor(Theme.key_featuredStickers_addButton, resourcesProvider));
+        bulgeFillPaint.setColor(accent);
         invalidate();
     }
 

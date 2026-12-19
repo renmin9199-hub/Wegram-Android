@@ -26,7 +26,6 @@ import org.telegram.messenger.SharedConfig;
 import org.telegram.tgnet.tl.TL_iv;
 import org.telegram.tgnet.tl.TL_keyboard;
 import org.telegram.ui.ActionBar.Theme;
-import org.telegram.ui.ActionBar.ThemeBind;
 import org.telegram.ui.Components.LayoutHelper;
 import org.telegram.ui.Components.RecyclerListView;
 import org.telegram.ui.Components.UItem;
@@ -53,6 +52,7 @@ public class RichButtonRowCell extends RichBlockCell implements Theme.Colorable 
     private final LinearLayout buttonsLayout;
     private final RichEditor.Button addButton;
     private final TextView emptyAddButton;
+    private final Drawable emptyAddIcon;
     private final ArrayList<ButtonView> buttonViews = new ArrayList<>();
     private Delegate delegate;
 
@@ -89,6 +89,8 @@ public class RichButtonRowCell extends RichBlockCell implements Theme.Colorable 
             if (delegate != null && currentRow != null) delegate.onAddButton(currentRow, v);
         });
         addView(emptyAddButton, LayoutHelper.createFrame(LayoutHelper.WRAP_CONTENT, 38, Gravity.CENTER));
+        emptyAddIcon = getContext().getResources().getDrawable(R.drawable.msg_add).mutate();
+        emptyAddButton.setCompoundDrawablesRelativeWithIntrinsicBounds(emptyAddIcon, null, null, null);
         updateAddButtonColors();
     }
 
@@ -118,7 +120,7 @@ public class RichButtonRowCell extends RichBlockCell implements Theme.Colorable 
         requestLayout();
     }
 
-    private int lastAccentColor, lastBaseColor;
+    private int lastAccentColor, lastBaseColor, lastInkColor;
     private final Runnable rebuildButtonsRunnable = new Runnable() {
         @Override
         public void run() {
@@ -131,11 +133,13 @@ public class RichButtonRowCell extends RichBlockCell implements Theme.Colorable 
         addButton.updateColors();
         final int accent = Theme.getColor(Theme.key_featuredStickers_addButton, resourcesProvider);
         final int base = Theme.getColor(Theme.key_windowBackgroundWhite, resourcesProvider);
-        if (accent == lastAccentColor && base == lastBaseColor) {
+        final int ink = RichBlockChrome.editorAccent(resourcesProvider);
+        if (accent == lastAccentColor && base == lastBaseColor && ink == lastInkColor) {
             return;
         }
         lastAccentColor = accent;
         lastBaseColor = base;
+        tintAddLabel(ink);
         // recolor in place (no per-frame allocations); page buttons are rebuilt once the theme settles
         final Drawable bg = emptyAddButton.getBackground();
         Theme.setSelectorDrawableColor(bg, Theme.blendOver(base, Theme.multAlpha(accent, .10f)), false);
@@ -158,18 +162,23 @@ public class RichButtonRowCell extends RichBlockCell implements Theme.Colorable 
     @Override
     public void addColorKeys(HashSet<Integer> colors) {
         colors.add(Theme.key_windowBackgroundWhite);
+        colors.add(Theme.key_featuredStickers_addButton);
+        colors.add(Theme.key_windowBackgroundWhiteValueText);
     }
 
     private void updateAddButtonColors() {
         final int accent = Theme.getColor(Theme.key_featuredStickers_addButton, resourcesProvider);
         final int base = Theme.getColor(Theme.key_windowBackgroundWhite, resourcesProvider);
         final int normal = Theme.blendOver(base, Theme.multAlpha(accent, .10f));
-        ThemeBind.textColor(emptyAddButton, Theme.key_featuredStickers_addButton, resourcesProvider);
+        tintAddLabel(RichBlockChrome.editorAccent(resourcesProvider));
         emptyAddButton.setBackground(Theme.createRadSelectorDrawable(
             normal, Theme.multAlpha(accent, .16f), dp(19), dp(19)));
-        final Drawable icon = getContext().getResources().getDrawable(R.drawable.msg_add).mutate();
-        ThemeBind.drawableColorFilter(this, icon, Theme.key_featuredStickers_addButton, resourcesProvider, PorterDuff.Mode.SRC_IN);
-        emptyAddButton.setCompoundDrawablesRelativeWithIntrinsicBounds(icon, null, null, null);
+    }
+
+    private void tintAddLabel(int color) {
+        lastInkColor = color;
+        emptyAddButton.setTextColor(color);
+        emptyAddIcon.setColorFilter(color, PorterDuff.Mode.SRC_IN);
     }
 
     @Override

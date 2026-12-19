@@ -32,7 +32,20 @@ def production():
     assert "moveUnrepliedToFolder(copy, 0, owner, session)" in activity
     ui = (between(activity, "private boolean isUnrepliedPage()", "private void updateUnrepliedAfterRead(")
           + between(activity, "private boolean canSwipeArchive()", "@Override")
+          + between(adapter, "public int dialogsEmptyType()", "@Override")
+          + between(adapter, "public void setDialogsType(int type)", "public void setAllowForwardAsStories(")
           + between(adapter, "private boolean freezeEligible(", "private ArrayList<TLRPC.Dialog> projectGroupPosition("))
+    bind = between(adapter, "int fromDialogsEmptyType = lastDialogsEmptyType;", "case VIEW_TYPE_REQUIRED_EMPTY:")
+    assert "if (lastDialogsEmptyType == DialogsEmptyCell.TYPE_WELCOME_WITH_CONTACTS || lastDialogsEmptyType == DialogsEmptyCell.TYPE_WELCOME_NO_CONTACTS)" in bind
+    assert "setOnUtyanAnimationEndListener(null)" in bind and "setOnUtyanAnimationUpdateListener(null)" in bind
+    rows = between(adapter, "boolean stopUpdate = false;", "if (!messagesController.hiddenUndoChats")
+    for branch in ("if (dialogsCount == 0 && forceUpdatingContacts", "if (onlineContacts != null && !onlineContacts.isEmpty()", "if (communityId == 0 && !forceShowEmptyCell"):
+        assert "!unreplied" in between(rows, branch, "{")
+    load = between(activity, "private void checkListLoad(ViewPage viewPage, int", "boolean loadArchived = false;")
+    assert "if (viewPage.dialogsType == DIALOGS_TYPE_WEGRAM_UNREPLIED) return;" in load
+    assert "((DialogsAdapter) adapter).getDialogsType() != DIALOGS_TYPE_WEGRAM_UNREPLIED" in activity.split("getGreetingsSticker()")[0][-420:]
+    assert "viewPages[a].layoutManager.setScrollDisabled(false)" in activity
+    assert "if (unreplied || !allowMoving" in activity and "unreplied && swipeSwitchesTabs(parentPage.dialogsType, swipeAction)" in activity
     batch = between(activity, "boolean muteChanged = false;", "TLRPC.Chat chat;")
     assert "dialogForAction(selectedDialogs.get(a))" in activity
     assert "if (muteChanged)" in activity and "if (isUnrepliedPage() || (canPinCount" in activity
@@ -78,12 +91,12 @@ public class LocalFolderActionsTest {
     }
     static class TLRPC {
         static class Dialog {
-            long id; int unread_mentions_count, unread_reactions_count, folder_id, pinnedNum; boolean pinned;
+            long id; int unread_mentions_count, unread_reactions_count, unread_poll_votes_count, folder_id, pinnedNum; boolean pinned;
             Dialog(long id) { this.id=id; }
         }
         static class TL_dialogFolder extends Dialog { TL_dialogFolder(){super(0);} }
         static class TL_dialogCommunity extends Dialog { TL_dialogCommunity(){super(0);} }
-        static class Chat {}
+        static class Chat { boolean forum; long id=1; }
         static class TL_inputFolderPeer {}
     }
     static class DialogObject { static boolean isChatDialog(long id) { return id < 0; } }
@@ -98,6 +111,14 @@ public class LocalFolderActionsTest {
         Object getDraft(long id, int topic) { return draft; }
     }
     static class MessagesController {
+        static MessagesController instance;
+        static MessagesController getInstance(int account) { return instance; }
+        boolean end;
+        boolean isDialogsEndReached(int folder) { return end; }
+        TLRPC.Chat group = new TLRPC.Chat();
+        int[] counts = new int[5];
+        MessagesController getTopicsController() { return this; }
+        int[] getForumUnreadCount(long id) { check(group.forum && id == group.id); return counts; }
         int currentAccount = 29;
         UserConfig getUserConfig() { return UserConfig.getInstance(currentAccount); }
         // ARCHIVE
@@ -110,7 +131,7 @@ public class LocalFolderActionsTest {
         Map<Long, TLRPC.Dialog> dialogs_dict = new HashMap<>();
         Map<Long, ArrayList<MessageObject>> dialogMessage = new HashMap<>();
         Set<Long> muted = new HashSet<>();
-        TLRPC.Chat getChat(long id) { return new TLRPC.Chat(); }
+        TLRPC.Chat getChat(long id) { return group; }
         boolean isDialogMuted(long id, int topic, TLRPC.Chat... chat) { return muted.contains(id); }
     }
     static class WegramUnreplied {
@@ -129,7 +150,20 @@ public class LocalFolderActionsTest {
         void notifyItemChanged(int pos) { rebound = pos; }
     }
     static final int DIALOGS_TYPE_DEFAULT=0, DIALOGS_TYPE_CHANNELS_ONLY=5, DIALOGS_TYPE_GROUPS_ONLY=6,
-            DIALOGS_TYPE_WEGRAM_UNREPLIED=17, mute=104;
+            DIALOGS_TYPE_FOLDER1=7, DIALOGS_TYPE_FOLDER2=8, DIALOGS_TYPE_WEGRAM_UNREPLIED=17, mute=104;
+    static class DialogsActivity { static final int DIALOGS_TYPE_WEGRAM_UNREPLIED=17; }
+    static class DialogsEmptyCell {
+        static final int TYPE_WELCOME_WITH_CONTACTS=0, TYPE_WELCOME_NO_CONTACTS=1, TYPE_FILTER_NO_CHATS_TO_DISPLAY=2,
+                TYPE_FILTER_ADDING_CHATS=3, TYPE_FILTER_NO_UNREAD_CHATS=4;
+    }
+    static class SwipeGestureSettingsView {
+        static final int SWIPE_GESTURE_PIN=0, SWIPE_GESTURE_READ=1, SWIPE_GESTURE_ARCHIVE=2, SWIPE_GESTURE_MUTE=3,
+                SWIPE_GESTURE_DELETE=4, SWIPE_GESTURE_FOLDERS=5;
+    }
+    int dialogsType, folderId;
+    Object onlineContacts;
+    boolean isUnreadOnlyList() { return false; }
+    void notifyDataSetChanged() {}
     int currentAccount = 29;
     Page parentPage = new Page(); Page[] viewPages = {parentPage};
     Object slidingView;
@@ -157,6 +191,22 @@ public class LocalFolderActionsTest {
     }
 
     void run() {
+        MessagesController.instance=mc;
+        onlineContacts=new Object();
+        check(dialogsEmptyType()==DialogsEmptyCell.TYPE_WELCOME_WITH_CONTACTS);
+        setDialogsType(17);
+        check(onlineContacts==null && dialogsEmptyType()==DialogsEmptyCell.TYPE_FILTER_NO_CHATS_TO_DISPLAY);
+        setDialogsType(7);
+        check(dialogsEmptyType()==DialogsEmptyCell.TYPE_FILTER_ADDING_CHATS);
+        mc.end=true;
+        check(dialogsEmptyType()==DialogsEmptyCell.TYPE_FILTER_NO_CHATS_TO_DISPLAY);
+        setDialogsType(17);
+        check(dialogsEmptyType()==DialogsEmptyCell.TYPE_FILTER_NO_CHATS_TO_DISPLAY);
+        for (int action=0; action<=5; action++) {
+            check(swipeSwitchesTabs(17,action)==(action!=1 && action!=3));
+            check(swipeSwitchesTabs(7,action)==(action==2 || action==5));
+            check(swipeSwitchesTabs(0,action)==(action==5));
+        }
         for (int slot = 0; slot < UserConfig.accounts.length; slot++) {
             UserConfig login = UserConfig.accounts[slot] = new UserConfig();
             login.owner = (1L << 35) + slot;
@@ -228,7 +278,7 @@ public class LocalFolderActionsTest {
 
         mc.dialogs_dict.put(a.id,a);
         check(!freezeEligible(mc,a.id)); mc.muted.add(a.id); check(freezeEligible(mc,a.id));
-        for (int mode=0; mode<4; mode++) {
+        for (int mode=0; mode<9; mode++) {
             DisplayState state=new DisplayState();
             ArrayList<TLRPC.Dialog> old=new ArrayList<>(List.of(b,a)), fresh=new ArrayList<>(List.of(a,b));
             LongPredicate eligible=id->freezeEligible(mc,id);
@@ -238,9 +288,17 @@ public class LocalFolderActionsTest {
             if (mode==1) a.unread_reactions_count=1;
             if (mode==2) MediaDataController.instance.draft=new Object();
             if (mode==3) mc.dialogMessage.put(a.id,new ArrayList<>(List.of(new MessageObject())));
+            if (mode==4) a.unread_poll_votes_count=1;
+            if (mode>=5) {
+                mc.group.forum=true;
+                mc.counts[0]=1;
+                check(freezeEligible(mc,a.id));
+                mc.counts[mode-4]=1;
+            }
             check(!freezeEligible(mc,a.id));
             check(project(fresh,state,eligible,row->false).equals(fresh));
-            a.unread_mentions_count=a.unread_reactions_count=0;
+            a.unread_mentions_count=a.unread_reactions_count=a.unread_poll_votes_count=0;
+            mc.group.forum=false; Arrays.fill(mc.counts,0);
             MediaDataController.instance.draft=null; mc.dialogMessage.clear();
             check(project(fresh,state,eligible,row->false).equals(fresh));
         }

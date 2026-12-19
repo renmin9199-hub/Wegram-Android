@@ -1482,7 +1482,10 @@ public class BottomSheet extends Dialog implements BaseFragment.AttachedSheet {
     /** re-reads the background / navigation bar colors that came from theme keys */
     private void updateThemedSheetColors() {
         if (backgroundColorKey >= 0 && shadowDrawable != null && themedBackgroundFilter != null && shadowDrawable.getColorFilter() == themedBackgroundFilter) {
-            final int color = getThemedColor(backgroundColorKey);
+            final int color = items != null && customView == null && backgroundColorKey == Theme.key_dialogBackground
+                    && WegramPopupMenu.usesPreset(resourcesProvider)
+                    ? WegramPopupMenu.solid(getThemedColor(Theme.key_actionBarDefaultSubmenuBackground), resourcesProvider)
+                    : getThemedColor(backgroundColorKey);
             if (color != internalBackgroundColor) {
                 shadowDrawable.setColorFilter(themedBackgroundFilter = new PorterDuffColorFilter(color, PorterDuff.Mode.MULTIPLY));
                 internalBackgroundColor = color;
@@ -1646,6 +1649,7 @@ public class BottomSheet extends Dialog implements BaseFragment.AttachedSheet {
             }
         } else {
             if (items != null) {
+                if (WegramPopupMenu.usesPreset(resourcesProvider)) updateThemedSheetColors();
                 FrameLayout rowLayout = null;
                 int lastRowLayoutNum = 0;
                 for (int a = 0; a < items.length; a++) {

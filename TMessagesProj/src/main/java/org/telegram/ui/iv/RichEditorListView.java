@@ -75,7 +75,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
-public class RichEditorListView extends UniversalRecyclerView {
+public class RichEditorListView extends UniversalRecyclerView implements Theme.Colorable {
 
     public interface Delegate {
         ItemOptions makeMenu(View anchor);
@@ -3760,6 +3760,14 @@ public class RichEditorListView extends UniversalRecyclerView {
     }
 
     private ReplyMessageLine quoteLine;
+
+    @Override
+    public void updateColors() {
+        if (quoteLine != null) {
+            RichBlockChrome.applyEditorQuoteColor(quoteLine, resourcesProvider);
+            invalidate();
+        }
+    }
 
     @Override
     protected void dispatchDraw(Canvas canvas) {

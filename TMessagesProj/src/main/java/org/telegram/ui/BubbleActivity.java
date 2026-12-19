@@ -22,8 +22,10 @@ import androidx.annotation.NonNull;
 import org.telegram.messenger.AccountInstance;
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.ApplicationLoader;
+import org.telegram.messenger.BackgroundConnectionPolicy;
 import org.telegram.messenger.BuildVars;
 import org.telegram.messenger.FileLog;
+import org.telegram.messenger.LocalAccountSession;
 import org.telegram.messenger.NotificationCenter;
 import org.telegram.messenger.NotificationAccountIdentity;
 import org.telegram.messenger.R;
@@ -60,6 +62,10 @@ public class BubbleActivity extends BasePermissionsActivity implements INavigati
     private Runnable lockRunnable;
 
     private long dialogId;
+    private boolean bubbleResumed;
+    private LocalAccountSession bubbleSession;
+    private BackgroundConnectionPolicy.WorkLease bubbleLease;
+    private final NotificationCenter.NotificationCenterDelegate screenObserver = (id, account, args) -> updateBubbleNetwork();
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -119,6 +125,7 @@ public class BubbleActivity extends BasePermissionsActivity implements INavigati
             return;
         }
         SharedConfig.appLocked = true;
+        updateBubbleNetwork();
         if (SecretMediaViewer.hasInstance() && SecretMediaViewer.getInstance().isVisible()) {
             SecretMediaViewer.getInstance().closePhoto(false, false);
         } else if (PhotoViewer.hasInstance() && PhotoViewer.getInstance().isVisible()) {
@@ -135,6 +142,7 @@ public class BubbleActivity extends BasePermissionsActivity implements INavigati
                 passcodeSaveIntent = null;
             }
             actionBarLayout.showLastFragment();
+            updateBubbleNetwork();
 
             NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.passcodeDismissed, view);
         });
@@ -185,21 +193,42 @@ public class BubbleActivity extends BasePermissionsActivity implements INavigati
         return true;
     }
 
-    // One resume per bubble lifetime on a given account, including repeated intents.
+    // Keep the notification shortcut alive while collapsed, but release foreground network access.
     private void setBubbleTarget(int account, long dialog) {
-        if (currentAccount == account && dialogId == dialog) return;
-        boolean accountChanged = currentAccount != account;
+        boolean accountChanged = currentAccount != account || bubbleSession != null && !bubbleSession.isCurrent();
+        if (!accountChanged && dialogId == dialog) return;
+        if (accountChanged) pauseBubbleNetwork();
         if (currentAccount != -1) {
             AccountInstance previous = AccountInstance.getInstance(currentAccount);
             previous.getNotificationsController().setOpenedInBubble(dialogId, false);
-            if (accountChanged) previous.getConnectionsManager().setAppPaused(true, false);
         }
         currentAccount = account;
         dialogId = dialog;
+        bubbleSession = account == -1 ? null : LocalAccountSession.capture(account);
         if (account != -1) {
             AccountInstance next = AccountInstance.getInstance(account);
             next.getNotificationsController().setOpenedInBubble(dialog, true);
-            if (accountChanged) next.getConnectionsManager().setAppPaused(false, false);
+            updateBubbleNetwork();
+        }
+    }
+
+    private void updateBubbleNetwork() {
+        if (!bubbleResumed || !ApplicationLoader.isScreenOn || SharedConfig.appLocked
+                || SharedConfig.isWaitingForPasscodeEnter || bubbleSession == null || !bubbleSession.isCurrent()) {
+            pauseBubbleNetwork();
+        } else if (bubbleLease == null) {
+            bubbleLease = BackgroundConnectionPolicy.acquireBubbleLease(currentAccount, bubbleSession.owner(), bubbleSession.generation());
+            if (bubbleLease != null) {
+                AccountInstance.getInstance(currentAccount).getConnectionsManager().setAppPaused(false, false);
+            }
+        }
+    }
+
+    private void pauseBubbleNetwork() {
+        if (bubbleLease != null) {
+            AccountInstance.getInstance(currentAccount).getConnectionsManager().setAppPaused(true, false);
+            bubbleLease.close();
+            bubbleLease = null;
         }
     }
 
@@ -232,6 +261,9 @@ public class BubbleActivity extends BasePermissionsActivity implements INavigati
     @Override
     protected void onPause() {
         super.onPause();
+        NotificationCenter.getGlobalInstance().removeObserver(screenObserver, NotificationCenter.screenStateChanged);
+        bubbleResumed = false;
+        pauseBubbleNetwork();
         actionBarLayout.onPause();
         ApplicationLoader.externalInterfacePaused = true;
         onPasscodePause();
@@ -278,9 +310,11 @@ public class BubbleActivity extends BasePermissionsActivity implements INavigati
     @Override
     protected void onResume() {
         super.onResume();
-        actionBarLayout.onResume();
+        NotificationCenter.getGlobalInstance().addObserver(screenObserver, NotificationCenter.screenStateChanged);
         ApplicationLoader.externalInterfacePaused = false;
         onPasscodeResume();
+        bubbleResumed = true;
+        updateBubbleNetwork();
         if (passcodeView.getVisibility() != View.VISIBLE) {
             actionBarLayout.onResume();
         } else {

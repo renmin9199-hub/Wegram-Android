@@ -397,14 +397,15 @@ public class RichEditText extends EditTextCaption implements Theme.Colorable {
         applyingColors = true;
         try {
             if (!customTextColor) {
-                final int textColor = Theme.getColor(textColorKey, resourcesProvider);
+                final int textColor = textColorKey == Theme.key_featuredStickers_addButton
+                        ? RichBlockChrome.editorAccent(resourcesProvider) : Theme.getColor(textColorKey, resourcesProvider);
                 if (getCurrentTextColor() != textColor) {
                     setTextColor(textColor);
                 }
             }
             if (forceHintColor || getCurrentHintTextColor() == lastAppliedHintColor) {
                 forceHintColor = false;
-                lastAppliedHintColor = accentHint ? Theme.multAlpha(Theme.getColor(Theme.key_featuredStickers_addButton, resourcesProvider), .50f) : Theme.getColor(Theme.key_windowBackgroundWhiteHintText, resourcesProvider);
+                lastAppliedHintColor = accentHint ? Theme.multAlpha(RichBlockChrome.editorAccent(resourcesProvider), .50f) : Theme.getColor(Theme.key_windowBackgroundWhiteHintText, resourcesProvider);
                 if (getCurrentHintTextColor() != lastAppliedHintColor) {
                     setHintTextColor(lastAppliedHintColor);
                 }

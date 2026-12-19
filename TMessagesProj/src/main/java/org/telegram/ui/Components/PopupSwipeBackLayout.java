@@ -28,6 +28,7 @@ import org.telegram.messenger.UserConfig;
 import org.telegram.ui.ActionBar.ActionBarMenuSlider;
 import org.telegram.ui.ActionBar.ActionBarPopupWindow;
 import org.telegram.ui.ActionBar.Theme;
+import org.telegram.ui.ActionBar.WegramPopupMenu;
 
 import java.util.ArrayList;
 
@@ -162,7 +163,7 @@ public class PopupSwipeBackLayout extends FrameLayout {
         int s = canvas.save();
         if (i != 0) {
             if (foregroundColor == 0) {
-                foregroundPaint.setColor(Theme.getColor(Theme.key_actionBarDefaultSubmenuBackground, resourcesProvider));
+                foregroundPaint.setColor(WegramPopupMenu.solid(Theme.getColor(Theme.key_actionBarDefaultSubmenuBackground, resourcesProvider), resourcesProvider));
             } else {
                 foregroundPaint.setColor(foregroundColor);
             }

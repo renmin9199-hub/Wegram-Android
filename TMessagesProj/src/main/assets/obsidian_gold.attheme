@@ -438,12 +438,6 @@ chat_msgIvButtonDefaultInlineOutText=#FFFFFF
 chat_msgIvButtonDefaultOut=#17FFFFFF
 chat_msgIvButtonDefaultOutPressed=#29FFFFFF
 chat_msgIvButtonDefaultOutText=#F5F6F8
-chat_msgIvButtonPrimaryIn=#17FFFFFF
-chat_msgIvButtonPrimaryInPressed=#29FFFFFF
-chat_msgIvButtonPrimaryInText=#FFFFFF
-chat_msgIvButtonPrimaryOut=#17FFFFFF
-chat_msgIvButtonPrimaryOutPressed=#29FFFFFF
-chat_msgIvButtonPrimaryOutText=#FFFFFF
 chat_msgIvButtonSuccessIn=#2F4037
 chat_msgIvButtonSuccessInPressed=#3B5143
 chat_msgIvButtonSuccessInText=#ADD1B3
@@ -651,8 +645,8 @@ botKeyboard_button_danger=#A73E4D
 botKeyboard_button_primary=#526779
 botKeyboard_button_success=#356547
 chat_botButtonText=#FFFFFF
-chat_inlineBotButtonBackground=#E6303842
-chat_inlineBotButtonText=#F2D28B
+chat_inlineBotButtonBackground=#B31C222C
+chat_inlineBotButtonText=#FFF2D28B
 chat_inlineBotButtonBorder=#40F2D28B
 chat_compact_outTranscribeButton=#D5C29C
 chat_inBubbleSelectedOverlay=#33F2D28B
@@ -693,6 +687,8 @@ wegram_searchFieldBackground=#252D38
 wegram_settingsPageBackground=#13171E
 windowBackgroundGrayShadow=#282F39
 windowBackgroundWhiteGrayText7=#B0B7C2
+buttonNeutral=#FF2D333C
+buttonNeutralText=#FFF5F6F8
 WPS
 ÿØÿà JFIF      ÿâØICC_PROFILE   È    0  mntrRGB XYZ à        acsp                             öÖ     Ó-                                                   	desc   ð   $rXYZ     gXYZ  (   bXYZ  <   wtpt  P   rTRC  d   (gTRC  d   (bTRC  d   (cprt  Œ   <mluc          enUS       s R G BXYZ       o¢  8õ  XYZ       b™  ·…  ÚXYZ       $   „  ¶ÏXYZ       öÖ     Ó-para        ff  ò§  Y  Ð  
 [        mluc          enUS        G o o g l e   I n c .   2 0 1 6ÿÛ C 		

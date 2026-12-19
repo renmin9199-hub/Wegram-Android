@@ -58,7 +58,7 @@ import static org.telegram.messenger.AndroidUtilities.dp;
 import static org.telegram.messenger.LocaleController.getString;
 
 final class WegramPrivateChatProtectionActivity extends UniversalFragment implements NotificationCenter.NotificationCenterDelegate {
-    private static final int ENABLE = 1, NAME_RULES = 2, MESSAGE_RULES = 3, ACTION = 5;
+    private static final int ENABLE = 1, NAME_RULES = 2, MESSAGE_RULES = 3, MASS_SPAM = 4, ACTION = 5;
     private static final int ALLOWLIST = 6, HISTORY = 7, RETRY = 9;
     private static final int CLEAR = 13;
     private static final int PICK_CHATS = 14, PICK_CONTACTS = 15, ADD_USERNAME = 16;
@@ -218,9 +218,16 @@ final class WegramPrivateChatProtectionActivity extends UniversalFragment implem
                 localized.getString(R.string.WgProtectionRuleCount, rules(settings.nameRules).size()), editable));
         items.add(action(MESSAGE_RULES, localized.getString(R.string.WgProtectionMessageRules),
                 localized.getString(R.string.WgProtectionRuleCount, rules(settings.messageRules).size()), editable));
+        items.add(WegramSettingsRows.toggle(MASS_SPAM, localized.getString(R.string.WgProtectionMassSpam),
+                settings.massSpamDetectionEnabled).setEnabled(editable && settings.enabled));
         items.add(action(ACTION, localized.getString(R.string.WgProtectionAction),
                 localized.getString(actionLabel(settings.action)), editable));
-        items.add(UItem.asShadow(null));
+        String explanation = localized.getString(R.string.WgProtectionMassSpamDescription);
+        if (settings.enabled && settings.massSpamDetectionEnabled && settings.action != Action.DELETE_MESSAGES
+                && !settings.massSpamDangerConsent) {
+            explanation += "\n" + localized.getString(R.string.WgProtectionMassFallback);
+        }
+        items.add(UItem.asShadow(explanation));
         items.add(action(ALLOWLIST, localized.getString(R.string.WgProtectionAllowlist), null, editable));
         items.add(action(HISTORY, localized.getString(R.string.WgProtectionHistory), null, editable));
         items.add(UItem.asShadow(null));
@@ -270,10 +277,22 @@ final class WegramPrivateChatProtectionActivity extends UniversalFragment implem
             actionLabels.put(action, localized.getString(actionLabel(action)));
         }
         for (HistoryEntry row : snapshot.history) {
-            String rule = TextUtils.isEmpty(row.match.rule)
-                    ? localized.getString(R.string.WgProtectionHistoryRuleLine, row.match.line)
-                    : localized.getString(R.string.WgProtectionHistoryRule, row.match.rule);
-            String target = row.match.target == Target.NAME ? nameMatch : messageMatch;
+            String rule;
+            String target;
+            if (row.match.isMassSpam()) {
+                rule = localized.getString(R.string.WgProtectionMassSpam);
+                target = localized.getString(switch (row.match.massSpamReason) {
+                    case TEXT -> R.string.WgProtectionHistoryMassText;
+                    case TARGET -> R.string.WgProtectionHistoryMassTarget;
+                    case JOINT_TEXT -> R.string.WgProtectionHistoryJointText;
+                    case JOINT_TARGET -> R.string.WgProtectionHistoryJointTarget;
+                });
+            } else {
+                rule = TextUtils.isEmpty(row.match.rule)
+                        ? localized.getString(R.string.WgProtectionHistoryRuleLine, row.match.line)
+                        : localized.getString(R.string.WgProtectionHistoryRule, row.match.rule);
+                target = row.match.target == Target.NAME ? nameMatch : messageMatch;
+            }
             String status = switch (row.status) {
                 case PENDING -> pending;
                 case FAILED -> failed;
@@ -341,35 +360,63 @@ final class WegramPrivateChatProtectionActivity extends UniversalFragment implem
         Snapshot origin = snapshot;
         Settings settings = origin.settings;
         switch (id) {
-            case ENABLE -> changeAction(origin, !settings.enabled, settings.action);
+            case ENABLE -> changeAction(origin, !settings.enabled, settings.action, settings.massSpamDetectionEnabled);
+            case MASS_SPAM -> {
+                if (settings.enabled) changeAction(origin, true, settings.action, !settings.massSpamDetectionEnabled);
+            }
             case NAME_RULES -> openKeywords(true);
             case MESSAGE_RULES -> openKeywords(false);
             case ACTION -> {
                 Action[] actions = { Action.DELETE_MESSAGES, Action.DELETE_CHAT, Action.BLOCK_AND_DELETE_CHAT };
                 CharSequence[] labels = { text(actionLabel(actions[0])), text(actionLabel(actions[1])), text(actionLabel(actions[2])) };
-                choose(R.string.WgProtectionAction, labels, which -> changeAction(origin, settings.enabled, actions[which]));
+                choose(R.string.WgProtectionAction, labels, which ->
+                        changeAction(origin, settings.enabled, actions[which], settings.massSpamDetectionEnabled));
             }
             case ALLOWLIST -> open(Page.ALLOWLIST);
             case HISTORY -> open(Page.HISTORY);
         }
     }
 
-    private void changeAction(Snapshot origin, boolean enabled, Action action) {
+    private void changeAction(Snapshot origin, boolean enabled, Action action, boolean detect) {
         Settings previous = origin.settings;
         boolean dangerous = action != Action.DELETE_MESSAGES;
         boolean consent = dangerous && previous.action == action && previous.dangerConsent;
         if (enabled && dangerous && !consent) {
             int warning = action == Action.DELETE_CHAT ? R.string.WgProtectionConfirmDeleteChat : R.string.WgProtectionConfirmBlockDelete;
-            confirm(actionLabel(action), warning, R.string.Continue, () -> saveAction(origin, true, action, true));
+            confirm(actionLabel(action), warning, R.string.Continue,
+                    () -> confirmMassAction(origin, true, action, true, detect));
         } else {
-            saveAction(origin, enabled, action, consent);
+            confirmMassAction(origin, enabled, action, consent, detect);
         }
     }
 
-    private void saveAction(Snapshot origin, boolean enabled, Action action, boolean consent) {
+    private void confirmMassAction(Snapshot origin, boolean enabled, Action action, boolean consent, boolean detect) {
+        Settings previous = origin.settings;
+        boolean approved = previous.action == action && previous.massSpamDangerConsent;
+        if (!enabled || !detect || action == Action.DELETE_MESSAGES || approved) {
+            saveAction(origin, enabled, action, consent, detect, approved);
+            return;
+        }
+
+        // A manual filter's consent never authorizes retrospective deletion in multiple chats.
+        int warning = action == Action.DELETE_CHAT ? R.string.WgProtectionMassConfirmDelete : R.string.WgProtectionMassConfirmBlock;
+        AlertDialog dialog = new AlertDialog.Builder(getContext(), getResourceProvider())
+                .setTitle(text(R.string.WgProtectionMassSpam)).setMessage(text(warning))
+                .setNegativeButton(text(R.string.WgProtectionMassOnlyMessages), (dismissed, which) -> {
+                    if (canEdit() && !isPaused()) saveAction(origin, enabled, action, consent, detect, false);
+                })
+                .setPositiveButton(getString(R.string.Continue), (dismissed, which) -> {
+                    if (canEdit() && !isPaused()) saveAction(origin, enabled, action, consent, detect, true);
+                }).create();
+        if (showDialog(dialog) != null) {
+            dialog.makeRed(AlertDialog.BUTTON_POSITIVE);
+        }
+    }
+
+    private void saveAction(Snapshot origin, boolean enabled, Action action, boolean consent, boolean detect, boolean approved) {
         Settings previous = origin.settings;
         save(origin, new Settings(enabled, action, consent,
-                previous.nameRules, previous.messageRules, previous.allowlist));
+                previous.nameRules, previous.messageRules, previous.allowlist, detect, approved));
     }
 
     private void openKeywords(boolean names) {
@@ -527,7 +574,8 @@ final class WegramPrivateChatProtectionActivity extends UniversalFragment implem
         Set<Long> entries = new LinkedHashSet<>(previous.allowlist);
         boolean changed = add ? entries.addAll(ids) : entries.removeAll(ids);
         if (changed) save(origin, new Settings(previous.enabled, previous.action, previous.dangerConsent,
-                previous.nameRules, previous.messageRules, entries));
+                previous.nameRules, previous.messageRules, entries,
+                previous.massSpamDetectionEnabled, previous.massSpamDangerConsent));
     }
 
     private void clearHistory() {

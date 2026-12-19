@@ -33,8 +33,9 @@ public class KeepAliveJob extends JobIntentService {
                     startingJob = true;
                 }
                 enqueueWork(ApplicationLoader.applicationContext, KeepAliveJob.class, 1000, new Intent());
-            } catch (Exception ignore) {
-
+            } catch (Exception ignored) {
+                // Rejected work never reaches onHandleWork to arm its timeout.
+                finishJobInternal();
             }
         });
     }
@@ -61,6 +62,12 @@ public class KeepAliveJob extends JobIntentService {
     }
 
     private static Runnable finishJobByTimeoutRunnable = KeepAliveJob::finishJobInternal;
+
+    @Override
+    public boolean onStopCurrentWork() {
+        finishJobInternal();
+        return super.onStopCurrentWork();
+    }
 
     @Override
     protected void onHandleWork(Intent intent) {

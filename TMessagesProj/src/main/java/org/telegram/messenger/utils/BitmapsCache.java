@@ -61,7 +61,8 @@ public class BitmapsCache {
     private int tryCount;
 
     public AtomicBoolean cancelled = new AtomicBoolean(false);
-    private Runnable cleanupSharedBuffers = new Runnable() {
+    // The shared worker pool can outlive every drawable that used it.
+    private static final Runnable cleanupSharedBuffers = new Runnable() {
         @Override
         public void run() {
             for (Thread thread : sharedBuffers.keySet()) {
@@ -70,7 +71,7 @@ public class BitmapsCache {
                 }
             }
             if (!sharedBuffers.isEmpty()) {
-                AndroidUtilities.runOnUIThread(cleanupSharedBuffers, 5000);
+                AndroidUtilities.runOnUIThread(this, 5000);
             } else {
                 cleanupScheduled = false;
             }

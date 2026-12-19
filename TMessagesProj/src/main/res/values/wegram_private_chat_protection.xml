@@ -5,6 +5,16 @@
     <string name="WgProtectionEnable">Enable Private Chat Protection</string>
     <string name="WgProtectionNameRules">Username &amp; Name Filters</string>
     <string name="WgProtectionMessageRules">Message Filters</string>
+    <string name="WgProtectionMassSpam">Mass Spam Detection</string>
+    <string name="WgProtectionMassSpamDescription">Detect repeated messages and shared promotional links or contact details from strangers across enabled accounts on this device. Apply your existing action to earlier matches too.</string>
+    <string name="WgProtectionMassConfirmDelete">Apply Delete Chat to mass spam? This can remove multiple private chats and their histories for you, including earlier matches. If a chat contains unrelated messages, only matches will be deleted.</string>
+    <string name="WgProtectionMassConfirmBlock">Apply Delete Chat and Block User to mass spam? This can block multiple senders and remove their private chats and histories for you, including earlier matches. If a chat contains unrelated messages, only matches will be deleted and the sender will not be blocked.</string>
+    <string name="WgProtectionMassOnlyMessages">Matches Only</string>
+    <string name="WgProtectionMassFallback">Only matching messages are deleted for mass spam. Manual filters still use the selected action.</string>
+    <string name="WgProtectionHistoryMassText">Same text</string>
+    <string name="WgProtectionHistoryMassTarget">Same promotional target</string>
+    <string name="WgProtectionHistoryJointText">Across accounts · Same text</string>
+    <string name="WgProtectionHistoryJointTarget">Across accounts · Same target</string>
     <string name="WgProtectionAction">Filter Action</string>
     <string name="WgProtectionDeleteMessages">Delete Matching Messages</string>
     <string name="WgProtectionDeleteChat">Delete Chat</string>

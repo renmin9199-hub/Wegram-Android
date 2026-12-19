@@ -153,6 +153,13 @@ def android_stubs(root):
         }
     """)
     write("android.graphics.drawable", "BitmapDrawable", "public class BitmapDrawable extends Drawable {}")
+    write("org.telegram.utils.wallpaper.drawable", "MotionBackgroundDrawable", """
+        public class MotionBackgroundDrawable extends android.graphics.drawable.Drawable {
+            private final int[] colors;
+            public MotionBackgroundDrawable(int... colors) { this.colors = colors; }
+            public int[] getColors() { return colors; }
+        }
+    """)
     write("androidx.core.graphics", "ColorUtils", """
         public class ColorUtils {
             public static int compositeColors(int foreground, int background) {
@@ -168,6 +175,10 @@ def android_stubs(root):
             private static double toLinear(int channel) {
                 double v = channel / 255.0;
                 return v <= .04045 ? v / 12.92 : Math.pow((v + .055) / 1.055, 2.4);
+            }
+            public static double calculateContrast(int fg, int bg) {
+                double a = calculateLuminance(fg) + .05, b = calculateLuminance(bg) + .05;
+                return Math.max(a, b) / Math.min(a, b);
             }
             public static double calculateLuminance(int color) {
                 return toLinear((color >> 16) & 255) * .2126 + toLinear((color >> 8) & 255) * .7152 + toLinear(color & 255) * .0722;
@@ -185,6 +196,9 @@ def telegram_stubs(root):
             public static final float screenRefreshRate = 60;
             public static int dp(float value) { return (int) Math.ceil(value); }
             public static float dpf2(float value) { return value; }
+            public static int getAverageColor(int a, int b) {
+                return 0xff000000 | (((a & 0xfefefe) + (b & 0xfefefe)) >>> 1);
+            }
         }
     """)
     write("messenger", "SharedConfig", "public class SharedConfig { public static int bubbleRadius = 12; }")
@@ -363,12 +377,21 @@ def telegram_stubs(root):
             public static final int key_chat_serviceBackgroundSelector = 6;
             public static final int key_chat_compact_botButtonText = 7;
             public static final int key_chat_botButtonText = 8;
+            public static final int key_chat_messagePanelBackground = 9, key_listSelector = 10;
+            public static final int key_chat_botKeyboardButtonText = 11, key_chat_botKeyboardButtonBackground = 12;
+            public static final int key_chat_botKeyboardButtonBackgroundPressed = 13;
+            public static final int key_buttonNeutral = 14, key_buttonNeutralText = 15;
+            public static final int key_featuredStickers_addButton = 16, key_featuredStickers_buttonText = 17;
+            public static final int key_dialogButton = 18;
             public static final String key_paint_chatActionBackground = "paintChatActionBackground";
             public static final String THEME_BACKGROUND_SLUG = "t";
             private static final String[] keyNames = {
                 "chat_inlineBotButtonBackground", "chat_inlineBotButtonText", "chat_inlineBotButtonBorder",
                 "botKeyboard_button_primary", "botKeyboard_button_success", "botKeyboard_button_danger",
-                "chat_serviceBackgroundSelector", "chat_compact_botButtonText", "chat_botButtonText"
+                "chat_serviceBackgroundSelector", "chat_compact_botButtonText", "chat_botButtonText",
+                "chat_messagePanelBackground", "listSelector", "chat_botKeyboardButtonText", "chat_botKeyboardButtonBackground",
+                "chat_botKeyboardButtonBackgroundPressed", "buttonNeutral", "buttonNeutralText",
+                "featuredStickers_addButton", "featuredStickers_buttonText", "dialogButton"
             };
             public static final String key_drawable_botLink = "url";
             public static final String key_drawable_botInline = "inline";
@@ -414,6 +437,17 @@ def telegram_stubs(root):
                 wallpaper = null;
                 serviceMessageColorBackup = 0;
                 generation++;
+            }
+            public static boolean mistyCeladon;
+            public static boolean isWegramMistyCeladon(ResourcesProvider provider) {
+                return mistyCeladon && hasWegramLinkPalette(provider);
+            }
+            public static boolean hasWegramLinkPalette(ResourcesProvider provider) {
+                ThemeInfo theme = getEffectiveTheme(provider);
+                return theme != null && theme.isWegramBuiltIn();
+            }
+            public static int[] createSimpleSelectorRoundRectDrawable(int a, int b, int c, int d, int fill, int pressed, int down) {
+                return new int[]{fill, pressed, down};
             }
             public static ThemeInfo getActiveTheme() { return themeInfo; }
             public static ThemeInfo getEffectiveTheme(ResourcesProvider provider) {
@@ -470,6 +504,21 @@ def telegram_stubs(root):
     """)
 
 
+def render_fixture():
+    # Execute the same foreground updates and bounds arithmetic used by the Android controls.
+    fixture = Path(__file__).with_name("WegramInlineButtonsFixture.java.in").read_text(encoding="utf-8")
+    for token, source, start, end in (
+        ("// REPLY_KEYS", "bots/BotKeyboardView", "        public void updateColors() {", "        }"),
+        ("// COUNTER", "Stories/recorder/ButtonWithCounterView", "    public void updateColors() {", "    }"),
+        ("// BOUNDS", "Cells/ChatMessageCell", "    public int getBoundsLeft() {", "    }"),
+    ):
+        java = (JAVA / ("org/telegram/ui/" + source + ".java")).read_text(encoding="utf-8")
+        match = re.search("(?ms)^" + re.escape(start) + ".+?^" + re.escape(end) + "$", java)
+        assert match and fixture.count(token) == 1, source
+        fixture = fixture.replace(token, match[0])
+    return fixture
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--javac", default="javac")
@@ -479,8 +528,7 @@ def main():
         root = Path(directory)
         android_stubs(root)
         telegram_stubs(root)
-        fixture = Path(__file__).with_name("WegramInlineButtonsFixture.java.in")
-        write_class(root, "org.telegram.ui.Cells", "WegramInlineButtonsFixture", fixture.read_text(encoding="utf-8"))
+        write_class(root, "org.telegram.ui.Cells", "WegramInlineButtonsFixture", render_fixture())
         classes = root / "classes"
         sources = [str(path) for path in sorted(root.rglob("*.java"))]
         sources += [str(JAVA / source) for source in PRODUCTION]

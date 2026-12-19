@@ -19,7 +19,12 @@ ext.wegramApiHash = apiHash
 def wegramPlayRelease = providers.gradleProperty('wegramPlayRelease').orNull == 'true'
 def wegramWebsiteRelease = providers.gradleProperty('wegramPublicBeta').orNull == 'true' ||
         providers.gradleProperty('wegramOfficialRelease').orNull == 'true'
-ext.wegramFirebase = read('WEGRAM_FIREBASE_ENABLED', wegramPlayRelease ? 'true' : 'false').toBoolean()
+// Both Play and Direct use afatRelease. Only Direct can select the website Android client.
+def direct = wegramWebsiteRelease && !wegramPlayRelease && providers.gradleProperty('wegramDev').orNull != 'true'
+def directJson = direct ? read('WEGRAM_DIRECT_GOOGLE_SERVICES_FILE', '').trim() : ''
+def websiteClient = file(directJson ?: 'TMessagesProj_App/src/websiteRelease/google-services.json')
+ext.wegramDirectGoogleServices = direct && (directJson || websiteClient.isFile()) ? websiteClient : null
+ext.wegramFirebase = read('WEGRAM_FIREBASE_ENABLED', (wegramPlayRelease || wegramDirectGoogleServices != null) ? 'true' : 'false').toBoolean()
 def configuredStore = new File(read('WEGRAM_STORE_FILE', 'private/wegram-test.jks'))
 ext.wegramStoreFile = explicitDevConfig && !configuredStore.isAbsolute() ?
         new File(config.parentFile, configuredStore.path) : rootProject.file(configuredStore)

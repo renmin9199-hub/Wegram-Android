@@ -14,6 +14,7 @@ import org.telegram.messenger.SharedConfig;
 import org.telegram.messenger.UserConfig;
 import org.telegram.messenger.Utilities;
 import org.telegram.ui.ActionBar.Theme;
+import org.telegram.ui.ActionBar.WegramPopupMenu;
 import org.telegram.ui.Components.blur3.drawable.color.BlurredBackgroundProvider;
 import org.telegram.ui.Components.blur3.drawable.color.BlurredBackgroundProviderBuilder;
 
@@ -116,12 +117,26 @@ public class BlurredBackgroundProviderImpl {
                 .build();
     }
 
+    private static BlurredBackgroundProviderBuilder menuBuilder(Theme.ResourcesProvider provider) {
+        return new BlurredBackgroundProviderBuilder(provider) {
+            @Override
+            public int getBackgroundColor() {
+                return WegramPopupMenu.glass(super.getBackgroundColor(), provider);
+            }
+
+            @Override
+            public int getBackgroundColorWithoutSource(int tint) {
+                return WegramPopupMenu.solid(tint, provider);
+            }
+        };
+    }
+
     public static BlurredBackgroundProvider messageMenuReactionsBackground(Theme.ResourcesProvider resourcesProvider) {
         return messageMenuBackground(resourcesProvider);
     }
 
     public static BlurredBackgroundProvider messageMenuBackground(Theme.ResourcesProvider resourcesProvider) {
-        return new BlurredBackgroundProviderBuilder(resourcesProvider)
+        return menuBuilder(resourcesProvider)
                 .setBackgroundColor((r, isDark) -> {
                     if (!LiteMode.isEnabled(LiteMode.FLAG_CHAT_BLUR)) {
                         return Theme.getColor(Theme.key_actionBarDefaultSubmenuBackground);
@@ -137,7 +152,7 @@ public class BlurredBackgroundProviderImpl {
     }
 
     public static BlurredBackgroundProvider scrimMenuBackground(Theme.ResourcesProvider resourcesProvider) {
-        return new BlurredBackgroundProviderBuilder(resourcesProvider)
+        return menuBuilder(resourcesProvider)
             .setBackgroundColor((r, isDark) ->
                 Theme.multAlpha(Theme.getColor(Theme.key_actionBarDefaultSubmenuBackground, r), isDark ? 0.85f : 0.825f))
             .setStrokeColorTop(0x44FFFFFF, 0)

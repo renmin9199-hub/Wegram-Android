@@ -4,6 +4,7 @@ import android.os.SystemClock;
 import androidx.collection.LongSparseArray;
 
 import org.telegram.messenger.MessagesStorage.PrivateChatProtectionInboxEntry;
+import org.telegram.messenger.WegramMassSpamLedger.Row;
 import org.telegram.tgnet.ConnectionsManager;
 import org.telegram.tgnet.TLObject;
 import org.telegram.tgnet.TLRPC;
@@ -37,12 +38,12 @@ public final class WegramPrivateChatProtection {
     private static volatile int observedForegroundAccount = -1;
     private static volatile long foregroundGeneration;
     private static Scan scan;
-    private static Work active;
+    private static volatile Work active;
 
     private WegramPrivateChatProtection() {
     }
 
-    private static boolean isForeground(int account) {
+    static boolean isForeground(int account) {
         return account >= 0 && account == UserConfig.selectedAccount
                 && ApplicationLoader.isScreenOn && !ApplicationLoader.mainInterfacePaused;
     }
@@ -62,6 +63,7 @@ public final class WegramPrivateChatProtection {
 
     static void onPolicyChanged(int account) {
         Snapshot snapshot = cached(account);
+        WegramMassSpam.changed(account,snapshot);
         if (snapshot != null && !snapshot.settings.enabled) {
             MessagesStorage storage = MessagesStorage.getInstanceIfCreated(account);
             if (storage != null) {
@@ -74,9 +76,53 @@ public final class WegramPrivateChatProtection {
         }
     }
 
+    static void onMassAccountRetired(int account) {
+        WegramMassSpam.retired(account);
+    }
+
+    // A storage write may race the final stageQueue handoff after the last history read.
+    // Invalidate only this in-flight recipient/peer. A retry must inspect the newly stored rows.
+    static void beforePrivateMessageWrite(int account, List<TLRPC.Message> messages) {
+        Work work = active;
+        boolean local = work != null && work.key.account == account;
+        boolean reviewing = WegramMassSpam.hasReviews();
+        if (!local && !reviewing) return;
+        for (TLRPC.Message message : messages) {
+            if (!(message instanceof TLRPC.TL_message) || !(message.peer_id instanceof TLRPC.TL_peerUser)) continue;
+            long peer = message.out ? message.peer_id.user_id : senderOf(message);
+            boolean automated = message.out && WegramPrivateChatSenderHistory.classify(message, false)
+                    == WegramPrivateChatSenderHistory.Evidence.AUTOMATED;
+            // A review can include other recipients and several peers from the same write.
+            if (reviewing && !automated && (message.out || message.edit_date != 0)) {
+                WegramMassSpam.beforePrivateMessageWrite(account, peer);
+            }
+            // Keyword actions also have a gap between the final read and RPC handoff.
+            // Known automation is harmless to a single message, but changes a whole chat.
+            if (local && peer == work.key.sender && (!automated || work.wholeChat())) {
+                synchronized (work) {
+                    work.authorityChanged = true;
+                }
+            }
+        }
+    }
+
+    static void onMassMessagesRemoved(int account, long owner, long session, long did, List<Integer> ids) {
+        WegramMassSpam.removed(account,owner,session,did,ids);
+    }
+
+    static void massJobsReady(int account) {
+        if (!isForeground(account)) return;
+        if (scan != null && scan.account == account) scan.jobCursor = 0;
+        Utilities.globalQueue.postRunnable(WegramPrivateChatProtection::drain);
+    }
+
     public static void onConnectionRestored(int account) {
         if (!isForeground(account)) return;
         Utilities.globalQueue.postRunnable(() -> {
+            if (scan != null && scan.account == account) {
+                scan.jobCursor = 0;
+                scan.reviewed = false;
+            }
             if (scan != null && scan.account == account && scan.needsRetry
                     && SystemClock.elapsedRealtime() >= retryDeadline(scan)) {
                 scan.restartAfterPage = true;
@@ -143,8 +189,11 @@ public final class WegramPrivateChatProtection {
     }
 
     private static void wakeInbox(int account) {
-        if (!isForeground(account)) return;
         Utilities.globalQueue.postRunnable(() -> {
+            if (!isForeground(account)) {
+                WegramMassSpam.background(account);
+                return;
+            }
             if (scan != null && scan.account == account) scan.hasMore = true;
             drain();
         });
@@ -232,6 +281,10 @@ public final class WegramPrivateChatProtection {
             return;
         }
         cancelRateLimitWake();
+        if (!current.reviewed && snapshot.massSpamActive()) {
+            current.reviewed = true;
+            WegramMassSpam.resume(account,snapshot);
+        }
         List<Long> processed = new ArrayList<>(current.entries.size());
         while (!current.entries.isEmpty() && scanCurrent(current)) {
             PrivateChatProtectionInboxEntry entry = current.entries.removeFirst();
@@ -249,9 +302,16 @@ public final class WegramPrivateChatProtection {
         if (!scanCurrent(current)) return;
         if (!current.hasMore && current.restartAfterPage) {
             current.sequence = 0;
+            current.jobCursor = 0;
             current.hasMore = true;
             current.restartAfterPage = false;
             current.needsRetry = false;
+        }
+        // Interleave a confirmed task between inbox pages under a continuous load.
+        if (snapshot.massSpamActive() && (!current.hasMore || current.pageFinished)) {
+            current.pageFinished = false;
+            loadJob(current,storage);
+            if (current.loading) return;
         }
         if (!current.hasMore) return;
         current.loading = true;
@@ -265,6 +325,7 @@ public final class WegramPrivateChatProtection {
                         return;
                     }
                     current.entries.addAll(page);
+                    current.pageFinished = true;
                     current.hasMore |= page.size() == PAGE_SIZE;
                     drain();
                 }));
@@ -332,10 +393,198 @@ public final class WegramPrivateChatProtection {
         String username = UserObject.getPublicUsername(user);
         Match match = snapshot.match(name, username, message.message, hiddenLinks(message));
         if (match == null) {
+            if (message.id == key.messageId && WegramMassSpam.fresh(current.account,snapshot,message)) {
+                List<String> keys = WegramMassSpamKeys.keys(message);
+                if (!keys.isEmpty() || message.edit_date > 0) {
+                    Work discovery = new Work(current,key,entry.sequence,message.edit_date,user,name,username,null);
+                    discovery.candidate = message;
+                    discovery.keys = keys;
+                    discovery.action = Action.DELETE_MESSAGES;
+                    return discovery;
+                }
+            }
             processed.add(entry.sequence);
             return null;
         }
         return new Work(current, key, entry.sequence, message.edit_date, user, name, username == null ? "" : username, match);
+    }
+
+    static boolean massEligible(int account, Snapshot state, PrivateChatProtectionInboxEntry entry) {
+        TLRPC.Message message = entry.message;
+        if (!isIncoming(message) || message.id != entry.messageId || senderOf(message) != entry.peer
+                || MessageObject.getDialogId(message) != entry.peer || entry.peer == state.owner
+                || state.settings.allowlist.contains(entry.peer)) return false;
+        Key key = new Key(account,state.owner,state.session,entry.peer,entry.messageId);
+        return sessionMatches(key) && eligibleUser(key,currentUser(key,entry.user))
+                && (entry.user == null || entry.user.min && !entry.user.contact && !entry.user.mutual_contact
+                    || eligibleUser(key,entry.user));
+    }
+
+    static boolean matchesManual(int account, Snapshot state, PrivateChatProtectionInboxEntry entry) {
+        Key key = new Key(account,state.owner,state.session,entry.peer,entry.messageId);
+        TLRPC.User user = currentUser(key,entry.user);
+        return user == null || state.match(ContactsController.formatName(user.first_name,user.last_name),
+                UserObject.getPublicUsername(user),entry.message.message,hiddenLinks(entry.message)) != null;
+    }
+
+    private static void loadJob(Scan current, MessagesStorage storage) {
+        Row job = WegramMassSpam.next(current.account,current.snapshot,current.jobCursor);
+        if (job == null) return;
+        current.jobCursor = job.seq;
+        current.loading = true;
+        long version = WegramMassSpam.version();
+        storage.getStorageQueue().postRunnable(() -> {
+            PrivateChatProtectionInboxEntry item = storage.readMassSpamEntry(current.owner,current.session,job.peer,job.mid);
+            Utilities.globalQueue.postRunnable(() -> {
+                current.loading = false;
+                if (current != scan || !scanCurrent(current)) return;
+                Snapshot latest = cached(current.account);
+                if (latest == null || latest.revision != current.snapshot.revision || version != WegramMassSpam.version()
+                        || item == null || WegramMassSpam.dialog(job).isEmpty()) {
+                    current.needsRetry = true;
+                    drain();
+                    return;
+                }
+                HistoryEntry receipt = latest.receipt(job.peer,job.mid);
+                boolean pending = receipt != null && receipt.status == Status.PENDING && receipt.match.isMassSpam();
+                if (item.message == null || latest.blocksAttempt(job.peer,job.mid) && !pending) {
+                    WegramMassSpam.discard(job);
+                    drain();
+                    return;
+                }
+                if (!WegramMassSpam.matches(current.account,latest,job,item)) {
+                    if (item.message.edit_date != job.edit || latest.settings.allowlist.contains(job.peer)
+                            || protectedSender(current.account, job.peer, item.user)) {
+                        WegramMassSpam.discard(job);
+                    }
+                    drain();
+                    return;
+                }
+                Key key = new Key(current.account,current.owner,current.session,job.peer,job.mid);
+                TLRPC.User user = currentUser(key,item.user);
+                Work work = new Work(current,key,0,job.edit,user,ContactsController.formatName(user.first_name,user.last_name),
+                        UserObject.getPublicUsername(user),Match.massSpam(job.target,job.joint));
+                work.job = job;
+                work.massTrigger = item.message;
+                work.massVersion = version;
+                work.action = latest.massSpamAction();
+                active = work;
+                if (pending) reconcilePending(work,receipt);
+                else verifyStorage(work);
+            });
+        });
+    }
+
+    // A timeout, a lost callback and a crash after reserve are indistinguishable. Read first.
+    // Never repeat a block or history deletion merely because a previous result is missing.
+    private static void reconcilePending(Work work, HistoryEntry receipt) {
+        TLRPC.TL_messages_getMessages request = new TLRPC.TL_messages_getMessages();
+        request.id.add(work.key.messageId);
+        send(work,request,response -> {
+            if (!(response instanceof TLRPC.messages_Messages)) return null;
+            TLRPC.messages_Messages result = (TLRPC.messages_Messages) response;
+            if (result.inexact || result.messages == null || result.messages.size() != 1) return null;
+            TLRPC.Message m = result.messages.get(0);
+            if (m == null || m.id != work.key.messageId) return null;
+            Set<Integer> found = new HashSet<>();
+            if (!(m instanceof TLRPC.TL_messageEmpty)) {
+                if (!isIncoming(m) || senderOf(m) != work.key.sender || m.edit_date != work.editDate
+                        || MessageObject.getDialogId(m) != work.key.sender) return null;
+                found.add(m.id);
+            }
+            return found;
+        }, ignored -> {
+            Key key = work.key;
+            boolean gone = work.verifiedAutomated.isEmpty();
+            Status status = gone ? receipt.action == Action.DELETE_MESSAGES ? Status.SUCCESS : Status.PARTIAL : Status.FAILED;
+            record(key.account,key.owner,key.session,new HistoryEntry(key.sender,key.messageId,work.detectedAt,
+                    receipt.displayName,receipt.username,receipt.action,receipt.match,status,receipt.attemptId));
+            if (gone) {
+                mirrorMessageRemoval(work);
+                WegramMassSpam.discard(work.job);
+            } else {
+                work.scan.jobCursor = Math.min(work.scan.jobCursor,work.job.seq-1);
+            }
+            finish(work,null);
+        });
+    }
+
+    private static void verifyMassStorage(Work work) {
+        Key key = work.key;
+        MessagesStorage storage = MessagesStorage.getInstanceIfCreated(key.account);
+        List<Row> rows = WegramMassSpam.dialog(work.job);
+        if (storage == null || rows.isEmpty() || !stillAllowed(work)) {
+            finish(work,authorityFailed(work),true);
+            return;
+        }
+        if (!work.wholeChat() || rows.size() > WegramPrivateChatSenderHistory.MAX_REMOTE_MESSAGES) {
+            work.action = Action.DELETE_MESSAGES;
+            rows = Collections.singletonList(work.job);
+        }
+        List<Row> group = rows;
+        Set<Integer> verified = work.verifiedAutomated;
+        storage.getStorageQueue().postRunnable(() -> {
+            List<PrivateChatProtectionInboxEntry> messages = new ArrayList<>();
+            Set<Integer> ids = new HashSet<>();
+            for (Row row : group) {
+                messages.add(storage.readMassSpamEntry(key.owner,key.session,row.peer,row.mid));
+                ids.add(row.mid);
+            }
+            MessagesStorage.PrivateChatProtectionCheck check = storage.readPrivateChatProtectionBound(key.owner,key.session,
+                    key.sender,key.messageId,work.editDate,false,verified);
+            boolean all = work.wholeChat() && storage.canDeleteMassSpamDialog(key.owner,key.session,key.sender,ids);
+            Utilities.globalQueue.postRunnable(() -> {
+                if (!stillAllowed(work) || WegramMassSpam.dialog(work.job).isEmpty()) {
+                    finish(work,authorityFailed(work),true);
+                    return;
+                }
+                Snapshot state = cached(key.account);
+                boolean complete = all;
+                boolean triggerPresent = false;
+                for (int i=0; i<group.size(); i++) {
+                    Row row = group.get(i);
+                    boolean valid = WegramMassSpam.matches(key.account,state,row,messages.get(i));
+                    if (row.mid == key.messageId) triggerPresent = valid;
+                    else if (!valid || state.blocksAttempt(row.peer,row.mid)) complete = false;
+                }
+                if (!triggerPresent) {
+                    finish(work,authorityFailed(work));
+                } else if (!complete || check == null || check.needsFullHistory || !check.unresolvedOutgoing.isEmpty()) {
+                    if (!complete) work.action = Action.DELETE_MESSAGES;
+                    advanceAfterStorageCheck(work,check);
+                } else {
+                    int max = Collections.max(ids);
+                    AndroidUtilities.runOnUIThread(() -> {
+                        boolean pending = !sessionMatches(key) || WegramMassSpam.hasPendingInput(key.account,key.sender);
+                        Utilities.globalQueue.postRunnable(() -> {
+                            if (pending) work.action = Action.DELETE_MESSAGES;
+                            work.maxMessageId = max;
+                            advanceAfterStorageCheck(work,check);
+                        });
+                    });
+                }
+            });
+        });
+    }
+
+    private static void verifyMassBlock(Work work) {
+        Key key = work.key;
+        MessagesStorage storage = MessagesStorage.getInstanceIfCreated(key.account);
+        if (storage == null || !stillAllowed(work)) {
+            finish(work,Status.PARTIAL);
+            return;
+        }
+        storage.getStorageQueue().postRunnable(() -> {
+            boolean gone = storage.massSpamDialogGone(key.owner,key.session,key.sender);
+            AndroidUtilities.runOnUIThread(() -> {
+                boolean clear = gone && sessionMatches(key) && !WegramMassSpam.hasPendingInput(key.account,key.sender)
+                        && MessagesController.getInstance(key.account).dialogs_dict.get(key.sender) == null;
+                Utilities.globalQueue.postRunnable(() -> {
+                    if (clear) blockAfterDelete(work);
+                    else finish(work,Status.PARTIAL);
+                });
+            });
+        });
     }
 
     private static boolean isAfterActivation(TLRPC.Message message, int enabledAt) {
@@ -377,6 +626,30 @@ public final class WegramPrivateChatProtection {
         return !user.contact && !user.mutual_contact && !ContactsController.getInstance(key.account).isContact(key.sender);
     }
 
+    private static boolean protectedSender(int account, long peer, TLRPC.User stored) {
+        return knownProtected(peer, stored) || knownProtected(peer, MessagesController.getInstance(account).getUser(peer))
+                || ContactsController.getInstance(account).isContact(peer);
+    }
+
+    private static boolean knownProtected(long peer, TLRPC.User user) {
+        // A missing/minimal profile alone says nothing about the sender's status.
+        return user != null && user.id == peer && !(user instanceof TLRPC.TL_userEmpty)
+                && (user.contact || user.mutual_contact || UserObject.isDeleted(user));
+    }
+
+    private static boolean manualReply(Key key, TLObject request, TLObject response) {
+        if (!(response instanceof TLRPC.messages_Messages history) || history.inexact || history.messages == null
+                || history.messages.size() > WegramPrivateChatSenderHistory.MAX_REMOTE_MESSAGES) return false;
+        for (TLRPC.Message m : history.messages) {
+            if (WegramPrivateChatSenderHistory.classify(m, true) == WegramPrivateChatSenderHistory.Evidence.MANUAL
+                    && m.peer_id.user_id == key.sender
+                    && (m.from_id == null || m.from_id instanceof TLRPC.TL_peerUser && m.from_id.user_id == key.owner)
+                    && (request instanceof TLRPC.TL_messages_getHistory
+                        || request instanceof TLRPC.TL_messages_getMessages exact && exact.id.contains(m.id))) return true;
+        }
+        return false;
+    }
+
     private static boolean sessionMatches(Key key) {
         return UserConfig.getInstance(key.account).getLocalDataSession(key.owner) == key.session;
     }
@@ -384,7 +657,8 @@ public final class WegramPrivateChatProtection {
     private static boolean stillAllowed(Work work) {
         Key key = work.key;
         Snapshot current = cached(key.account);
-        return scanCurrent(work.scan) && BackgroundConnectionPolicy.allowsAutomaticNetwork(key.account)
+        return !work.authorityChanged && (work.job == null || work.massVersion == WegramMassSpam.version())
+                && scanCurrent(work.scan) && BackgroundConnectionPolicy.allowsAutomaticNetwork(key.account)
                 && current != null && current.owner == key.owner && current.session == key.session
                 && current.revision == work.scan.snapshot.revision && isEnabled(current)
                 && !current.settings.allowlist.contains(key.sender)
@@ -401,8 +675,20 @@ public final class WegramPrivateChatProtection {
         TLRPC.TL_messages_getHistory request = new TLRPC.TL_messages_getHistory();
         request.peer = peer;
         request.limit = WegramPrivateChatSenderHistory.MAX_REMOTE_MESSAGES;
-        send(work, request, response -> WegramPrivateChatSenderHistory.verifyRemote(
-                response, work.key.owner, work.key.sender, work.key.messageId), ignored -> verifyStorage(work));
+        send(work, request, response -> {
+            Set<Integer> verified = WegramPrivateChatSenderHistory.verifyRemote(
+                    response, work.key.owner, work.key.sender, work.key.messageId);
+            TLRPC.Message trigger = work.job == null ? work.candidate : work.massTrigger;
+            if (verified == null || trigger == null) return verified;
+            // The history response can already contain an edit that messages_v2 has not applied.
+            for (TLRPC.Message m : ((TLRPC.messages_Messages) response).messages) {
+                if (m.id != work.key.messageId) continue;
+                return isIncoming(m) && senderOf(m) == work.key.sender && m.edit_date == work.editDate
+                        && m.date == trigger.date && java.util.Objects.equals(m.message, trigger.message)
+                        && WegramMassSpamKeys.keys(m).equals(WegramMassSpamKeys.keys(trigger)) ? verified : null;
+            }
+            return null;
+        }, ignored -> verifyStorage(work));
     }
 
     private static void verifyLateOutgoing(Work work, ArrayList<Integer> ids) {
@@ -447,10 +733,16 @@ public final class WegramPrivateChatProtection {
             verifyRemoteHistory(work);
         } else if (!check.unresolvedOutgoing.isEmpty()) {
             verifyLateOutgoing(work, check.unresolvedOutgoing);
+        } else if (work.candidate != null) {
+            WegramMassSpam.collect(work.key.account, work.scan.snapshot, work.key.sender, work.candidate,
+                    work.keys, work.verifiedAutomated, ok -> {
+                        if (!ok) deferReadRetry(work.scan,work.sequence);
+                        finish(work,null,!ok);
+                    });
         } else if (!work.reserved) {
             reserve(work);
         } else if (work.wholeChat()) {
-            work.maxMessageId = check.bound;
+            if (work.job == null) work.maxMessageId = check.bound;
             deleteHistoryPage(work);
         } else {
             deleteMessage(work);
@@ -458,6 +750,10 @@ public final class WegramPrivateChatProtection {
     }
 
     private static void verifyStorage(Work work) {
+        if (work.job != null) {
+            verifyMassStorage(work);
+            return;
+        }
         Key key = work.key;
         Set<Integer> verified = work.verifiedAutomated;
         MessagesStorage storage = MessagesStorage.getInstance(key.account);
@@ -480,20 +776,27 @@ public final class WegramPrivateChatProtection {
             }
             TLRPC.TL_messages_affectedMessages affected = (TLRPC.TL_messages_affectedMessages) response;
             applyPts(key, affected.pts, affected.pts_count);
-            WegramUnreplied.messageRemoved(key.account, key.owner, key.session, key.sender, key.messageId);
-            AndroidUtilities.runOnUIThread(() -> {
-                if (sessionMatches(key)) {
-                    MessagesController controller = MessagesController.getInstance(key.account);
-                    ArrayList<Integer> ids = new ArrayList<>(request.id);
-                    controller.deleteMessages(ids, null, null, key.sender, 0, false, 0, true);
-                    MessagesStorage.getInstance(key.account).reconcileWegramUnrepliedDeletedMessage(
-                            key.owner, key.session, key.sender, key.messageId);
-                    LongSparseArray<ArrayList<Integer>> notifications = new LongSparseArray<>();
-                    notifications.put(0, ids);
-                    NotificationsController.getInstance(key.account).removeDeletedMessagesFromNotifications(notifications, false);
-                }
-            });
+            mirrorMessageRemoval(work);
             finish(work, Status.SUCCESS);
+        });
+    }
+
+    private static void mirrorMessageRemoval(Work work) {
+        Key key = work.key;
+        WegramUnreplied.messageRemoved(key.account, key.owner, key.session, key.sender, key.messageId);
+        AndroidUtilities.runOnUIThread(() -> {
+            if (sessionMatches(key)) {
+                MessagesController controller = MessagesController.getInstance(key.account);
+                ArrayList<Integer> ids = new ArrayList<>(Collections.singletonList(key.messageId));
+                controller.deleteMessages(ids, null, null, key.sender, 0, false, 0, true);
+                MessagesStorage.getInstance(key.account).reconcileWegramUnrepliedDeletedMessage(
+                        key.owner, key.session, key.sender, key.messageId);
+                LongSparseArray<ArrayList<Integer>> notifications = new LongSparseArray<>();
+                notifications.put(0, ids);
+                NotificationsController.getInstance(key.account).removeDeletedMessagesFromNotifications(notifications, false);
+                if (work.job != null) MessagesStorage.getInstance(key.account).removeEmptyMassSpamDialog(
+                        key.owner,key.session,key.sender,key.messageId,ignored -> {});
+            }
         });
     }
 
@@ -530,7 +833,7 @@ public final class WegramPrivateChatProtection {
             WegramUnreplied.historyRemoved(key.account, key.owner, key.session, key.sender, work.maxMessageId);
             storage.deleteAcknowledgedProtectedDialogIfUnchanged(key.owner, key.session, key.sender, work.maxMessageId);
             storage.checkDeletedPrivateDialogRemoved(key.sender, removed -> {
-                if (removed && sessionMatches(key)) {
+                if (removed && sessionMatches(key) && !WegramMassSpam.hasPendingInput(key.account, key.sender)) {
                     MessagesController.getInstance(key.account).applyAcknowledgedDeletedPrivateDialogRemoval(key.sender, work.maxMessageId);
                 }
                 Utilities.globalQueue.postRunnable(() -> afterHistoryRemoval(work, removed));
@@ -544,12 +847,12 @@ public final class WegramPrivateChatProtection {
             return;
         }
         work.historyStatus = removed ? Status.SUCCESS : Status.PARTIAL;
-        if (work.scan.snapshot.settings.action != Action.BLOCK_AND_DELETE_CHAT) {
+        if (work.action != Action.BLOCK_AND_DELETE_CHAT) {
             finish(work, work.historyStatus);
-        } else if (work.finished || !stillAllowed(work)) {
+        } else if (work.finished || !stillAllowed(work) || !removed) {
             finish(work, Status.PARTIAL);
         } else {
-            Utilities.globalQueue.postRunnable(() -> blockAfterDelete(work), REQUEST_GAP_MS);
+            Utilities.globalQueue.postRunnable(() -> verifyMassBlock(work), REQUEST_GAP_MS);
         }
     }
 
@@ -618,11 +921,15 @@ public final class WegramPrivateChatProtection {
             };
         }
         Utilities.stageQueue.postRunnable(() -> {
+            // A first login into a previously empty slot need not retire the recipient's session.
+            boolean external = checkingHistory || work.job == null || WegramMassSpamKeys.externalSender(key.sender);
             boolean submitted = UserConfig.getInstance(key.account).runForLocalDataSession(key.owner, key.session, () -> {
-                if (callbackSeen.get() || !stillAllowed(work) || !ApplicationLoader.isNetworkOnline()) return false;
-                token[0] = connections.sendRequestSync(request, (response, error) -> {
+                if (!external || callbackSeen.get() || !stillAllowed(work) || !ApplicationLoader.isNetworkOnline()) return false;
+                Runnable dispatch = () -> token[0] = connections.sendRequestSync(request, (response, error) -> {
                     Set<Integer> verified = checkingHistory && error == null && !callbackSeen.get() && sessionMatches(key)
                             ? authorityCheck.apply(response) : null;
+                    boolean manual = work.job != null && checkingHistory && verified == null && error == null
+                            && manualReply(key, request, response);
                     Utilities.globalQueue.postRunnable(() -> {
                         if (!callbackSeen.compareAndSet(false, true)) return;
                         work.cancelHistoryCheck = null;
@@ -652,6 +959,7 @@ public final class WegramPrivateChatProtection {
                             finish(work, status, retry);
                         } else if (checkingHistory) {
                             if (verified == null || !stillAllowed(work)) {
+                                work.manualReply = manual;
                                 finish(work, authorityFailed(work), !stillAllowed(work));
                                 return;
                             }
@@ -664,6 +972,12 @@ public final class WegramPrivateChatProtection {
                     });
                 }, null, null, ConnectionsManager.RequestFlagFailOnServerErrors,
                         ConnectionsManager.DEFAULT_DATACENTER_ID, ConnectionsManager.ConnectionTypeGeneric, true);
+                // Only serialize the synchronous handoff with the same work's storage invalidation.
+                // The network probe above may have yielded after the earlier eligibility check.
+                synchronized (work) {
+                    if (work.authorityChanged || callbackSeen.get()) return false;
+                    dispatch.run();
+                }
                 return true;
             });
             Utilities.globalQueue.postRunnable(() -> {
@@ -699,7 +1013,14 @@ public final class WegramPrivateChatProtection {
         }
         if (work.finished) return;
         work.finished = true;
-        if (retry) {
+        if (work.job != null) {
+            Key key = work.key;
+            if (status == Status.SUCCESS || status == Status.PARTIAL
+                    || sessionMatches(key) && work.massVersion == WegramMassSpam.version()
+                    && (work.manualReply || protectedSender(key.account, key.sender, work.user))) {
+                WegramMassSpam.discard(work.job);
+            } else if (retry || status == Status.FAILED || status == Status.PENDING) work.scan.needsRetry = true;
+        } else if (retry) {
             work.scan.needsRetry = true;
         } else {
             acknowledge(work.key, work.sequence);
@@ -709,7 +1030,7 @@ public final class WegramPrivateChatProtection {
                 active = null;
                 drain();
             }
-        }, REQUEST_GAP_MS);
+        }, work.candidate != null && !work.historyRequested ? 0 : REQUEST_GAP_MS);
     }
 
     private static final class Scan {
@@ -728,6 +1049,9 @@ public final class WegramPrivateChatProtection {
         long retriedThrough;
         long sequence;
         long rateLimitWakeAt;
+        long jobCursor;
+        boolean reviewed;
+        boolean pageFinished;
 
         Scan(int account, long owner, long session, Snapshot snapshot) {
             this.account = account;
@@ -746,11 +1070,19 @@ public final class WegramPrivateChatProtection {
         final String name;
         final String username;
         final Match match;
+        volatile Action action;
+        Row job;
+        long massVersion;
+        volatile boolean authorityChanged;
+        TLRPC.Message massTrigger;
+        TLRPC.Message candidate;
+        List<String> keys;
         final long attemptId = Utilities.random.nextLong();
         final int detectedAt = (int) (System.currentTimeMillis() / 1000L);
         Set<Integer> verifiedAutomated;
         Runnable cancelHistoryCheck;
         boolean historyRequested;
+        boolean manualReply;
         boolean exactOutgoingRequested;
         boolean reserved;
         boolean confirmedHistoryPage;
@@ -768,15 +1100,16 @@ public final class WegramPrivateChatProtection {
             this.name = name;
             this.username = username;
             this.match = match;
+            action = scan.snapshot.settings.action;
         }
 
         boolean wholeChat() {
-            return scan.snapshot.settings.action != Action.DELETE_MESSAGES;
+            return action != Action.DELETE_MESSAGES;
         }
 
         HistoryEntry entry(Status status) {
             int date = status == Status.PENDING ? detectedAt : (int) (System.currentTimeMillis() / 1000L);
-            return new HistoryEntry(key.sender, key.messageId, date, name, username, scan.snapshot.settings.action, match,
+            return new HistoryEntry(key.sender, key.messageId, date, name, username, action, match,
                     status, attemptId);
         }
     }

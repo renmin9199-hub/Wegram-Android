@@ -124,11 +124,12 @@ public final class WegramLocal {
             return;
         }
         persistDeletionMarker(userId, marker);
+        boolean massCleared = WegramMassSpam.clearDeletedOwner(userId);
         WegramContactFolders.clearDeletedOwnerAsync(userId,
                 foldersCleared -> WegramUnrepliedStore.clearDeletedOwnerAsync(userId,
                         repliesCleared -> WegramNewsFollowing.clearDeletedOwner(userId,
                                 newsCleared -> finishDeletionStores(userId, completion, marker,
-                                        foldersCleared && repliesCleared && newsCleared))));
+                                        foldersCleared && repliesCleared && newsCleared && massCleared))));
     }
 
     private static void finishDeletionStores(long userId, Utilities.Callback<Boolean> completion, String marker, boolean written) {
@@ -136,6 +137,7 @@ public final class WegramLocal {
             // Resolve the biometric aliases while the owner's preferences still exist.
             written &= org.telegram.ui.bots.BotAccountState.clearDeletedOwner(userId);
             written &= FeedReports.clearDeletedOwner(userId);
+            written &= WegramListBackgrounds.clearDeletedOwner(userId);
             SharedPreferences oldRingtones = ApplicationLoader.applicationContext.getSharedPreferences(
                     "ringtones_pref_" + userId, Context.MODE_PRIVATE);
             written &= commitDeletion(oldRingtones, oldRingtones.edit().clear());

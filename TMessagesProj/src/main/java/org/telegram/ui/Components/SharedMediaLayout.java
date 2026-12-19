@@ -159,6 +159,7 @@ import org.telegram.utils.glass.source.GlassSourceColor;
 import org.telegram.ui.Components.poll.PollAttachedMediaPack;
 import org.telegram.ui.ContentPreviewViewer;
 import org.telegram.ui.DialogsActivity;
+import org.telegram.ui.Gifts.GiftSheet;
 import org.telegram.ui.Gifts.ProfileGiftsContainer;
 import org.telegram.ui.LaunchActivity;
 import org.telegram.ui.LocationActivity;
@@ -1741,7 +1742,7 @@ public class SharedMediaLayout extends FrameLayout implements Theme.Colorable, N
         for (int a = 0; a < 10; a++) {
             //cellCache.add(new SharedPhotoVideoCell(context));
             if (initialTab == MediaDataController.MEDIA_MUSIC) {
-                SharedAudioCell cell = new SharedAudioCell(context, SharedAudioCell.VIEW_TYPE_DEFAULT, resourcesProvider) {
+                SharedAudioCell cell = new SharedAudioCell(context, SharedAudioCell.VIEW_TYPE_DEFAULT, getCardResourcesProvider()) {
                     @Override
                     public boolean needPlayMessage(MessageObject messageObject) {
                         if (messageObject.isVoice() || messageObject.isRoundVideo()) {
@@ -2173,7 +2174,7 @@ public class SharedMediaLayout extends FrameLayout implements Theme.Colorable, N
                 if (mediaPage != null && mediaPage.animationSupportingListView.getVisibility() == View.VISIBLE) {
                     animationSupportingArchivedStoriesAdapter.notifyDataSetChanged();
                 }
-                if (mediaPage != null) {
+                if (mediaPage != null && !updateProfilePostsEmpty(mediaPage, storiesList)) {
                     mediaPage.emptyView.showProgress(storiesList != null && (storiesList.isLoading() || hasInternet() && storiesList.getCount() > 0));
                 }
             }
@@ -2324,7 +2325,7 @@ public class SharedMediaLayout extends FrameLayout implements Theme.Colorable, N
         }
         if (profileActivity instanceof ProfileActivity) {
 
-            giftsContainer = new ProfileGiftsContainer(profileActivity, context, profileActivity.getCurrentAccount(), ((ProfileActivity) profileActivity).getDialogId(), resourcesProvider, iBlur3FactoryLiquidGlass) {
+            giftsContainer = new ProfileGiftsContainer(profileActivity, context, profileActivity.getCurrentAccount(), ((ProfileActivity) profileActivity).getDialogId(), getCardResourcesProvider(), iBlur3FactoryLiquidGlass) {
                 @Override
                 protected int processColor(int color) {
                     return SharedMediaLayout.this.processColor(color);
@@ -2611,6 +2612,15 @@ public class SharedMediaLayout extends FrameLayout implements Theme.Colorable, N
             mediaPages[a].itemAnimator.setInterpolator(CubicBezierInterpolator.EASE_OUT_QUINT);
             mediaPages[a].itemAnimator.setSupportsChangeAnimations(false);
             mediaPages[a].listView = new SharedMediaListView(context, resourcesProvider) {
+
+                @Override
+                public void onChildAttachedToWindow(View child) {
+                    super.onChildAttachedToWindow(child);
+                    if (child instanceof DialogCell && ((DialogCell) child).isSavedDialog) {
+                        // A pooled row may now be attached to a different page or section.
+                        ThemeBind.update(child);
+                    }
+                }
 
                 @Override
                 public RecyclerListView.FastScrollAdapter getMovingAdapter() {
@@ -3444,7 +3454,7 @@ public class SharedMediaLayout extends FrameLayout implements Theme.Colorable, N
                 mediaPages[a].setVisibility(View.GONE);
             }
 
-            mediaPages[a].emptyView = new StickerEmptyView(context, mediaPages[a].progressView, StickerEmptyView.STICKER_TYPE_SEARCH, resourcesProvider) {
+            mediaPages[a].emptyView = new StickerEmptyView(context, mediaPages[a].progressView, StickerEmptyView.STICKER_TYPE_SEARCH, getCardResourcesProvider()) {
                 @Override
                 protected void onVisibilityChange(float factor) {
                     super.onVisibilityChange(factor);
@@ -6643,22 +6653,40 @@ public class SharedMediaLayout extends FrameLayout implements Theme.Colorable, N
     }
 
     private boolean isProfilePosts(StoriesController.StoriesList list) {
-        return profilePostLogin != null && list != null && list.type == StoriesController.StoriesList.TYPE_PINNED
+        return profilePostLogin != null && list != null
+                && (list.type == StoriesController.StoriesList.TYPE_PINNED || list.type == StoriesController.StoriesList.TYPE_ARCHIVE)
                 && list.albumId <= 0 && list.currentAccount == profilePostLogin.account()
                 && list.dialogId == dialog_id && dialog_id == profilePostLogin.owner();
     }
 
-    // A profile's pinned posts are independent of its active stories and archive.
+    private void hideProfilePostsGrid(MediaPage page) {
+        page.emptyView.showProgress(false, false);
+        // A hidden, reused page can still have a visible grid left in a pending fade.
+        if (page.progressView.getVisibility() != View.GONE) {
+            page.progressView.animate().setListener(null).cancel();
+            page.progressView.setVisibility(View.GONE);
+        }
+    }
+
     private boolean updateProfilePostsEmpty(MediaPage page, StoriesController.StoriesList list) {
-        if (page == null || page.selectedType != TAB_STORIES || !isProfilePosts(list)) return false;
+        if (page == null || !isProfilePosts(list)) return false;
+        final boolean archive = list.type == StoriesController.StoriesList.TYPE_ARCHIVE;
+        if (page.selectedType != (archive ? TAB_ARCHIVED_STORIES : TAB_STORIES)) return false;
         if (!profilePostLogin.isCurrent()) return true;
+        hideProfilePostsGrid(page);
         StickerEmptyView empty = page.emptyView;
-        empty.showProgress(false, false);
         if (list.getCount() == 0) {
-            boolean knownEmpty = list.isFull() || userInfo != null && userInfo.id == dialog_id && !userInfo.stories_pinned_available;
-            empty.title.setText(getString(knownEmpty ? R.string.NoPublicStoriesTitle2
-                    : list.isError() && !list.isLoading() ? R.string.ErrorOccurred : R.string.Loading));
-            empty.subtitle.setText(knownEmpty ? getString(R.string.NoStoriesSubtitle2) : "");
+            // The public-post flag says nothing about the private archive.
+            boolean knownEmpty = list.isFull() || (archive
+                    ? !list.isLoading() && !list.isError() && !list.isOnlyCache()
+                    : userInfo != null && userInfo.id == dialog_id && !userInfo.stories_pinned_available);
+            if (knownEmpty) {
+                empty.title.setText(getString(archive ? R.string.NoArchivedStoriesTitle : R.string.NoPublicStoriesTitle2));
+                empty.subtitle.setText(getString(archive ? R.string.NoArchivedStoriesSubtitle : R.string.NoStoriesSubtitle2));
+            } else {
+                empty.title.setText(getString(list.isError() && !list.isLoading() ? R.string.ErrorOccurred : R.string.Loading));
+                empty.subtitle.setText("");
+            }
         }
         return true;
     }
@@ -7250,6 +7278,9 @@ public class SharedMediaLayout extends FrameLayout implements Theme.Colorable, N
                 }
             } else if (isAnyStoryPageType(mediaPages[a].selectedType)) {
                 StoriesAdapter adapter = storyAlbums_getStoriesAdapterByTabType(mediaPages[a].selectedType);
+                if (adapter != null && isProfilePosts(adapter.storiesList)) {
+                    hideProfilePostsGrid(mediaPages[a]);
+                }
                 if (currentAdapter != adapter) {
                     recycleAdapter(currentAdapter);
                     mediaPages[a].listView.setAdapter(adapter);
@@ -7453,8 +7484,10 @@ public class SharedMediaLayout extends FrameLayout implements Theme.Colorable, N
                     mediaPages[a].emptyView.button.setVisibility(View.VISIBLE);
                     mediaPages[a].emptyView.button.setText(addPostText(), false);
                 }
-                mediaPages[a].emptyView.title.setText(getString(R.string.NoArchivedStoriesTitle));
-                mediaPages[a].emptyView.subtitle.setText(isStoriesView() ? getString(R.string.NoArchivedStoriesSubtitle) : "");
+                if (!updateProfilePostsEmpty(mediaPages[a], archivedStoriesAdapter.storiesList)) {
+                    mediaPages[a].emptyView.title.setText(getString(R.string.NoArchivedStoriesTitle));
+                    mediaPages[a].emptyView.subtitle.setText(isStoriesView() ? getString(R.string.NoArchivedStoriesSubtitle) : "");
+                }
                 mediaPages[a].emptyView.button.setOnClickListener(v -> {
                     profileActivity.getMessagesController().getMainSettings().edit().putBoolean("story_keep", true).apply();
                     StoryRecorder.getInstance(profileActivity.getParentActivity(), profileActivity.getCurrentAccount()).open(null);
@@ -7953,11 +7986,11 @@ public class SharedMediaLayout extends FrameLayout implements Theme.Colorable, N
 //                    ((GraySectionCell) view).setNoBackground(true);
                     break;
                 case VIEW_TYPE_LINK:
-                    view = new SharedLinkCell(mContext, SharedLinkCell.VIEW_TYPE_DEFAULT, resourcesProvider);
+                    view = new SharedLinkCell(mContext, SharedLinkCell.VIEW_TYPE_DEFAULT, getCardResourcesProvider());
                     ((SharedLinkCell) view).setDelegate(sharedLinkCellDelegate);
                     break;
                 case VIEW_TYPE_LINK_EMPTY:
-                    View emptyStubView = createEmptyStubView(mContext, 3, dialog_id, resourcesProvider);
+                    View emptyStubView = createEmptyStubView(mContext, 3, dialog_id, getCardResourcesProvider());
                     emptyStubView.setLayoutParams(new RecyclerView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
                     return new RecyclerListView.Holder(emptyStubView);
                 case VIEW_TYPE_LINK_LOADING:
@@ -8081,7 +8114,7 @@ public class SharedMediaLayout extends FrameLayout implements Theme.Colorable, N
             View view;
             switch (viewType) {
                 case VIEW_TYPE_DOCUMENT:
-                    SharedDocumentCell cell = new SharedDocumentCell(mContext, SharedDocumentCell.VIEW_TYPE_DEFAULT, resourcesProvider);
+                    SharedDocumentCell cell = new SharedDocumentCell(mContext, SharedDocumentCell.VIEW_TYPE_DEFAULT, getCardResourcesProvider());
                     cell.setGlobalGradientView(globalGradientView);
                     view = cell;
                     break;
@@ -8098,7 +8131,7 @@ public class SharedMediaLayout extends FrameLayout implements Theme.Colorable, N
                     flickerLoadingView.setGlobalGradientView(globalGradientView);
                     break;
                 case VIEW_TYPE_DOCUMENT_EMPTY:
-                    View emptyStubView = createEmptyStubView(mContext, currentType, dialog_id, resourcesProvider);
+                    View emptyStubView = createEmptyStubView(mContext, currentType, dialog_id, getCardResourcesProvider());
                     emptyStubView.setLayoutParams(new RecyclerView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
                     return new RecyclerListView.Holder(emptyStubView);
                 case VIEW_TYPE_AUDIO:
@@ -8111,7 +8144,7 @@ public class SharedMediaLayout extends FrameLayout implements Theme.Colorable, N
                             p.removeView(view);
                         }
                     } else {
-                        view = new SharedAudioCell(mContext, SharedAudioCell.VIEW_TYPE_DEFAULT, resourcesProvider) {
+                        view = new SharedAudioCell(mContext, SharedAudioCell.VIEW_TYPE_DEFAULT, getCardResourcesProvider()) {
                             @Override
                             public boolean needPlayMessage(MessageObject messageObject) {
                                 if (messageObject.isVoice() || messageObject.isRoundVideo()) {
@@ -9423,9 +9456,9 @@ public class SharedMediaLayout extends FrameLayout implements Theme.Colorable, N
         public RecyclerView.ViewHolder onCreateViewHolder(ViewGroup parent, int viewType) {
             View view;
             if (currentType == 1) {
-                view = new SharedDocumentCell(mContext, SharedDocumentCell.VIEW_TYPE_DEFAULT, resourcesProvider);
+                view = new SharedDocumentCell(mContext, SharedDocumentCell.VIEW_TYPE_DEFAULT, getCardResourcesProvider());
             } else if (currentType == 4) {
-                view = new SharedAudioCell(mContext, SharedAudioCell.VIEW_TYPE_DEFAULT, resourcesProvider) {
+                view = new SharedAudioCell(mContext, SharedAudioCell.VIEW_TYPE_DEFAULT, getCardResourcesProvider()) {
                     @Override
                     public boolean needPlayMessage(MessageObject messageObject) {
                         if (messageObject.isVoice() || messageObject.isRoundVideo()) {
@@ -9442,7 +9475,7 @@ public class SharedMediaLayout extends FrameLayout implements Theme.Colorable, N
                     }
                 };
             } else {
-                view = new SharedLinkCell(mContext, SharedLinkCell.VIEW_TYPE_DEFAULT, resourcesProvider);
+                view = new SharedLinkCell(mContext, SharedLinkCell.VIEW_TYPE_DEFAULT, getCardResourcesProvider());
                 ((SharedLinkCell) view).setDelegate(sharedLinkCellDelegate);
             }
             view.setLayoutParams(new RecyclerView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
@@ -9571,6 +9604,15 @@ public class SharedMediaLayout extends FrameLayout implements Theme.Colorable, N
                 }
             }
         }
+    }
+
+    private void bindSavedDialogBackground(DialogCell cell) {
+        ThemeBind.backgroundColor(cell, Theme.key_windowBackgroundWhite, key -> {
+            // The profile's rounded section supplies the only fill while artwork is visible.
+            boolean covered = pagesBackground != null && pagesBackground.usesArtworkCards()
+                    && cell.getParent() instanceof RecyclerListView && ((RecyclerListView) cell.getParent()).hasSections();
+            return covered ? Color.TRANSPARENT : getThemedColor(key);
+        });
     }
 
     private class SavedDialogsAdapter extends RecyclerListView.SelectionAdapter {
@@ -9758,7 +9800,7 @@ public class SharedMediaLayout extends FrameLayout implements Theme.Colorable, N
         @NonNull
         @Override
         public RecyclerView.ViewHolder onCreateViewHolder(@NonNull ViewGroup parent, int viewType) {
-            DialogCell cell = new DialogCell(null, mContext, false, true, profileActivity.getCurrentAccount(), resourcesProvider) {
+            DialogCell cell = new DialogCell(null, mContext, false, true, profileActivity.getCurrentAccount(), getCardResourcesProvider()) {
                 @Override
                 public boolean isForumCell() {
                     return false;
@@ -9776,7 +9818,7 @@ public class SharedMediaLayout extends FrameLayout implements Theme.Colorable, N
             };
             cell.setDialogCellDelegate(SharedMediaLayout.this);
             cell.isSavedDialog = true;
-            ThemeBind.backgroundColor(cell, Theme.key_windowBackgroundWhite, SharedMediaLayout.this.resourcesProvider);
+            bindSavedDialogBackground(cell);
             return new RecyclerListView.Holder(cell);
         }
 
@@ -9992,7 +10034,7 @@ public class SharedMediaLayout extends FrameLayout implements Theme.Colorable, N
         @NonNull
         @Override
         public RecyclerView.ViewHolder onCreateViewHolder(@NonNull ViewGroup parent, int viewType) {
-            DialogCell cell = new DialogCell(null, mContext, false, true, profileActivity.getCurrentAccount(), resourcesProvider) {
+            DialogCell cell = new DialogCell(null, mContext, false, true, profileActivity.getCurrentAccount(), getCardResourcesProvider()) {
                 @Override
                 public boolean isForumCell() {
                     return false;
@@ -10000,7 +10042,7 @@ public class SharedMediaLayout extends FrameLayout implements Theme.Colorable, N
             };
             cell.setDialogCellDelegate(SharedMediaLayout.this);
             cell.isSavedDialog = true;
-            ThemeBind.backgroundColor(cell, Theme.key_windowBackgroundWhite, SharedMediaLayout.this.resourcesProvider);
+            bindSavedDialogBackground(cell);
             return new RecyclerListView.Holder(cell);
         }
 
@@ -10393,7 +10435,7 @@ public class SharedMediaLayout extends FrameLayout implements Theme.Colorable, N
             View view;
             switch (viewType) {
                 case VIEW_TYPE_GROUP:
-                    view = new ProfileSearchCell(mContext, resourcesProvider).useCustomPaints();
+                    view = new ProfileSearchCell(mContext, getCardResourcesProvider()).useCustomPaints();
                     break;
                 case VIEW_TYPE_GROUP_CREATE:
                     ManageChatTextCell createCell = new ManageChatTextCell(mContext, resourcesProvider);
@@ -10402,7 +10444,7 @@ public class SharedMediaLayout extends FrameLayout implements Theme.Colorable, N
                     view = createCell;
                     break;
                 case VIEW_TYPE_GROUP_EMPTY:
-                    View emptyStubView = createEmptyStubView(mContext, 6, dialog_id, resourcesProvider);
+                    View emptyStubView = createEmptyStubView(mContext, 6, dialog_id, getCardResourcesProvider());
                     emptyStubView.setLayoutParams(new RecyclerView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
                     return new RecyclerListView.Holder(emptyStubView);
                 case VIEW_TYPE_GROUP_LOADING:
@@ -10953,11 +10995,11 @@ public class SharedMediaLayout extends FrameLayout implements Theme.Colorable, N
         @Override
         public RecyclerView.ViewHolder onCreateViewHolder(ViewGroup parent, int viewType) {
             if (viewType == VIEW_TYPE_GROUPUSER_EMPTY) {
-                View emptyStubView = createEmptyStubView(mContext, 7, dialog_id, resourcesProvider);
+                View emptyStubView = createEmptyStubView(mContext, 7, dialog_id, getCardResourcesProvider());
                 emptyStubView.setLayoutParams(new RecyclerView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
                 return new RecyclerListView.Holder(emptyStubView);
             }
-            View view = new UserCell(mContext, 9, 0, true, false, resourcesProvider);
+            View view = new UserCell(mContext, 9, 0, true, false, getCardResourcesProvider());
             view.setLayoutParams(new RecyclerView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
             return new RecyclerListView.Holder(view);
         }
@@ -11240,7 +11282,7 @@ public class SharedMediaLayout extends FrameLayout implements Theme.Colorable, N
 
         @Override
         public RecyclerView.ViewHolder onCreateViewHolder(ViewGroup parent, int viewType) {
-            ManageChatUserCell view = new ManageChatUserCell(mContext, 9, 5, true, resourcesProvider);
+            ManageChatUserCell view = new ManageChatUserCell(mContext, 9, 5, true, getCardResourcesProvider());
             ThemeBind.backgroundColor(view, Theme.key_windowBackgroundWhite, SharedMediaLayout.this.resourcesProvider);
             view.setDelegate((cell, click) -> {
                 TLObject object = getItem((Integer) cell.getTag());
@@ -11882,6 +11924,10 @@ public class SharedMediaLayout extends FrameLayout implements Theme.Colorable, N
      * as it comes, the cards of their lists are drawn by the host.
      */
     public interface PagesBackground {
+        default boolean usesArtworkCards() {
+            return false;
+        }
+
         /** 0: the pages' own background, 1: the host's. */
         float getProgress();
 
@@ -11890,6 +11936,11 @@ public class SharedMediaLayout extends FrameLayout implements Theme.Colorable, N
     }
 
     private PagesBackground pagesBackground;
+    private boolean artworkCardsVisible;
+
+    protected Theme.ResourcesProvider getCardResourcesProvider() {
+        return resourcesProvider;
+    }
 
     /** The tabs' texts take the colours of the provider again. */
     public void updateTabsColors() {
@@ -11936,24 +11987,49 @@ public class SharedMediaLayout extends FrameLayout implements Theme.Colorable, N
 
     /** The host's background changed its progress: the pages draw the gray going out over it themselves. */
     public void invalidatePagesBackground() {
+        final boolean artwork = pagesBackground != null && pagesBackground.usesArtworkCards();
+        final boolean changed = artworkCardsVisible != artwork;
+        artworkCardsVisible = artwork;
         for (MediaPage page : mediaPages) {
             if (page != null) {
                 page.invalidate();
+                if (changed && page.emptyView != null) {
+                    ThemeBind.updateTree(page.emptyView, false);
+                }
+                if (page.listView != null && page.listView.hasSections()) {
+                    if (changed) {
+                        ThemeBind.updateTree(page.listView, true);
+                    }
+                    page.listView.invalidate();
+                }
                 if (page.progressView != null) {
                     page.progressView.invalidate();
                 }
             }
         }
+        if ((artwork || changed) && giftsContainer != null && giftsContainer.getParent() != null) {
+            // The gift fill lives on a child display list, separate from the page's own draw.
+            AndroidUtilities.forEachViews(giftsContainer.getCurrentListView(), child -> {
+                if (child instanceof GiftSheet.GiftCell) {
+                    ((GiftSheet.GiftCell) child).card.invalidate();
+                }
+            });
+        }
     }
 
-    public void setPagesBackground(PagesBackground background) {
+    public void setPagesBackground(@Nullable PagesBackground background) {
+        if (pagesBackground == background) return;
         pagesBackground = background;
         for (MediaPage page : mediaPages) {
             if (page != null) {
+                if (background == null && page.listView.hasSections()) {
+                    page.listView.setSectionsBackgroundDrawer(null);
+                }
                 updatePageBackground(page);
                 page.invalidate();
             }
         }
+        invalidatePagesBackground();
     }
 
     /** The host draws its glass over the pages: they draw their own background and their lists overscan this layout. */
@@ -12111,13 +12187,14 @@ public class SharedMediaLayout extends FrameLayout implements Theme.Colorable, N
      */
     private void updatePageBackground(MediaPage page) {
         final boolean sections = page.listView.hasSections();
-        if (pagesBackground != null) {
+        final PagesBackground host = pagesBackground;
+        if (host != null) {
             // the page's gray going out over the host's background, the cards from the host
             if (sections) {
                 page.listView.setSectionsDrawBackground(false);
                 final RecyclerListView listView = page.listView;
                 listView.setSectionsBackgroundDrawer((canvas, rect, topRadius, bottomRadius, alpha) ->
-                    pagesBackground.drawCard(canvas, listView, rect, topRadius, bottomRadius, alpha));
+                    host.drawCard(canvas, listView, rect, topRadius, bottomRadius, alpha));
             }
             // the host draws the screen's background under the pages: none of their own
             page.setDrawPageBackground(false);

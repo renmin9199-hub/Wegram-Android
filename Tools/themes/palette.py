@@ -116,6 +116,16 @@ def render(assets: Path, base: str, colors: dict, wallpaper: bytes | None = None
         if role == "outgoing":
             # Keep intentional highlights and disabled gradient stops intact.
             patches.update((k, color) for k in _BUBBLE_STOPS if palette.get(k) == palette["chat_outBubble"])
+    # Keep secondary actions readable on a new card color instead of inheriting the old accent.
+    if ("card" in colors or "primary" in colors) and {"buttonNeutral", "buttonNeutralText"} <= palette.keys():
+        surface = patches.get("dialogBackground", palette["dialogBackground"])
+        ink = patches.get("windowBackgroundWhiteBlackText", palette["windowBackgroundWhiteBlackText"])
+        patches["buttonNeutral"] = "#FF" + "".join(
+            f"{round(.92 * int(surface[i:i+2], 16) + .08 * int(ink[i:i+2], 16)):02X}"
+            for i in (3, 5, 7)
+        )
+        patches["buttonNeutralText"] = ink
+
     for key, value in colors.get("overrides", {}).items():
         if key not in palette or key in _NON_COLORS:
             raise ValueError(f"{key!r} is not a color in {base}")

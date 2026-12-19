@@ -3080,6 +3080,10 @@ public class ArticleViewer extends IArticleViewer implements NotificationCenter.
             }
             return spannableStringBuilder;
         }
+        if (richText instanceof TL_iv.textButton && Theme.hasWegramLinkPalette(parent.getResourcesProvider())) {
+            // Instant View cannot execute a chat button. Preserve its label without inventing an action.
+            return RichMessageLayout.getString(richText.text);
+        }
         return "not supported " + richText;
     }
 
@@ -7444,7 +7448,21 @@ public class ArticleViewer extends IArticleViewer implements NotificationCenter.
                 }
                 case 100: {
                     TextView textView = (TextView) holder.itemView;
-                    textView.setText("unsupported block " + block);
+                    if (block instanceof TL_iv.pageBlockButtonRow row && Theme.hasWegramLinkPalette(getResourcesProvider())) {
+                        StringBuilder labels = new StringBuilder();
+                        for (int i = 0; i < row.buttons.size(); i++) {
+                            if (i > 0) labels.append("   ");
+                            RichMessageLayout.getString(row.buttons.get(i).text, labels);
+                        }
+                        textView.setBackgroundColor(Color.TRANSPARENT);
+                        textView.setTextColor(getThemedColor(Theme.key_windowBackgroundWhiteBlackText));
+                        textView.setText(labels);
+                    } else {
+                        // This view type is shared by all unsupported blocks.
+                        textView.setBackgroundColor(0xffff0000);
+                        textView.setTextColor(0xff000000);
+                        textView.setText("unsupported block " + block);
+                    }
                     break;
                 }
             }
@@ -11092,7 +11110,7 @@ public class ArticleViewer extends IArticleViewer implements NotificationCenter.
                 if (currentBlock.isCheckbox) {
                     if (checkbox == null) {
                         checkbox = new CheckBoxBase(this, 20, parent.getResourcesProvider());
-                        checkbox.setColor(Theme.key_telegram_color, Theme.key_dialogCheckboxSquareDisabled, Theme.key_checkboxCheck);
+                        RichMessageLayout.updateArticleCheckbox(checkbox, parent.getResourcesProvider());
                         checkbox.setBackgroundType(10);
                         checkbox.setDrawUnchecked(true);
                         checkbox.setCustomRadius(dp(5));
@@ -11235,6 +11253,7 @@ public class ArticleViewer extends IArticleViewer implements NotificationCenter.
             }
             if (checkbox != null) {
                 checkbox.setBounds(textX - dp(26), textY, dp(20), dp(20));
+                RichMessageLayout.updateArticleCheckbox(checkbox, parent.getResourcesProvider());
                 checkbox.draw(canvas);
             }
             if (textLayout != null) {
@@ -11416,7 +11435,7 @@ public class ArticleViewer extends IArticleViewer implements NotificationCenter.
                 if (currentBlock.isCheckbox) {
                     if (checkbox == null) {
                         checkbox = new CheckBoxBase(this, 20, parent.getResourcesProvider());
-                        checkbox.setColor(Theme.key_telegram_color, Theme.key_dialogCheckboxSquareDisabled, Theme.key_checkboxCheck);
+                        RichMessageLayout.updateArticleCheckbox(checkbox, parent.getResourcesProvider());
                         checkbox.setBackgroundType(10);
                         checkbox.setDrawUnchecked(true);
                         checkbox.setCustomRadius(dp(5));
@@ -11555,6 +11574,7 @@ public class ArticleViewer extends IArticleViewer implements NotificationCenter.
             }
             if (checkbox != null) {
                 checkbox.setBounds(textX - dp(26), textY, dp(20), dp(20));
+                RichMessageLayout.updateArticleCheckbox(checkbox, parent.getResourcesProvider());
                 checkbox.draw(canvas);
             }
             if (textLayout != null) {

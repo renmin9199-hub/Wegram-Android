@@ -169,9 +169,8 @@ public final class WegramSyncRules {
                 done.run(false);
                 return;
             }
-            Settings next = new Settings(false, old.action, old.dangerConsent,
-                    rules.names.isEmpty() ? old.nameRules : rules.names,
-                    rules.messages.isEmpty() ? old.messageRules : rules.messages, old.allowlist);
+            Settings next = old.withRules(rules.names.isEmpty() ? old.nameRules : rules.names,
+                    rules.messages.isEmpty() ? old.messageRules : rules.messages);
             WegramPrivateChatProtectionStore.save(account, owner, session, snapshot.revision, next, result -> {
                 if (result.error != null || !matches(login, result.snapshot)) done.run(false);
                 else restoreNews(login, rules, done);

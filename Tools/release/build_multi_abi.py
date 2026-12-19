@@ -89,7 +89,7 @@ def play_abis(value):
 def gradle_arguments(mode, offline, abis=()):
     if mode == "website":
         args = [":TMessagesProj_App:assembleAfatRelease", "-PwegramPublicBeta=true",
-                "-PwegramOfficialRelease=true", "-PwegramWebsiteApkMatrix=true"]
+                "-PwegramOfficialRelease=true", "-PwegramWebsiteApkMatrix=true", "-PWEGRAM_FIREBASE_ENABLED=true"]
     else:
         args = [":TMessagesProj_App:bundleAfatRelease", "-PwegramPlayRelease=true"]
         if abis:

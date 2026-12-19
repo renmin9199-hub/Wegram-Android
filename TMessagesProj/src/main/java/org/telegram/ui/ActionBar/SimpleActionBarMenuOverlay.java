@@ -57,6 +57,11 @@ public class SimpleActionBarMenuOverlay extends FrameLayout {
     private float glassColorsFactor = 1f;
     private PopupSwipeBackLayout swipeBackListening;
     private final BlurredBackgroundColorProvider glassColors = new BlurredBackgroundColorProvider() {
+        @Override
+        public int getBackgroundColorWithoutSource(int tint) {
+            return bar == null ? tint : WegramPopupMenu.solid(tint, bar.getMenuResourcesProvider());
+        }
+
         @Nullable
         private BlurredBackgroundColorProvider base() {
             return bar != null ? bar.getMenuGlassColorProvider() : null;
@@ -72,7 +77,8 @@ public class SimpleActionBarMenuOverlay extends FrameLayout {
         @Override
         public int getBackgroundColor() {
             final BlurredBackgroundColorProvider base = base();
-            final int menuColor = base != null ? base.getBackgroundColor() : 0;
+            final int menuColor = bar == null ? 0 : WegramPopupMenu.glass(
+                    base != null ? base.getBackgroundColor() : 0, bar.getMenuResourcesProvider());
             if (glassColorsFactor >= 1f || bar == null) {
                 return menuColor;
             }
@@ -781,7 +787,8 @@ public class SimpleActionBarMenuOverlay extends FrameLayout {
             glass.setAlpha((int) (255 * glassAlpha));
             glass.draw(canvas);
         } else {
-            fallbackPaint.setColor(Theme.getColor(Theme.key_actionBarDefaultSubmenuBackground, bar.getMenuResourcesProvider()));
+            final Theme.ResourcesProvider provider = bar.getMenuResourcesProvider();
+            fallbackPaint.setColor(WegramPopupMenu.solid(Theme.getColor(Theme.key_actionBarDefaultSubmenuBackground, provider), provider));
             fallbackPaint.setAlpha((int) (fallbackPaint.getAlpha() * glassAlpha));
             clipPath.rewind();
             clipPath.addRoundRect(bulgedRect, shapeRadii, Path.Direction.CW);

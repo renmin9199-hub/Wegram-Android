@@ -32,6 +32,8 @@ def method(name, marker):
 
 harness = r'''
 import java.util.*;
+import java.lang.ref.ReferenceQueue;
+import java.lang.ref.WeakReference;
 @SuppressWarnings({"unchecked","rawtypes"})
 public class WegramChecks {
  static int tests;
@@ -118,6 +120,8 @@ public class WegramChecks {
   Downloads(){restorePresets(null);}
   static Downloads[] all=new Downloads[10]; static Downloads getInstance(int i){return all[i];}
   Preset getCurrentWiFiPreset(){return wifiPreset;} Preset getCurrentMobilePreset(){return mobilePreset;} Preset getCurrentRoamingPreset(){return roamingPreset;}
+  final HashMap<String, ArrayList<LoadingMessage>> loadingFileMessagesObservers=new HashMap<>();
+  final ReferenceQueue<MessageObject> collectedMessages=new ReferenceQueue<>();
   @DOWNLOAD@
  }
  static class MessagesStorage { @TOPIC@ }
@@ -291,7 +295,9 @@ public class WegramChecks {
   sel.removeGroupTarget(MessagesStorage.TopicKey.of(-11,3));sel.refreshGroupSelection();check(n(-11,0,sel)==0&&sel.groupSelection().size()==2);
   Downloads d=Downloads.getInstance(0);d.mobilePreset.enabled=true;d.roamingPreset.enabled=true;Downloads.migrateAccount(0);
   check(d.networkSwitches()==5);check(WegramLocal.settings("download",0).getInt("user_111",-1)==5);
+  d.loadingFileMessagesObservers.put("previous-owner",new ArrayList<>());
   UserConfig.slots[0].uid=0;d.prepareLogin(333);check(d.networkSwitches()==0);
+  check(d.loadingFileMessagesObservers.isEmpty());
   for(int net=0;net<=2;net++){ApplicationLoader.net=net;check(d.getCurrentDownloadMask()==0);}
   check(WegramLocal.settings("download_presets",333).getString("wifiPreset","?").equals(d.wifiPreset.toString()));
   check(!MessagesController.getMainSettings(0).contains("wifiPreset"));UserConfig.slots[0].uid=333;
@@ -385,7 +391,7 @@ insert("SENDRIGHTS","ui/DialogsActivity",["public static boolean canForwardGroup
 insert("MATCH","ui/ManagedChatsActivity",["static boolean matches("])
 constants = re.findall(r"(?:public|private) static final (?:int|String) (?:DEFAULT_|PRESET_|AUTODOWNLOAD_)\w+ = [^;]+;", source("messenger/DownloadController"))
 harness = harness.replace("@DOWNLOAD_CONSTANTS@", "\n".join(constants))
-insert("DOWNLOAD","messenger/DownloadController",["public static class Preset", "private static void refreshProfile", "public void loadAutoDownloadConfig", "public void savePresetToServer", "private void restorePresets", "private void writePresets","private int networkSwitches","static void migrateAccount","public void prepareLogin","public void rememberNetworkSwitches","public int getCurrentDownloadMask"])
+insert("DOWNLOAD","messenger/DownloadController",["private static final class LoadingMessage", "private void pruneMessageObservers", "private void clearMessageObservers", "public static class Preset", "private static void refreshProfile", "public void loadAutoDownloadConfig", "public void savePresetToServer", "private void restorePresets", "private void writePresets","private int networkSwitches","static void migrateAccount","public void prepareLogin","public void rememberNetworkSwitches","public int getCurrentDownloadMask"])
 harness=harness.replace("DownloadController controller =", "Downloads controller =")
 insert("TOPIC","messenger/MessagesStorage",["public static class TopicKey"])
 insert("SELECTION","ui/DialogsActivity",["ArrayList<MessagesStorage.TopicKey> groupSelection","void addGroupTarget","void removeGroupTarget"])

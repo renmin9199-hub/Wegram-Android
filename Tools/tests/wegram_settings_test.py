@@ -298,6 +298,7 @@ def main():
                 final java.util.ArrayList<Object> popupMessages = new java.util.ArrayList<>();
                 static final class Queue { void postRunnable(Runnable task) { task.run(); } }
                 static final Queue notificationsQueue = new Queue();
+                static void cancelPostedNotifications(int account) {}
                 static int badgeSlot = -1;
                 void updateBadge() { badgeSlot = java.util.Arrays.asList(accounts).indexOf(this); }
                 static void setBadge(int count) { if (count == 0) badgeSlot = -1; }
@@ -334,7 +335,7 @@ def main():
     assert "position == accountsAllRow ? AccountNotificationScope.isAllAccounts() : !enabled" in native
     assert re.search(r"MAX_ACCOUNT_COUNT\s*=\s*30\s*;", java_file("messenger/UserConfig.java"))
     assert re.search(r"MAX_BACKGROUND_CONNECTIONS\s*=\s*10\s*;", java_file("messenger/BackgroundConnectionPolicy.java"))
-    assert "NotificationsController.refreshAccountNotificationScope();" in java_file("ui/LaunchActivity.java")
+    assert "NotificationsController.refreshAccountNotificationScope();" in java_file("messenger/UserConfig.java")
     assert "AccountNotificationScope.migrateLegacy();" in java_file("messenger/SharedConfig.java")
     assert "AccountNotificationScope.allowsAccount(currentAccount)" in notifications
     assert "getInstanceIfCreated(account)" in methods

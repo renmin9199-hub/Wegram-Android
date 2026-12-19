@@ -800,9 +800,10 @@ public class RichTextCell extends FrameLayout implements Theme.Colorable, TextSe
     private void updateColorsInternal() {
         editText.updateColors();
         if (authorEditText != null) authorEditText.updateColors();
+        checkBoxView.updateColors(resourcesProvider);
         bullet.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlackText, resourcesProvider));
         if (quoteIcon != null) {
-            final int quoteColor = Theme.getColor(Theme.key_featuredStickers_addButton, resourcesProvider);
+            final int quoteColor = RichBlockChrome.editorAccent(resourcesProvider);
             if (quoteIcon != lastQuoteIcon || quoteColor != lastQuoteIconColor) {
                 lastQuoteIcon = quoteIcon;
                 lastQuoteIconColor = quoteColor;
@@ -816,6 +817,9 @@ public class RichTextCell extends FrameLayout implements Theme.Colorable, TextSe
     @Override
     public void addColorKeys(HashSet<Integer> colors) {
         colors.add(Theme.key_featuredStickers_addButton);
+        colors.add(Theme.key_windowBackgroundWhiteValueText);
+        colors.add(Theme.key_checkbox);
+        colors.add(Theme.key_checkboxCheck);
     }
 
     private void applyListDecoration(BlockRow row) {
@@ -1490,7 +1494,7 @@ public class RichTextCell extends FrameLayout implements Theme.Colorable, TextSe
 
             if (quoteIcon == null) {
                 quoteIcon = getContext().getResources().getDrawable(R.drawable.mini_quote).mutate();
-                quoteIcon.setColorFilter(new PorterDuffColorFilter(Theme.getColor(Theme.key_featuredStickers_addButton, resourcesProvider), PorterDuff.Mode.SRC_IN));
+                quoteIcon.setColorFilter(new PorterDuffColorFilter(RichBlockChrome.editorAccent(resourcesProvider), PorterDuff.Mode.SRC_IN));
             }
 
             final Layout layout = editText.getLayout();
@@ -1603,7 +1607,7 @@ public class RichTextCell extends FrameLayout implements Theme.Colorable, TextSe
         }
         ensureCollapseButton();
         final TL_iv.pageBlockBlockquote block = (TL_iv.pageBlockBlockquote) currentRow.block;
-        final int color = Theme.getColor(Theme.key_featuredStickers_addButton, resourcesProvider);
+        final int color = RichBlockChrome.editorAccent(resourcesProvider);
         final int pad = dp(3.333f);
         final float right = getWidth() - dp(16) - pad;
         final float bottom = getHeight() - dp(QUOTE_BACKGROUND_OUTER_VPAD_DP) - pad;
@@ -1718,7 +1722,7 @@ public class RichTextCell extends FrameLayout implements Theme.Colorable, TextSe
     private class CollapsedTextPart extends CharacterStyle {
         @Override
         public void updateDrawState(TextPaint tp) {
-            final int accent = Theme.getColor(Theme.key_featuredStickers_addButton, resourcesProvider);
+            final int accent = RichBlockChrome.editorAccent(resourcesProvider);
             tp.setColor(Theme.blendOver(Theme.multAlpha(tp.getColor(), 0.55f), Theme.multAlpha(accent, 0.40f)));
         }
     }
@@ -1729,10 +1733,19 @@ public class RichTextCell extends FrameLayout implements Theme.Colorable, TextSe
         CheckBoxView(Context context, Theme.ResourcesProvider resourcesProvider) {
             super(context);
             checkBox = new CheckBoxBase(this, 20, resourcesProvider);
-            checkBox.setColor(Theme.key_telegram_color, Theme.key_dialogCheckboxSquareDisabled, Theme.key_checkboxCheck);
+            updateColors(resourcesProvider);
             checkBox.setBackgroundType(10);
             checkBox.setDrawUnchecked(true);
             checkBox.setCustomRadius(dp(5));
+        }
+
+        void updateColors(Theme.ResourcesProvider provider) {
+            if (RichBlockChrome.usesPreset(provider)) {
+                checkBox.setColor(Theme.key_checkbox, Theme.key_checkbox, Theme.key_checkboxCheck);
+            } else {
+                checkBox.setColor(Theme.key_telegram_color, Theme.key_dialogCheckboxSquareDisabled, Theme.key_checkboxCheck);
+            }
+            invalidate();
         }
 
         void setChecked(boolean checked, boolean animated) {

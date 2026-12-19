@@ -10,6 +10,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.StringTokenizer;
 import java.util.function.IntSupplier;
 
 /** A view of native outgoing records for the latest multi-target forward. No delivery queue. */
@@ -36,10 +37,14 @@ public final class ForwardReceipt implements NotificationCenter.NotificationCent
         private String rejection;
 
         Entry(MessageObject message) {
+            this(message.getDialogId(), message.getId(), message.messageOwner.random_id);
             this.message = message;
-            dialogId = message.getDialogId();
-            localId = message.getId();
-            randomId = message.messageOwner.random_id;
+        }
+
+        private Entry(long dialogId, int localId, long randomId) {
+            this.dialogId = dialogId;
+            this.localId = localId;
+            this.randomId = randomId;
         }
 
         public boolean sent() { return confirmed; }
@@ -47,8 +52,23 @@ public final class ForwardReceipt implements NotificationCenter.NotificationCent
         public String rejection() { return rejection; }
 
         public boolean canRetry() {
-            return !confirmed && rejection != null && message.getId() == localId && localId < 0
-                    && message.messageOwner.send_state == MessageObject.MESSAGE_SEND_STATE_SEND_ERROR;
+            return !confirmed && rejection != null && message != null && message.getId() == localId && localId < 0
+                    && message.messageOwner.send_state == MessageObject.MESSAGE_SEND_STATE_SEND_ERROR
+                    && canResolveChat(dialogId) && canResolveSource();
+        }
+
+        private boolean canResolveSource() {
+            Map<String, String> params = message.messageOwner.params;
+            if (params == null || !params.containsKey("fwd_id")) return true;
+            long source = Utilities.parseLong(params.get("fwd_peer"));
+            return source != 0 && canResolveChat(source);
+        }
+
+        // A cold channel must never fall back to the non-channel ID namespace.
+        private boolean canResolveChat(long id) {
+            if (id >= 0) return true;
+            TLRPC.Chat chat = MessagesController.getInstance(message.currentAccount).getChat(-id);
+            return chat != null && (!ChatObject.isChannel(chat) || chat.access_hash != 0);
         }
     }
 
@@ -59,7 +79,11 @@ public final class ForwardReceipt implements NotificationCenter.NotificationCent
     private static final ForwardReceipt[] latest = new ForwardReceipt[UserConfig.MAX_ACCOUNT_COUNT];
     private static final ThreadLocal<ForwardReceipt> capturing = new ThreadLocal<>();
     private static final ThreadLocal<SubmissionScope> submitting = new ThreadLocal<>();
-    private final ForwardingOptions.Snapshot snapshot;
+    private static final String STORE_KEY = "wegram_forward_receipt_v1";
+    private final int account;
+    private final long owner, generation;
+    private final String session;
+    private boolean saveQueued;
     public final Map<MessagesStorage.TopicKey, List<Entry>> targets = new LinkedHashMap<>();
     public final int expected;
     private final Map<Long, Entry> byRandom = new LinkedHashMap<>();
@@ -71,31 +95,114 @@ public final class ForwardReceipt implements NotificationCenter.NotificationCent
     private boolean notificationQueued;
     private boolean checkingStorage;
 
-    private ForwardReceipt(ForwardingOptions.Snapshot snapshot, int expected) {
-        this.snapshot = snapshot;
+    private ForwardReceipt(int account, int expected) {
+        this.account = account;
         this.expected = expected;
-        for (MessagesStorage.TopicKey key : snapshot.copyTargets()) targets.put(key, new ArrayList<>());
+        UserConfig config = UserConfig.getInstance(account);
+        owner = config.getClientUserId();
+        generation = config.getLocalDataSession(owner);
+        session = config.getNotificationSessionId();
+    }
+
+    private boolean valid() {
+        return owner != 0 && generation != 0 && UserConfig.getInstance(account).getLocalDataSession(owner) == generation;
     }
 
     public static ForwardReceipt latest(int account) {
         ForwardReceipt receipt = latest[account];
-        return receipt != null && receipt.snapshot.isSessionValid() ? receipt : null;
+        if (receipt != null) {
+            if (receipt.valid()) return receipt;
+            receipt.stopObserving();
+            latest[account] = null;
+        }
+        UserConfig config = UserConfig.getInstance(account);
+        if (!config.isClientActivated()) return null;
+        String data = config.getPreferences().getString(STORE_KEY, null);
+        if (data == null) return null;
+        ForwardReceipt restored = restore(account, data);
+        if (restored != null && restored.valid()) return restored.observe();
+        return null;
     }
 
     public static ForwardReceipt start(ForwardingOptions.Snapshot snapshot, int expected) {
-        if (snapshot == null || !snapshot.isSessionValid() || snapshot.copyTargets().size() < 2) return null;
+        if (snapshot == null || !snapshot.isSessionValid() || expected <= 0) return null;
+        List<MessagesStorage.TopicKey> keys = snapshot.copyTargets();
+        if (keys.size() < 2) return null;
+        ForwardReceipt receipt = new ForwardReceipt(snapshot.account, expected);
+        if (!snapshot.isSessionValid() || !receipt.valid()) return null;
         ForwardReceipt previous = latest[snapshot.account];
         if (previous != null) previous.stopObserving();
-        ForwardReceipt receipt = new ForwardReceipt(snapshot, expected);
-        latest[snapshot.account] = receipt;
-        NotificationCenter notifications = NotificationCenter.getInstance(snapshot.account);
-        notifications.addObserver(receipt, NotificationCenter.messageReceivedByServer2);
-        notifications.addObserver(receipt, NotificationCenter.appDidLogout);
-        return receipt;
+        for (MessagesStorage.TopicKey key : keys) receipt.targets.put(key, new ArrayList<>());
+        return receipt.observe();
+    }
+
+    private ForwardReceipt observe() {
+        latest[account] = this;
+        NotificationCenter notifications = NotificationCenter.getInstance(account);
+        notifications.addObserver(this, NotificationCenter.messageReceivedByServer2);
+        notifications.addObserver(this, NotificationCenter.appDidLogout);
+        return this;
+    }
+
+    // Login preferences already live in memory and are cleared on logout. Store only the
+    // most recent batch's identifiers and outcomes, never the source, caption or payment data.
+    private void save() {
+        if (latest[account] != this || !valid()) return;
+        StringBuilder data = new StringBuilder().append(owner).append(' ').append(session)
+                .append(' ').append(expected).append(' ').append(targets.size());
+        for (Map.Entry<MessagesStorage.TopicKey, List<Entry>> row : targets.entrySet()) {
+            MessagesStorage.TopicKey key = row.getKey();
+            data.append(' ').append(key.dialogId).append(' ').append(key.topicId)
+                    .append(' ').append(locallyRejected.contains(key) ? 1 : 0).append(' ').append(row.getValue().size());
+            for (Entry e : row.getValue()) {
+                data.append(' ').append(e.localId).append(' ').append(e.randomId)
+                        .append(' ').append(e.confirmed ? 1 : e.rejection != null ? 2 : 0);
+            }
+        }
+        UserConfig config = UserConfig.getInstance(account);
+        config.runForLocalDataSession(owner, generation, () -> {
+            config.getPreferences().edit().putString(STORE_KEY, data.toString()).apply();
+            return true;
+        });
+    }
+
+    private static ForwardReceipt restore(int account, String data) {
+        try {
+            StringTokenizer tokens = new StringTokenizer(data);
+            long owner = Long.parseLong(tokens.nextToken());
+            String login = tokens.nextToken();
+            int expected = Integer.parseInt(tokens.nextToken());
+            int count = Integer.parseInt(tokens.nextToken());
+            if (expected <= 0 || count < 2 || !UserConfig.getInstance(account).matchesLoginSession(owner, login)) return null;
+            ForwardReceipt receipt = new ForwardReceipt(account, expected);
+            if (receipt.owner != owner || !login.equals(receipt.session)) return null;
+            for (int i = 0; i < count; i++) {
+                long dialog = Long.parseLong(tokens.nextToken());
+                MessagesStorage.TopicKey key = MessagesStorage.TopicKey.of(dialog, Long.parseLong(tokens.nextToken()));
+                int local = Integer.parseInt(tokens.nextToken());
+                int size = Integer.parseInt(tokens.nextToken());
+                if (dialog == 0 || local < 0 || local > 1 || size < 0 || receipt.targets.containsKey(key)) return null;
+                if (local == 1) receipt.locallyRejected.add(key);
+                List<Entry> entries = new ArrayList<>();
+                receipt.targets.put(key, entries);
+                for (int n = 0; n < size; n++) {
+                    Entry e = new Entry(dialog, Integer.parseInt(tokens.nextToken()), Long.parseLong(tokens.nextToken()));
+                    int state = Integer.parseInt(tokens.nextToken());
+                    if (e.localId >= 0 || e.randomId == 0 || state < 0 || state > 2
+                            || receipt.byRandom.put(e.randomId, e) != null || receipt.byLocalId.put(e.localId, e) != null) return null;
+                    e.confirmed = state == 1;
+                    if (state == 2) e.rejection = "REJECTED";
+                    entries.add(e);
+                }
+            }
+            return tokens.hasMoreTokens() ? null : receipt;
+        } catch (NumberFormatException | java.util.NoSuchElementException invalid) {
+            return null;
+        }
     }
 
     private void stopObserving() {
-        NotificationCenter notifications = NotificationCenter.getInstance(snapshot.account);
+        NotificationCenter notifications = NotificationCenter.getInstance(account);
         notifications.removeObserver(this, NotificationCenter.messageReceivedByServer2);
         notifications.removeObserver(this, NotificationCenter.appDidLogout);
         listener = null;
@@ -111,8 +218,11 @@ public final class ForwardReceipt implements NotificationCenter.NotificationCent
 
     public static void end() {
         ForwardReceipt receipt = capturing.get();
-        if (receipt != null) receipt.target = null;
         capturing.remove();
+        if (receipt != null) {
+            receipt.target = null;
+            receipt.save();
+        }
     }
 
     /** Counts native outgoing rows created synchronously by this specific forwarding call. */
@@ -135,7 +245,7 @@ public final class ForwardReceipt implements NotificationCenter.NotificationCent
     }
 
     public void recordLocalRejection(MessagesStorage.TopicKey key, int sendResult) {
-        if (sendResult != 0 && latest(snapshot.account) == this && targets.containsKey(key) && locallyRejected.add(key)) {
+        if (sendResult != 0 && latest(account) == this && targets.containsKey(key) && locallyRejected.add(key)) {
             notifyChanged();
         }
     }
@@ -198,8 +308,8 @@ public final class ForwardReceipt implements NotificationCenter.NotificationCent
 
     @Override
     public void didReceivedNotification(int id, int account, Object... args) {
-        if (account != snapshot.account || latest[account] != this) return;
-        if (id == NotificationCenter.appDidLogout || !snapshot.isSessionValid()) {
+        if (account != this.account || latest[account] != this) return;
+        if (id == NotificationCenter.appDidLogout || !valid()) {
             latest[account] = null;
             stopObserving();
         } else if (id == NotificationCenter.messageReceivedByServer2 && args.length >= 4
@@ -207,6 +317,8 @@ public final class ForwardReceipt implements NotificationCenter.NotificationCent
             Entry entry = byLocalId.get(((Number) args[0]).intValue());
             int serverId = ((Number) args[1]).intValue();
             long dialogId = ((Number) args[3]).longValue();
+            if (entry != null && args[2] instanceof TLRPC.Message row
+                    && row.random_id != 0 && row.random_id != entry.randomId) return;
             if (entry != null && entry.dialogId == dialogId && (serverId > 0
                     || serverId == entry.localId && DialogObject.isEncryptedDialog(dialogId)
                     && args[2] instanceof TLRPC.Message && find((TLRPC.Message) args[2]) == entry)) {
@@ -224,8 +336,8 @@ public final class ForwardReceipt implements NotificationCenter.NotificationCent
     }
 
     public void retry(Entry entry, long payStars) {
-        if (latest(snapshot.account) != this || byRandom.get(entry.randomId) != entry || !entry.canRetry()) return;
-        SendMessagesHelper helper = SendMessagesHelper.getInstance(snapshot.account);
+        if (latest(account) != this || byRandom.get(entry.randomId) != entry || !entry.canRetry()) return;
+        SendMessagesHelper helper = SendMessagesHelper.getInstance(account);
         if (!helper.isSendingMessage(entry.localId)) helper.retrySendMessage(entry.message, false, payStars);
     }
 
@@ -236,36 +348,59 @@ public final class ForwardReceipt implements NotificationCenter.NotificationCent
     }
 
     private void notifyChanged() {
+        if (!saveQueued && capturing.get() != this) {
+            // Save small batches immediately. Coalesce large fan-outs in one UI turn.
+            if (byRandom.size() <= 8) {
+                save();
+            } else {
+                saveQueued = true;
+                AndroidUtilities.runOnUIThread(() -> {
+                    saveQueued = false;
+                    save();
+                });
+            }
+        }
         if (listener == null || notificationQueued) return;
         notificationQueued = true;
         AndroidUtilities.runOnUIThread(() -> {
             notificationQueued = false;
-            if (listener != null && latest(snapshot.account) == this) listener.run();
+            if (listener != null && latest(account) == this) listener.run();
         }, 16);
     }
 
     public void sync() {
-        int account = snapshot.account;
         if (latest(account) != this) return;
         // Native difference handling emits the server acknowledgement after reconciling IDs.
         // The separate local snapshot can only promote messages already confirmed in storage.
         Utilities.stageQueue.postRunnable(() -> {
-            if (snapshot.isSessionValid()) MessagesController.getInstance(account).getDifference();
+            if (valid()) MessagesController.getInstance(account).getDifference();
         });
         if (checkingStorage) return;
         List<Entry> pending = new ArrayList<>();
-        for (Entry entry : byRandom.values()) if (!entry.confirmed) pending.add(entry);
+        Set<Entry> reload = new HashSet<>();
+        for (Entry entry : byRandom.values()) {
+            if (entry.confirmed) continue;
+            pending.add(entry);
+            if (entry.message == null && entry.rejection != null && !DialogObject.isEncryptedDialog(entry.dialogId)) {
+                reload.add(entry);
+            }
+        }
         if (pending.isEmpty()) return;
         checkingStorage = true;
         MessagesStorage storage = MessagesStorage.getInstance(account);
         storage.getStorageQueue().postRunnable(() -> {
-            if (!snapshot.isSessionValid()) return;
+            if (!valid()) return;
             List<Entry> confirmed = new ArrayList<>();
+            Map<Entry, TLRPC.Message> failed = new HashMap<>();
             try {
                 for (Entry entry : pending) {
                     SQLiteCursor cursor = storage.getDatabase().queryFinalized(CONFIRMED_MESSAGE, entry.randomId, entry.dialogId);
                     try {
                         if (cursor.next()) confirmed.add(entry);
+                        else if (reload.contains(entry)) {
+                            TLRPC.Message row = storage.failedForwardInternal(entry.dialogId, entry.localId, entry.randomId);
+                            if (row != null) failed.put(entry, row);
+                        }
                     } finally {
                         cursor.dispose();
                     }
@@ -277,6 +412,13 @@ public final class ForwardReceipt implements NotificationCenter.NotificationCent
                 checkingStorage = false;
                 if (latest(account) != this) return;
                 for (Entry entry : confirmed) confirm(entry);
+                for (Map.Entry<Entry, TLRPC.Message> result : failed.entrySet()) {
+                    Entry entry = result.getKey();
+                    if (entry.message == null && !entry.confirmed && entry.rejection != null) {
+                        entry.message = new MessageObject(account, result.getValue(), false, false);
+                    }
+                }
+                if (!failed.isEmpty() && listener != null) listener.run();
             });
         });
     }

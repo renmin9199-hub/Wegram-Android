@@ -34,6 +34,7 @@ import org.telegram.ui.Components.AnimatedEmojiDrawable;
 import org.telegram.ui.Components.LoadingDrawable;
 import org.telegram.ui.Components.Text;
 import org.telegram.ui.LinkManager;
+import org.telegram.utils.wallpaper.drawable.MotionBackgroundDrawable;
 
 import java.util.Arrays;
 
@@ -165,7 +166,11 @@ class BotButton {
                 canvas.drawPath(path, Theme.chat_actionBackgroundGradientDarkenPaint);
             }
         }
-        final ColorFilter tint = customText || nativeStyle ? getForegroundFilter(foreground) : null;
+        // Local approve/decline controls have no protocol style. Their monochrome icons
+        // use the service title, not the palette reserved for ordinary inline bot keys.
+        final boolean tintControl = buttonCustom != null && Theme.hasWegramLinkPalette(resourcesProvider)
+                && (resourcesProvider == null || resourcesProvider.usesAppThemeForInlineBotButtons());
+        final ColorFilter tint = customText || nativeStyle || tintControl ? getForegroundFilter(foreground) : null;
 
 //        boolean drawProgress = (button instanceof TLRPC.TL_keyboardButtonCallback_layer228 || button instanceof TLRPC.TL_keyboardButtonGame || button instanceof TLRPC.TL_keyboardButtonBuy_layer228 || button instanceof TLRPC.TL_keyboardButtonUrlAuth_layer228) && SendMessagesHelper.getInstance(currentAccount).isSendingCallback(currentMessageObject, button)
 //                || button instanceof TLRPC.TL_keyboardButtonRequestGeoLocation && SendMessagesHelper.getInstance(currentAccount).isSendingCurrentLocation(currentMessageObject, button)
@@ -297,7 +302,7 @@ class BotButton {
                 final Drawable drawable = Theme.getThemeDrawable(Theme.key_drawable_botLock, resourcesProvider);
                 final int x = (int) rect.right - dp(3) - drawable.getIntrinsicWidth();
                 BaseCell.setDrawableBounds(drawable, x, rect.top + dp(3));
-                drawable.draw(canvas);
+                drawWithTint(canvas, drawable, tint);
             }
 
         } else if (TLKeyboardHelper.isButtonWebView(button)) {
@@ -353,12 +358,21 @@ class BotButton {
         if (servicePaint != Theme.chat_actionBackgroundPaint) {
             return light;
         }
-        if (Theme.THEME_BACKGROUND_SLUG.equals(Theme.getSelectedBackgroundSlug())) {
-            return dark;
-        }
         final Drawable wallpaper = Theme.getCachedWallpaperNonBlocking();
         final int backdrop;
-        if (wallpaper instanceof ColorDrawable solid) {
+        if (wallpaper instanceof MotionBackgroundDrawable motion) {
+            // The generic service backup for a motion wallpaper is always translucent black.
+            // Use its gradient colors directly without reading pixels during drawing.
+            int average = 0;
+            for (int color : motion.getColors()) {
+                if (color != 0) average = average == 0 ? color : AndroidUtilities.getAverageColor(average, color);
+            }
+            backdrop = average;
+        } else if (Theme.THEME_BACKGROUND_SLUG.equals(Theme.getSelectedBackgroundSlug())) {
+            // Without a shader the service fill can be dark even on the brightest day wallpaper.
+            if (hasGradientService) return dark;
+            backdrop = Color.WHITE;
+        } else if (wallpaper instanceof ColorDrawable solid) {
             backdrop = solid.getColor();
         } else if (wallpaper instanceof BitmapDrawable && Theme.serviceMessageColorBackup != 0) {
             // The wallpaper loader already caches a darkened representative color for service messages.

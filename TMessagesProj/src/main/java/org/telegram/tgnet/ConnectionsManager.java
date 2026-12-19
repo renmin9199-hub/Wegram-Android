@@ -44,6 +44,7 @@ import org.telegram.messenger.LocaleController;
 import org.telegram.messenger.MessagesController;
 import org.telegram.messenger.NotificationCenter;
 import org.telegram.messenger.PushListenerController;
+import org.telegram.messenger.WegramPushObservation;
 import org.telegram.messenger.SharedConfig;
 import org.telegram.messenger.StatsController;
 import org.telegram.messenger.UserConfig;
@@ -343,6 +344,20 @@ public class ConnectionsManager extends BaseController {
         private final long transport = transportGeneration;
         private final long generation = getUserConfig().getSessionGeneration();
         private final boolean logout;
+        private RequestDelegate channelDifference;
+
+        // A terminal drop must release the channel's in-flight flag just like an RPC error.
+        // A suspended request can still complete, so elapsed time alone is not a failure.
+        void abortChannelDifference() {
+            if (channelDifference == null) return;
+            Utilities.stageQueue.postRunnable(() -> {
+                if (!isCurrent()) return;
+                TLRPC.TL_error error = new TLRPC.TL_error();
+                error.code = -1;
+                error.text = "CHANNEL_DIFFERENCE_ABORTED";
+                channelDifference.run(null, error);
+            });
+        }
 
         RequestSession() {
             logout = false;
@@ -540,9 +555,13 @@ public class ConnectionsManager extends BaseController {
         }
         NativeByteBuffer buffer = null;
         boolean submitted = false;
+        boolean listening = false;
         boolean released = false;
         try {
             if (!session.isCurrent()) return;
+            if (object instanceof TLRPC.TL_updates_getChannelDifference) {
+                session.channelDifference = onComplete;
+            }
             buffer = new NativeByteBuffer(object.getObjectSize());
             object.serializeToStream(buffer);
             released = true;
@@ -595,8 +614,11 @@ public class ConnectionsManager extends BaseController {
                         }
                         cleanup(true);
                         sendRequest(object, onComplete, onCompleteTimestamp, onQuickAck, onWriteToSocket, flags, datacenterId, connectionType, immediate);
+                        // The replacement request now owns the difference callback.
+                        session.channelDifference = null;
                         return;
                     }
+                    if (resp == null && error == null && session.channelDifference != null) return;
                     if (resp != null) {
                         resp.networkType = networkType;
                     }
@@ -627,11 +649,13 @@ public class ConnectionsManager extends BaseController {
                 } catch (Exception e) {
                     FileLog.e(e);
                 } finally {
-                    if (!completionQueued && workLease != null) {
-                        workLease.close();
+                    if (!completionQueued) {
+                        session.abortChannelDifference();
+                        if (workLease != null) workLease.close();
                     }
                 }
             }, onQuickAck, onWriteToSocket, workLease);
+            listening = true;
             int downloadSize = 0;
             // Only FileLoadOperation opts in. Live call segments retain their existing scheduling.
             if ((flags & RequestFlagDownloadByteBudget) != 0 && (connectionType & 0xffff) == ConnectionTypeDownload) {
@@ -654,7 +678,10 @@ public class ConnectionsManager extends BaseController {
             FileLog.e(e);
         } finally {
             if (!submitted) {
-                requestCallbacks.remove(requestToken);
+                // Once registered, only the consumer that removed the callback owns completion.
+                if (requestCallbacks.remove(requestToken) != null || !listening) {
+                    session.abortChannelDifference();
+                }
                 if (workLease != null) workLease.close();
                 if (buffer != null) buffer.reuse();
                 if (!released) object.freeResources();
@@ -704,6 +731,7 @@ public class ConnectionsManager extends BaseController {
             return;
         }
         try {
+            callbacks.session.abortChannelDifference();
             if (cancelled && callbacks.onCancelled != null && callbacks.session.isCurrent()) {
                 callbacks.onCancelled.run();
             }
@@ -1078,6 +1106,7 @@ public class ConnectionsManager extends BaseController {
             buff.reused = true;
             int constructor = buff.readInt32(true);
             final TLRPC.Updates message = TLRPC.Updates.TLdeserialize(buff, constructor, true);
+            final long pushReceivedAt = WegramPushObservation.nativeStart();
             FileLog.dumpUnparsedMessage(message, messageId, currentAccount);
             if (message != null) {
                 if (BuildVars.LOGS_ENABLED) {
@@ -1086,6 +1115,7 @@ public class ConnectionsManager extends BaseController {
                 KeepAliveJob.finishJob();
                 Utilities.stageQueue.postRunnable(() -> {
                     if (UserConfig.getInstance(currentAccount).getSessionGeneration() == generation) {
+                        WegramPushObservation.nativeUpdate(currentAccount, message, pushReceivedAt);
                         AccountInstance.getInstance(currentAccount).getMessagesController().processUpdates(message, false);
                     } else {
                         message.freeResources();

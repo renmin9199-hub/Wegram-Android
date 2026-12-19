@@ -27,6 +27,10 @@ def main():
     long_press = contacts.split("public boolean didSelectTab(", 1)[1].split("public boolean isTabMenuVisible()", 1)[0]
     assert long_press.index("cancelClickRunnables(true)") < long_press.index("openContactFolderManager()")
     assert "hideSelector(false)" not in long_press  # FilterTabsView has selector type 9 (null).
+    manager = read("ui/WegramContactFoldersActivity")
+    assert "store.isActive()" in method(manager, "protected boolean canShowResult(")
+    assert "else reloadFolders();" in method(manager, "public void onResume()")
+    assert "loadUnavailableMembers(members, () -> refreshRows(false))" in manager
     refresh = method(contacts, "private void showContactFolders(")
     assert refresh.index("canReuseContactFolderTabs(folders)") < refresh.index("contactFolders = folders")
     assert "if (!reuseTabs) rebuildContactFolderTabs();" in refresh and "updateFolderContacts();" in refresh
@@ -58,6 +62,7 @@ def main():
     assert "index == receiptIndex" in picker and "this::canUseTargetGroups" in picker
     assert "ForwardReceipt.latest(account) != receipt" in read("ui/ForwardGroups")
     src = HARNESS.replace("/*methods*/", "\n".join([
+        method(contacts, "private boolean openContactFolderManager()"),
         method(contacts, "private boolean canReuseContactFolderTabs("),
         method(contacts, "private void applyContactsAdapter()"),
         method(contacts, "private void checkUi_searchFieldHint()"),
@@ -68,6 +73,12 @@ def main():
         method(storage, "public static final class ChannelNoteTitle").replace(
             "org.telegram.ui.Components.ForegroundColorSpanThemable", "ForegroundColorSpanThemable"),
         method(local, "public static String noteSearchPrefix("),
+    ]))
+    src = src.replace("/*manager*/", "\n".join([
+        method(manager, "WegramContactFoldersActivity(int account, List<"),
+        method(manager, "protected void reloadFolders()"),
+        method(manager, "protected void refreshRows()"),
+        method(manager, "protected void refreshRows(boolean animated)"),
     ]))
     with tempfile.TemporaryDirectory(prefix="wegram-contact-share-") as directory:
         path = Path(directory) / "Checks.java"
@@ -120,6 +131,35 @@ class Checks {
     static class WegramContactFolders {
         record Folder(long id, String name, int members) {}
     }
+    class WegramContactFoldersActivity {
+        final WegramContactFoldersActivity store=this,listView=this,adapter=this;
+        final List<Boolean> animations=new ArrayList<>();
+        List<WegramContactFolders.Folder> folders=List.of();
+        boolean foldersLoaded,isFinished,animateFolderRows=true;
+        java.util.function.Consumer<List<WegramContactFolders.Folder>> pending;
+        WegramContactFoldersActivity(int account) { check(account==currentAccount); }
+        boolean isActive(){return isContactFolderAccountActive();}
+        boolean canShowResult(){return !isFinished && isActive();}
+        void loadFolders(java.util.function.Consumer<List<WegramContactFolders.Folder>> result){pending=result;}
+        void update(boolean animated){animations.add(animated);}
+        void onFoldersLoaded(){}
+        void showError(){throw new AssertionError();}
+        /*manager*/
+    }
+    WegramContactFoldersActivity manager;
+    boolean presentFragment(WegramContactFoldersActivity page){manager=page;return true;}
+    void checkManager() {
+        check(openContactFolderManager() && manager.folders.equals(contactFolders) && !manager.foldersLoaded);
+        manager.reloadFolders();
+        manager.refreshRows(); // cached member counts resolved during navigation
+        manager.pending.accept(contactFolders);
+        check(manager.foldersLoaded && manager.animations.equals(List.of(false,false)));
+        manager.refreshRows(false); // delayed count after the first folder read
+        manager.reloadFolders();
+        manager.pending.accept(List.of());
+        check(manager.folders.isEmpty() && manager.animations.equals(List.of(false,false,false,true)));
+        manager.reloadFolders();
+    }
     static class Tabs {
         int count = 0, current = 0;
         int getTabsCount(){return count;}
@@ -166,6 +206,7 @@ class Checks {
         checkFolderTabs();
         currentAccount=wegramProfileAccount=UserConfig.selectedAccount=slot;
         wegramProfileOwner=WegramLocal.owner(slot);wegramProfileSession=session=8;
+        checkManager();
         TLRPC.User member=new TLRPC.User();member.id=userId;
         applyContactsAdapter();check(listView.adapter==folderContactsAdapter && hint==3);
         selectedContactFolderId=0;applyContactsAdapter();check(listView.adapter==listViewAdapter && hint==2);
@@ -177,6 +218,8 @@ class Checks {
         check(!hasForwardingMessages(slot,List.of(msg,new MessageObject((slot+1)%30))));
         check(canUseTargetGroups());targetGroupHost=this;check(canUseTargetGroups());
         UserConfig.selectedAccount=(slot+1)%30;check(!canUseTargetGroups()&&!canAssignProfileContact(member));
+        manager.pending.accept(contactFolders);
+        check(manager.folders.isEmpty() && manager.animations.size()==4 && !openContactFolderManager());
         UserConfig.selectedAccount=slot;session++;check(!canUseTargetGroups()&&!canAssignProfileContact(member));
         var chat=new TLRPC.Chat();chat.id=99;chat.title="Reports";
         for(String note:List.of("abcNews","😀😀😀😀😀😀😀😀😀Newsfeed","一个非常非常长的频道备注News","News channel repeated","0123456789News")){

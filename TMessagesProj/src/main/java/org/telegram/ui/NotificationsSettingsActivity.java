@@ -227,6 +227,7 @@ public class NotificationsSettingsActivity extends BaseFragment implements Notif
         resetNotificationsSectionRow = rowCount++;
 
         NotificationCenter.getInstance(currentAccount).addWeakObserver(this, NotificationCenter.notificationsSettingsUpdated);
+        NotificationCenter.getGlobalInstance().addWeakObserver(this, NotificationCenter.backgroundConnectionPolicyChanged);
 
         getMessagesController().reloadReactionsNotifySettings();
 
@@ -471,6 +472,7 @@ public class NotificationsSettingsActivity extends BaseFragment implements Notif
     public void onFragmentDestroy() {
         super.onFragmentDestroy();
         NotificationCenter.getInstance(currentAccount).removeObserver(this, NotificationCenter.notificationsSettingsUpdated);
+        NotificationCenter.getGlobalInstance().removeObserver(this, NotificationCenter.backgroundConnectionPolicyChanged);
     }
 
     @Override
@@ -765,7 +767,6 @@ public class NotificationsSettingsActivity extends BaseFragment implements Notif
             } else if (position == notificationsServiceRow) {
                 enabled = BackgroundConnectionPolicy.isServiceEnabled();
                 BackgroundConnectionPolicy.setServiceEnabled(!enabled);
-                ApplicationLoader.startPushService();
             } else if (position == callsVibrateRow) {
                 if (getParentActivity() == null) {
                     return;
@@ -927,8 +928,12 @@ public class NotificationsSettingsActivity extends BaseFragment implements Notif
 
     @Override
     public void didReceivedNotification(int id, int account, Object... args) {
+        if (adapter == null) return;
         if (id == NotificationCenter.notificationsSettingsUpdated) {
             adapter.notifyDataSetChanged();
+        } else if (id == NotificationCenter.backgroundConnectionPolicyChanged) {
+            adapter.notifyItemChanged(notificationsServiceConnectionRow);
+            if (notificationsServiceRow >= 0) adapter.notifyItemChanged(notificationsServiceRow);
         }
     }
 
@@ -1028,11 +1033,17 @@ public class NotificationsSettingsActivity extends BaseFragment implements Notif
                     } else if (position == androidAutoAlertRow) {
                         checkCell.setTextAndCheck("Android Auto", preferences.getBoolean("EnableAutoNotifications", false), true);
                     } else if (position == notificationsServiceRow) {
-                        checkCell.setTextAndValueAndCheck(getString("NotificationsService", R.string.NotificationsService), getString("NotificationsServiceInfo", R.string.NotificationsServiceInfo), BackgroundConnectionPolicy.isServiceEnabled(), true, true);
+                        String info = BuildConfig.WEGRAM_FIREBASE_ENABLED
+                                ? getString("NotificationsServiceInfo", R.string.NotificationsServiceInfo)
+                                : WegramUi.text(getContext(), R.string.WgNativeNotificationServiceInfo);
+                        checkCell.setTextAndValueAndCheck(getString("NotificationsService", R.string.NotificationsService),
+                                info, BackgroundConnectionPolicy.isServiceEnabled(), true, true);
                     } else if (position == notificationsServiceConnectionRow) {
                         checkCell.setTextAndValueAndCheck(
                                 getString(BuildConfig.WEGRAM_PLAY_RELEASE ? R.string.WgPlayBackgroundNotifications : R.string.NotificationsServiceConnection),
-                                getString(BuildConfig.WEGRAM_PLAY_RELEASE ? R.string.WgPlayBackgroundNotificationsInfo : R.string.NotificationsServiceConnectionInfo),
+                                BuildConfig.WEGRAM_PLAY_RELEASE || BuildConfig.WEGRAM_FIREBASE_ENABLED
+                                        ? getString(BuildConfig.WEGRAM_PLAY_RELEASE ? R.string.WgPlayBackgroundNotificationsInfo : R.string.NotificationsServiceConnectionInfo)
+                                        : WegramUi.text(getContext(), R.string.WgNativeAccountConnectionInfo),
                                 BackgroundConnectionPolicy.isConnectionEnabled(currentAccount), true, true);
                     } else if (position == badgeNumberShowRow) {
                         checkCell.setTextAndCheck(getString("BadgeNumberShow", R.string.BadgeNumberShow), getNotificationsController().showBadgeNumber, true);

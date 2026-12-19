@@ -50,6 +50,18 @@ def main():
         count+=1
         if not condition:
             raise AssertionError(label)
+    sends=(base.parent/"messenger/SendMessagesHelper.java").read_text(encoding="utf-8-sig")
+    multi=sends[sends.index("void performSendMessageRequestMulti("):]
+    multi=multi[:multi.index("private void performSendMessageRequest(")]
+    rejected=block(multi, "if (isSentError) {")
+    check("ForwardReceipt.rejected(currentAccount, newMsgObj, error);" in
+          block(rejected, "for (int i = 0; i < msgObjs.size(); i++)"), "album rejection must reach each receipt entry")
+    changes=sends.split("if (scheduled != currentSchedule) {")
+    check(len(changes)==3, "delivery transitions")
+    for scope, guard in zip(changes[1:], ["if (toMode == ChatActivity.MODE_DEFAULT)", "if (!currentSchedule)"]):
+        delivered=block("changed {" + scope, "changed")
+        check("WegramUnreplied.manualOutgoing(currentAccount, sentMessages, true);" in block(delivered,guard),
+              "server-confirmed immediate delivery from scheduled send")
     viewer=(base/"PhotoViewer.java").read_text(encoding="utf-8-sig")
     menu=viewer.split("else if (id == gallery_menu_send)",1)[1].split("else if (id == gallery_menu_paint)",1)[0]
     single=menu.index("ForwardMediaPicker.forPhoto(currentAccount, msgs, parentChatActivity)")

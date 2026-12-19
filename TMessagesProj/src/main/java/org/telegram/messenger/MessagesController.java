@@ -363,6 +363,7 @@ public class MessagesController extends BaseController implements NotificationCe
     public boolean updatingState;
     public boolean firstGettingTask;
     private boolean registeringForPush;
+    private long pushRegistrationSession;
     private long pushRegistrationSerial;
     private long lastPushRegistrationGeneration;
     private String lastPushRegistrationToken;
@@ -4717,6 +4718,7 @@ public class MessagesController extends BaseController implements NotificationCe
         lastStatusUpdateTime = 0;
         offlineSent = false;
         registeringForPush = false;
+        pushRegistrationSession = 0;
         pushRegistrationSerial++;
         lastPushRegistrationToken = null;
         pushRegistrationFloodUntil = 0;
@@ -8918,7 +8920,7 @@ public class MessagesController extends BaseController implements NotificationCe
             if (updatesQueueChannels.size() != 0) {
                 for (int a = 0; a < updatesQueueChannels.size(); a++) {
                     long key = updatesQueueChannels.keyAt(a);
-                    long updatesStartWaitTime = updatesStartWaitTimeChannels.valueAt(a);
+                    long updatesStartWaitTime = updatesStartWaitTimeChannels.get(key);
                     if (Math.abs(currentTime - updatesStartWaitTime) >= 1500) {
                         if (BuildVars.LOGS_ENABLED) {
                             FileLog.d("QUEUE CHANNEL " + key + " UPDATES WAIT TIMEOUT - CHECK QUEUE");
@@ -14751,7 +14753,7 @@ public class MessagesController extends BaseController implements NotificationCe
     }
 
     private void registerForPush(@PushListenerController.PushType int pushType, String regid, boolean refresh) {
-        if (TextUtils.isEmpty(regid) || registeringForPush || pushType != SharedConfig.pushType
+        if (TextUtils.isEmpty(regid) || pushType != SharedConfig.pushType
                 || !PushListenerController.allowsPushRegistration(currentAccount)
                 || !regid.equals(SharedConfig.pushString)) return;
         UserConfig config = getUserConfig();
@@ -14769,7 +14771,20 @@ public class MessagesController extends BaseController implements NotificationCe
         if (now < pushRegistrationFloodUntil || (generation == lastPushRegistrationGeneration
                 && regid.equals(lastPushRegistrationToken) && now < nextPushRegistrationAttempt)) return;
 
+        if (registeringForPush) {
+            // A paused background connection can still own the original registerDevice RPC.
+            // Give it a short network window on recovery without issuing a second request.
+            if (!BuildConfig.WEGRAM_PLAY_RELEASE && firebase && !refresh
+                    && pushRegistrationSession == session && lastPushRegistrationGeneration != 0
+                    && now >= nextPushRegistrationAttempt) {
+                nextPushRegistrationAttempt = now + 60_000;
+                getConnectionsManager().resumeNetworkMaybe();
+            }
+            return;
+        }
+
         registeringForPush = true;
+        pushRegistrationSession = session;
         long requestSerial = ++pushRegistrationSerial;
         lastPushRegisterSendTime = now;
         lastPushRegistrationGeneration = generation;
@@ -14789,6 +14804,7 @@ public class MessagesController extends BaseController implements NotificationCe
         getConnectionsManager().sendRequest(req, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
             if (requestSerial != pushRegistrationSerial) return;
             registeringForPush = false;
+            pushRegistrationSession = 0;
             if (config.getLocalDataSession(owner) != session) return;
             if (error != null && error.text != null && (error.text.startsWith("FLOOD_WAIT_")
                     || error.text.startsWith("FLOOD_PREMIUM_WAIT_"))) {
@@ -14914,14 +14930,26 @@ public class MessagesController extends BaseController implements NotificationCe
         return 0;
     }
 
+    private void queueChannelUpdate(long channelId, TLRPC.Updates updates) {
+        if (updatesStartWaitTimeChannels.get(channelId) == 0) {
+            updatesStartWaitTimeChannels.put(channelId, System.currentTimeMillis());
+        }
+        ArrayList<TLRPC.Updates> queue = updatesQueueChannels.get(channelId);
+        if (queue == null) {
+            queue = new ArrayList<>();
+            updatesQueueChannels.put(channelId, queue);
+        }
+        queue.add(updates);
+    }
+
     private void processChannelsUpdatesQueue(long channelId, int state) {
         ArrayList<TLRPC.Updates> updatesQueue = updatesQueueChannels.get(channelId);
         if (updatesQueue == null) {
             return;
         }
-        int channelPts = channelsPts.get(channelId);
-        if (updatesQueue.isEmpty() || channelPts == 0) {
+        if (updatesQueue.isEmpty() || channelsPts.get(channelId) == 0) {
             updatesQueueChannels.remove(channelId);
+            updatesStartWaitTimeChannels.delete(channelId);
             return;
         }
         Collections.sort(updatesQueue, (updates, updates2) -> AndroidUtilities.compare(updates.pts, updates2.pts));
@@ -14929,8 +14957,11 @@ public class MessagesController extends BaseController implements NotificationCe
         if (state == 2) {
             channelsPts.put(channelId, updatesQueue.get(0).pts);
         }
-        for (int a = 0; a < updatesQueue.size(); a++) {
-            TLRPC.Updates updates = updatesQueue.get(a);
+        // Applying a batch can advance PTS or append another batch to this same queue.
+        // Recheck the live cursor and leave any appended work for the next pass.
+        for (int remaining = updatesQueue.size(); remaining > 0 && !updatesQueue.isEmpty(); remaining--) {
+            TLRPC.Updates updates = updatesQueue.get(0);
+            int channelPts = channelsPts.get(channelId);
             int updateState;
             if (updates.pts <= channelPts) {
                 updateState = 2;
@@ -14940,11 +14971,10 @@ public class MessagesController extends BaseController implements NotificationCe
                 updateState = 1;
             }
             if (updateState == 0) {
+                updatesQueue.remove(0);
                 processUpdates(updates, true);
+                if (updatesQueueChannels.get(channelId) != updatesQueue) return;
                 anyProceed = true;
-                if (a >= updatesQueue.size()) break;
-                updatesQueue.remove(a);
-                a--;
             } else if (updateState == 1) {
                 long updatesStartWaitTime = updatesStartWaitTimeChannels.get(channelId);
                 if (updatesStartWaitTime != 0 && (anyProceed || Math.abs(System.currentTimeMillis() - updatesStartWaitTime) <= 1500)) {
@@ -14955,6 +14985,9 @@ public class MessagesController extends BaseController implements NotificationCe
                         updatesStartWaitTimeChannels.put(channelId, System.currentTimeMillis());
                     }
                 } else {
+                    // A pending difference can end before the newest queued update.
+                    // Keep the queue and timer for callback replay or retry on failure.
+                    if (gettingDifferenceChannels.get(channelId, false)) return;
                     if (BuildVars.LOGS_ENABLED) {
                         FileLog.d("HOLE IN CHANNEL " + channelId + " UPDATES QUEUE - getChannelDifference ");
                     }
@@ -14964,11 +14997,10 @@ public class MessagesController extends BaseController implements NotificationCe
                 }
                 return;
             } else {
-                if (a >= updatesQueue.size()) break;
-                updatesQueue.remove(a);
-                a--;
+                updatesQueue.remove(0);
             }
         }
+        if (!updatesQueue.isEmpty()) return;
         updatesQueueChannels.remove(channelId);
         updatesStartWaitTimeChannels.delete(channelId);
         if (BuildVars.LOGS_ENABLED) {
@@ -15375,7 +15407,8 @@ public class MessagesController extends BaseController implements NotificationCe
 
                     Utilities.stageQueue.postRunnable(() -> {
                         if (!login.isCurrent()) return;
-                        boolean notifyAbountDifference = true;
+                        final int previousPts = channelsPts.get(channelId);
+                        int responsePts = res.pts;
                         if (res instanceof TLRPC.TL_updates_channelDifference || res instanceof TLRPC.TL_updates_channelDifferenceEmpty) {
                             if (!res.new_messages.isEmpty()) {
                                 LongSparseArray<ArrayList<MessageObject>> messages = new LongSparseArray<>();
@@ -15450,67 +15483,53 @@ public class MessagesController extends BaseController implements NotificationCe
                             if (!res.other_updates.isEmpty()) {
                                 processUpdateArray(res.other_updates, res.users, res.chats, true, 0, login, newDialogType != 1);
                             }
-                            processChannelsUpdatesQueue(channelId, 1);
-                            getMessagesStorage().saveChannelPts(channelId, res.pts);
+                            // An in-flight difference may already have been overtaken by live updates.
+                            int appliedPts = Math.max(channelsPts.get(channelId), res.pts);
+                            channelsPts.put(channelId, appliedPts);
+                            getMessagesStorage().saveChannelPts(channelId, appliedPts);
                         } else if (res instanceof TLRPC.TL_updates_channelDifferenceTooLong) {
-                            long dialogId = -channelId;
+                            // TooLong carries PTS on the dialog. A late snapshot would delete newer live rows.
+                            responsePts = res.dialog != null && res.dialog.peer != null && res.dialog.peer.channel_id == channelId
+                                    ? res.dialog.pts : 0;
+                            if (responsePts > previousPts && responsePts >= req.pts) {
+                                long dialogId = -channelId;
 
-                            Integer inboxValue = dialogs_read_inbox_max.get(dialogId);
-                            if (inboxValue == null) {
-                                inboxValue = getMessagesStorage().getDialogReadMax(false, dialogId);
-                                dialogs_read_inbox_max.put(dialogId, inboxValue);
-                            }
-
-                            Integer outboxValue = dialogs_read_outbox_max.get(dialogId);
-                            if (outboxValue == null) {
-                                outboxValue = getMessagesStorage().getDialogReadMax(true, dialogId);
-                                dialogs_read_outbox_max.put(dialogId, outboxValue);
-                            }
-
-                            FollowingPostUpdates followingPosts = null;
-                            final TLRPC.Chat followingChat = channelFinal != null && !channelFinal.min ? channelFinal : getChat(channelId);
-                            for (int a = 0; a < res.messages.size(); a++) {
-                                TLRPC.Message message = res.messages.get(a);
-                                message.dialog_id = -channelId;
-                                message.unread = !(message.action instanceof TLRPC.TL_messageActionChannelCreate || channelFinal != null && channelFinal.left || (message.out ? outboxValue : inboxValue) >= message.id);
-                                if (newDialogType != 1 && followingSession != 0) {
-                                    followingPosts = collectFollowingPost(followingPosts, message, followingChat);
+                                Integer inboxValue = dialogs_read_inbox_max.get(dialogId);
+                                if (inboxValue == null) {
+                                    inboxValue = getMessagesStorage().getDialogReadMax(false, dialogId);
+                                    dialogs_read_inbox_max.put(dialogId, inboxValue);
                                 }
-                            }
-                            if (!login.isCurrent()) return;
-                            if (followingPosts != null) {
-                                WegramNewsFollowing.acceptSubscribedPosts(currentAccount, followingOwner, followingSession,
-                                        followingPosts.posts, followingPosts.verifiedChannels);
-                            }
-                            getMessagesStorage().overwriteChannel(login, channelId, (TLRPC.TL_updates_channelDifferenceTooLong) res, newDialogType, () -> AndroidUtilities.runOnUIThread(() -> {
-                                if (!login.isCurrent()) return;
-                                NotificationCenter.getInstance(currentAccount).postNotificationName(NotificationCenter.onReceivedChannelDifference, channelId);
-                            }));
-                            notifyAbountDifference = false;
-                        }
-                        gettingDifferenceChannels.delete(channelId);
-                        channelsPts.put(channelId, res.pts);
 
-                        if ((res.flags & 2) != 0) {
-                            shortPollChannels.put(channelId, (int) (System.currentTimeMillis() / 1000) + res.timeout);
-                        }
-                        if (!res.isFinal) {
-                            getChannelDifference(channelId, 0, 0, null, login);
-                        }
-                        if (BuildVars.LOGS_ENABLED) {
-                            FileLog.d("received channel difference with pts = " + res.pts + " channelId = " + channelId);
-                            FileLog.d("new_messages = " + res.new_messages.size() + " messages = " + res.messages.size() + " users = " + res.users.size() + " chats = " + res.chats.size() + " other updates = " + res.other_updates.size());
-                        }
+                                Integer outboxValue = dialogs_read_outbox_max.get(dialogId);
+                                if (outboxValue == null) {
+                                    outboxValue = getMessagesStorage().getDialogReadMax(true, dialogId);
+                                    dialogs_read_outbox_max.put(dialogId, outboxValue);
+                                }
 
-                        if (newTaskId != 0) {
-                            getMessagesStorage().removePendingTask(newTaskId);
-                        }
-                        if (notifyAbountDifference) {
-                            AndroidUtilities.runOnUIThread(() -> {
+                                FollowingPostUpdates followingPosts = null;
+                                final TLRPC.Chat followingChat = channelFinal != null && !channelFinal.min ? channelFinal : getChat(channelId);
+                                for (int a = 0; a < res.messages.size(); a++) {
+                                    TLRPC.Message message = res.messages.get(a);
+                                    message.dialog_id = -channelId;
+                                    message.unread = !(message.action instanceof TLRPC.TL_messageActionChannelCreate || channelFinal != null && channelFinal.left || (message.out ? outboxValue : inboxValue) >= message.id);
+                                    if (newDialogType != 1 && followingSession != 0) {
+                                        followingPosts = collectFollowingPost(followingPosts, message, followingChat);
+                                    }
+                                }
                                 if (!login.isCurrent()) return;
-                                NotificationCenter.getInstance(currentAccount).postNotificationName(NotificationCenter.onReceivedChannelDifference, channelId);
-                            });
+                                final FollowingPostUpdates posts = followingPosts;
+                                Runnable publish = () -> {
+                                    if (posts != null) {
+                                        WegramNewsFollowing.acceptSubscribedPosts(currentAccount, followingOwner, followingSession,
+                                                posts.posts, posts.verifiedChannels);
+                                    }
+                                };
+                                storeChannelSnapshot(login, channelId, (TLRPC.TL_updates_channelDifferenceTooLong) res,
+                                        newDialogType, req.pts, newTaskId, publish, true);
+                                return;
+                            }
                         }
+                        finishChannelDifference(login, channelId, res, req.pts, responsePts, newTaskId);
                     });
                 });
             } else if (error != null) {
@@ -15524,6 +15543,69 @@ public class MessagesController extends BaseController implements NotificationCe
                     getMessagesStorage().removePendingTask(newTaskId);
                 }
             }
+        });
+    }
+
+    private void storeChannelSnapshot(LocalAccountSession login, long channelId, TLRPC.TL_updates_channelDifferenceTooLong res,
+                                      int newDialogType, int requestPts, long newTaskId, Runnable publish, boolean retry) {
+        if (!login.isCurrent()) return;
+        final int responsePts = res.dialog.pts;
+        if (channelsPts.get(channelId) >= responsePts) {
+            finishChannelDifference(login, channelId, res, requestPts, responsePts, newTaskId);
+            return;
+        }
+        getMessagesStorage().overwriteChannel(login, channelId, res, newDialogType, confirmedPts ->
+                Utilities.stageQueue.postRunnable(() -> {
+                    if (!login.isCurrent()) return;
+                    if (confirmedPts <= 0) {
+                        // Retry transient storage failures once, without discarding queued updates.
+                        // A second failure leaves the original persisted task available on restart.
+                        if (retry) {
+                            Utilities.stageQueue.postRunnable(() -> storeChannelSnapshot(login, channelId, res,
+                                    newDialogType, requestPts, newTaskId, publish, false), 1500);
+                        } else {
+                            gettingDifferenceChannels.delete(channelId);
+                            AndroidUtilities.runOnUIThread(() -> {
+                                if (login.isCurrent()) NotificationCenter.getInstance(currentAccount)
+                                        .postNotificationName(NotificationCenter.onReceivedChannelDifference, channelId);
+                            });
+                        }
+                        return;
+                    }
+                    // Live delivery or another dialog refresh may have advanced either cursor.
+                    channelsPts.put(channelId, Math.max(channelsPts.get(channelId), confirmedPts));
+                    if (confirmedPts == responsePts) publish.run();
+                    finishChannelDifference(login, channelId, res, requestPts, responsePts, newTaskId);
+                }));
+    }
+
+    private void finishChannelDifference(LocalAccountSession login, long channelId, TLRPC.updates_ChannelDifference res,
+                                         int requestPts, int responsePts, long newTaskId) {
+        if (!login.isCurrent()) return;
+        gettingDifferenceChannels.delete(channelId);
+        if (channelsPts.get(channelId) > 0) {
+            processChannelsUpdatesQueue(channelId, 1);
+        }
+
+        if ((res.flags & 2) != 0) {
+            shortPollChannels.put(channelId, (int) (System.currentTimeMillis() / 1000) + res.timeout);
+        }
+        // Replayed or live updates can put us past a non-final page. Continue
+        // from the live cursor, never request the same page in a tight loop.
+        if (!res.isFinal && responsePts > 0 && channelsPts.get(channelId) > requestPts) {
+            getChannelDifference(channelId, 0, 0, null, login);
+        }
+        if (BuildVars.LOGS_ENABLED) {
+            FileLog.d("received channel difference with pts = " + responsePts + " channelId = " + channelId);
+            FileLog.d("new_messages = " + res.new_messages.size() + " messages = " + res.messages.size() + " users = " + res.users.size() + " chats = " + res.chats.size() + " other updates = " + res.other_updates.size());
+        }
+
+        if (newTaskId != 0) {
+            getMessagesStorage().removePendingTask(newTaskId);
+        }
+        AndroidUtilities.runOnUIThread(() -> {
+            if (!login.isCurrent()) return;
+            NotificationCenter.getInstance(currentAccount).postNotificationName(NotificationCenter.onReceivedChannelDifference, channelId);
         });
     }
 
@@ -16618,7 +16700,7 @@ public class MessagesController extends BaseController implements NotificationCe
                 return;
             }
         }
-        ArrayList<Long> needGetChannelsDiff = null;
+        HashSet<Long> needGetChannelsDiff = null;
         boolean needGetDiff = false;
         boolean needReceivedQueue = false;
         boolean updateStatus = false;
@@ -17010,11 +17092,14 @@ public class MessagesController extends BaseController implements NotificationCe
                                     if (BuildVars.LOGS_ENABLED) {
                                         FileLog.d("need get channel diff inner TL_updates, channel_id = " + channelId);
                                     }
-                                    if (needGetChannelsDiff == null) {
-                                        needGetChannelsDiff = new ArrayList<>();
-                                    } else if (!needGetChannelsDiff.contains(channelId)) {
-                                        needGetChannelsDiff.add(channelId);
+                                    // A previous request may end before this batch with missing peer data.
+                                    if (gettingDifferenceChannels.get(channelId, false)) {
+                                        queueChannelUpdate(channelId, updatesNew);
                                     }
+                                    if (needGetChannelsDiff == null) {
+                                        needGetChannelsDiff = new HashSet<>();
+                                    }
+                                    needGetChannelsDiff.add(channelId);
                                 } else {
                                     channelsPts.put(channelId, updatesNew.pts);
                                     getMessagesStorage().saveChannelPts(channelId, updatesNew.pts);
@@ -17026,24 +17111,15 @@ public class MessagesController extends BaseController implements NotificationCe
                                 long updatesStartWaitTime = updatesStartWaitTimeChannels.get(channelId);
                                 boolean gettingDifferenceChannel = gettingDifferenceChannels.get(channelId, false);
                                 if (gettingDifferenceChannel || updatesStartWaitTime == 0 || Math.abs(System.currentTimeMillis() - updatesStartWaitTime) <= 1500) {
-                                    if (updatesStartWaitTime == 0) {
-                                        updatesStartWaitTimeChannels.put(channelId, System.currentTimeMillis());
-                                    }
                                     if (BuildVars.LOGS_ENABLED) {
                                         FileLog.d("add to queue");
                                     }
-                                    ArrayList<TLRPC.Updates> arrayList = updatesQueueChannels.get(channelId);
-                                    if (arrayList == null) {
-                                        arrayList = new ArrayList<>();
-                                        updatesQueueChannels.put(channelId, arrayList);
-                                    }
-                                    arrayList.add(updatesNew);
+                                    queueChannelUpdate(channelId, updatesNew);
                                 } else {
                                     if (needGetChannelsDiff == null) {
-                                        needGetChannelsDiff = new ArrayList<>();
-                                    } else if (!needGetChannelsDiff.contains(channelId)) {
-                                        needGetChannelsDiff.add(channelId);
+                                        needGetChannelsDiff = new HashSet<>();
                                     }
+                                    needGetChannelsDiff.add(channelId);
                                 }
                             }
                         } else {
@@ -17113,12 +17189,16 @@ public class MessagesController extends BaseController implements NotificationCe
             }
         }
         getSecretChatHelper().processPendingEncMessages();
+        // A failed batch may have no queue, or have just been removed for replay.
+        if (needGetChannelsDiff != null) {
+            for (long channelId : needGetChannelsDiff) {
+                getChannelDifference(channelId);
+            }
+        }
         if (!fromQueue) {
             for (int a = 0; a < updatesQueueChannels.size(); a++) {
                 long key = updatesQueueChannels.keyAt(a);
-                if (needGetChannelsDiff != null && needGetChannelsDiff.contains(key)) {
-                    getChannelDifference(key);
-                } else {
+                if (needGetChannelsDiff == null || !needGetChannelsDiff.contains(key)) {
                     processChannelsUpdatesQueue(key, 0);
                 }
             }
@@ -17181,7 +17261,7 @@ public class MessagesController extends BaseController implements NotificationCe
         final boolean accountUpdate = updateLogin.generation() != 0;
         if (accountUpdate && !updateLogin.isCurrent()) return false;
         if (updates.isEmpty()) {
-            if (usersArr != null || chatsArr != null) {
+            if ((usersArr != null && !usersArr.isEmpty()) || (chatsArr != null && !chatsArr.isEmpty())) {
                 AndroidUtilities.runOnUIThread(() -> {
                     if (accountUpdate && !updateLogin.isCurrent()) return;
                     putUsers(usersArr, false);

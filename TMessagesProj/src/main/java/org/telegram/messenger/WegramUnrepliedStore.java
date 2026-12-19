@@ -66,7 +66,9 @@ public final class WegramUnrepliedStore {
     private static final String DELETE_OUTGOING = "DELETE FROM unreplied_outgoing WHERE owner_id = ? AND message_id = ?";
     private static final String LIVE_OUTGOING = "SELECT o.message_id FROM unreplied_outgoing AS o JOIN unreplied_peer AS p "
             + "ON p.owner_id = o.owner_id AND p.peer_id = o.peer_id WHERE o.owner_id = ? "
-            + "AND p.incoming_id > p.resolved_id AND o.message_id > p.incoming_id";
+            + "AND p.incoming_id > p.resolved_id AND o.message_id > p.incoming_id "
+            + "AND o.message_id IN (SELECT x.message_id FROM unreplied_outgoing AS x "
+            + "WHERE x.owner_id = o.owner_id AND x.peer_id = o.peer_id ORDER BY x.message_id DESC LIMIT 2)";
     private static final String SELECT_OUTGOING = "SELECT message_id, peer_id FROM unreplied_outgoing "
             + "WHERE owner_id = ? AND message_id IN (" + LIVE_OUTGOING + ") ORDER BY message_id DESC";
     private static final String PRUNE_OUTGOING = "DELETE FROM unreplied_outgoing WHERE owner_id = ? AND message_id NOT IN ("
@@ -308,6 +310,14 @@ public final class WegramUnrepliedStore {
         return snapshot != null && snapshot.account == account && isVisible(account, snapshot.owner, snapshot.session)
                 && isTrackingVersion(account, snapshot.owner, snapshot.session, snapshot.trackingVersion)
                 ? snapshot : null;
+    }
+
+    // A quick account switch can leave the previous login's detail window cached.
+    // Allow invalidation without exposing its snapshot to an inactive account.
+    static long cachedReadVersion(int account, long owner, long session, long peer) {
+        Snapshot snapshot = visibleSnapshot.get();
+        return snapshot != null && snapshot.belongsTo(account, owner, session) && snapshot.contains(peer)
+                ? snapshot.trackingVersion : NO_TRACKING;
     }
 
     public static void loadSnapshot(int account, long owner, long session, Utilities.Callback<Snapshot> completion) {

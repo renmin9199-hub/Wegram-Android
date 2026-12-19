@@ -1,6 +1,8 @@
 """Gate a local build or verify public delivery without publishing anything."""
 
 import argparse
+import hashlib
+import re
 import os
 from pathlib import Path
 import shutil
@@ -16,8 +18,8 @@ from apk_release import inspect_apk
 from architecture_release import inspect_matrix, runtime_acceptance
 from generate_release import evidence_manifest
 from public_release import verify_github, verify_preflight, verify_public
-from release_common import ABI, APK_ABIS, REPOSITORY, check_manifest, git, now, read_json, require, sha256, write_json
-from verify_aab import ANDROID, FALSE_VALUES, apk_xml
+from release_common import ABI, APK_ABIS, PACKAGE, REPOSITORY, check_manifest, git, now, read_json, require, sha256, write_json
+from verify_aab import ANDROID, FALSE_VALUES, apk_xml, resource_values, tool_text
 
 CONFIG = Path(__file__).with_name('public-config.json')
 
@@ -28,6 +30,42 @@ def run_forwarding_regression(repo, java):
     jdk = Path(executable).resolve(strict=True).parent.parent
     subprocess.run([sys.executable, '-B', str(repo / 'Tools/tests/run_forwarding_regressions.py'), '--jdk', str(jdk)],
                    cwd=repo, check=True)
+
+
+# SHA-256 of the approved Direct Android package, project, sender and Firebase application ID.
+DIRECT_FIREBASE_IDENTITY = '64873fb71d5028cfaf60f0d7ecd6c8fc7d50fcf46ac1fe2638daf1f65a9360b7'
+
+
+def check_direct_firebase(xml, dump):
+    package = xml.get("package")
+    require(package == PACKAGE, "Incorrect website Firebase package.")
+    values = []
+    resources = re.findall(r'^ +resource 0x[0-9a-fA-F]+ string/(\w+)\b', dump, re.M)
+    for key in ("project_id", "gcm_defaultSenderId", "google_app_id", "google_api_key"):
+        require(resources.count(key) == 1, f"Missing or duplicate Direct Firebase resource {key}.")
+        rows = resource_values(dump, 'string/' + key)
+        parsed = re.fullmatch(r'\(\) "([^"]+)"', rows[0].strip()) if len(rows) == 1 else None
+        require(parsed, f"Missing or ambiguous Firebase resource {key}.")
+        values.append(parsed[1])
+    project, sender, app, api = values
+    digest = hashlib.sha256('\n'.join((package, project, sender, app)).encode()).hexdigest()
+    require(digest == DIRECT_FIREBASE_IDENTITY and api.strip(), "Unexpected Direct Firebase client or sender.")
+    app_node = xml.find("application")
+    require(app_node is not None, "Missing application.")
+    service = [s for s in app_node.findall("service")
+               if s.get(ANDROID + "name") == "org.telegram.messenger.GcmPushListenerService"]
+    require(len(service) == 1 and service[0].get(ANDROID + "exported") in FALSE_VALUES
+            and service[0].get(ANDROID + "enabled") not in FALSE_VALUES
+            and any(act.get(ANDROID + "name") == "com.google.firebase.MESSAGING_EVENT"
+                    for act in service[0].findall("intent-filter/action")),
+            "Website Firebase messaging service missing, disabled or exported.")
+    require(any(p.get(ANDROID + "authorities") == package + ".firebaseinitprovider"
+                and p.get(ANDROID + "enabled") not in FALSE_VALUES and p.get(ANDROID + "exported") in FALSE_VALUES
+                for p in app_node.findall("provider")), "Direct Firebase initialization provider unavailable.")
+    flags = {e.get(ANDROID + "name"): e.get(ANDROID + "value") for e in app_node.findall("meta-data")}
+    require(flags.get("firebase_analytics_collection_deactivated") in {"true", "1", "0xffffffff", "(type 0x12)0xffffffff"}
+            and flags.get("google_analytics_adid_collection_enabled") in FALSE_VALUES,
+            "Direct Firebase must keep analytics and advertising ID collection disabled.")
 
 
 def check_website_manifest(xml):
@@ -78,6 +116,14 @@ def check_release(args, report):
         derived = evidence_manifest(repo, args.git, args.evidence, facts, m['releaseChannel'], abi_runtime=runtime_path)
         require(m == derived, "Manifest differs from the independently verified APK, source and build evidence.")
         report['checks']['buildEvidence'] = 'PASS'
+        # Earlier shipped APKs predate Direct FCM. Their public readback remains valid.
+        arguments = read_json(args.evidence)['gradleArguments']
+        if (m['versionCode'] > 74419 and m['releaseChannel'] == 'public-beta') or '-PWEGRAM_FIREBASE_ENABLED=true' in arguments:
+            flags = [arg for arg in arguments if arg.startswith('-PWEGRAM_FIREBASE_ENABLED=')]
+            require(flags == ['-PWEGRAM_FIREBASE_ENABLED=true'], "Direct release requires explicit FCM enablement.")
+            aapt = args.build_tools / ("aapt2.exe" if os.name == "nt" else "aapt2")
+            check_direct_firebase(apk_xml(aapt, args.apk), tool_text(aapt, 'dump', 'resources', args.apk))
+            report['checks']['directFirebase'] = 'PASS'
         if 'architectureReportSha256' in m:
             matrix_file = args.evidence.with_name('architecture-report.json')
             matrix = inspect_matrix(matrix_file.parent, m['versionName'], m['versionCode'], args.build_tools, args.java)

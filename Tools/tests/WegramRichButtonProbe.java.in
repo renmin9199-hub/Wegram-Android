@@ -1,0 +1,75 @@
+    // Use production RichButton's color selection and draw invalidation with a mutable host provider.
+    static class Layout {
+        Theme.ResourcesProvider provider;
+        Theme.ResourcesProvider articleProvider() { return provider; }
+    }
+    static class NativeRole {
+        final Layout layout = new Layout();
+        final boolean out;
+        final Theme.IvButtonColors styleKeys;
+        boolean needSaveLayer, wasPreset, wasAnimating;
+        int paletteGeneration, providerIdentity, backgroundColor, backgroundPressedColor, textKey, updates;
+
+        NativeRole(boolean out,Theme.IvButtonColors style) { this.out=out; styleKeys=style; }
+        void setTextColorKey(int key) { textKey=key; updates++; }
+        /* UPDATE_NATIVE_COLORS */
+        void beforeDraw() {
+            /* INVALIDATE_NATIVE_COLORS */
+        }
+    }
+
+    static void checkNativeRichColors(String asset,boolean dark,SparseIntArray table,boolean out,int surface,int header) {
+        Theme.preset=true;
+        Theme.generation++;
+        Theme.provider = new Theme.ResourcesProvider(table,dark);
+        double min=Double.MAX_VALUE;
+        for (var style : Theme.IvButtonColors.values()) {
+            var button=new NativeRole(out,style);
+            button.updateColors();
+            check(!button.needSaveLayer,asset+" false gradient");
+            check(button.textKey==style.getTextKey(out),asset+" style lost "+style);
+            int ink=Theme.getColor(button.textKey,null);
+            int[] surfaces=style==Theme.IvButtonColors.DEFAULT ? new int[]{surface} : new int[]{
+                surface, WegramBubblePalette.articleLayer(surface,header,dark),
+                WegramBubblePalette.articleLayer(surface,0x0a000000,dark)
+            };
+            for(int bg:surfaces) for(int fill:new int[]{button.backgroundColor,button.backgroundPressedColor}) {
+                for(int round:new int[]{0,254}) {
+                    int composite=over(fill,bg,fill>>>24,round);
+                    double ratio=ColorUtils.calculateContrast(ink,composite);
+                    check(ratio>=4.5,asset+" "+style+" "+out+" "+Integer.toHexString(ink)+" on "+Integer.toHexString(composite)+" "+ratio);
+                    min=Math.min(min,ratio);
+                }
+            }
+            button.beforeDraw();
+            check(button.updates==1,"unchanged frame rebinds");
+            Theme.generation++;
+            button.beforeDraw();
+            check(button.updates==2,"stale generation");
+            SparseIntArray local=new SparseIntArray();
+            local.putAll(table);
+            local.put(style.getBackgroundKey(out),0xff123456);
+            button.layout.provider=new Theme.ResourcesProvider(local,dark);
+            button.beforeDraw();
+            check(button.updates==3 && button.backgroundColor==0xff123456,"stale provider");
+            Theme.preset=false;
+            button.layout.provider=null;
+            button.beforeDraw();
+            check(button.updates==4 && button.backgroundColor!=0xff123456,"stale preset after returning to stock");
+            Theme.preset=true;
+        }
+        if(out && dark) {
+            SparseIntArray gradient=new SparseIntArray();
+            gradient.putAll(table);
+            gradient.put(Theme.key_chat_outBubbleGradient1,0xff234567);
+            Theme.preset=false;
+            Theme.provider=new Theme.ResourcesProvider(gradient,true);
+            var primary=new NativeRole(true,Theme.IvButtonColors.PRIMARY);
+            primary.updateColors();
+            check(primary.needSaveLayer,"native dark gradient cutout changed");
+            var danger=new NativeRole(true,Theme.IvButtonColors.DANGER);
+            danger.updateColors();
+            check(danger.textKey==Theme.IvButtonColors.DEFAULT.getTextKey(true),"native dark gradient fallback changed");
+        }
+        System.out.printf(Locale.ROOT,"PASS RichButton %s %s min=%.4f%n",asset,out?"out":"in",min);
+    }

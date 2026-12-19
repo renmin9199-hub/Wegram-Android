@@ -319,6 +319,17 @@ if (requestedAbis != null && !requestedAbis.trim().isEmpty()) {
 
 if (rootProject.wegramFirebase) {
     apply plugin: 'com.google.gms.google-services'
+    def websiteClient = rootProject.wegramDirectGoogleServices
+    if (websiteClient != null) {
+        if (!websiteClient.isFile()) {
+            throw new GradleException('Direct FCM requires the configured Android google-services.json.')
+        }
+        androidComponents.onVariants(androidComponents.selector().withBuildType('release')) { variant ->
+            tasks.named("process${variant.name.capitalize()}GoogleServices").configure {
+                googleServicesJsonFiles.set([websiteClient])
+            }
+        }
+    }
 }
 
 // Version code digit by flavor and the variant filter are in TelegramBuildAppPlugin.

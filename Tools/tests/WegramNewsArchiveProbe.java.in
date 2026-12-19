@@ -1,0 +1,218 @@
+import java.util.*;
+import java.util.function.Consumer;
+
+
+
+// Only the two cancellation boundaries matter. Advance a property explicitly to
+// a chosen intermediate value, never infer timing or exact Android easing.
+class ArchiveProbe extends WindowHooks {
+    static class View {
+        float alpha=1, y=0;
+        int scrolls;
+        final Animator anim=new Animator(this);
+        final ArrayList<Runnable> callbacks=new ArrayList<>();
+        Animator animate(){return anim;}
+        void setTranslationY(float t){y=t;}
+        void setAlpha(float a){alpha=a;}
+        void setVisibility(int v){}
+        void scrollToPosition(int i){scrolls++;}
+        void post(Runnable r){callbacks.add(r);}
+        void drain(){while(!callbacks.isEmpty()) callbacks.remove(0).run();}
+    }
+    static class Animator {
+        final View view;
+        Float alpha, y;
+        Runnable end;
+        Animator(View v){view=v;}
+        Animator alpha(float v){alpha=v;return this;}
+        Animator translationY(float v){y=v;return this;}
+        Animator setDuration(long v){return this;}
+        Animator setInterpolator(Object o){return this;}
+        Animator withEndAction(Runnable r){end=r;return this;}
+        void start(){}
+        void cancel(){alpha=y=null;end=null;}
+        void mid(){if(alpha!=null) view.alpha=alpha==0f?.12f:.18f;}
+        void finish(){
+            if(alpha!=null)view.alpha=alpha;
+            if(y!=null)view.y=y;
+            Runnable r=end;cancel();if(r!=null)r.run();
+        }
+    }
+    static class CubicBezierInterpolator { static int EASE_OUT, EASE_OUT_QUINT; }
+    static class NewsHints {}
+    static class NewsSettings {
+        static final int CARD_NONE=0, CARD_ARCHIVE=1, CARD_FOLDERS=2;
+        static boolean include=true;
+        static Set<Integer> shown;
+        static void setFolders(int account, HashSet<Integer> offered, HashSet<Integer> selected) {
+            check(offered.equals(Set.of(1, 2)), "offered");
+            shown = new HashSet<>(selected);
+        }
+        static Consumer<Boolean> saved;
+        static void setIncludesArchive(int a,boolean i){include=i;}
+        static void saveSources(int a,Consumer<Boolean> done){saved=done;}
+    }
+    class UniversalRecyclerView extends View {
+        class Adapter {
+            void update(boolean animate){visibleExcluded=sourcesFrozenOut==null?sourcesExcluded():new HashSet<>(sourcesFrozenOut);}
+        }
+        final Adapter adapter=new Adapter();
+    }
+    class State { UniversalRecyclerView list=new UniversalRecyclerView(); }
+    final State[] feeds={new State(),new State()};
+    final UniversalRecyclerView scrollingChild=feeds[1].list;
+    final View indicator=new View();
+    final ObjectWithHooks glassEngine=new ObjectWithHooks(),progress=new ObjectWithHooks();
+    static class ObjectWithHooks {
+        boolean running;
+        boolean isRunning(){return running;}
+        void start(){running=true;}
+        void stop(){running=false;}
+        void invalidate(){}
+        boolean isAttachedToWindow(){return true;}
+        boolean isInPreviewMode(){return false;}
+    }
+    static class MessagesController { static class DialogFilter { int id; DialogFilter(int n){id=n;} } }
+    final HashSet<Integer> sourcesPicked=new HashSet<>(Set.of(1, 77));
+    List<MessagesController.DialogFilter> sourcesFolders() {
+        return List.of(new MessagesController.DialogFilter(1), new MessagesController.DialogFilter(2));
+    }
+    boolean foldersNext, dragging, eligible, newsSurfaceVisible, standalone, wasSelected;
+    int pointerId, page=1, reloads, FOLLOWING=2;
+    ObjectWithHooks pager=new ObjectWithHooks(), parentLayout=new ObjectWithHooks();
+    Object fragmentView;
+    ObjectWithHooks headerFade;
+    static class WegramDialogsHeader {static void onResume(Object ignored){}}
+    boolean hasThemedBackground(){return false;}
+    int currentFeedPage(){return page;}
+    void setFollowingVisible(boolean visible){}
+    void checkFontSize(){}
+    void hidePreviewBlur(){}
+    void maybeRefreshOnOpen(int ignored){}
+    void updateInterestsButton(boolean animate){}
+    final int currentAccount=0,VISIBLE=0,INVISIBLE=4;
+    boolean refreshing, destroyed, sourcesPickedInit, current=true;
+    int sourcesFoldingCard=0;
+    float pull;
+    HashSet<Long> sourcesFrozenOut,visibleExcluded=new HashSet<>();
+    HashSet<Long> sourcesExcluded(){HashSet<Long> out=new HashSet<>();
+        if (!NewsSettings.include) out.add(42L);
+        if (NewsSettings.shown!=null && !NewsSettings.shown.contains(2)) out.add(84L);
+        return out;}
+    boolean sameNewsLogin(){return current;}
+    int sourcesCard(){return foldersNext?NewsSettings.CARD_FOLDERS:NewsSettings.CARD_NONE;}
+    void update(State s){if(s.list!=null)s.list.adapter.update(true);}
+    void onNewsSettingsSaved(){}
+    void loadFeed(int page,boolean refresh){if(page!=1||!refresh)throw new AssertionError();reloads++;setRefreshing(true);update(feeds[1]);}
+    static int dp(int n){return n;}
+    /*METHODS*/
+    ArchiveProbe(){ NewsSettings.include=true; NewsSettings.saved=null; NewsSettings.shown=null; }
+    void finishAll(){
+        scrollingChild.drain();
+        for(int i=0;i<3;i++){scrollingChild.anim.finish();indicator.anim.finish();}
+        scrollingChild.drain();
+    }
+    static void check(boolean ok,String what){if(!ok)throw new AssertionError(what);}
+    void run(String kind,boolean baseline){
+        boolean include=kind.equals("yes");
+        answerArchive(include);
+        boolean early=kind.startsWith("end-");
+        if(early) NewsSettings.saved.accept(true);
+        folded();
+        Animator animator=scrollingChild.anim;
+        boolean cancelled=kind.startsWith("start-")||early;
+        if(cancelled){
+            if(kind.endsWith("-in"))animator.finish();
+            animator.mid();
+            if(!early) NewsSettings.saved.accept(true);
+            setRefreshing(false);
+        }else{
+            finishAll();
+            NewsSettings.saved.accept(!kind.equals("save-fail"));
+            if(refreshing)setRefreshing(false);
+        }
+        finishAll();
+        System.out.printf(Locale.ROOT,"%s alpha=%.2f y=%.1f frozen=%b filtered=%b%n",
+            kind,scrollingChild.alpha,scrollingChild.y,sourcesFrozenOut!=null,visibleExcluded.contains(42L));
+        check(sourcesFoldingCard==0 && NewsSettings.include==include,kind+" answer");
+        if(baseline && cancelled){
+            check(scrollingChild.alpha<1f,kind+" expected stale alpha");
+            check((sourcesFrozenOut!=null)==kind.endsWith("-out"),kind+" old filter state");
+        }else{
+            check(scrollingChild.alpha==1 && scrollingChild.y==0 && sourcesFrozenOut==null,kind+" state");
+            check(visibleExcluded.contains(42L)!=include,kind+" filtering");
+            check(scrollingChild.scrolls==(include?0:1),kind+" scrolling");
+        }
+    }
+    void stale(String change){
+        answerArchive(false);
+        folded();
+        if(change.equals("switched"))current=false;
+        else if(change.equals("replaced")) feeds[1].list=new UniversalRecyclerView();
+        else destroyed=true;
+        finishAll();
+        check(scrollingChild.scrolls==0 && feeds[1].list.scrolls==0,change);
+        System.out.println(change+" no stale scroll");
+    }
+    void transitions() {
+        foldersNext=true;
+        answerArchive(false);
+        check(sourcesFrozenOut!=null && sourcesFoldingCard==0,"folder question follows archive");
+        NewsSettings.saved.accept(true);
+        answerFolders();
+        check(sourcesFoldingCard==NewsSettings.CARD_FOLDERS,"folder fold");
+        page=FOLLOWING;
+        onPause();
+        onDetachedFromWindow();
+        folded();
+        check(sourcesFrozenOut==null && visibleExcluded.equals(Set.of(42L,84L)), "sync filter while hidden");
+        check(NewsSettings.shown.equals(Set.of(1)), "retain selected offered folder only");
+        onAttachedToWindow();
+        onResume();
+        NewsSettings.saved.accept(true);
+        setRefreshing(false);
+        page=1;
+        finishAll();
+        check(scrollingChild.alpha==1 && scrollingChild.y==0 && scrollingChild.scrolls==1,"return after refresh");
+        check(feeds[0].list.scrolls==0 && feeds[0].list.alpha==1,"other tab");
+    }
+    void edge(String kind) {
+        if (kind.equals("before-answer")) {
+            current=false;
+            answerArchive(false);
+            check(sourcesFrozenOut==null && NewsSettings.saved==null && NewsSettings.include,"stale answer");
+            return;
+        }
+        answerArchive(false);
+        if (kind.equals("before-fold")) current=false;
+        if (kind.equals("unbound")) feeds[1].list=null;
+        folded();
+        check(sourcesFrozenOut==null && scrollingChild.alpha==1,"fold did not release");
+        if (kind.equals("newer")) freezeAddedSources();
+        if (kind.equals("before-fold")) {
+            NewsSettings.saved.accept(true);
+            check(reloads==0,"old account refresh");
+        }
+        finishAll();
+        check(scrollingChild.scrolls==0,"unexpected delayed scroll");
+    }
+    public static void main(String[] args){
+        boolean baseline=args[0].equals("baseline");
+        for(String s:List.of("normal","yes","save-fail","start-out","start-in","end-out","end-in"))
+            new ArchiveProbe().run(s,baseline);
+        if(!baseline)for(String s:List.of("switched","replaced","destroyed"))new ArchiveProbe().stale(s);
+        if (!baseline) {
+            new ArchiveProbe().transitions();
+            for (String s:List.of("before-answer","before-fold","unbound","newer")) new ArchiveProbe().edge(s);
+            System.out.println("PASS folders, tab, pause/resume, detach, stale login, unbound and superseded filter");
+        }
+        System.out.println(baseline?"Old interruption reproduced in model":"Candidate checks passed in model");
+    }
+}
+
+class WindowHooks {
+    protected void onAttachedToWindow() {}
+    protected void onDetachedFromWindow() {}
+    public void onPause() {}
+    public void onResume() {}
+}

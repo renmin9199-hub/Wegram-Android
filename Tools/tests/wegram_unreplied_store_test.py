@@ -81,6 +81,21 @@ def test_outgoing_recovery(sql):
             assert not recover(FIRST_OWNER)
             restarted.execute(sql["UPDATE_INCOMING"], (14, MESSAGE_TIME + 1, SECOND_OWNER, SHARED_PEER, 14, 14))
             assert not recover(SECOND_OWNER)
+            restarted.execute(sql["UPDATE_INCOMING"], (20, MESSAGE_TIME + 2, FIRST_OWNER, SHARED_PEER, 20, 20))
+            for i in range(20):
+                peer = 94000 + i
+                restarted.execute(sql["INSERT_PEER"], (FIRST_OWNER, peer))
+                restarted.execute(sql["UPDATE_INCOMING"], (20, MESSAGE_TIME, FIRST_OWNER, peer, 20, 20))
+                restarted.execute(sql["INSERT_OUTGOING"], (FIRST_OWNER, 100+i, peer))
+            for mid in range(200,392):
+                restarted.execute(sql["INSERT_OUTGOING"], (FIRST_OWNER, mid, SHARED_PEER))
+            restarted.execute(sql["PRUNE_OUTGOING"], (FIRST_OWNER, FIRST_OWNER, 192))
+        restarted.close()
+        with sqlite3.connect(path) as restarted:
+            rows = recover(FIRST_OWNER)
+            assert rows[:2] == [(391, SHARED_PEER), (390, SHARED_PEER)]
+            assert len(rows) == 22 and len(set(peer for _,peer in rows)) == 21
+            assert not recover(SECOND_OWNER)
         restarted.close()
 
 

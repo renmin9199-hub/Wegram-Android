@@ -31,7 +31,12 @@ import java.util.Arrays;
 
 public class MessageDrawable extends Drawable {
 
+    static final int WEGRAM_BUBBLE_ALPHA = 204; // 80% opacity
+
     private Shader gradientShader;
+    private int gradientTop;
+    private LinearGradient wegramFillGradient;
+    private Paint wegramFillPaint;
     private int currentBackgroundHeight;
     public Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private Paint selectedPaint;
@@ -132,6 +137,37 @@ public class MessageDrawable extends Drawable {
 
     private boolean isCompact() {
         return Theme.isCompactMode(resourcesProvider) && currentType != TYPE_PREVIEW && overrideColor == null;
+    }
+
+    private boolean usesWegramBubbleFill() {
+        if (isSelected || currentType == TYPE_PREVIEW || themePreview || overrideColor != null || isCompact()) {
+            return false;
+        }
+        Theme.ThemeInfo theme = Theme.getEffectiveTheme(resourcesProvider);
+        return theme != null && theme.isWegramBuiltIn();
+    }
+
+    private static int[] gradientStops(int base, int first, int second, int third) {
+        if (second == 0) return new int[]{first, base};
+        if (third == 0) return new int[]{second, first, base};
+        return new int[]{third, second, first, base};
+    }
+
+    // Media icons and checkboxes share the original paint/shader. Only the bubble gets a fixed fill alpha.
+    private Paint wegramPathFill() {
+        if (wegramFillPaint == null) wegramFillPaint = new Paint();
+        wegramFillPaint.set(paint);
+        if (gradientShader instanceof LinearGradient) {
+            if (wegramFillGradient == null) {
+                int[] stops = gradientStops(currentColor, currentGradientColor1, currentGradientColor2, currentGradientColor3);
+                for (int i = 0; i < stops.length; i++) stops[i] |= 0xff000000;
+                wegramFillGradient = new LinearGradient(0, gradientTop, 0, currentBackgroundHeight, stops, null, Shader.TileMode.CLAMP);
+            }
+            wegramFillGradient.setLocalMatrix(matrix);
+            wegramFillPaint.setShader(wegramFillGradient);
+        }
+        wegramFillPaint.setAlpha((WEGRAM_BUBBLE_ALPHA * alpha + 127) / 255);
+        return wegramFillPaint;
     }
 
     private int getCompactOutColor() {
@@ -277,7 +313,8 @@ public class MessageDrawable extends Drawable {
             currentGradientColor1 = gradientColor1;
             currentGradientColor2 = gradientColor2;
             currentGradientColor3 = gradientColor3;
-        } else if (gradientColor1 != 0 && (gradientShader == null || backgroundHeight != currentBackgroundHeight || currentColor != color || currentGradientColor1 != gradientColor1 || currentGradientColor2 != gradientColor2 || currentGradientColor3 != gradientColor3 || currentAnimateGradient != animatedGradient)) {
+        } else if (gradientColor1 != 0 && (gradientShader == null || backgroundHeight != currentBackgroundHeight || currentColor != color || currentGradientColor1 != gradientColor1 || currentGradientColor2 != gradientColor2 || currentGradientColor3 != gradientColor3 || currentAnimateGradient != animatedGradient
+                || gradientShader instanceof LinearGradient && gradientTop != blurredViewTopOffset)) {
             if (gradientColor2 != 0 && animatedGradient) {
                 if (motionBackground[num] == null) {
                     motionBackground[num] = new MotionBackgroundDrawable();
@@ -288,18 +325,10 @@ public class MessageDrawable extends Drawable {
                 motionBackground[num].setColors(color, gradientColor1, gradientColor2, gradientColor3);
                 gradientShader = motionBackground[num].getBitmapShader();
             } else {
-                if (gradientColor2 != 0) {
-                    if (gradientColor3 != 0) {
-                        int[] colors = new int[]{gradientColor3, gradientColor2, gradientColor1, color};
-                        gradientShader = new LinearGradient(0, blurredViewTopOffset, 0, backgroundHeight, colors, null, Shader.TileMode.CLAMP);
-                    } else {
-                        int[] colors = new int[]{gradientColor2, gradientColor1, color};
-                        gradientShader = new LinearGradient(0, blurredViewTopOffset, 0, backgroundHeight, colors, null, Shader.TileMode.CLAMP);
-                    }
-                } else {
-                    int[] colors = new int[]{gradientColor1, color};
-                    gradientShader = new LinearGradient(0, blurredViewTopOffset, 0, backgroundHeight, colors, null, Shader.TileMode.CLAMP);
-                }
+                gradientTop = blurredViewTopOffset;
+                wegramFillGradient = null;
+                int[] colors = gradientStops(color, gradientColor1, gradientColor2, gradientColor3);
+                gradientShader = new LinearGradient(0, gradientTop, 0, backgroundHeight, colors, null, Shader.TileMode.CLAMP);
             }
             paint.setShader(gradientShader);
             currentColor = color;
@@ -388,6 +417,8 @@ public class MessageDrawable extends Drawable {
             color = getColor(isOut ? Theme.key_chat_outBubbleSelected : Theme.key_chat_inBubbleSelected);
         } else {
             color = getColor(isOut ? Theme.key_chat_outBubble : Theme.key_chat_inBubble);
+            // Cache the final ARGB, leaving NinePatchDrawable alpha for the cell animation.
+            if (usesWegramBubbleFill()) color = ColorUtils.setAlphaComponent(color, WEGRAM_BUBBLE_ALPHA);
         }
 
         boolean drawWithShadow = shadow && gradientShader == null && !isSelected && !isCrossfadeBackground && !isCompact();
@@ -594,6 +625,7 @@ public class MessageDrawable extends Drawable {
         if (paintToUse == null && paint.getStyle() == Paint.Style.FILL && gradientShader == null && overrideRoundRadius == 0 && overrideRounding <= 0) {
             Drawable background = getBackgroundDrawable();
             if (background != null) {
+                if (background.getAlpha() != alpha && usesWegramBubbleFill()) background.setAlpha(alpha);
                 background.setBounds(bounds);
                 background.draw(canvas);
                 return;
@@ -636,6 +668,9 @@ public class MessageDrawable extends Drawable {
             generatePath(path, bounds, padding, rad, smallRad, nearRad, top, drawFullBottom, drawFullTop, paintToUse != null);
         }
 
+        if (paintToUse == null && paint.getStyle() == Paint.Style.FILL && usesWegramBubbleFill()) {
+            p = wegramPathFill();
+        }
         canvas.drawPath(path, p);
         if (gradientShader != null && isSelected && paintToUse == null) {
             int color = getColor(Theme.key_chat_outBubbleGradientSelectedOverlay);

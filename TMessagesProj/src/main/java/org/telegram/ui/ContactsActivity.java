@@ -80,6 +80,7 @@ import org.telegram.utils.glass.BaseFragmentSimpleGlass;
 import org.telegram.utils.glass.source.GlassSourceRenderNode;
 import org.telegram.ui.ActionBar.SimpleActionBarMenuItem;
 import org.telegram.ui.ActionBar.SimpleActionBarMenu;
+import org.telegram.ui.ActionBar.SimpleTextView;
 import org.telegram.ui.ActionBar.ActionBarMenuItem;
 import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.ActionBar.BackDrawable;
@@ -113,6 +114,7 @@ import org.telegram.ui.Components.StickerEmptyView;
 import org.telegram.ui.Components.blur3.BlurredBackgroundDrawableViewFactory;
 import org.telegram.ui.Components.blur3.drawable.BlurredBackgroundDrawable;
 import org.telegram.ui.Components.blur3.drawable.color.impl.BlurredBackgroundProviderImpl;
+import org.telegram.ui.Components.blur3.utils.Blur3Utils;
 import org.telegram.ui.Components.inset.WindowAnimatedInsetsProvider;
 import org.telegram.utils.glass.fade.GlassFadeBlurredDrawable;
 import org.telegram.utils.localization.WegramStrings;
@@ -122,20 +124,23 @@ import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
 
+import me.vkryl.android.animator.BoolAnimator;
 import me.vkryl.android.animator.FactorAnimator;
 
 public class ContactsActivity extends BaseFragment implements FactorAnimator.Target, NotificationCenter.NotificationCenterDelegate, MainTabsActivity.TabFragmentDelegate, WindowAnimatedInsetsProvider.Listener {
     private static final int ANIMATOR_ID_SECTION_LETTERS = 0;
+    private static final int ANIMATOR_ID_SEARCH_PAGE_VISIBLE = 1;
     private static final int FOLDER_ASSIGN = 101;
     private static final int FOLDER_TAB_HEIGHT = DialogsActivity.FILTER_TABS_HEIGHT + 7 + 7;
 
     private final Theme.ResourcesProvider wallpaperContactColors = new Theme.ResourcesProvider() {
         @Override
         public int getColor(int key) {
-            if (key == Theme.key_windowBackgroundWhiteGrayText && !searching
-                    && simpleActionBar != null && !simpleActionBar.isActionModeShowed()
-                    && hasThemedHeader() && DialogsActivity.ThemedPageReadability.hasPistachioCherryArtwork()) {
-                return DialogsActivity.ThemedPageReadability.PISTACHIO_CHERRY_SECONDARY_TEXT;
+            if (!searching && simpleActionBar != null && !simpleActionBar.isActionModeShowed() && hasThemedHeader()) {
+                if (key == Theme.key_windowBackgroundWhiteGrayText && DialogsActivity.ThemedPageReadability.hasPistachioCherryArtwork()) {
+                    return DialogsActivity.ThemedPageReadability.PISTACHIO_CHERRY_SECONDARY_TEXT;
+                }
+                return WegramDialogsHeader.cardTextColor(key, Theme.getColor(key, getResourceProvider()));
             }
             return Theme.getColor(key, getResourceProvider());
         }
@@ -150,6 +155,10 @@ public class ContactsActivity extends BaseFragment implements FactorAnimator.Tar
             return Theme.hasThemeKey(key, getResourceProvider());
         }
     };
+
+    // As in Settings, the page starts fading with the tap, even if the toolbar's first frame is still at zero.
+    private final BoolAnimator animatorSearchPageVisible = new BoolAnimator(ANIMATOR_ID_SEARCH_PAGE_VISIBLE,
+            this, CubicBezierInterpolator.EASE_OUT_QUINT, 350);
 
     /** Section letters appear after the list fades in with the name sorting. */
     private final FactorAnimator animatorSectionLetters = new FactorAnimator(ANIMATOR_ID_SECTION_LETTERS,
@@ -181,6 +190,9 @@ public class ContactsActivity extends BaseFragment implements FactorAnimator.Tar
     private FragmentFloatingButton floatingButton;
     private boolean floatingButtonVisibleByScroll = true;
     private SizeNotifierFrameLayout contentView;
+    private float themedBackgroundAlpha;
+    private float themedToolbarListClip;
+    private boolean wallpaperContactCards;
 
     private boolean searchWas;
     private boolean searching;
@@ -277,6 +289,7 @@ public class ContactsActivity extends BaseFragment implements FactorAnimator.Tar
 
     @Override
     public void onFragmentDestroy() {
+        animatorSearchPageVisible.cancel();
         if (contactHistorySearchAdapter != null) {
             contactHistorySearchAdapter.search(null);
         }
@@ -305,6 +318,7 @@ public class ContactsActivity extends BaseFragment implements FactorAnimator.Tar
     public View createView(Context context) {
         searching = false;
         searchWas = false;
+        animatorSearchPageVisible.setValue(false, false);
 
         if (destroyAfterSelect) {
             if (returnAsResult) {
@@ -353,15 +367,14 @@ public class ContactsActivity extends BaseFragment implements FactorAnimator.Tar
             @Override
             public void onSearchExpand() {
                 searching = true;
+                animatorSearchPageVisible.setValue(searching, wallpaperContactCards);
                 if (contactFolderTabs != null) {
                     applyContactsAdapter();
                     updateContactFolderTabsVisibility();
                 }
                 checkUi_floatingButtonVisible();
                 refreshWallpaperContactColors();
-                if (contentView != null) {
-                    contentView.invalidate();
-                }
+                invalidateContactBackground();
             }
 
             @Override
@@ -369,15 +382,14 @@ public class ContactsActivity extends BaseFragment implements FactorAnimator.Tar
                 searchContactResults(null);
                 searchQuery = null;
                 searching = false;
+                animatorSearchPageVisible.setValue(searching, wallpaperContactCards);
                 searchWas = false;
                 applyContactsAdapter();
                 listViewAdapter.notifyDataSetChanged();
                 updateContactFolderTabsVisibility();
                 checkUi_floatingButtonVisible();
                 refreshWallpaperContactColors();
-                if (contentView != null) {
-                    contentView.invalidate();
-                }
+                invalidateContactBackground();
             }
 
             @Override
@@ -449,6 +461,11 @@ public class ContactsActivity extends BaseFragment implements FactorAnimator.Tar
         }
         listViewAdapter = new ContactsAdapter(context, this, onlyUsers ? 1 : 0, needPhonebook, ignoreUsers, selectedContacts, inviteViaLink) {
             @Override
+            protected Theme.ResourcesProvider contactCardColors() {
+                return hasThemedHeader() ? wallpaperContactColors : null;
+            }
+
+            @Override
             protected UserCell createContactUserCell(Context context) {
                 return hasThemedHeader() ? createWallpaperContactCell(context, 58) : super.createContactUserCell(context);
             }
@@ -483,8 +500,6 @@ public class ContactsActivity extends BaseFragment implements FactorAnimator.Tar
         listViewAdapter.includeSearch = false;
 
         fragmentView = contentView = new SizeNotifierFrameLayout(context) {
-            private float themedToolbarListClip;
-
             @Override
             protected void onSizeChanged(int w, int h, int oldw, int oldh) {
                 super.onSizeChanged(w, h, oldw, oldh);
@@ -495,22 +510,25 @@ public class ContactsActivity extends BaseFragment implements FactorAnimator.Tar
 
             @Override
             protected void dispatchDraw(Canvas canvas) {
+                final float previousAlpha = themedBackgroundAlpha;
+                themedBackgroundAlpha = 0f;
                 themedToolbarListClip = 0f;
                 int actionBarFadeAlpha = 255;
                 if (hasThemedHeader()) {
-                    final float modeAlpha = 1f - Math.max(simpleActionBar.getSearchFactor(), simpleActionBar.getActionModeFactor());
+                    final float search = Math.max(simpleActionBar.getSearchFactor(), animatorSearchPageVisible.getFloatValue());
+                    final float modeAlpha = Math.max(0f, 1f - Math.max(search, simpleActionBar.getActionModeFactor()));
                     if (WegramDialogsHeader.draw(canvas, this, 0, getHeight(), modeAlpha)) {
+                        themedBackgroundAlpha = modeAlpha;
                         actionBarFadeAlpha = Math.round(255 * (1f - modeAlpha));
                         final float toolbarBottom = toolbarClipBottom();
                         themedToolbarListClip = toolbarBottom * modeAlpha;
-                        final RecyclerView.Adapter<?> adapter = listView.getAdapter();
-                        final boolean hasRows = adapter == listViewAdapter ? !listViewAdapter.isEmpty()
-                                : adapter != null && adapter.getItemCount() > 0;
-                        DialogsActivity.ThemedPageReadability.draw(canvas, this, hasRows, true, modeAlpha);
                         if (modeAlpha < 1f) {
                             postInvalidateOnAnimation();
                         }
                     }
+                }
+                if (previousAlpha != themedBackgroundAlpha && listView != null) {
+                    listView.invalidate();
                 }
                 if (simpleActionBar.getBackground() instanceof GlassFadeBlurredDrawable fade
                         && fade.getAlpha() != actionBarFadeAlpha) {
@@ -567,6 +585,8 @@ public class ContactsActivity extends BaseFragment implements FactorAnimator.Tar
             }
         };
         listView.setSections();
+        wallpaperContactCards = false;
+        updateWallpaperContactCards();
         ThemeBind.backgroundColor(contentView, Theme.key_windowBackgroundGray, getResourceProvider());
 
         FlickerLoadingView flickerLoadingView = new FlickerLoadingView(context);
@@ -1150,7 +1170,8 @@ public class ContactsActivity extends BaseFragment implements FactorAnimator.Tar
     }
 
     private boolean openContactFolderManager() {
-        return isContactFolderAccountActive() && presentFragment(new WegramContactFoldersActivity(currentAccount));
+        return isContactFolderAccountActive() && presentFragment(
+                new WegramContactFoldersActivity(currentAccount, contactFolders));
     }
 
     private WegramContactFolders.Folder getSelectedContactFolder() {
@@ -1260,7 +1281,8 @@ public class ContactsActivity extends BaseFragment implements FactorAnimator.Tar
     }
 
     private void refreshWallpaperContactColors() {
-        if (listView == null || !hasThemedHeader() || !DialogsActivity.ThemedPageReadability.hasPistachioCherryArtwork()) return;
+        if (listView == null) return;
+        if (listViewAdapter != null) listViewAdapter.refreshContactCardColors(listView);
         for (int i = 0; i < listView.getChildCount(); i++) {
             if (listView.getChildAt(i) instanceof UserCell cell) {
                 cell.updateColors();
@@ -1667,13 +1689,42 @@ public class ContactsActivity extends BaseFragment implements FactorAnimator.Tar
     @Override
     public void onResume() {
         super.onResume();
+        updateWallpaperContactCards();
         if (hasThemedHeader()) {
             WegramDialogsHeader.onResume(contentView);
         }
         if (listViewAdapter != null) {
             listViewAdapter.notifyDataSetChanged();
+            refreshWallpaperContactColors();
         }
         refreshContactFolders();
+    }
+
+    private void updateWallpaperTitleShadow() {
+        if (simpleActionBar == null || !hasThemedHeader()) return;
+        SimpleTextView title = simpleActionBar.getTitleTextView();
+        if (title == null) return;
+        if ("wegram_root_bg_misty_celadon.jpg".equals(Theme.getWegramDialogsHeaderAsset())) {
+            title.getTextPaint().setShadowLayer(dp(2), 0, AndroidUtilities.dpf2(.5f), 0xff15282c);
+        } else {
+            title.getTextPaint().clearShadowLayer();
+        }
+        title.invalidate();
+    }
+
+    private void updateWallpaperContactCards() {
+        if (listView == null) return;
+        updateWallpaperTitleShadow();
+        final boolean enabled = hasThemedHeader() && Theme.getWegramDialogsHeaderAsset() != null;
+        if (wallpaperContactCards == enabled) return;
+        // Draw the card's own corners so the artwork shows through instead of a solid corner patch.
+        listView.setSectionsBackgroundDrawer(enabled ? (canvas, rect, top, bottom, alpha) ->
+                RecyclerListView.drawBackgroundRect(canvas, rect, top, bottom, alpha, contactCardColor()) : null);
+        wallpaperContactCards = enabled;
+    }
+
+    private int contactCardColor() {
+        return WegramDialogsHeader.cardColor(getThemedColor(Theme.key_windowBackgroundWhite), themedBackgroundAlpha);
     }
 
     private boolean hasThemedHeader() {
@@ -1913,9 +1964,16 @@ public class ContactsActivity extends BaseFragment implements FactorAnimator.Tar
 //    private float lastSearchFieldHeight;
 //    private float scrollByAcc;
 
+    private void invalidateContactBackground() {
+        if (listView != null) listView.invalidate();
+        if (contentView != null) contentView.invalidate();
+    }
+
     @Override
     public void onFactorChanged(int id, float factor, float fraction, FactorAnimator callee) {
-        if (id == ANIMATOR_ID_SECTION_LETTERS) {
+        if (id == ANIMATOR_ID_SEARCH_PAGE_VISIBLE) {
+            invalidateContactBackground();
+        } else if (id == ANIMATOR_ID_SECTION_LETTERS) {
             listViewAdapter.setSectionLettersProgress(factor);
             listView.invalidate();
         }
@@ -2046,6 +2104,30 @@ public class ContactsActivity extends BaseFragment implements FactorAnimator.Tar
     }
 
     @Override
+    protected void onViewCreated(View view) {
+        super.onViewCreated(view);
+        // BaseFragment installs its list-only capture after createView returns.
+        glassEngine.setCaptureSignatureWriter(out -> {
+            if (themedBackgroundAlpha > 0f) {
+                WegramDialogsHeader.addCaptureSignature(out, contentView, themedBackgroundAlpha);
+                out.add(contactCardColor());
+                out.add(themedToolbarListClip);
+            }
+        });
+        getBaseSimpleGlass().setCapture((canvas, position) -> {
+            final int save = canvas.getSaveCount();
+            if (themedBackgroundAlpha > 0f) {
+                canvas.save();
+                canvas.clipRect(position);
+                WegramDialogsHeader.drawForCapture(canvas, contentView, 0, contentView.getHeight(), themedBackgroundAlpha);
+                canvas.clipRect(0, themedToolbarListClip, contentView.getWidth(), contentView.getHeight());
+            }
+            Blur3Utils.captureRelativeParent(listView, canvas, position, listView, contentView);
+            canvas.restoreToCount(save);
+        });
+    }
+
+    @Override
     public GlassSourceRenderNode getGlassSource() {
         return getBaseSimpleGlass().getGlassSource();
     }
@@ -2075,6 +2157,7 @@ public class ContactsActivity extends BaseFragment implements FactorAnimator.Tar
     public void onThemeColorsChanged() {
         try {
             super.onThemeColorsChanged();
+            refreshWallpaperContactColors();
             cellDelegateThemeColors();
             applyThemeColorsHook();
     
@@ -2086,6 +2169,7 @@ public class ContactsActivity extends BaseFragment implements FactorAnimator.Tar
     private void applyThemeColorsHook() {
         try {
             if (listView != null) {
+                updateWallpaperContactCards();
                 listView.updateFastScrollColors();
                 listView.invalidate();
             }

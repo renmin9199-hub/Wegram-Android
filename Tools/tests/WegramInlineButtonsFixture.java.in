@@ -1,4 +1,8 @@
+import static org.telegram.messenger.AndroidUtilities.dp;
+import androidx.core.graphics.ColorUtils;
+import android.graphics.drawable.Drawable;
 import android.graphics.Canvas;
+import org.telegram.utils.wallpaper.drawable.MotionBackgroundDrawable;
 import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.PorterDuffColorFilter;
@@ -35,7 +39,8 @@ final class WegramInlineButtonsFixture {
     private static final String SELECTOR = "chat_serviceBackgroundSelector";
     private static final String DRAWN_TITLE = "chat_botButtonText";
     private static final String[] FILES = {
-        "amber_sky", "book_pavilion", "pistachio_cherry", "apricot_rose", "misty_celadon", "obsidian_gold"
+        "amber_sky", "book_pavilion", "pistachio_cherry", "apricot_rose", "misty_isle_whale", "silver_dunes",
+        "misty_celadon", "dragon_rider", "starry_reverie", "obsidian_gold"
     };
     private static final int[] PROTOCOL_STYLES = {0, PRIMARY, SUCCESS, DANGER};
     private static int checks;
@@ -172,10 +177,34 @@ final class WegramInlineButtonsFixture {
         };
     }
 
+    private static void verifyOrdinaryPalette(String name, Map<String, Integer> palette, boolean dark) {
+        int[] expected = switch (name) {
+            case "amber_sky" -> new int[]{0x80e6f5fe, 0xff035781, 0x26035781};
+            case "book_pavilion" -> new int[]{0x80f9f2e8, 0xff754822, 0x26754822};
+            case "pistachio_cherry" -> new int[]{0x80f2f8f0, 0xff7b2135, 0x267b2135};
+            case "apricot_rose" -> new int[]{0x80f7f3ff, 0xff822f20, 0x26822f20};
+            case "misty_isle_whale" -> new int[]{0x80c5e0e9, 0xff16475b, 0x2616475b};
+            case "silver_dunes" -> new int[]{0x80f2f5f7, 0xff654818, 0x26654818};
+            case "misty_celadon" -> new int[]{0xb3b8e3d4, 0xff153f3c, 0x59ffffff};
+            case "dragon_rider" -> new int[]{0xb32b1920, 0xffe7a45e, 0x40e7a45e};
+            case "starry_reverie" -> new int[]{0xb30b1730, 0xffe7c77f, 0x40e7c77f};
+            case "obsidian_gold" -> new int[]{0xb31c222c, 0xfff2d28b, 0x40f2d28b};
+            default -> throw new AssertionError("unregistered preset " + name);
+        };
+        int background = palette.get(BACKGROUND);
+        int foreground = palette.get(FOREGROUND);
+        require((background >>> 24) == (dark ? 0xb3 : 0x80), name + " ordinary fill opacity");
+        require((foreground >>> 24) == 0xff, name + " ordinary label and icon opacity");
+        require(background == expected[0] && foreground == expected[1] && palette.get(BORDER) == expected[2],
+                name + " ordinary inline fill, label and rim");
+    }
+
     private static void verifyReusedButton(BotButton button, Map<String, Integer> palette, String name) {
         int nativeText = palette.getOrDefault(DRAWN_TITLE, Color.WHITE);
         button.title = new Text(nativeText);
-        boolean dark = name.equals("misty_celadon") || name.equals("obsidian_gold");
+        boolean dark = name.equals("misty_celadon") || name.equals("obsidian_gold")
+                || name.equals("starry_reverie") || name.equals("dragon_rider");
+        verifyOrdinaryPalette(name, palette, dark);
         int officialText = dark ? Color.WHITE : 0xff000000;
         Theme.apply(palette, true, true, dark);
         final int colorReads = Theme.colorReads;
@@ -336,6 +365,157 @@ final class WegramInlineButtonsFixture {
         expectOrdinary(render(button, false, false, null), nativePalette, nativeText, "non-bot custom control");
     }
 
+    private static final class Tint {
+        int color;
+        void setColor(int value) { color = value; }
+        void setColorFilter(int value) { color = value; }
+        void setTextColor(int value) { color = value; }
+        int getTextColor() { return color; }
+    }
+
+    private static final class ReplyKey {
+        static final class ChatInputViewsContainer { static final int INPUT_KEYBOARD_RADIUS = 29; }
+        static final int BORDER_MARGIN = 8;
+        boolean isLeft, isTop, isRight, isBottom;
+        final TL_keyboard.KeyboardInlineButton button = new TL_keyboard.KeyboardInlineButton();
+        final Tint textView = new Tint(), icon = new Tint();
+        Theme.ResourcesProvider resourcesProvider;
+        int[] colors;
+        int getThemedColor(int key) { return Theme.getColor(key, resourcesProvider); }
+        void setBackground(int[] values) { colors = values; }
+        // REPLY_KEYS
+    }
+
+    private static final class Counter {
+        final Tint text = new Tint(), subText = new Tint(), loadingDrawable = new Tint(), countText = new Tint(), paint = new Tint();
+        boolean filled, neutral, customTextColor, customBackgroundColor;
+        Theme.ResourcesProvider resourcesProvider;
+        int backgroundColor, ripple, textColorKey = -1;
+        void setRippleColor(int color) { ripple = color; }
+        void invalidate() {}
+        // COUNTER
+    }
+
+    private static final class Bounds {
+        static final class Message {
+            boolean isRepostPreview, out = true;
+            boolean isOutOwner() { return out; }
+        }
+        final Message currentMessageObject = new Message();
+        final List<BotButton> botButtons = new ArrayList<>();
+        Object currentPosition, topicSeparator;
+        Text starsPriceText;
+        boolean useTranscribeButton, mediaBackground, drawPinnedBottom;
+        int sideMenuWidth, backgroundDrawableLeft = 240;
+        boolean needDrawAvatar() { return false; }
+        boolean checkNeedDrawShareButton(Message m) { return false; }
+        int getMeasuredWidth() { return 360; }
+        int getParentWidth() { return 360; }
+        int getWidthForButtons() { return 260; }
+        int getBackgroundDrawableLeft() { return backgroundDrawableLeft; }
+        float getCompactSideMenuShift() { return 0; }
+        // BOUNDS
+    }
+
+    private static void verifyBounds() {
+        Bounds cell = new Bounds();
+        require(cell.getBoundsLeft()==240, "no keyboard must keep bubble bounds");
+        BotButton a = new BotButton(() -> {}), b = new BotButton(() -> {});
+        a.x=.5f;
+        b.x=0;
+        cell.botButtons.addAll(List.of(a,b));
+        require(cell.getBoundsLeft()==90, "outgoing keyboard extends left of short bubble");
+        cell.currentMessageObject.out=false;
+        require(cell.getBoundsLeft()==240, "incoming keyboard inside bubble edge");
+    }
+
+    private static void verifyAdditionalControls(String name, Map<String,Integer> palette, boolean night) {
+        Theme.apply(palette, false, true, night);
+        Theme.mistyCeladon = name.equals("misty_celadon");
+        Counter counter = new Counter();
+        counter.updateColors();
+        int expected = palette.get(Theme.mistyCeladon ? "dialogButton" : "featuredStickers_addButton");
+        require(counter.text.color == expected && counter.subText.color == expected && counter.loadingDrawable.color == expected,
+                name + " unfilled button label, subtitle and spinner");
+        require(counter.ripple == alpha(expected,.1f), name + " unfilled ripple");
+        counter.filled=true;
+        counter.updateColors();
+        require(counter.backgroundColor == palette.get("featuredStickers_addButton")
+                && counter.text.color == Theme.getColor(Theme.key_featuredStickers_buttonText,null), name + " filled action");
+        counter.customTextColor=true;
+        counter.text.color=0xff628712;
+        counter.updateColors();
+        require(counter.text.color==0xff628712, name + " explicit tint");
+
+        ReplyKey key = new ReplyKey();
+        key.updateColors();
+        require(key.textView.color == Theme.getColor(Theme.key_chat_botKeyboardButtonText,null)
+                && key.colors[0] == Theme.getColor(Theme.key_chat_botKeyboardButtonBackground,null), name+" default reply key");
+        for (int style:new int[]{PRIMARY, SUCCESS, DANGER}) {
+            key.button.style=decodeStyle(style);
+            key.updateColors();
+            int themeKey=switch (style) {
+                case PRIMARY -> Theme.key_botKeyboard_button_primary;
+                case SUCCESS -> Theme.key_botKeyboard_button_success;
+                default -> Theme.key_botKeyboard_button_danger;
+            };
+            int base=alpha(Theme.getColor(themeKey,null),.8f);
+            require(key.colors[0]==base && key.colors[1]==ColorUtils.compositeColors(Theme.getColor(Theme.key_listSelector,null),base),
+                    name+" native semantic fill/press "+style);
+            int surface=ColorUtils.compositeColors(base, palette.get("chat_messagePanelBackground") | 0xff000000);
+            require(ColorUtils.calculateContrast(key.textView.color,surface)>=4.5 && key.icon.color==key.textView.color,
+                    name+" semantic key foreground "+style);
+        }
+
+        BotButton control=new BotButton(() -> {});
+        control.buttonImpl=control.buttonCustom=new BotInlineKeyboard.ButtonCustom(
+                BotInlineKeyboard.ButtonCustom.SUGGESTION_ACCEPT,1,1);
+        int serviceTitle=palette.getOrDefault(DRAWN_TITLE,Color.WHITE);
+        control.title=new Text(serviceTitle);
+        control.isLocked=true;
+        control.iconDrawable=new Drawable("approve");
+        var original=new PorterDuffColorFilter(Color.WHITE,android.graphics.PorterDuff.Mode.SRC_IN);
+        control.iconDrawable.setColorFilter(original);
+        Canvas trace=render(control,false,false,null);
+        require(drawnIcon(trace,"approve")==serviceTitle && drawnIcon(trace,"lock")==serviceTitle
+                && control.iconDrawable.getColorFilter()==original, name+" custom icon uses service title then restores filter");
+
+        Theme.apply(palette,false,false,night);
+        key.updateColors();
+        require(key.textView.color==Color.WHITE && key.icon.color==Color.WHITE, "native semantic keyboard remains white");
+        trace=render(control,false,false,null);
+        require(drawnIcon(trace,"approve")==Color.WHITE && drawnIcon(trace,"lock")==Theme.NATIVE_ICON,
+                name+" native custom icons");
+        counter.customTextColor=false;
+        counter.filled=false;
+        counter.updateColors();
+        require(counter.text.color==palette.get("featuredStickers_addButton") && counter.loadingDrawable.color==counter.text.color,
+                name+" native and spinner fallback");
+        Theme.mistyCeladon=false;
+    }
+
+    private static void verifyDaySurfaces(Map<String,Integer> palette) {
+        Theme.apply(palette,false,true,false);
+        BotButton button=button(new TL_keyboard.TL_inlineButtonTypeUrl(), DANGER, Color.WHITE);
+        button.createSelectorDrawable(null);
+        Canvas dark=render(button,false,false,null);
+        expectSpecial(dark,palette,DANGER,Color.WHITE,true,"silver dunes service fill");
+        for(int background:new int[]{0xffffffff,0xff000000}) {
+            int surface=ColorUtils.compositeColors(dark.layers.get(1).color(),
+                    ColorUtils.compositeColors(dark.layers.get(0).color(),background));
+            require(ColorUtils.calculateContrast(Color.WHITE,surface)>=4.5,"silver dunes danger service contrast");
+        }
+        Theme.apply(palette,true,true,false);
+        Theme.setSelectedBackgroundSlug("motion");
+        for(int base:new int[]{0xfffcf8ea,0xff080c08}) {
+            Theme.setCachedWallpaper(new MotionBackgroundDrawable(base,base,0,0));
+            int text=base==0xfffcf8ea?Color.BLACK:Color.WHITE;
+            Canvas trace=render(button,false,false,null);
+            expectSpecial(trace,palette,DANGER,text,true,"motion day wallpaper");
+            require(drawnIcon(trace,"url")==text,"motion URL icon");
+        }
+    }
+
     public static void main(String[] args) throws Exception {
         BotButton reused = button(new TL_keyboard.TL_inlineButtonTypeUrl(), 0, Color.WHITE);
         reused.createSelectorDrawable(null);
@@ -343,15 +523,30 @@ final class WegramInlineButtonsFixture {
         for (String name : FILES) {
             Map<String, Integer> palette = readPalette(Path.of(args[0], name + ".attheme"));
             require(palette.keySet().containsAll(List.of(BACKGROUND, FOREGROUND, BORDER)), name + " incomplete palette");
+            if (name.equals("misty_isle_whale")) {
+                for (String track : List.of("switchTrack", "switch2Track", "switchTrackBlue")) {
+                    require(palette.get(track) == 0xffb6cbd0 && palette.get(track + "Checked") == 0xff2d7289,
+                            "pale blue-gray off and teal on for " + track);
+                }
+            } else if (name.equals("silver_dunes")) {
+                for (String track : List.of("switchTrack", "switch2Track", "switchTrackBlue")) {
+                    require(palette.get(track) == 0xffb6bfc9 && palette.get(track + "Checked") == 0xff755822,
+                            "light gray off and gold on for " + track);
+                }
+            }
             palettes.add(palette);
             verifyReusedButton(reused, palette, name);
+            verifyAdditionalControls(name,palette,palettes.size() > 6);
         }
         verifyTypesAndLoading(palettes.getFirst());
         verifyStockCompactColors(palettes.getFirst(), false);
         verifyStockCompactColors(palettes.getLast(), true);
         verifyLightWallpaperSelection(palettes.getFirst());
         verifyFallbacks(palettes.getLast());
-        System.out.println("PASS host render traces: 24 theme/protocol combinations, 48 Premium document combinations, "
+        verifyDaySurfaces(palettes.get(5));
+        verifyBounds();
+        System.out.println("PASS host render traces: " + FILES.length * PROTOCOL_STYLES.length
+                + " theme/protocol combinations, " + 2 * FILES.length * PROTOCOL_STYLES.length + " Premium document combinations, "
                 + checks + " assertions");
     }
 }

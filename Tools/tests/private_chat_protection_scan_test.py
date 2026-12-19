@@ -11,7 +11,18 @@ import tempfile
 
 
 FRAGMENTS = (
-    "private static boolean isForeground(",
+    "static boolean isForeground(",
+    "static boolean massEligible(",
+    "static boolean matchesManual(",
+    "private static void advanceAfterStorageCheck(",
+    "private static void verifyMassStorage(",
+    "private static void verifyMassBlock(",
+    "private static void loadJob(",
+    "private static void reconcilePending(",
+    "private static void verifyRemoteHistory(",
+    "private static void verifyLateOutgoing(",
+    "private static void reserve(",
+
     "public static synchronized void onForegroundAccountChanged(",
     "static void onPolicyChanged(",
     "public static void onConnectionRestored(",
@@ -32,6 +43,9 @@ FRAGMENTS = (
     "private static List<String> hiddenLinks(",
     "private static TLRPC.User currentUser(",
     "private static boolean eligibleUser(",
+    "private static boolean protectedSender(",
+    "private static boolean knownProtected(",
+    "private static boolean manualReply(",
     "private static boolean sessionMatches(",
     "private static boolean stillAllowed(",
     "private static Status authorityFailed(",
@@ -61,6 +75,42 @@ def java_block(java, prefix):
 
 
 FIXTURE = """
+    static final class Row {
+        long seq=1, peer=99;
+        int mid=120, edit;
+        boolean target,joint;
+    }
+    static final class WegramMassSpamKeys {
+        static boolean externalSender(long peer){return true;}
+        static List<String> keys(TLRPC.Message m) { return List.of("text:"+m.message); }
+    }
+    static final class WegramMassSpam {
+        static long epoch;
+        static boolean draft;
+        static Row job;
+        static Utilities.Callback<Boolean> saved;
+        static long version(){return epoch;}
+        static void changed(int a,Snapshot s){epoch++;}
+        static void background(int a){}
+        static void resume(int a,Snapshot s){}
+        static boolean hasPendingInput(int a,long peer){return draft;}
+        static boolean fresh(int a,Snapshot s,TLRPC.Message msg){return s.massSpamActive() && msg.date>110;}
+        static void collect(int a,Snapshot s,long peer,TLRPC.Message msg,List<String> keys,
+                            Set<Integer> proof, Utilities.Callback<Boolean> done){saved=done;}
+        static Row next(int a,Snapshot s,long cursor){return job!=null&&job.seq>cursor ? job : null;}
+        static void discard(Row j){if(job==j) job=null;}
+        static List<Row> dialog(Row j){return job==j?List.of(j):List.of();}
+        static boolean matches(int a,Snapshot s,Row r,PrivateChatProtectionInboxEntry item){
+            return item!=null && item.message!=null && r.mid==item.message.id
+                    && r.edit==item.message.edit_date && massEligible(a,s,item);
+        }
+    }
+    static void begin(int a,long owner,long session,long revision,HistoryEntry h,Utilities.Callback<Boolean> done){
+        done.run(true);
+    }
+    static int deletes;
+    static void mirrorMessageRemoval(Work w){deletes++;}
+    static void deleteMessage(Work w){mirrorMessageRemoval(w); finish(w,Status.SUCCESS);}
     static final class SystemClock { static long elapsedRealtime() { return now; } }
     static final class ApplicationLoader {
         static boolean isScreenOn = true, mainInterfacePaused = true, networkOnline = true;
@@ -123,6 +173,8 @@ FIXTURE = """
         void respond(Error error) { requests.getLast().accept(error == null ? new TLObject() : null, error); }
     }
     static final class TLRPC {
+        static class TL_messages_getHistory extends TLObject { InputPeer peer; int limit; }
+        static class TL_messages_getMessages extends TLObject { List<Integer> id = new ArrayList<>(); }
         static class InputPeer {}
         static class TL_contacts_block extends TLObject { InputPeer id; }
         static class TL_boolTrue extends TLObject {}
@@ -152,7 +204,7 @@ FIXTURE = """
         static final class TL_messages_messagesSlice extends messages_Messages {}
         static class MessageEntity { String url; }
         static final class TL_messageEntityTextUrl extends MessageEntity {}
-        static class User { long id; boolean min, bot, contact, mutual_contact; String first_name, last_name; }
+        static class User { long id; boolean min, bot, contact, mutual_contact, deleted; String first_name, last_name; }
         static final class TL_userEmpty extends User {}
     }
     static final class MessageObject {
@@ -160,6 +212,7 @@ FIXTURE = """
     }
     static final class MessagesController {
         static int cleared, blocked;
+        final Map<Long,Object> dialogs_dict = new HashMap<>();
         static TLObject makeDeleteHistoryRequest(TLRPC.InputPeer peer, int bound, boolean justClear, boolean revoke) {
             check(bound == 100 && !justClear && !revoke, "keep original single-sided history bound");
             return new TLObject();
@@ -180,7 +233,7 @@ FIXTURE = """
     static final class UserObject {
         static String getPublicUsername(TLRPC.User user) { return ""; }
         static boolean isUserSelf(TLRPC.User user) { return false; }
-        static boolean isDeleted(TLRPC.User user) { return false; }
+        static boolean isDeleted(TLRPC.User user) { return user.deleted; }
     }
     static final class PrivateChatProtectionInboxEntry {
         final long peer, sequence;
@@ -197,6 +250,26 @@ FIXTURE = """
     }
     static final class MessagesStorage {
         static MessagesStorage getInstance(int account) { return slots[account]; }
+        static class PrivateChatProtectionCheck {
+            int bound;
+            boolean needsFullHistory;
+            ArrayList<Integer> unresolvedOutgoing = new ArrayList<>();
+        }
+        boolean complete;
+        boolean manual;
+        boolean checkHistory;
+        PrivateChatProtectionInboxEntry persisted;
+        PrivateChatProtectionInboxEntry readMassSpamEntry(long id,long session,long peer,int mid){return persisted;}
+        PrivateChatProtectionCheck readPrivateChatProtectionBound(long id,long session,long peer,int mid,
+                int edit,boolean whole,Set<Integer> proof){
+            if (manual) return null;
+            var result = new PrivateChatProtectionCheck();
+            result.needsFullHistory = checkHistory && proof == null;
+            return result;
+        }
+        boolean canDeleteMassSpamDialog(long id,long session,long peer, Set<Integer> ids){return complete;}
+        boolean massSpamDialogGone(long id,long session,long peer){return complete;}
+        Queue getStorageQueue(){return Utilities.globalQueue;}
         Utilities.Callback<Boolean> removal;
         void deleteAcknowledgedProtectedDialogIfUnchanged(long owner, long session, long peer, int bound) {
             check(peer == 99 && bound == 100 && session == UserConfig.slots[0].session, "scope local deletion");
@@ -239,9 +312,12 @@ FIXTURE = """
     static void applyPts(Key key, int pts, int count) {}
     static TLRPC.InputPeer getPeer(Work work) { return new TLRPC.InputPeer(); }
     enum Action { DELETE_MESSAGES, DELETE_CHAT, BLOCK_AND_DELETE_CHAT }
-    record Match() {}
-    record HistoryEntry(long peer, int msg, int date, String name, String username, Action action,
-                        Match match, Status status, long attempt) {}
+    record Match() {
+        static Match massSpam(boolean target,boolean joint){return new Match();}
+        boolean isMassSpam(){return true;}
+    }
+    record HistoryEntry(long peer, int msg, int date, String displayName, String username, Action action,
+                        Match match, Status status, long attemptId) {}
     static final class Settings {
         boolean enabled = true;
         Action action = Action.DELETE_MESSAGES;
@@ -252,6 +328,11 @@ FIXTURE = """
         final long owner, session, revision = 1;
         final int enabledAt = 100;
         Snapshot(UserConfig config) { owner = config.owner; session = config.session; }
+        boolean mass;
+        HistoryEntry previous;
+        boolean massSpamActive(){return mass && settings.enabled;}
+        Action massSpamAction(){return settings.action;}
+        HistoryEntry receipt(long peer,int mid){return previous;}
         boolean hasRules() { return true; }
         boolean blocksAttempt(long peer, int message) { return false; }
         Match match(String name, String username, String body, List<String> hidden) {
@@ -268,7 +349,10 @@ FIXTURE = """
     static long now;
     static final Snapshot[] snapshots = {new Snapshot(UserConfig.slots[0]), new Snapshot(UserConfig.slots[1])};
     static final List<HistoryEntry> receipts = new ArrayList<>();
-    static void verifyStorage(Work work) { checked.add(work); }
+    static void verifyStorage(Work work) {
+        if(work.job!=null) verifyMassStorage(work);
+        else checked.add(work);
+    }
     static final List<Work> checked = new ArrayList<>();
     static int checks;
     static void check(boolean result, String detail) {
@@ -440,26 +524,149 @@ FIXTURE = """
                 network.requests.getLast().accept(new TLRPC.TL_messages_affectedHistory(), null);
                 pump();
                 check(receipts.size() == prior && storage.removal != null, "wait for local confirmation");
+                storage.complete = removed;
                 storage.removal.run(removed);
                 pump();
                 check(MessagesController.cleared == cleared + (removed ? 1 : 0), "preserve the newer dialog");
-                if (block) {
+                boolean expectBlock = block && removed;
+                if (expectBlock) {
                     check(receipts.size() == prior, "wait for block confirmation");
                     now += REQUEST_GAP_MS;
                     pump();
                     network.requests.getLast().accept(new TLRPC.TL_boolTrue(), null);
                     pump();
                 }
-                check(MessagesController.blocked == blocked + (block ? 1 : 0), "block result respected");
+                check(MessagesController.blocked == blocked + (expectBlock ? 1 : 0), "never block a surviving dialog");
                 check(receipts.size() == prior + 1 && receipts.getLast().status == (removed ? Status.SUCCESS : Status.PARTIAL),
-                        "newer messages prevent a full success, even after blocking");
-                check(network.requests.size() == sent + (block ? 3 : 2), "no extra destructive request");
+                        "newer messages stop escalation with a partial result");
+                check(network.requests.size() == sent + (expectBlock ? 3 : 2), "no extra destructive request");
                 now += REQUEST_GAP_MS;
                 pump();
             }
         }
     }
 
+    static void testMass() {
+        Snapshot s=snapshots[0];
+        s.mass=true;
+        s.settings.action=Action.BLOCK_AND_DELETE_CHAT;
+        var first=MessagesStorage.slots[0];
+        var msg=row(120,120,0,false,false);
+        msg.message.message="test advertisement";
+        var old=row(121,109,112,false,false);
+        old.message.message=msg.message.message;
+        var processed=new ArrayList<Long>();
+        check(evaluate(scan,old,processed)==null && processed.contains(121L),"edits cannot move preactivation messages into mass scope");
+        snapshots[1].settings.allowlist=Set.of(99L);
+        check(massEligible(0,s,msg) && !massEligible(1,snapshots[1],msg),"same peer, independent allowlists");
+        var manual=evaluate(scan,row(122,120,0,false,false),processed);
+        check(manual.candidate==null && manual.wholeChat(),"manual rule takes priority");
+        Work w=evaluate(scan,msg,processed);
+        active=w;
+        check(w.candidate!=null && !w.wholeChat() && !processed.contains(120L),"discovery is not a destructive match");
+        advanceAfterStorageCheck(w,new MessagesStorage.PrivateChatProtectionCheck());
+        check(WegramMassSpam.saved!=null && !first.acknowledged.contains(120L),"ack waits for durable candidate");
+        WegramMassSpam.saved.run(false);
+        pump();
+        check(!first.acknowledged.contains(120L),"failed persistence leaves native inbox intact");
+        active=w=evaluate(scan,msg,processed);
+        advanceAfterStorageCheck(w,new MessagesStorage.PrivateChatProtectionCheck());
+        WegramMassSpam.saved.run(true);
+        pump();
+        check(first.acknowledged.contains(120L),"committed candidate acknowledged");
+        first.persisted=msg;
+        var net=ConnectionsManager.managers[0];
+        for (String reason : List.of("contact","mutual","deleted","allowlist","min","unknown")) {
+            WegramMassSpam.job=new Row();
+            first.persisted=reason.equals("unknown") ? row(120,120,0,false,true) : msg;
+            msg.user.contact=reason.equals("contact");
+            msg.user.mutual_contact=reason.equals("mutual");
+            msg.user.deleted=reason.equals("deleted");
+            msg.user.min=reason.equals("min");
+            s.settings.allowlist=reason.equals("allowlist")?Set.of(99L):Set.of();
+            int before=net.requests.size();
+            scan.jobCursor=0;
+            drain();pump();
+            boolean temporary=reason.equals("min") || reason.equals("unknown");
+            check((WegramMassSpam.job!=null)==temporary && net.requests.size()==before && deletes==0,
+                "protected vs temporary " + reason);
+        }
+        first.persisted=msg;
+        first.checkHistory=true;
+        for (String kind: List.of("other-peer","missing","inexact","manual")) {
+            WegramMassSpam.job=new Row();
+            scan.jobCursor=0;
+            int before=net.requests.size();
+            drain();pump();
+            check(net.requests.size()==before+1,"one history request");
+            var response=new TLRPC.TL_messages_messages();
+            response.inexact=kind.equals("inexact");
+            if (!kind.equals("missing")) response.messages.add(privateMessage(121,kind.equals("other-peer")?98:99,true));
+            net.requests.getLast().accept(response,null);
+            pump();
+            check((WegramMassSpam.job==null)==kind.equals("manual") && deletes==0,
+                  "discard only verified manual " + kind);
+            now+=REQUEST_GAP_MS;pump();
+        }
+        first.checkHistory=false;
+        first.manual=true;
+        WegramMassSpam.job=new Row();
+        scan.jobCursor=0;
+        drain();pump();
+        check(deletes==0,"human outgoing invalidates queued task");
+        now+=REQUEST_GAP_MS;pump();
+        first.manual=false;
+        msg.message.edit_date=7;
+        scan.jobCursor=0;
+        drain();pump();
+        check(deletes==0,"changed content cannot be deleted");
+        msg.message.edit_date=0;
+        for (boolean draft : List.of(true,false)){
+            first.complete=draft;
+            WegramMassSpam.draft=draft;
+            WegramMassSpam.job=new Row();
+            scan.jobCursor=0;
+            drain();pump();
+            check(receipts.getLast().action==Action.DELETE_MESSAGES && WegramMassSpam.job==null,
+                    "draft or unrelated message vetoes whole chat and block");
+            now+=REQUEST_GAP_MS;pump();
+        }
+        check(deletes==2,"one deletion per match");
+        Snapshot partner=snapshots[1];
+        partner.settings.allowlist=Set.of();
+        partner.settings.action=Action.DELETE_MESSAGES;
+        partner.mass=true;
+        first.manual=false;
+        check(s.massSpamAction()==Action.BLOCK_AND_DELETE_CHAT && partner.massSpamAction()==Action.DELETE_MESSAGES,
+                "joint decisions never borrow the triggering account's action");
+        first.complete=true;
+        first.persisted=null;
+        WegramMassSpam.draft=false;
+        WegramMassSpam.job=new Row();
+        scan.jobCursor=0;
+        scan.hasMore=true;
+        scan.pageFinished=true;
+        drain();pump();
+        check(first.loading!=null && scan.jobCursor==1,"confirmed work is not starved between pages");
+        first.persisted=msg;
+        first.complete=false;
+        first.reply();pump();
+        WegramMassSpam.job=new Row();
+        scan.jobCursor=0;
+        ApplicationLoader.networkOnline=false;
+        drain();pump();
+        check(deletes==2 && WegramMassSpam.job!=null,"offline work retained");
+        ApplicationLoader.networkOnline=true;
+        s.previous=new HistoryEntry(99,120,100,"","",Action.DELETE_MESSAGES,new Match(),Status.PENDING,52);
+        int sent=net.requests.size();
+        drain();pump();
+        check(net.requests.size()==sent+1 && deletes==2,"pending result reconciled before retry");
+        var absent=new TLRPC.TL_messages_messages();
+        var missing=new TLRPC.TL_messageEmpty();missing.id=120;absent.messages.add(missing);
+        net.requests.getLast().accept(absent,null);pump();
+        check(net.requests.size()==sent+1 && WegramMassSpam.job==null && receipts.getLast().attemptId==52,
+                "confirmed missing is mirrored once, no second destructive request");
+    }
     public static void main(String[] args) {
         checkOfficialReplyProvenance();
         var first = MessagesStorage.slots[0];
@@ -560,6 +767,7 @@ FIXTURE = """
         onPolicyChanged(1);
         check(other.cleanup.size() == 2, "enabled settings changes do not discard pending rows");
         testRetryAndRemoval();
+        testMass();
         System.out.println("PASS " + checks + " anti-spam scan and official reply provenance assertions");
     }
 }

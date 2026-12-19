@@ -5,6 +5,16 @@
     <string name="WgProtectionEnable">启用私聊防骚扰</string>
     <string name="WgProtectionNameRules">用户名拦截词</string>
     <string name="WgProtectionMessageRules">消息拦截词</string>
+    <string name="WgProtectionMassSpam">群发广告识别</string>
+    <string name="WgProtectionMassSpamDescription">自动识别多个陌生人发送的相同内容或推广同一目标的消息，并与本机已开启此功能的其他账号联合判断。命中后，按现有设置一并处理此前的相关消息。</string>
+    <string name="WgProtectionMassConfirmDelete">群发广告识别会追溯此前的相关消息，可能一次删除你这边的多个私聊及全部聊天记录。如果会话中有无关消息，只删除命中消息。是否继续？</string>
+    <string name="WgProtectionMassConfirmBlock">群发广告识别会追溯此前的相关消息，可能一次拉黑多名发送者，并删除你这边的多个私聊及全部聊天记录。如果会话中有无关消息，只删除命中消息，不拉黑。是否继续？</string>
+    <string name="WgProtectionMassOnlyMessages">仅删命中消息</string>
+    <string name="WgProtectionMassFallback">群发广告仅删除命中消息，手动拦截词仍按所选方式处理。</string>
+    <string name="WgProtectionHistoryMassText">相同文本</string>
+    <string name="WgProtectionHistoryMassTarget">相同推广目标</string>
+    <string name="WgProtectionHistoryJointText">联合识别 · 相同文本</string>
+    <string name="WgProtectionHistoryJointTarget">联合识别 · 相同推广目标</string>
     <string name="WgProtectionAction">处理方式</string>
     <string name="WgProtectionDeleteMessages">删除违规消息</string>
     <string name="WgProtectionDeleteChat">删除私聊会话</string>

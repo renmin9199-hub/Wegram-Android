@@ -88,6 +88,7 @@ import org.telegram.ui.Cells.FeedCategoriesCell;
 import org.telegram.ui.Cells.FeedItemCell;
 import org.telegram.ui.Cells.FeedPromptCell;
 import org.telegram.ui.Cells.FeedPinchArt;
+import org.telegram.ui.Cells.TextCell;
 import org.telegram.ui.Components.Bulletin;
 import org.telegram.ui.Components.FormattedDateSpan;
 import org.telegram.ui.Components.URLSpanUserMention;
@@ -291,8 +292,49 @@ public class NewsActivity extends BaseFragment implements MainTabsActivity.TabFr
     }
 
     private boolean hasThemedBackground() {
-        return withNativeFeeds && !inPreviewMode && WegramDialogsHeader.usesAppTheme(getResourceProvider());
+        return !inPreviewMode && WegramDialogsHeader.usesAppTheme(getResourceProvider());
     }
+
+    private float artworkAlpha() {
+        return hasThemedBackground() && Theme.getWegramDialogsHeaderAsset() != null
+                ? 1f - searchFieldOpen : 0f;
+    }
+
+    private float feedClipTop(float artwork) {
+        return artwork > 0f ? getHeaderHeight() * artwork : 0f;
+    }
+
+    private int feedCardColor() {
+        return WegramDialogsHeader.cardColor(getThemedColor(Theme.key_windowBackgroundWhite), 1f);
+    }
+
+    // The compact post preview previously relied on a completely white surface.
+    private final Theme.ResourcesProvider feedCardColors = new Theme.ResourcesProvider() {
+        @Override
+        public int getColor(int key) {
+            if (key == Theme.key_chats_message && hasThemedBackground()
+                    && DialogsActivity.ThemedPageReadability.hasPistachioCherryArtwork()) {
+                return DialogsActivity.ThemedPageReadability.PISTACHIO_CHERRY_SECONDARY_TEXT;
+            }
+            int original = getThemedColor(key);
+            return hasThemedBackground() ? WegramDialogsHeader.cardTextColor(key, original) : original;
+        }
+
+        @Override
+        public Theme.ThemeInfo getEffectiveTheme() {
+            return Theme.getEffectiveTheme(getResourceProvider());
+        }
+
+        @Override
+        public boolean hasThemeKey(int key) {
+            return Theme.hasThemeKey(key, getResourceProvider());
+        }
+
+        @Override
+        public Theme.ResourcesProvider getWindowsProvider() {
+            return Theme.getWindowsProvider(getResourceProvider());
+        }
+    };
 
     private int currentFeedPage() {
         return withNativeFeeds ? pager == null ? shownTab : pager.getCurrentPosition() : FOLLOWING;
@@ -467,6 +509,16 @@ public class NewsActivity extends BaseFragment implements MainTabsActivity.TabFr
                 }
             }
 
+            @Override protected boolean drawChild(Canvas canvas, View child, long drawingTime) {
+                final float top = child == pager ? feedClipTop(artworkAlpha()) : 0f;
+                if (top <= 0f) return super.drawChild(canvas, child, drawingTime);
+                final int save = canvas.save();
+                canvas.clipRect(0, top, getWidth(), getHeight());
+                final boolean drawn = super.drawChild(canvas, child, drawingTime);
+                canvas.restoreToCount(save);
+                return drawn;
+            }
+
             // The user's own touch, wheel or key on News (the main tab bar is not News's).
             @Override public boolean dispatchTouchEvent(MotionEvent ev) {
                 for (FeedReports.Reads r : reads) if (r != null) r.tracker.userActivity();
@@ -598,17 +650,42 @@ public class NewsActivity extends BaseFragment implements MainTabsActivity.TabFr
         getBaseSimpleGlass().setViews(root, pager, simpleActionBar, resourceProvider);
         // The header islands wear the chat list's top-panel glass (its fill tint, rim and shadow), as its folder tabs do.
         simpleActionBar.setButtonsGlassColorProvider(headerGlassColors(false));
+        glassEngine.setCaptureSignatureWriter(out -> {
+            final float artwork = artworkAlpha();
+            if (artwork > 0f) {
+                WegramDialogsHeader.addCaptureSignature(out, root, artwork);
+                out.add(feedCardColor());
+                out.add(getThemedColor(Theme.key_windowBackgroundWhite));
+                out.add(feedClipTop(artwork));
+            }
+        });
         getBaseSimpleGlass().setCapture((canvas, position) -> {
+            final float artwork = artworkAlpha();
+            if (artwork > 0f) {
+                final int save = canvas.save();
+                canvas.clipRect(position);
+                if (artwork < 1f) canvas.drawColor(getThemedColor(Theme.key_windowBackgroundWhite));
+                WegramDialogsHeader.drawForCapture(canvas, root, 0, root.getHeight(), artwork);
+                canvas.restoreToCount(save);
+            }
+            final float top = feedClipTop(artwork);
             for (FeedState state : feeds) {
                 UniversalRecyclerView list = state.list;
                 if (list == null || !list.isAttachedToWindow() || list.getVisibility() != View.VISIBLE || list.getAlpha() <= 0f) continue;
                 // The feeds live in the pager, which fades out (and goes) under the search results: they leave the glass with it.
                 float alpha = list.getAlpha();
+                final int save = canvas.getSaveCount();
                 if (state != feeds[SEARCH]) {
                     if (pager.getVisibility() != View.VISIBLE || pager.getAlpha() <= 0f) continue;
                     alpha *= pager.getAlpha();
+                    // Clip in root coordinates before captureRelativeParent translates into the feed.
+                    if (top > 0f) {
+                        canvas.save();
+                        canvas.clipRect(0, top, root.getWidth(), root.getHeight());
+                    }
                 }
                 Blur3Utils.captureRelativeParent(list, canvas, position, list, root, (int) (255 * Math.min(1f, alpha)));
+                canvas.restoreToCount(save);
             }
         });
         getBaseSimpleGlass().setClipView(null);
@@ -618,6 +695,8 @@ public class NewsActivity extends BaseFragment implements MainTabsActivity.TabFr
             private int fadeColor, fadeHeight;
 
             @Override protected void onDraw(Canvas canvas) {
+                final float opacity = 1f - artworkAlpha();
+                if (opacity <= 0f) return;
                 int color = getThemedColor(Theme.key_windowBackgroundWhite);
                 if (fadePaint.getShader() == null || fadeColor != color || fadeHeight != getHeight()) {
                     fadeColor = color;
@@ -630,9 +709,7 @@ public class NewsActivity extends BaseFragment implements MainTabsActivity.TabFr
                         ColorUtils.setAlphaComponent(color, 0),
                     }, null, Shader.TileMode.CLAMP));
                 }
-                final float artwork = hasThemedBackground() && Theme.getWegramDialogsHeaderAsset() != null
-                        ? 1f - searchFieldOpen : 0f;
-                fadePaint.setAlpha(Math.round(255f * (1f - .35f * artwork)));
+                fadePaint.setAlpha(Math.round(255f * opacity));
                 canvas.drawRect(0, 0, getWidth(), getHeight(), fadePaint);
             }
         };
@@ -1770,7 +1847,6 @@ public class NewsActivity extends BaseFragment implements MainTabsActivity.TabFr
             prompt.folded = () -> {
                 if (sourcesFoldingCard == NewsSettings.CARD_NONE) return;
                 sourcesFoldingCard = NewsSettings.CARD_NONE;
-                update(feeds[1]);
                 applySourcesToAdded();
             };
         }
@@ -1792,29 +1868,21 @@ public class NewsActivity extends BaseFragment implements MainTabsActivity.TabFr
         if (sourcesFrozenOut == null) sourcesFrozenOut = sourcesExcluded();
     }
 
-    /** Added takes the new choice: if it changed, the list fades out and back in with its new posts. */
+    /** The card has folded. Apply the filter even if a concurrent refresh cancels list animations. */
     private void applySourcesToAdded() {
         HashSet<Long> before = sourcesFrozenOut;
-        if (before == null) return;
-        if (before.equals(sourcesExcluded())) {
-            sourcesFrozenOut = null;
-            return;
-        }
+        sourcesFrozenOut = null;
         UniversalRecyclerView list = feeds[1].list;
-        if (list == null) {
-            sourcesFrozenOut = null;
-            return;
-        }
-        list.animate().cancel();
-        list.animate().alpha(0f).setDuration(160).setInterpolator(CubicBezierInterpolator.EASE_OUT).withEndAction(() -> {
-            sourcesFrozenOut = null;
-            if (feeds[1].list != list) return;
-            list.adapter.update(false);
+        if (list == null || destroyed || !sameNewsLogin()) return;
+        boolean changed = before != null && !before.equals(sourcesExcluded());
+        // FeedRefreshLayout owns the list's ViewPropertyAnimator and vertical offset.
+        update(feeds[1]);
+        if (!changed) return;
+        list.post(() -> {
+            if (destroyed || feeds[1].list != list || !sameNewsLogin() || sourcesFrozenOut != null) return;
             list.scrollToPosition(0);
-            list.setTranslationY(dp(12));
-            list.animate().alpha(1f).translationY(0).setDuration(320).setInterpolator(CubicBezierInterpolator.EASE_OUT_QUINT).withEndAction(null).start();
             glassEngine.invalidate();
-        }).start();
+        });
     }
 
     private ArrayList<MessagesController.DialogFilter> sourcesFolders() {
@@ -1823,8 +1891,8 @@ public class NewsActivity extends BaseFragment implements MainTabsActivity.TabFr
 
     private void answerArchive(boolean include) {
         if (sourcesFoldingCard != NewsSettings.CARD_NONE) return;
+        if (destroyed || !sameNewsLogin()) return;
         freezeAddedSources();
-        if (!sameNewsLogin()) return;
         NewsSettings.setIncludesArchive(currentAccount, include);
         // the folders question follows in the same card when there is one
         if (sourcesCard() != NewsSettings.CARD_FOLDERS) sourcesFoldingCard = NewsSettings.CARD_ARCHIVE;
@@ -1834,7 +1902,7 @@ public class NewsActivity extends BaseFragment implements MainTabsActivity.TabFr
     }
 
     private void answerFolders() {
-        if (!sameNewsLogin()) return;
+        if (destroyed || !sameNewsLogin()) return;
         if (sourcesFoldingCard != NewsSettings.CARD_NONE) return;
         freezeAddedSources();
         HashSet<Integer> offered = new HashSet<>();
@@ -1854,7 +1922,7 @@ public class NewsActivity extends BaseFragment implements MainTabsActivity.TabFr
      */
     private void saveSources() {
         NewsSettings.saveSources(currentAccount, ok -> {
-            if (!ok || destroyed) return;
+            if (!ok || destroyed || !sameNewsLogin()) return;
             onNewsSettingsSaved();
             loadFeed(1, true);
         });
@@ -3682,8 +3750,14 @@ public class NewsActivity extends BaseFragment implements MainTabsActivity.TabFr
         }
 
         FeedList(Context context, int page, Utilities.Callback2<ArrayList<UItem>, UniversalAdapter> fillItems, Utilities.Callback5<UItem, View, Integer, Float, Float> onClick, Utilities.Callback5Return<UItem, View, Integer, Float, Float, Boolean> onLongClick) {
-            super(context, currentAccount, classGuid, fillItems, onClick, onLongClick, resourceProvider);
+            super(context, currentAccount, classGuid, fillItems, onClick, onLongClick,
+                    page != SEARCH && resourceProvider == null && !inPreviewMode ? feedCardColors : resourceProvider);
             this.page = page;
+            // The root already paints the native surface when there is no wallpaper. A second
+            // opaque factory background over the feed cards would hide their tint and corners.
+            if (page != SEARCH && hasThemedBackground()) {
+                adapter.setApplyBackground(false);
+            }
             touchSlop = ViewConfiguration.get(context).getScaledTouchSlop();
             setLayoutManager(layoutManager = new LinearLayoutManager(context, LinearLayoutManager.VERTICAL, false) {
                 @Override public boolean canScrollVertically() {
@@ -3765,14 +3839,11 @@ public class NewsActivity extends BaseFragment implements MainTabsActivity.TabFr
         @Override public boolean drawChild(Canvas canvas, View child, long drawingTime) {
             if (!capturing && child instanceof FeedItemCell && ((FeedItemCell) child).isScrimHidden()) return false;
             if (!capturing && child instanceof FeedAdCell && ((FeedAdCell) child).isScrimHidden()) return false;
-            if (!capturing && page != SEARCH && hasThemedBackground()
+            if (page != SEARCH && hasThemedBackground()
                     && Theme.getWegramDialogsHeaderAsset() != null && searchFieldOpen < 1f
                     && (child instanceof FeedItemCell || child instanceof FeedPromptCell
-                    || child instanceof FeedCategoriesCell || child instanceof FeedAdCell)) {
-                final int cardColor = Theme.isCurrentThemeDark() ? WegramDialogsHeader.getBackgroundColor()
-                        : getThemedColor(Theme.key_windowBackgroundWhite);
-                final float cardOpacity = DialogsActivity.ThemedPageReadability.hasPistachioCherryArtwork() ? 1f : .95f;
-                artworkCardPaint.setColor(Theme.multAlpha(cardColor, cardOpacity * child.getAlpha() * (1f - searchFieldOpen)));
+                    || child instanceof FeedCategoriesCell || child instanceof FeedAdCell || child instanceof TextCell)) {
+                artworkCardPaint.setColor(Theme.multAlpha(feedCardColor(), child.getAlpha() * (1f - searchFieldOpen)));
                 final float left = child.getX() + dp(6);
                 final float top = child.getY() + dp(2);
                 canvas.drawRoundRect(left, top, left + child.getWidth() - dp(12),

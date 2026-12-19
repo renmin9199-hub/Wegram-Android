@@ -95,7 +95,6 @@ import com.google.common.primitives.Longs;
 
 import org.telegram.PhoneFormat.PhoneFormat;
 import org.telegram.messenger.AccountInstance;
-import org.telegram.messenger.AccountNotificationScope;
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.AnimationNotificationsLocker;
 import org.telegram.messenger.ApplicationLoader;
@@ -1240,9 +1239,6 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
         final boolean keepSplitScreenConnection = splitScreenNetworkAccount == currentAccount;
         ConnectionsManager.getInstance(currentAccount).setAppPaused(true, false);
         UserConfig.setSelectedAccount(account);
-        if (!AccountNotificationScope.isAllAccounts()) {
-            NotificationsController.refreshAccountNotificationScope();
-        }
 
         checkCurrentAccount();
         NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.activeAccountChanged, account);
@@ -1623,6 +1619,13 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
                 AlertsCreator.createCallDialogAlert(fragment, cached, video);
             });
         });
+    }
+
+    private boolean canOpenNotificationTopic(LocalAccountSession session) {
+        return !isFinishing() && !isDestroyed() && actionBarLayout != null
+                && currentAccount == session.account() && UserConfig.selectedAccount == session.account()
+                && session.isCurrent() && !SharedConfig.appLocked && !SharedConfig.isWaitingForPasscodeEnter
+                && !AndroidUtilities.needShowPasscode(false);
     }
 
     private void confirmContactAccount(int account, Uri contact) {
@@ -3157,16 +3160,13 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
                         if (topic != null) {
                             ForumUtilities.applyTopic(fragment, MessagesStorage.TopicKey.of(-push_chat_id, push_topic_id));
                         } else {
-                            boolean finalIsNew = isNew;
+                            final LocalAccountSession topicSession = LocalAccountSession.capture(currentAccount);
                             long finalPush_chat_id = push_chat_id;
                             long finalPush_topic_id = push_topic_id;
                             MessagesController.getInstance(currentAccount).getTopicsController().loadTopic(push_chat_id, push_topic_id, () -> {
-                                TLRPC.TL_forumTopic loadedTopic = MessagesController.getInstance(currentAccount).getTopicsController().findTopic(finalPush_chat_id, finalPush_topic_id);
-                                FileLog.d("LaunchActivity openForum after load " + finalPush_chat_id + " " + finalPush_topic_id + " TL_forumTopic " + loadedTopic);
-                                if (actionBarLayout != null) {
-                                    ForumUtilities.applyTopic(fragment, MessagesStorage.TopicKey.of(-finalPush_chat_id, finalPush_topic_id));
-                                    getActionBarLayout().presentFragment(fragment);
-                                }
+                                if (!canOpenNotificationTopic(topicSession)) return;
+                                ForumUtilities.applyTopic(fragment, MessagesStorage.TopicKey.of(-finalPush_chat_id, finalPush_topic_id));
+                                getActionBarLayout().presentFragment(fragment);
                             });
                             return true;
                         }
@@ -8843,6 +8843,17 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
             return false;
         }
         return true;
+    }
+
+    @Override
+    public void dump(String prefix, java.io.FileDescriptor fd, PrintWriter writer, String[] args) {
+        if (BuildConfig.WEGRAM_FIREBASE_ENABLED && BuildConfig.WEGRAM_PUBLIC_BETA && !BuildConfig.WEGRAM_PLAY_RELEASE
+                && args != null && args.length == 1 && ("wegram-push".equals(args[0])
+                || "wegram-push-start".equals(args[0]) || "wegram-push-stop".equals(args[0]))) {
+            org.telegram.messenger.WegramPushObservation.dump(writer, args[0]);
+            return;
+        }
+        super.dump(prefix, fd, writer, args);
     }
 
     @Override

@@ -3565,6 +3565,9 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
         protected void onDetachedFromWindow() {
             super.onDetachedFromWindow();
             Bulletin.removeDelegate(this);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && this == PhotoViewer.this.containerView) {
+                releaseViewerRenderNodes();
+            }
         }
 
         @Override
@@ -10584,6 +10587,7 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
             if (firstFrameView != null) {
                 firstFrameView.clear();
             }
+            final VideoPlayer framePlayer = videoPlayer;
             videoPlayer.setDelegate(new VideoPlayer.VideoPlayerDelegate() {
 
                 private boolean firstState = true;
@@ -10672,9 +10676,7 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
                         hidePipFrame();
                         checkChangedTextureView(false);
                     }
-                    if (firstFrameView != null && (videoPlayer == null || !videoPlayer.isLooping())) {
-                        AndroidUtilities.runOnUIThread(() -> firstFrameView.updateAlpha(), 64);
-                    }
+                    scheduleFirstFrameFade();
                 }
 
                 @Override
@@ -10685,16 +10687,25 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
                         needCaptureFrameReadyAtTime = -1;
                         captureCurrentFrame();
                     }
-                    if (firstFrameView != null && (videoPlayer == null || !videoPlayer.isLooping())) {
-                        AndroidUtilities.runOnUIThread(() -> firstFrameView.updateAlpha(), 64);
+                    scheduleFirstFrameFade();
+                }
+
+                private void scheduleFirstFrameFade() {
+                    final FirstFrameView frame = firstFrameView;
+                    if (frame != null && framePlayer == videoPlayer && !framePlayer.isLooping()) {
+                        AndroidUtilities.runOnUIThread(() -> {
+                            if (frame == firstFrameView && framePlayer == videoPlayer) {
+                                frame.updateAlpha();
+                            }
+                        }, 64);
                     }
                 }
 
                 @Override
                 public void onSurfaceTextureUpdated(SurfaceTexture surfaceTexture) {
                     AndroidUtilities.runOnUIThread(() -> {
-                        if (firstFrameView != null) {
-                            firstFrameView.checkFromPlayer(videoPlayer);
+                        if (framePlayer == videoPlayer && firstFrameView != null) {
+                            firstFrameView.checkFromPlayer(framePlayer);
                         }
                     });
                 }
@@ -10905,6 +10916,9 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
             @Override
             protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
                 super.onMeasure(widthMeasureSpec, heightMeasureSpec);
+                if (this != aspectRatioFrameLayout || firstFrameView == null) {
+                    return;
+                }
                 if (textureImageView != null) {
                     ViewGroup.LayoutParams layoutParams = textureImageView.getLayoutParams();
                     layoutParams.width = getMeasuredWidth();
@@ -11055,6 +11069,10 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
 
             }
             aspectRatioFrameLayout = null;
+        }
+        if (firstFrameView != null) {
+            firstFrameView.release();
+            firstFrameView = null;
         }
         cancelFlashAnimations();
         flashView = null;
@@ -22023,7 +22041,17 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
             setImageResource(android.R.color.transparent);
         }
 
-        private int gettingFrameIndex = 0;
+        private void release() {
+            clear();
+            currentVideoPlayer = null;
+            if (fadeAnimator != null) {
+                fadeAnimator.cancel();
+                fadeAnimator = null;
+            }
+            AndroidUtilities.removeFromParent(this);
+        }
+
+        private volatile int gettingFrameIndex = 0;
         private boolean gettingFrame = false;
         private boolean hasFrame = false;
         private boolean gotError = false;
@@ -22040,12 +22068,19 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
                     final Uri uri = videoPlayer.getCurrentUri();
                     final int index = ++gettingFrameIndex;
                     Utilities.globalQueue.postRunnable(() -> {
+                        if (index != gettingFrameIndex) {
+                            return;
+                        }
                         try {
                             final AnimatedFileDrawable drawable = new AnimatedFileDrawable(new File(uri.getPath()), true, 0, 0, null, null, null, 0, UserConfig.selectedAccount, false, AndroidUtilities.displaySize.x, AndroidUtilities.displaySize.y, null);
-                            final Bitmap bitmap = drawable.getFrameAtTime(0);
-                            drawable.recycle();
+                            final Bitmap bitmap;
+                            try {
+                                bitmap = drawable.getFrameAtTime(0);
+                            } finally {
+                                drawable.recycle();
+                            }
                             AndroidUtilities.runOnUIThread(() -> {
-                                if (index == gettingFrameIndex) {
+                                if (this == firstFrameView && index == gettingFrameIndex) {
                                     setImageBitmap(bitmap);
                                     hasFrame = true;
                                     gettingFrame = false;
@@ -22054,7 +22089,10 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
                         } catch (Throwable e) {
                             FileLog.e(e);
                             AndroidUtilities.runOnUIThread(() -> {
-                                gotError = true;
+                                if (this == firstFrameView && index == gettingFrameIndex) {
+                                    gotError = true;
+                                    gettingFrame = false;
+                                }
                             });
                         }
                     });
@@ -22131,6 +22169,19 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
     private final Blur3HashImpl renderNodeHashBuilder = new Blur3HashImpl();
     private final LongSparseArray<RenderNode> matrixRenderNodes = new LongSparseArray<>();
 
+    @RequiresApi(api = Build.VERSION_CODES.S)
+    private void releaseViewerRenderNodes() {
+        // The viewer can outlive its window. Drop recordings that refer to the last media frame.
+        for (int i = 0; i < matrixRenderNodes.size(); i++) {
+            matrixRenderNodes.valueAt(i).discardDisplayList();
+        }
+        matrixRenderNodes.clear();
+        if (renderNodeBlurred != null) renderNodeBlurred.discardDisplayList();
+        if (renderNodeGlassed != null) renderNodeGlassed.discardDisplayList();
+        if (renderNode != null) renderNode.discardDisplayList();
+        renderNodeBlurred = renderNodeGlassed = renderNode = null;
+    }
+
     public boolean BLUR_RENDERNODE() {
         return !textureViewSkipRender
             && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
@@ -22192,6 +22243,11 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
         if (renderNode == null) {
             renderNode = new RenderNode("pv_mat_" + hash + "_" + glass);
             renderNode.setRenderEffect(RenderEffect.createColorFilterEffect(new ColorMatrixColorFilter(colorMatrix)));
+            // Animated color matrices may vary every frame. Bound recordings to this window.
+            if (matrixRenderNodes.size() >= 4) {
+                matrixRenderNodes.removeAt(0);
+            }
+            matrixRenderNodes.put(hash, renderNode);
         }
 
         boolean needUpdateDisplayList = !renderNode.hasDisplayList();

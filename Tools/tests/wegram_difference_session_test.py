@@ -18,6 +18,9 @@ def fixture():
     mc = (ROOT / "MessagesController.java").read_text(encoding="utf-8")
     db = (ROOT / "MessagesStorage.java").read_text(encoding="utf-8")
     login = (ROOT / "LocalAccountSession.java").read_text(encoding="utf-8")
+    auth = section((ROOT.parent / "ui/LoginActivity.java").read_text(encoding="utf-8"),
+                   "private void onAuthSuccess(TLRPC.TL_auth_authorization res, boolean afterSignup)", "updateDcSettings();")
+    assert auth.index("setCurrentUser(res.user)") < auth.index("MessagesStorage.getInstance(currentAccount).cleanup(true)")
     pending = section(db, "private void loadPendingTasks()", "cursor.dispose()")
     assert "epoch != pendingTaskEpoch || !login.isCurrent()" in pending
     callbacks = [s for s in pending.splitlines() if "runOnUIThread(" in s or "stageQueue.postRunnable(" in s]
@@ -43,6 +46,7 @@ def fixture():
             .replace("@NOTIFY@", section(mc, "private void finishNotificationSettingsRequest(", "public void forceResetDialogs("))
             .replace("@COLORS@", section(mc, "private boolean loadingPeerColors,", "public void setStoryQuality("))
             .replace("@RESET@", section(mc, "loadingNotificationSettings = 0;", "loadingPinnedDialogs.clear();"))
+            .replace("@LOGIN_CLEANUP@", section(db, "private volatile Object pendingTaskEpoch", "public void saveSecretParams("))
             .replace("@GUARD@", section(db, "private static Runnable guardedPendingTask(", "private void loadPendingTasks()"))
             .replace("@STATE@", section(mc, "public void loadCurrentState()", "private int getUpdateSeq("))
             .replace("@READ@", section(mc, "private static class ReadTask {", "public static class PrintingUser"))
@@ -231,6 +235,35 @@ class SessionTest {
         config.session++;
         updatingState = false; // logout clears this flag
     }
+    final Utilities storageQueue = new Utilities();
+    int opened, firstSyncs;
+    void cleanupInternal(boolean reset) { assert reset; }
+    void openDatabase(int attempt) { assert attempt == 1; opened++; }
+    SessionTest getMessagesController() { return this; }
+    void getDifference() { assert opened > firstSyncs; firstSyncs++; }
+    @LOGIN_CLEANUP@
+    void initialSync(boolean sameUser) {
+        replace(5_000_000_001L);
+        cleanup(true);
+        assert firstSyncs == 0 && opened == 0;
+        storageQueue.drain();
+        assert opened == 1 && firstSyncs == 0;
+        Utilities.stageQueue.drain();
+        assert firstSyncs == 1;
+        cleanup(true);
+        storageQueue.drain();
+        replace(sameUser ? 5_000_000_001L : 9_000_000_001L);
+        Utilities.stageQueue.drain();
+        assert firstSyncs == 1 : "old open callback must not synchronize another login";
+        cleanup(true);
+        storageQueue.drain();
+        Utilities.stageQueue.drain();
+        assert firstSyncs == 2 : "the replacement login must synchronize";
+        cleanup(false);
+        storageQueue.drain();
+        Utilities.stageQueue.drain();
+        assert firstSyncs == 2 : "logout is not a login";
+    }
     void run(boolean sameUser) {
         loadCurrentState();
         assert sent.isEmpty();
@@ -280,8 +313,11 @@ class SessionTest {
         for (boolean sameUser : new boolean[]{false, true}) {
             UserConfig.accounts[29] = null;
             new SessionTest().settings(sameUser);
+            UserConfig.accounts[29] = null;
+            new SessionTest().initialSync(sameUser);
         }
         System.out.println("PASS notification and peer color request retirement, queued UI rejection and failure retry");
+        System.out.println("PASS first sync after database open, invalidated callback and new login (queue doubles)");
         System.out.println("PASS difference retries, pending tasks, delayed reads and slot 29 replacement / same-user login");
     }
 }

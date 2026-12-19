@@ -782,11 +782,19 @@ public class AlertDialog extends Dialog implements Drawable.Callback, Notificati
 
     private int lastScrollGlowColor, lastTitleTextColor, lastMessageTextColor;
 
+    private int resolveBackgroundColor() {
+        if (items != null && progressViewStyle == ALERT_TYPE_MESSAGE && backgroundColorKey == Theme.key_dialogBackground
+                && WegramPopupMenu.usesPreset(resourcesProvider)) {
+            return WegramPopupMenu.solid(getThemedColor(Theme.key_actionBarDefaultSubmenuBackground), resourcesProvider);
+        }
+        return getThemedColor(backgroundColorKey);
+    }
+
     private void updateThemeColors() {
         try {
             updateTopAnimationLayerColors();
             if (backgroundColorKey >= 0) {
-                final int color = getThemedColor(backgroundColorKey);
+                final int color = resolveBackgroundColor();
                 if (color != backgroundColor) {
                     backgroundColor = color;
                     if (shadowDrawable != null) {
@@ -833,6 +841,14 @@ public class AlertDialog extends Dialog implements Drawable.Callback, Notificati
     }
 
     protected View inflateContent(boolean setContent) {
+        if (items != null && progressViewStyle == ALERT_TYPE_MESSAGE && WegramPopupMenu.usesPreset(resourcesProvider)) {
+            if (backgroundColorKey == Theme.key_dialogBackground) {
+                backgroundColor = resolveBackgroundColor();
+                shadowDrawable.setColorFilter(new PorterDuffColorFilter(backgroundColor, PorterDuff.Mode.MULTIPLY));
+            }
+            blurOpacity = blurAlpha = WegramPopupMenu.opacity();
+            if (blurOpacity == 1f) blurredBackground = false;
+        }
         containerView = new AlertDialogView(getContext());
         containerView.setOrientation(LinearLayout.VERTICAL);
         if ((blurredBackground || progressViewStyle == ALERT_TYPE_SPINNER) && progressViewStyle != ALERT_TYPE_LOADING) {

@@ -35,6 +35,7 @@ import org.telegram.tgnet.TLRPC;
 import org.telegram.ui.ActionBar.ActionBar;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.Theme;
+import org.telegram.ui.ActionBar.ThemeBind;
 import org.telegram.ui.Cells.DividerCell;
 import org.telegram.ui.Cells.GraySectionCell;
 import org.telegram.ui.Cells.HeaderCell;
@@ -52,6 +53,8 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.Objects;
+import java.util.Set;
+import java.util.WeakHashMap;
 
 public class ContactsAdapter extends RecyclerListView.SectionsAdapter {
 
@@ -91,12 +94,37 @@ public class ContactsAdapter extends RecyclerListView.SectionsAdapter {
     public void setSectionLettersProgress(float progress) {
         sectionLettersProgress = progress;
         // header views are cached by the list and drawn without rebinding
-        for (int i = 0; i < letterCells.size(); i++) {
-            letterCells.get(i).setLetterProgress(progress);
+        for (LetterSectionCell letter : letterCells) {
+            letter.setLetterProgress(progress);
         }
     }
 
-    private final ArrayList<LetterSectionCell> letterCells = new ArrayList<>();
+    // Switching folders can discard the list's cached section headers.
+    private final Set<LetterSectionCell> letterCells = Collections.newSetFromMap(new WeakHashMap<>());
+
+    protected Theme.ResourcesProvider contactCardColors() {
+        return null;
+    }
+
+    public void refreshContactCardColors(RecyclerListView listView) {
+        if (listView.getAdapter() != this || contactCardColors() == null) return;
+        // Sticky section letters are drawn separately, outside the RecyclerView child tree.
+        refreshLetterColors(listView.getHeaders());
+        refreshLetterColors(listView.getHeadersCache());
+        listView.forEveryChild(true, child -> {
+            if (child instanceof HeaderCell || child instanceof InviteUserCell) {
+                ThemeBind.updateTree(child, false);
+            }
+        });
+        listView.invalidate();
+    }
+
+    private static void refreshLetterColors(ArrayList<View> headers) {
+        if (headers == null) return;
+        for (View header : headers) {
+            if (header instanceof LetterSectionCell) ThemeBind.updateTree(header, false);
+        }
+    }
 
     public void setSectionLetterTextSize(float sizeDp) {
         sectionLetterTextSize = sizeDp;
@@ -404,7 +432,7 @@ public class ContactsAdapter extends RecyclerListView.SectionsAdapter {
         ArrayList<String> sortedUsersSectionsArray = onlyUsers == 2 ? ContactsController.getInstance(currentAccount).sortedUsersMutualSectionsArray : ContactsController.getInstance(currentAccount).sortedUsersSectionsArray;
 
         if (view == null) {
-            view = new LetterSectionCell(mContext);
+            view = new LetterSectionCell(mContext, contactCardColors());
             letterCells.add((LetterSectionCell) view);
         }
         LetterSectionCell cell = (LetterSectionCell) view;
@@ -452,11 +480,11 @@ public class ContactsAdapter extends RecyclerListView.SectionsAdapter {
         View view;
         switch (viewType) {
             case INVITE_CELL: {
-                view = new InviteUserCell(mContext, false);
+                view = new InviteUserCell(mContext, false, contactCardColors());
                 break;
             }
             case HEADER_CELL: {
-                view = new HeaderCell(mContext, Theme.key_windowBackgroundWhiteBlueHeader, 21, 14, 5, false, null);
+                view = new HeaderCell(mContext, Theme.key_windowBackgroundWhiteBlueHeader, 21, 14, 5, false, contactCardColors());
                 break;
             }
             case SEARCH_CELL: {

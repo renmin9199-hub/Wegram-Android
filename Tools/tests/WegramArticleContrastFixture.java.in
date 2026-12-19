@@ -1,0 +1,86 @@
+    // Synthetic Android spans for the production contrast adapter. No UI or account data.
+    static class QuoteRootSpan { int flags; QuoteRootSpan(int f) { flags=f; } }
+    static class StyleSpan { int flags; StyleSpan(int f) { flags=f; } }
+    static class ReplacementSpan {}
+    static class TextStyleSpan {
+        static final int FLAG_STYLE_ACCENT=4096, FLAG_STYLE_STRIKE_RED=8192;
+        Object getTextStyleRun() { return this; }
+        int getStyleFlags() { return FLAG_STYLE_ACCENT; }
+    }
+    static class TextPaint {
+        int color;
+        int getAlpha() { return color>>>24; }
+        int getColor() { return color; }
+        void setColor(int c) { color=c; }
+    }
+    abstract static class CharacterStyle { abstract void updateDrawState(TextPaint paint); }
+    static class Spannable {
+        static final int SPAN_EXCLUSIVE_EXCLUSIVE=33;
+        record Run(Object span,int start,int end) {}
+        List<Run> runs=new ArrayList<>();
+        int length() { return 6; }
+        void setSpan(Object s,int a,int b,int f) { runs.add(new Run(s,a,b)); }
+        int getSpanStart(Object s) { return find(s).start; }
+        int getSpanEnd(Object s) { return find(s).end; }
+        Run find(Object s) { return runs.stream().filter(r->r.span==s).findFirst().orElseThrow(); }
+        int nextSpanTransition(int start,int end,Class<?> type) {
+            for (Run r:runs) if(type.isInstance(r.span)) {
+                if(r.start>start) end=Math.min(end,r.start);
+                if(r.end>start) end=Math.min(end,r.end);
+            }
+            return end;
+        }
+        @SuppressWarnings("unchecked")
+        <T> T[] getSpans(int a,int b,Class<T> type) {
+            return runs.stream().filter(r->r.start<b && r.end>a && type.isInstance(r.span))
+                    .map(r->type.cast(r.span)).toArray(n->(T[])java.lang.reflect.Array.newInstance(type,n));
+        }
+        int draw(int offset,int color) {
+            TextPaint paint=new TextPaint();
+            paint.color=color;
+            for(CharacterStyle ink:getSpans(offset,offset+1,CharacterStyle.class)) ink.updateDrawState(paint);
+            return paint.color;
+        }
+    }
+
+    static void checkArticleSpans() {
+        for (int type:new int[]{TEXT_FLAG_BLOCK_BUTTON,TEXT_FLAG_URL,TEXT_FLAG_BLOCK_CODE}) {
+            Spannable label=new Spannable();
+            label.setSpan(new QuoteRootSpan(type),0,6,33);
+            label.setSpan(new StyleSpan(type|TEXT_FLAG_MARKED),0,6,33);
+            check(WegramArticleContrast.attach(label)==null,"native label/code");
+        }
+        Spannable cell=new Spannable();
+        cell.setSpan(new QuoteRootSpan(TEXT_FLAG_BLOCK_TABLE),0,6,33);
+        cell.setSpan(new StyleSpan(TEXT_FLAG_BLOCK_TABLE|TEXT_FLAG_MARKED),0,6,33);
+        cell.setSpan(new ReplacementSpan(),2,4,33);
+        var table=WegramArticleContrast.attach(cell);
+        int marker=table.prepare(0xff506b73,0x33ffc8b6,true);
+        int bg=WegramBubblePalette.articleLayer(0xff506b73,marker,true);
+        check(marker!=0x33ffc8b6,"marker alpha");
+        for(int i:new int[]{0,1,4,5}) {
+            int ink=cell.draw(i,0xff446666);
+            check(ColorUtils.calculateContrast(ink,bg)>=4.5,"marked link");
+            check(cell.draw(i,0x00222222)==0x00222222,"hidden spoiler");
+        }
+        check(cell.draw(2,0xff446666)==0xff446666 && cell.draw(3,0xff446666)==0xff446666,"button excluded");
+        check(table.prepare(0,0x33ffc8b6,false)==0x33ffc8b6 && cell.draw(1,0xff446666)==0xff446666,"switch to official");
+        table.prepare(0xffeeeeee,0,false);
+        check(ColorUtils.calculateContrast(cell.draw(0,0xffeeeeee),0xffeeeeee)>=4.5,"rebound day theme");
+        Spannable caption=new Spannable();
+        caption.setSpan(new QuoteRootSpan(TEXT_FLAG_BLOCK_CAPTION),0,6,33);
+        caption.setSpan(new StyleSpan(TEXT_FLAG_BLOCK_CAPTION),0,6,33);
+        WegramArticleContrast.attach(caption).prepare(0xfff2f5ef,0,false);
+        int ink=caption.draw(1,0x7f2b414d);
+        check((ink&0xffffff)==0x2b414d && (ink>>>24)>127 && ColorUtils.calculateContrast(ink,0xfff2f5ef)>=4.5,"caption opacity");
+        Spannable quote=new Spannable();
+        quote.setSpan(new QuoteRootSpan(TEXT_FLAG_BLOCK_QUOTE),0,3,33);
+        quote.setSpan(new QuoteRootSpan(TEXT_FLAG_BLOCK_QUOTE_CAPTION),3,6,33);
+        quote.setSpan(new StyleSpan(TEXT_FLAG_BLOCK_QUOTE),0,3,33);
+        quote.setSpan(new StyleSpan(TEXT_FLAG_BLOCK_QUOTE_CAPTION),3,6,33);
+        var collapsed=WegramArticleContrast.attach(quote);
+        check(collapsed.quote,"quote with attribution");
+        collapsed.prepare(0xfffafafa,0,false);
+        check(quote.draw(1,0xffeeeeee)!=0xffeeeeee && quote.draw(5,0xffeeeeee)!=0xffeeeeee,"both quote roots");
+        System.out.println("PASS article spans: marker, link, button isolation, spoiler, reuse, caption and quote");
+    }

@@ -2911,6 +2911,9 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
                                                 final int toMode = currentSchedule ? ChatActivity.MODE_SCHEDULED : 0;
                                                 postPreparedSend(login, () -> {
                                                     ForwardReceipt.confirmedByServer(currentAccount, newMsgObj1, message.id);
+                                                    if (toMode == ChatActivity.MODE_DEFAULT) {
+                                                        WegramUnreplied.manualOutgoing(currentAccount, sentMessages, true);
+                                                    }
                                                     getMessagesStorage().getStorageQueue().postRunnable(() -> {
                                                         if (!login.isCurrent()) return;
                                                         getMessagesStorage().putMessages(sentMessages, true, false, false, 0, toMode, 0);
@@ -8135,6 +8138,7 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
                         TLRPC.Message newMsgObj = msgObj.messageOwner;
                         getMessagesStorage().markMessageAsSendError(newMsgObj, scheduled ? 1 : 0);
                         newMsgObj.send_state = MessageObject.MESSAGE_SEND_STATE_SEND_ERROR;
+                        ForwardReceipt.rejected(currentAccount, newMsgObj, error);
                         if (!scheduled && error != null && error.text != null && error.text.startsWith("ALLOW_PAYMENT_REQUIRED_")) {
                             newMsgObj.errorAllowedPriceStars = StarsController.getInstance(currentAccount).getAllowedPaidStars(request);
                             newMsgObj.errorNewPriceStars = Long.parseLong(error.text.substring("ALLOW_PAYMENT_REQUIRED_".length()));
@@ -8630,6 +8634,9 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
                             newMsgObj.errorAllowedPriceStars = 0;
                             if (scheduled != currentSchedule) {
                                 ForwardReceipt.confirmedByServer(currentAccount, newMsgObj, newMsgObj.id);
+                                if (!currentSchedule) {
+                                    WegramUnreplied.manualOutgoing(currentAccount, sentMessages, true);
+                                }
                                 final boolean finalCurrentSchedule = currentSchedule;
                                 ArrayList<Integer> messageIds = new ArrayList<>();
                                 messageIds.add(oldId);

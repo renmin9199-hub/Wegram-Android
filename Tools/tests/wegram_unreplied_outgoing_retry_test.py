@@ -43,9 +43,16 @@ FIXTURE = """
     }
     static class TLObject {}
     static final class TLRPC {
-        static class Message extends TLObject { int id; boolean out, automated; Peer peer_id; }
+        static class Message extends TLObject {
+            int id, send_state, quick_reply_shortcut_id;
+            boolean out, offline, legacy, from_scheduled;
+            long via_business_bot_id;
+            Object guestchat_via_from;
+            Peer peer_id;
+        }
         static final class TL_messageEmpty extends Message {}
         static final class TL_message extends Message {}
+        static final class TL_messageService extends Message {}
         static class Peer { long user_id; }
         static final class TL_peerUser extends Peer {}
         static final class messages_Messages extends TLObject { final List<Message> messages = new ArrayList<>(); }
@@ -58,11 +65,7 @@ FIXTURE = """
         static long getDialogId(TLRPC.Message message) { return ((TLRPC.TL_peerUser) message.peer_id).user_id; }
     }
     static final class WegramPrivateChatSenderHistory {
-        enum Evidence { MANUAL, AUTOMATED }
-        static Evidence classify(TLRPC.Message message, boolean authoritative) {
-            require(authoritative, "the journal must only discard a definitive automatic reply");
-            return message.automated ? Evidence.AUTOMATED : Evidence.MANUAL;
-        }
+        /* PRODUCTION_CLASSIFIER */
     }
     interface Completion { void run(TLObject response, TLRPC.TL_error error); }
     record Rpc(int token, List<Integer> ids, Completion completion) {
@@ -241,10 +244,46 @@ FIXTURE = """
         advance(OUTGOING_BATCH_DELAY_MS);
         require(rpcs.getLast().ids().equals(List.of(50)), "resuming must pick up the proof queued before pausing");
         TLRPC.messages_Messages automatic = response(50, 150);
-        automatic.messages.getFirst().automated = true;
+        automatic.messages.getFirst().offline = true;
         rpcs.getLast().complete(automatic, null);
         advance(0);
         require(confirmed.isEmpty() && finished.equals(Set.of(50)), "verified automatic replies retire the proof without clearing pending chat");
+
+        reset();
+        for (int id = 51; id <= 54; id++) offer(id);
+        advance(OUTGOING_BATCH_DELAY_MS);
+        var mixed = response(51, 151);
+        mixed.messages.getFirst().via_business_bot_id = 1L << 34;
+        var away = response(52, 152).messages.getFirst();
+        away.offline = true;
+        var shortcut = response(53, 153).messages.getFirst();
+        shortcut.quick_reply_shortcut_id = 9;
+        var scheduled = response(54, 154).messages.getFirst();
+        scheduled.from_scheduled = true;
+        mixed.messages.addAll(List.of(away, shortcut, scheduled));
+        rpcs.getLast().complete(mixed, null);
+        advance(0);
+        require(finished.equals(Set.of(51, 52)) && confirmed.equals(List.of(53, 54)),
+                "business and away replies must not resolve peers, manual shortcuts and delivered scheduled replies must");
+
+        reset();
+        foreground = false;
+        Map<Integer, Long> flood = new LinkedHashMap<>();
+        for (int id = 1; id <= 20; id++) flood.put(id, 100L + id);
+        for (int id = 21; id <= 212; id++) flood.put(id, 700L);
+        queueExactOutgoing(0, 10, session, 1, flood);
+        advance(0);
+        require(outgoingProofs[0].pending.size() == 22 && outgoingProofs[0].pending.containsKey(212),
+                "one peer cannot displace other conversations");
+        foreground = true;
+        onConnectionRestored(0);
+        advance(OUTGOING_BATCH_DELAY_MS);
+        queueExactOutgoing(0, 10, session, 1, Map.of(214, 700L, 213, 700L));
+        advance(0);
+        rpcs.getLast().complete(null, new TLRPC.TL_error(500, "INTERNAL"));
+        advance(0);
+        require(!outgoingProofs[0].pending.containsKey(212) && outgoingProofs[0].pending.containsKey(1)
+                && outgoingProofs[0].pending.containsKey(214), "stale retry cannot evict the newer proofs");
 
         reset();
         Map<Integer, Long> restored = new LinkedHashMap<>();
@@ -275,13 +314,15 @@ def main():
     args = parser.parse_args()
     root = Path(__file__).resolve().parents[2]
     source = (root / "TMessagesProj/src/main/java/org/telegram/messenger/WegramUnreplied.java").read_text(encoding="utf-8")
+    history = (root / "TMessagesProj/src/main/java/org/telegram/messenger/WegramPrivateChatSenderHistory.java").read_text(encoding="utf-8")
+    classifier = history[history.index("enum Evidence"):history.index("\n    }", history.index("static Evidence classify(")) + 6]
     start = source.index("private static final class OutgoingCandidate")
     end = source.index("    static void messageRemoved", start)
     constants = "\n".join(line for line in source.splitlines()
                           if "static final int" in line and "OUTGOING_" in line)
     harness = "import java.util.*;\npublic final class OutgoingProofFixture {\n"
     harness += "    private static final OutgoingProof[] outgoingProofs = new OutgoingProof[30];\n"
-    harness += constants + "\n" + source[start:end] + FIXTURE + "\n}\n"
+    harness += constants + "\n" + source[start:end] + FIXTURE.replace("/* PRODUCTION_CLASSIFIER */", classifier) + "\n}\n"
     with tempfile.TemporaryDirectory() as path:
         fixture = Path(path) / "OutgoingProofFixture.java"
         fixture.write_text(harness, encoding="utf-8")

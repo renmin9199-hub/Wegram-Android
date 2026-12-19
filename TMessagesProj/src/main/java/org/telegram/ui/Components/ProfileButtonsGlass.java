@@ -85,8 +85,9 @@ public final class ProfileButtonsGlass {
     private final Source actionsSource;
     private final Source headerSource;
 
-    /** The action buttons and the music pills: no lens, the buttons are flat. */
+    /** Both are flat. Only the action row shares the information card's tint on profile artwork. */
     public final BlurredBackgroundDrawableViewFactory actionsFactory;
+    public final BlurredBackgroundDrawableViewFactory musicFactory;
     /** The header's buttons: the lens of the simple screens, their glass once the header is one. */
     public final BlurredBackgroundDrawableViewFactory headerFactory;
     /** The menus of the header's buttons: the glass of the button going over to the frosted glass of the open menu. */
@@ -99,6 +100,7 @@ public final class ProfileButtonsGlass {
     private final ReferenceList<BlurredBackgroundDrawable> drawables = new ReferenceList<>();
 
     private int buttonColor;
+    private int actionsColor;
     private boolean hasColorById;
     @Nullable
     private GlassSource coloredSource;
@@ -120,6 +122,7 @@ public final class ProfileButtonsGlass {
         headerSource = new Source(new SettingsSource(simpleGlass.factory));
 
         actionsFactory = createFactory(engine, actionsSource);
+        musicFactory = createFactory(engine, new Source(null));
         headerFactory = createFactory(engine, headerSource);
         headerFactory.setLiquidGlassEffectAllowed(true);
 
@@ -149,9 +152,10 @@ public final class ProfileButtonsGlass {
     }
 
     /** The color of the buttons over the colored header, see {@code ProfileActivity.TopView}. */
-    public void setButtonColor(int color, boolean hasColorById) {
-        if (buttonColor != color || this.hasColorById != hasColorById) {
+    public void setButtonColor(int color, boolean hasColorById, int actionsColor) {
+        if (buttonColor != color || this.hasColorById != hasColorById || this.actionsColor != actionsColor) {
             buttonColor = color;
+            this.actionsColor = actionsColor;
             this.hasColorById = hasColorById;
             invalidate();
         }
@@ -443,7 +447,7 @@ public final class ProfileButtonsGlass {
                 canvas.restore();
             } else {
                 fillPaint.setShader(null);
-                fillPaint.setColor(Theme.multAlpha(buttonColor, alpha));
+                fillPaint.setColor(Theme.multAlpha(this == actionsSource ? actionsColor : buttonColor, alpha));
                 canvas.drawRect(left - outset, top - outset, right + outset, bottom + outset, fillPaint);
             }
         }

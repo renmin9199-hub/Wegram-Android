@@ -25,9 +25,25 @@ import org.telegram.ui.Components.ReplyMessageLine;
  */
 public class RichBlockChrome {
 
+    static boolean usesPreset(Theme.ResourcesProvider provider) {
+        Theme.ThemeInfo theme = Theme.getEffectiveTheme(provider);
+        return theme != null && theme.isWegramBuiltIn();
+    }
+
+    static int editorAccent(Theme.ResourcesProvider provider) {
+        // Celadon's filled-button color is too close to the page to use as ink.
+        int key = Theme.isWegramMistyCeladon(provider)
+                ? Theme.key_windowBackgroundWhiteValueText : Theme.key_featuredStickers_addButton;
+        return Theme.getColor(key, provider);
+    }
+
     public static void applyEditorQuoteColor(ReplyMessageLine line, Theme.ResourcesProvider resourcesProvider) {
         final boolean dark = resourcesProvider != null ? resourcesProvider.isDark() : Theme.isCurrentThemeDark();
-        line.setSimpleColor(Theme.getColor(Theme.key_featuredStickers_addButton, resourcesProvider), dark);
+        line.setSimpleColor(editorAccent(resourcesProvider), dark);
+        if (Theme.isWegramMistyCeladon(resourcesProvider)) {
+            // Keep the original dark quote tint behind the light author and text.
+            line.setBackgroundColor(Theme.multAlpha(Theme.getColor(Theme.key_featuredStickers_addButton, resourcesProvider), .12f));
+        }
     }
 
     public static final int INDENT_DP_PER_LEVEL = 24;

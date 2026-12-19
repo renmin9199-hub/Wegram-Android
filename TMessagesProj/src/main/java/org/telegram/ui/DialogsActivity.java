@@ -85,6 +85,7 @@ import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
+import android.widget.Space;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -176,6 +177,7 @@ import org.telegram.ui.ActionBar.INavigationLayout;
 import org.telegram.ui.ActionBar.MenuDrawable;
 import org.telegram.ui.ActionBar.SimpleTextView;
 import org.telegram.ui.ActionBar.Theme;
+import org.telegram.ui.ActionBar.WegramPopupMenu;
 import org.telegram.ui.ActionBar.ThemeBind;
 import org.telegram.ui.ActionBar.ThemeDescription;
 import org.telegram.ui.Adapters.DialogsAdapter;
@@ -931,104 +933,10 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
     };
 
     static final class ThemedPageReadability {
-        private static final String PISTACHIO_CHERRY_ASSET = "wegram_root_bg_pistachio_cherry.jpg";
         static final int PISTACHIO_CHERRY_SECONDARY_TEXT = 0xff52614f;
-        private static final float SOURCE_WIDTH = 1080f;
-        private static final float TOOLBAR_FADE_END = 300f;
-        private static final float LIST_FADE_END = 990f;
-        private static final float[] TOOLBAR_STOPS = {0f, .49f, .67f, 1f};
-        private static final float[] LIST_STOPS = {0f, .15f, .29f, .45f, .60f, .77f, 1f};
-        private static final float[] ROW_SHADE_STOPS = {0f, .24f, .26f, .305f, .36f, .45f, .60f, .77f, 1f};
-        private static final Paint paint = new Paint();
-        private static final Matrix matrix = new Matrix();
-        private static LinearGradient activeShader;
-        private static int activeWidth;
-
-        private enum Palette {
-            // BEGIN generated Wegram headerShades
-            EXTRA_DRAGON_RIDER(0x1A1116, 140, 170, 195, 182, 38, 0, 0),
-            EXTRA_MISTY_ISLE_WHALE(0xF6F9F8, ROW_SHADE_STOPS, 0, 0, 26, 119, 147, 142, 55, 0, 0),
-            EXTRA_STARRY_REVERIE(0x0B1730, 140, 170, 195, 182, 38, 0, 0),
-            EXTRA_SILVER_DUNES(0xF5F6F8, ROW_SHADE_STOPS, 0, 0, 26, 119, 147, 142, 55, 0, 0),
-            // END generated Wegram headerShades
-            BOOK_PAVILION(0xFCF6E8, ROW_SHADE_STOPS, 0, 0, 26, 119, 147, 142, 55, 0, 0),
-            PISTACHIO_CHERRY(0xFFFFFF, 120, 145, 204, 198, 110, 69, 0),
-            LAVENDER_ROSE(0xF2EDFA, 0, 38, 188, 137, 26, 0, 0),
-            OBSIDIAN_GOLD(0x18171C, 140, 170, 195, 182, 38, 0, 0),
-            MISTY_CELADON(0x34484B, ROW_SHADE_STOPS, 0, 0, 26, 128, 129, 88, 66, 0, 0),
-            MISTY_CELADON_CENTERED_TITLE(0x34484B, 0, 100, 129, 88, 66, 0, 0);
-
-            final LinearGradient toolbar;
-            final LinearGradient list;
-
-            Palette(int rgb, int... opacity) {
-                this(rgb, LIST_STOPS, opacity);
-            }
-
-            Palette(int rgb, float[] listStops, int... opacity) {
-                toolbar = opacity[0] == 0 && opacity[1] == 0 ? null
-                        : gradient(rgb, TOOLBAR_FADE_END, TOOLBAR_STOPS, opacity[0], opacity[1], opacity[1], 0);
-                list = gradient(rgb, LIST_FADE_END, listStops, opacity);
-            }
-        }
-
-        private static LinearGradient gradient(int rgb, float end, float[] stops, int... opacity) {
-            final int[] colors = new int[opacity.length];
-            for (int i = 0; i < colors.length; i++) {
-                colors[i] = rgb | (opacity[i] << 24);
-            }
-            return new LinearGradient(0, 0, 0, end, colors, stops, Shader.TileMode.CLAMP);
-        }
 
         static boolean hasPistachioCherryArtwork() {
-            return PISTACHIO_CHERRY_ASSET.equals(Theme.getWegramDialogsHeaderAsset());
-        }
-
-        static boolean hasVisibleContentRows(RecyclerView list) {
-            for (int i = 0, count = list.getChildCount(); i < count; ++i) {
-                final View child = list.getChildAt(i);
-                if ((child instanceof DialogCell || child instanceof UserCell || child instanceof DialogMeUrlCell)
-                        && child.getY() < list.getHeight() && child.getY() + child.getHeight() > 0) {
-                    return true;
-                }
-            }
-            return false;
-        }
-
-        static void draw(Canvas canvas, View root, boolean hasRows, boolean centeredTitle, float alpha) {
-            final String asset = Theme.getWegramDialogsHeaderAsset();
-            if (asset == null) return;
-            final Palette palette = switch (asset) {
-                // BEGIN generated Wegram headerLookup
-                case "wegram_root_bg_dragon_rider.jpg" -> Palette.EXTRA_DRAGON_RIDER;
-                case "wegram_root_bg_misty_isle_whale.jpg" -> Palette.EXTRA_MISTY_ISLE_WHALE;
-                case "wegram_root_bg_starry_reverie.jpg" -> Palette.EXTRA_STARRY_REVERIE;
-                case "wegram_root_bg_silver_dunes.jpg" -> Palette.EXTRA_SILVER_DUNES;
-                // END generated Wegram headerLookup
-                case "wegram_root_bg_book_pavilion.jpg" -> Palette.BOOK_PAVILION;
-                case PISTACHIO_CHERRY_ASSET -> Palette.PISTACHIO_CHERRY;
-                case "wegram_root_bg_apricot_rose.jpg" -> Palette.LAVENDER_ROSE;
-                case "wegram_root_bg_obsidian_gold.jpg" -> Palette.OBSIDIAN_GOLD;
-                case "wegram_root_bg_misty_celadon.jpg" -> centeredTitle
-                        ? Palette.MISTY_CELADON_CENTERED_TITLE : Palette.MISTY_CELADON;
-                default -> null;
-            };
-            if (palette == null) return;
-            // Scale with the artwork so the shade follows its detail rather than the scrolled rows.
-            final int width = root.getWidth();
-            final float scale = width / SOURCE_WIDTH;
-            final LinearGradient shader = hasRows ? palette.list : palette.toolbar;
-            if (shader == null) return;
-            if (shader != activeShader || width != activeWidth) {
-                activeShader = shader;
-                activeWidth = width;
-                matrix.setScale(1f, scale);
-                shader.setLocalMatrix(matrix);
-                paint.setShader(shader);
-            }
-            paint.setAlpha(Math.round(alpha * 255));
-            final float bottom = Math.min(root.getHeight(), scale * (hasRows ? LIST_FADE_END : TOOLBAR_FADE_END));
-            canvas.drawRect(0, 0, width, bottom, paint);
+            return "wegram_root_bg_pistachio_cherry.jpg".equals(Theme.getWegramDialogsHeaderAsset());
         }
     }
 
@@ -1036,6 +944,15 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
         return isMainDialogList() && !onlySelect && initialDialogsType == DIALOGS_TYPE_DEFAULT
                 && folderId == 0 && communityId == 0 && !inPreviewMode && !inBubbleMode
                 && WegramDialogsHeader.usesAppTheme(getResourceProvider());
+    }
+
+    public boolean hasDialogListArtwork() {
+        return isThemedHeaderPage() && Theme.getWegramDialogsHeaderAsset() != null;
+    }
+
+    public int getNewChatHintColor(int key) {
+        int original = Theme.getColor(key);
+        return hasDialogListArtwork() ? WegramDialogsHeader.cardTextColor(key, original) : original;
     }
 
     public int getWallpaperSecondaryTextColor(int originalColor) {
@@ -1053,14 +970,32 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
         private boolean themedBackgroundDrawn;
         private float themedToolbarClipBottom;
         private float themedBackgroundAlpha;
+        private boolean wallpaperTextTinted;
 
         public ContentView(Context context) {
             super(context);
         }
 
         private void prepareThemedHeader(int width) {
-            if (isThemedHeaderPage()) {
+            final boolean themed = isThemedHeaderPage();
+            if (themed) {
                 WegramDialogsHeader.prepare(this, width);
+            }
+            // The theme callback can run on every animation frame. Only this artwork changes row text.
+            final boolean tinted = themed && ThemedPageReadability.hasPistachioCherryArtwork();
+            if (wallpaperTextTinted != tinted) {
+                wallpaperTextTinted = tinted;
+                refreshWallpaperDialogColors(true);
+            }
+        }
+
+        private void updateThemedBackgroundAlpha(float alpha) {
+            if (themedBackgroundAlpha == alpha) return;
+            final boolean wasTinted = wallpaperTextTinted && themedBackgroundAlpha > 0f;
+            themedBackgroundAlpha = alpha;
+            // Summary and time are tinted at draw time, including the last frame back at zero.
+            if (wasTinted || ThemedPageReadability.hasPistachioCherryArtwork()) {
+                refreshWallpaperDialogColors(false);
             }
         }
 
@@ -1175,6 +1110,11 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
 
         private Rect blurBounds = new Rect();
 
+        private float listClipTop() {
+            final float nativeTop = -getY() + getActionBarTop() + getActionBarFullHeight();
+            return lerp(nativeTop, Math.max(nativeTop, themedToolbarClipBottom), themedBackgroundAlpha);
+        }
+
         @Override
         protected boolean drawChild(Canvas canvas, View child, long drawingTime) {
             if (child == blurredView) {
@@ -1186,9 +1126,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
 
                 final boolean doNotClip = child == topPanelLayout || child == filterTabsView;
                 if (!doNotClip) {
-                    final float nativeTop = -getY() + getActionBarTop() + getActionBarFullHeight();
-                    final float clipTop = lerp(nativeTop, Math.max(nativeTop, themedToolbarClipBottom), themedBackgroundAlpha);
-                    canvas.clipRect(0, clipTop, getMeasuredWidth(), getMeasuredHeight());
+                    canvas.clipRect(0, listClipTop(), getMeasuredWidth(), getMeasuredHeight());
                 }
                 if (slideFragmentProgress != 1f) {
                     if (slideFragmentLite) {
@@ -1346,14 +1284,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
                 actionBar.invalidate();
             }
             themedToolbarClipBottom = backgroundDrawn ? getThemedToolbarClipBottom(top, actionBarHeight) : 0f;
-            themedBackgroundAlpha = backgroundDrawn ? modeBackgroundAlpha : 0f;
-            if (backgroundDrawn) {
-                ThemedPageReadability.draw(canvas, this,
-                        ThemedPageReadability.hasVisibleContentRows(viewPages[0].listView)
-                                || viewPages.length > 1 && viewPages[1].getVisibility() == VISIBLE
-                                && ThemedPageReadability.hasVisibleContentRows(viewPages[1].listView),
-                        false, themedBackgroundAlpha);
-            }
+            updateThemedBackgroundAlpha(backgroundDrawn ? modeBackgroundAlpha : 0f);
             tabsYOffset = 0;
             storiesYOffset = 0;
             tabsYOffset -= Math.min(
@@ -1665,9 +1596,8 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
                                             ev.getY() > getActionBarTop() + getActionBarFullHeight() && (chatInputViewsContainer == null || chatInputViewsContainer.getVisibility() != VISIBLE || ev.getY() < chatInputViewsContainer.getY())
                             ) && (
                             initialDialogsType == DIALOGS_TYPE_FORWARD ||
-                                    SharedConfig.getChatSwipeAction(currentAccount) == SwipeGestureSettingsView.SWIPE_GESTURE_FOLDERS ||
-                                    SharedConfig.getChatSwipeAction(currentAccount) == SwipeGestureSettingsView.SWIPE_GESTURE_ARCHIVE &&
-                                            viewPages[0] != null && (viewPages[0].dialogsAdapter.getDialogsType() == 7 || viewPages[0].dialogsAdapter.getDialogsType() == 8))
+                                    swipeSwitchesTabs(viewPages[0] == null ? DIALOGS_TYPE_DEFAULT : viewPages[0].dialogsType,
+                                            SharedConfig.getChatSwipeAction(currentAccount)))
             ) {
                 if (ev != null) {
                     if (velocityTracker == null) {
@@ -2752,12 +2682,17 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
                 swipingFolder = false;
                 return 0;
             }
-            if (!onlySelect && parentPage.isDefaultDialogType() && slidingView == null && viewHolder.itemView instanceof DialogCell) {
+            boolean unreplied = parentPage.dialogsType == DIALOGS_TYPE_WEGRAM_UNREPLIED;
+            if (unreplied && (!isUnrepliedPage() || parentPage != viewPages[0] || parentPage.dialogsAdapter == null
+                    || parentPage.dialogsAdapter.getDialogsType() != parentPage.dialogsType)) {
+                return 0;
+            }
+            if (!onlySelect && (parentPage.isDefaultDialogType() || unreplied) && slidingView == null && viewHolder.itemView instanceof DialogCell) {
                 DialogCell dialogCell = (DialogCell) viewHolder.itemView;
                 long dialogId = dialogCell.getDialogId();
                 if (actionBar.isActionModeShowed(null)) {
                     TLRPC.Dialog dialog = getMessagesController().dialogs_dict.get(dialogId);
-                    if (!allowMoving || dialog == null || !isDialogPinned(dialog) || DialogObject.isFolderDialogId(dialogId) || isPageUnreadOnly(parentPage)) {
+                    if (unreplied || !allowMoving || dialog == null || !isDialogPinned(dialog) || DialogObject.isFolderDialogId(dialogId) || isPageUnreadOnly(parentPage)) {
                         return 0;
                     }
                     movingView = (DialogCell) viewHolder.itemView;
@@ -2767,6 +2702,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
                 } else {
                     int swipeAction = SharedConfig.getChatSwipeAction(currentAccount);
                     if ((filterTabsView != null && filterTabsView.getVisibility() == View.VISIBLE && swipeAction == SwipeGestureSettingsView.SWIPE_GESTURE_FOLDERS)
+                            || (unreplied && swipeSwitchesTabs(parentPage.dialogsType, swipeAction))
                             || !allowSwipeDuringCurrentTouch
                             || (swipeAction == SwipeGestureSettingsView.SWIPE_GESTURE_ARCHIVE
                             && (dialogId == getUserConfig().clientUserId || dialogId == 777000 || !canSwipeArchive()))
@@ -2775,7 +2711,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
                     }
                     boolean canSwipeBack = folderId == 0 && (ChatObject.isCommunity(currentAccount, dialogId) || SharedConfig.getChatSwipeAction(currentAccount) == SwipeGestureSettingsView.SWIPE_GESTURE_MUTE || SharedConfig.getChatSwipeAction(currentAccount) == SwipeGestureSettingsView.SWIPE_GESTURE_READ || SharedConfig.getChatSwipeAction(currentAccount) == SwipeGestureSettingsView.SWIPE_GESTURE_PIN || SharedConfig.getChatSwipeAction(currentAccount) == SwipeGestureSettingsView.SWIPE_GESTURE_DELETE) && !rightSlidingDialogContainer.hasFragment();
                     if (SharedConfig.getChatSwipeAction(currentAccount) == SwipeGestureSettingsView.SWIPE_GESTURE_READ) {
-                        TLRPC.Dialog dialog = getMessagesController().dialogs_dict.get(dialogId);
+                        TLRPC.Dialog dialog = dialogForAction(dialogId);
                         if (dialog != null && pageDropsDialogOnceRead(parentPage, dialog) && getMessagesController().isDialogUnreadForList(dialog)) {
                             canSwipeBack = false;
                         }
@@ -2851,7 +2787,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
                     else restoreSwipe(viewHolder);
                     return;
                 }
-                TLRPC.Dialog dialog = getMessagesController().dialogs_dict.get(dialogId);
+                TLRPC.Dialog dialog = dialogForAction(dialogId);
                 if (dialog == null) {
                     restoreSwipe(viewHolder);
                     return;
@@ -4048,7 +3984,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
                     }
 
                     if (tabView.getId() == MANAGED_TAB_ID) {
-                        filterOptions = ItemOptions.makeOptions(DialogsActivity.this, tabView)
+                        filterOptions = makeListMenu(tabView)
                                 .addIf(filterTabsView.getTabsCount() > 1, R.drawable.tabs_reorder, LocaleController.getString(R.string.FilterReorder), () -> {
                                     filterTabsView.setIsEditing(true);
                                     showDoneItem(true);
@@ -4140,13 +4076,13 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
                         }
                     }
 
-                    filterOptions = ItemOptions.makeOptions(DialogsActivity.this, tabView)
+                    filterOptions = makeListMenu(tabView)
                             .setScrimViewBackground(new Drawable() {
                                 private Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
                                 private RectF bound = new RectF();
 
                                 {
-                                    paint.setColor(getThemedColor(Theme.key_actionBarDefaultSubmenuBackground));
+                                    paint.setColor(WegramPopupMenu.solid(getThemedColor(Theme.key_actionBarDefaultSubmenuBackground), getResourceProvider()));
                                 }
 
                                 @Override
@@ -4429,8 +4365,24 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
             ThemeBind.backgroundColor(contentView, Theme.key_wegram_dialogListBackground, getResourceProvider());
         }
 
+        glassEngine.setCaptureSignatureWriter(out -> {
+            final float alpha = contentView.themedBackgroundAlpha;
+            if (alpha > 0f) {
+                WegramDialogsHeader.addCaptureSignature(out, contentView, alpha);
+                out.add(contentView.listClipTop());
+            }
+        });
         final PointF tmpPoint = new PointF();
         iBlur3Capture = (canvas, position) -> {
+            final float alpha = contentView.themedBackgroundAlpha;
+            final int listSave = canvas.getSaveCount();
+            if (alpha > 0f) {
+                canvas.save();
+                canvas.clipRect(position);
+                WegramDialogsHeader.drawForCapture(canvas, contentView, 0, contentView.getHeight(), alpha);
+                // Match drawChild: rows hidden by the toolbar cannot cover the artwork in the glass.
+                canvas.clipRect(0, contentView.listClipTop(), contentView.getWidth(), contentView.getHeight());
+            }
             final int searchViewAlpha = searchViewPager != null ? (int) (searchViewPager.getAlpha() * 255) : 0;
 
             for (ViewPage viewPage : viewPages) {
@@ -4438,6 +4390,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
                     float rp = getRightSlidingProgress();
                     if (viewPage.animationSupportListView != null && rp > 0) {
                         if (!ViewPositionWatcher.computeCoordinatesInParent(viewPage.listView, contentView, tmpPoint)) {
+                            canvas.restoreToCount(listSave);
                             return;
                         }
 
@@ -4451,6 +4404,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
                     }
                 }
             }
+            canvas.restoreToCount(listSave);
             if (searchViewPager != null && searchViewPager.getVisibility() == View.VISIBLE && searchViewPager.getAlpha() > 0f) {
                 Blur3Utils.captureRelativeParent(searchViewPager, canvas, position, searchViewPager, contentView, searchViewAlpha);
             }
@@ -7267,6 +7221,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
         MessagesController.DialogFilter filter = unreplied || emptyNativeDefault ? null : filters.get(tabId);
         if (unreplied) {
             viewPages[a].dialogsType = DIALOGS_TYPE_WEGRAM_UNREPLIED;
+            viewPages[a].layoutManager.setScrollDisabled(false);
             viewPages[a].listView.setScrollEnabled(true);
             viewPages[a].listView.updatePullState();
         } else if (filter == null || filter.isDefault()) {
@@ -7373,7 +7328,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
     }
 
     private void showUnrepliedOptions(FilterTabsView.TabView tab) {
-        filterOptions = ItemOptions.makeOptions(this, tab)
+        filterOptions = makeListMenu(tab)
                 .addIf(filterTabsView.getTabsCount() > 1, R.drawable.tabs_reorder, getString(R.string.FilterReorder), () -> {
                     filterTabsView.setIsEditing(true);
                     showDoneItem(true);
@@ -7395,6 +7350,17 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
     private boolean isUnrepliedPage() {
         return viewPages != null && viewPages.length > 0 && !searching && !searchIsShowed
                 && viewPages[0].dialogsType == DIALOGS_TYPE_WEGRAM_UNREPLIED;
+    }
+
+    private static boolean swipeSwitchesTabs(int type, int action) {
+        if (type == DIALOGS_TYPE_WEGRAM_UNREPLIED) {
+            // Only read and mute gestures are safe for rows backed by a local snapshot.
+            return action != SwipeGestureSettingsView.SWIPE_GESTURE_READ
+                    && action != SwipeGestureSettingsView.SWIPE_GESTURE_MUTE;
+        }
+        return action == SwipeGestureSettingsView.SWIPE_GESTURE_FOLDERS
+                || (action == SwipeGestureSettingsView.SWIPE_GESTURE_ARCHIVE
+                && (type == DIALOGS_TYPE_FOLDER1 || type == DIALOGS_TYPE_FOLDER2));
     }
 
     private TLRPC.Dialog dialogForAction(long id) {
@@ -8528,6 +8494,8 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
         } else {
             floatingForceVisible = false;
         }
+        // Unreplied is a local snapshot. Scrolling it must not page through All Chats.
+        if (viewPage.dialogsType == DIALOGS_TYPE_WEGRAM_UNREPLIED) return;
         boolean loadArchived = false;
         boolean loadArchivedFromCache = false;
         boolean load = false;
@@ -8547,10 +8515,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
                 }
             }
         }
-        // Reuse the projected count instead of rebuilding Unreplied on every scroll frame.
-        if (visibleItemCount > 0 && lastVisibleItem >= (viewPage.dialogsType == DIALOGS_TYPE_WEGRAM_UNREPLIED && viewPage.dialogsAdapter != null
-                ? viewPage.dialogsAdapter.getDialogsCount()
-                : getDialogsArray(currentAccount, viewPage.dialogsType, folderId, dialogsListFrozen).size()) - 10 ||
+        if (visibleItemCount > 0 && lastVisibleItem >= getDialogsArray(currentAccount, viewPage.dialogsType, folderId, dialogsListFrozen).size() - 10 ||
                 visibleItemCount == 0 && (viewPage.dialogsType == 7 || viewPage.dialogsType == 8 || isPageUnreadOnly(viewPage)) && !getMessagesController().isDialogsEndReached(folderId)) {
             loadFromCache = !getMessagesController().isDialogsEndReached(folderId);
             if (loadFromCache || !getMessagesController().isServerDialogsEndReached(folderId)) {
@@ -8908,7 +8873,8 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
                         if (topicId != 0) {
                             ForumUtilities.applyTopic(chatActivity, MessagesStorage.TopicKey.of(dialogId, topicId));
                         }
-                        if (adapter instanceof DialogsAdapter && DialogObject.isUserDialog(dialogId) && (getMessagesController().dialogs_dict.get(dialogId) == null)) {
+                        if (adapter instanceof DialogsAdapter && ((DialogsAdapter) adapter).getDialogsType() != DIALOGS_TYPE_WEGRAM_UNREPLIED
+                                && DialogObject.isUserDialog(dialogId) && getMessagesController().dialogs_dict.get(dialogId) == null) {
                             TLRPC.Document sticker = getMediaDataController().getGreetingsSticker();
                             if (sticker != null) {
                                 chatActivity.setPreloadedSticker(sticker, true);
@@ -12210,6 +12176,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
     public void setContactsAlpha(float alpha) {
         contactsAlpha = alpha;
         for (ViewPage p : viewPages) {
+            if (p.dialogsType == DIALOGS_TYPE_WEGRAM_UNREPLIED) continue;
             RecyclerListView listView = p.listView;
             for (int i = 0; i < listView.getChildCount(); i++) {
                 View v = listView.getChildAt(i);
@@ -12222,6 +12189,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
 
     public void setScrollDisabled(boolean disable) {
         for (ViewPage p : viewPages) {
+            if (p.dialogsType == DIALOGS_TYPE_WEGRAM_UNREPLIED) continue;
             LinearLayoutManager llm = (LinearLayoutManager) p.listView.getLayoutManager();
             llm.setScrollDisabled(disable);
         }
@@ -14601,8 +14569,22 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
         }
     }
 
+    // Keep this menu's group spacing without the stock separator fill and shadow.
+    private void addDialogMenuSpace(ItemOptions menu) {
+        // A fixed-width spacer makes this wrap-content popup ignore all MATCH_PARENT rows.
+        menu.addView(new Space(getContext()), LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 8));
+    }
+
+    private ItemOptions makeListMenu(View anchor) {
+        ItemOptions menu = ItemOptions.makeOptions(this, anchor);
+        if (WegramPopupMenu.canBlur(getResourceProvider())) {
+            menu.setBlur(false, true);
+        }
+        return menu;
+    }
+
     private void showItemOptions() {
-        ItemOptions io = ItemOptions.makeOptions(this, optionsItem);
+        ItemOptions io = makeListMenu(optionsItem);
         io.setColors(getThemedColor(Theme.key_actionBarDefaultTitle), getThemedColor(Theme.key_actionBarDefaultTitle));
         io.setDimAlpha(0x08);
 
@@ -14675,14 +14657,14 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
                 presentFragment(new ThemeActivity(ThemeActivity.THEME_TYPE_NIGHT));
             });
         });
-        io.addGap();
+        addDialogMenuSpace(io);
         io.add(R.drawable.msg_contacts, getString(R.string.Contacts), () -> {
             presentFragment(new ContactsActivity(null));
         });
         io.add(R.drawable.msg_calls, getString(R.string.Calls), () -> {
             presentFragment(new CallLogActivity());
         });
-        io.addGap();
+        addDialogMenuSpace(io);
         io.add(R.drawable.outline_groups_24, getString(R.string.NewGroup), () -> {
             Bundle args = new Bundle();
             presentFragment(new GroupCreateActivity(args));
@@ -14755,7 +14737,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
                     || getMessagesController().blockedCountry && !SharedConfig.proxyList.isEmpty();
 
             if (proxyVisible) {
-                io.addGap();
+                addDialogMenuSpace(io);
                 io.add(proxyMenuSubItem);
             }
         }
@@ -15430,6 +15412,23 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
             checkUi_searchFieldStyle();
         } catch (Exception e) {
             FileLog.e(e);
+        }
+    }
+
+    private void refreshWallpaperDialogColors(boolean rebuildLayout) {
+        if (viewPages == null) return;
+        for (ViewPage page : viewPages) {
+            if (page == null || page.listView == null) continue;
+            if (!rebuildLayout && (page.getVisibility() != View.VISIBLE || page.listView.getVisibility() != View.VISIBLE)) continue;
+            for (int i = 0; i < page.listView.getChildCount(); i++) {
+                if (page.listView.getChildAt(i) instanceof DialogCell cell) {
+                    if (rebuildLayout) {
+                        cell.refreshWallpaperText();
+                    } else if (cell.getVisibility() == View.VISIBLE) {
+                        cell.invalidate();
+                    }
+                }
+            }
         }
     }
 

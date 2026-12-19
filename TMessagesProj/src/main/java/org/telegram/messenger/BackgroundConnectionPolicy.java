@@ -386,6 +386,18 @@ public final class BackgroundConnectionPolicy {
         return acquireWorkLease(account);
     }
 
+    /** A visible, unlocked bubble may display a sleeping account without enabling background push. */
+    public static WorkLease acquireBubbleLease(int account, long owner, long session) {
+        if (!validAccount(account) || owner <= 0 || session == 0 || !ApplicationLoader.isScreenOn
+                || !UserConfig.isAccountActivated(account) || isLoggingOut(account)) return null;
+        final WorkPermit permit;
+        synchronized (accountLock) {
+            permit = new WorkPermit(account, workGenerations[account]);
+        }
+        if (UserConfig.getAccountForDisplay(account).getLocalDataSession(owner) != session) return null;
+        return permit.acquire();
+    }
+
     public static WorkLease acquireUrlAuthRequestLease(int account, long owner, String session) {
         if (!validAccount(account) || owner == 0 || session == null || !UserConfig.isAccountActivated(account)
                 || (!allowsAutomaticNetwork(account) && !ApplicationLoader.isAccountScreenVisible())) {
@@ -574,8 +586,14 @@ public final class BackgroundConnectionPolicy {
         if (BuildConfig.WEGRAM_PLAY_RELEASE) {
             return;
         }
+        boolean explicitStart = enabled && !isServiceEnabled() && ApplicationLoader.isAccountScreenVisible();
         servicePreferences().edit().putBoolean(SERVICE_ENABLED, enabled).apply();
-        ApplicationLoader.startPushService();
+        if (explicitStart) {
+            // An explicit settings tap in the foreground can retry a previously rejected start.
+            ApplicationLoader.onBackgroundServiceStartOpportunity();
+        } else {
+            ApplicationLoader.startPushService();
+        }
     }
 
     public static boolean shouldRunService() {

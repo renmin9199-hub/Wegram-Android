@@ -5,6 +5,8 @@ import argparse
 import json
 import os
 from pathlib import Path
+import re
+import xml.etree.ElementTree as ET
 import shutil
 import subprocess
 import tempfile
@@ -104,6 +106,7 @@ public final class JSONObject {
     public int length() { return data.size(); }
     public Object opt(String key) { return JSONArray.convert(data.get(key)); }
     public String optString(String key, String fallback) { return opt(key) instanceof String s ? s : fallback; }
+    public boolean optBoolean(String key, boolean fallback) { return data.has(key) ? getBoolean(key) : fallback; }
     public JSONArray optJSONArray(String key) {
         return data.has(key) && data.get(key).isJsonArray() ? getJSONArray(key) : null;
     }
@@ -145,8 +148,12 @@ public final class JSONArray {
     "org/telegram/tgnet/ConnectionsManager.java": """
 package org.telegram.tgnet;
 public final class ConnectionsManager {
-    public static ConnectionsManager getInstanceIfCreated(int account) { return new ConnectionsManager(); }
-    public int getCurrentTime() { return (int) (System.currentTimeMillis() / 1000L); }
+    public static int sleeping = -1;
+    public static ConnectionsManager getInstanceIfCreated(int account) {
+        return account == sleeping ? null : new ConnectionsManager();
+    }
+    public static int now = (int) (System.currentTimeMillis() / 1000L);
+    public int getCurrentTime() { return now; }
 }
 """,
     "org/telegram/messenger/ProtectionStoreStubs.java": """
@@ -163,6 +170,8 @@ final class UserConfig {
     static boolean isAccountActivated(int account) { return accounts[account] != null; }
     static UserConfig getInstance(int account) { return accounts[account]; }
     long getClientUserId() { return owner; }
+    String loginToken = java.util.UUID.randomUUID().toString();
+    String getNotificationSessionId() { return loginToken; }
     long getLocalDataSession(long requestedOwner) { return requestedOwner == owner ? session : 0L; }
 }
 
@@ -188,8 +197,9 @@ final class NotificationCenter {
 }
 
 final class WegramPrivateChatProtection {
-    static int changes;
+    static int changes, retirements;
     static void onPolicyChanged(int account) { changes++; }
+    static void onMassAccountRetired(int account) { retirements++; }
 }
 """,
 }
@@ -205,6 +215,7 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Set;
 import org.telegram.messenger.WegramPrivateChatProtectionStore.Error;
+import org.telegram.tgnet.ConnectionsManager;
 
 public final class ProtectionStoreHarness {
     private static final long OWNER = 1001L;
@@ -374,8 +385,156 @@ public final class ProtectionStoreHarness {
                         "actual revision conflict preserves the new verified policy"));
     }
 
-    public static void main(String[] args) {
+    private static Snapshot massPolicy(Snapshot prior, boolean enabled, boolean detect, Action action, boolean consent) {
+        Settings draft = new Settings(enabled, action, action != Action.DELETE_MESSAGES,
+                prior.settings.nameRules, prior.settings.messageRules, prior.settings.allowlist, detect, consent);
+        save(27, prior.owner, prior.session, prior.revision, draft, result -> check(result.error == null, "mass policy save"));
+        return cached(27);
+    }
+
+    private static HistoryEntry massEntry(long peer, int id, Action action, Match match, Status status, long attempt) {
+        return new HistoryEntry(peer, id, NOW, "Test", "", action, match, status, attempt);
+    }
+
+    private static void massRules() throws Exception {
+        final int slot = 27;
+        final long owner = 101027L;
+        UserConfig.accounts[slot] = new UserConfig(owner, 801);
+        SharedPreferences prefs = WegramLocal.settings(SECTION, owner);
+        org.json.JSONObject legacy = new org.json.JSONObject().put("enabled", true).put("enabled_at", NOW - 7200)
+                .put("action", "DELETE_CHAT").put("danger_consent", true).put("revision", 7)
+                .put("name_rules", "").put("message_rules", "").put("allowlist", new org.json.JSONArray().put(43L));
+        prefs.edit().putString("policy", legacy.toString()).commit();
+        check(activationForCapture(slot, owner, 801) == 0, "legacy empty rules stay off at cold start");
+        Snapshot original = reload(slot, owner, 801);
+        check(!original.hasRules() && !original.settings.massSpamDetectionEnabled, "missing opt-in defaults to off");
+
+        int changed = WegramPrivateChatProtection.changes;
+        ConnectionsManager.now = NOW;
+        Snapshot on = massPolicy(original, true, true, Action.DELETE_CHAT, false);
+        check(WegramPrivateChatProtection.changes == changed + 1, "activation notifies the engine");
+        check(on.hasRules() && on.massSpamActive() && on.match("", "", "hello") == null, "no keyword required");
+        check(on.massSpamEnabledAt == NOW && on.enabledAt == NOW - 7200 && on.massSpamGeneration > 0,
+                "enabling mass detection starts a separate evidence window");
+        check(on.massSpamAction() == Action.DELETE_MESSAGES && on.settings.action == Action.DELETE_CHAT,
+                "manual consent does not authorize retrospective chat deletion");
+        check(on.settings.allowlist.equals(Set.of(43L)), "preserve allowlist");
+        int retired = WegramPrivateChatProtection.retirements;
+        invalidate(slot);
+        check(WegramPrivateChatProtection.retirements == retired + 1, "retirement reaches the engine");
+        check(activationForCapture(slot, owner, 801) == on.enabledAt && cached(slot) == null, "cold mass-only gate");
+        check(activationForCapture(slot, owner + 1, 801) == 0, "capture gate checks owner");
+        String loginToken = UserConfig.accounts[slot].loginToken;
+        UserConfig.accounts[slot] = new UserConfig(owner, 802);
+        UserConfig.accounts[slot].loginToken = loginToken;
+        ConnectionsManager.now = NOW + 60;
+        Snapshot cold = reload(slot, owner, 802);
+        check(cold.massSpamActive() && cold.massSpamEnabledAt == NOW && cold.massSpamGeneration == on.massSpamGeneration,
+                "process restart keeps activation for the same login");
+
+        Match joint = Match.massSpam(true, true);
+        HistoryEntry dangerous = massEntry(PEER, 9, Action.DELETE_CHAT, joint, Status.PENDING, 110);
+        check(!reserve(slot, owner, 802, cold.revision, dangerous), "unconfirmed chat deletion rejected");
+        check(!reserve(slot, owner, 802, cold.revision, massEntry(43, 1, Action.DELETE_MESSAGES, joint,
+                Status.PENDING, 111)), "mass allowlisted sender rejected");
+        HistoryEntry fallback = massEntry(PEER, 9, Action.DELETE_MESSAGES, joint, Status.PENDING, 112);
+        check(reserve(slot, owner, 802, cold.revision, fallback), "message-only fallback accepted");
+        Snapshot pending = reload(slot, owner, 802);
+        check(pending.receipt(PEER, 9).attemptId == 112 && pending.receipt(PEER + 1, 9) == null,
+                "receipt keyed by sender and message across reload");
+        check(!reserve(slot, owner, 802, pending.revision, fallback), "no pending retry");
+        record(slot, owner, 802, massEntry(PEER, 9, Action.DELETE_MESSAGES, joint, Status.FAILED, 112));
+        Snapshot approved = massPolicy(cached(slot), true, true, Action.DELETE_CHAT, true);
+        check(approved.massSpamAction() == Action.DELETE_CHAT && approved.massSpamGeneration == on.massSpamGeneration,
+                "explicit mass consent without resetting activation");
+        check(reserve(slot, owner, 802, approved.revision, dangerous), "failed reservation can retry");
+        record(slot, owner, 802, massEntry(PEER, 9, Action.DELETE_CHAT, joint, Status.SUCCESS, 110));
+        check(cached(slot).receipt(PEER, 9).status == Status.SUCCESS && !reserve(slot, owner, 802, approved.revision, dangerous),
+                "confirmed deletion never repeated");
+        for (int i = 0; i < 4; i++) {
+            Match reason = Match.massSpam((i & 1) != 0, (i & 2) != 0);
+            check(reserve(slot, owner, 802, approved.revision, massEntry(PEER, 20 + i, Action.DELETE_MESSAGES,
+                    reason, Status.PENDING, 120 + i)), "approved action may still be downgraded");
+            record(slot, owner, 802, massEntry(PEER, 20 + i, Action.DELETE_MESSAGES, reason, Status.PARTIAL, 120 + i));
+            HistoryEntry row = reload(slot, owner, 802).receipt(PEER, 20 + i);
+            check(row.status == Status.PARTIAL && row.match.isMassSpam() && row.match.massSpamReason == reason.massSpamReason
+                    && row.match.rule.isEmpty() && row.action == Action.DELETE_MESSAGES, "only reason and actual action persisted");
+        }
+        check(reserve(slot, owner, 802, approved.revision, massEntry(PEER, 25, Action.DELETE_CHAT, joint,
+                Status.PENDING, 125)), "initially eligible for whole chat");
+        record(slot, owner, 802, massEntry(PEER, 25, Action.DELETE_MESSAGES, joint, Status.PENDING, 125));
+        check(reload(slot, owner, 802).receipt(PEER, 25).action == Action.DELETE_MESSAGES,
+                "post-reservation downgrade preserved even for an unconfirmed reply");
+        record(slot, owner, 802, massEntry(PEER, 25, Action.DELETE_CHAT, joint, Status.SUCCESS, 125));
+        check(cached(slot).receipt(PEER, 25).action == Action.DELETE_MESSAGES,
+                "late completion cannot upgrade action");
+        saveKeywordRules(slot, owner, 802, approved.revision, Target.MESSAGE, "manual", result ->
+                check(result.error == null, "add keyword while mass active"));
+        Snapshot manual = reload(slot, owner, 802);
+        check(manual.massSpamAction() == Action.DELETE_CHAT && manual.massSpamGeneration == approved.massSpamGeneration,
+                "keyword edit keeps scoped approval and activation");
+        Snapshot off = massPolicy(manual, true, false, Action.DELETE_CHAT, false);
+        check(off.hasRules() && !off.massSpamActive() && off.massSpamEnabledAt == 0 && off.massSpamGeneration == 0
+                && off.match("", "", "manual") != null && off.settings.dangerConsent, "disabling mass keeps manual protection");
+        check(!reserve(slot, owner, 802, off.revision, massEntry(PEER, 31, Action.DELETE_MESSAGES, joint, Status.PENDING, 130)),
+                "disabled detection rejects all mass actions even with manual keywords");
+        Snapshot again = massPolicy(off, true, true, Action.BLOCK_AND_DELETE_CHAT, false);
+        check(again.massSpamEnabledAt == NOW + 60 && again.massSpamGeneration > approved.massSpamGeneration
+                && again.massSpamAction() == Action.DELETE_MESSAGES, "fresh activation and new action need consent");
+        Snapshot stopped = massPolicy(again, false, true, Action.BLOCK_AND_DELETE_CHAT, true);
+        invalidate(slot);
+        check(activationForCapture(slot, owner, 802) == 0 && !stopped.massSpamActive() && stopped.massSpamGeneration == 0,
+                "master switch retires detection");
+        WegramSyncRules.restore(slot, owner, 802, new org.json.JSONObject().put("messages", "restored"),
+                ok -> check(ok, "restore manual words while protection off"));
+        check(cached(slot).settings.massSpamDetectionEnabled && cached(slot).settings.messageRules.equals("restored")
+                && !cached(slot).massSpamActive(), "restore never imports or erases local opt-in");
+        Snapshot resumed = massPolicy(cached(slot), true, true, Action.BLOCK_AND_DELETE_CHAT, true);
+        check(resumed.massSpamGeneration > again.massSpamGeneration && resumed.massSpamEnabledAt == again.massSpamEnabledAt,
+                "same-second master restart uses a different generation");
+        check(reload(slot, owner, 802).massSpamAction() == Action.BLOCK_AND_DELETE_CHAT, "scoped approval persists");
+        ConnectionsManager.now = NOW + 120;
+        UserConfig.accounts[slot] = new UserConfig(owner, 803);
+        ConnectionsManager.sleeping = slot;
+        Snapshot sleeping = reload(slot, owner, 803);
+        check(sleeping != null && !sleeping.massSpamActive() && cached(slot) == null,
+                "dormant login cannot contribute with another session or prevent other enrollments");
+        ConnectionsManager.sleeping = -1;
+        Snapshot relogin = readForProcessing(slot, owner, 803);
+        check(relogin.massSpamGeneration > resumed.massSpamGeneration && relogin.massSpamEnabledAt == NOW + 120
+                && relogin.massSpamAction() == Action.DELETE_MESSAGES, "new login gets a fresh window without hazardous consent");
+        check(readForProcessing(slot, owner, 802) == null, "new login rejects old session");
+        org.json.JSONArray fullLedger = new org.json.JSONArray();
+        for (int i = 1; i <= MAX_HISTORY; i++) {
+            fullLedger.put(new org.json.JSONObject().put("user_id", PEER).put("message_id", i).put("date", NOW)
+                    .put("display_name", "").put("username", "").put("action", "DELETE_MESSAGES")
+                    .put("status", "PENDING").put("visible", true).put("attempt_id", i)
+                    .put("mass_spam_reason", "JOINT_TARGET").put("mass_spam_generation", relogin.massSpamGeneration));
+        }
+        prefs.edit().putString("receipts", new org.json.JSONObject().put("items", fullLedger)
+                .put("stats_day", 0).put("today_successes", 0).toString()).commit();
+        Snapshot full = reload(slot, owner, 803);
+        check(full != null && full.history.size() == MAX_HISTORY, "seed full pending ledger");
+        HistoryEntry next = massEntry(PEER, MAX_HISTORY + 1, Action.DELETE_MESSAGES, joint, Status.PENDING, 4512);
+        check(!reserve(slot, owner, 803, full.revision, next), "full pending ledger fails closed");
+        record(slot, owner, 803, massEntry(PEER, 13, Action.DELETE_MESSAGES, joint, Status.SUCCESS, 13));
+        check(reserve(slot, owner, 803, full.revision, next), "terminal receipt can be evicted first");
+        check(reload(slot, owner, 803).receipt(PEER, MAX_HISTORY).status == Status.PENDING,
+                "active pending receipt survives ledger pressure");
+        Snapshot retiredWindow = massPolicy(cached(slot), true, false, Action.DELETE_MESSAGES, false);
+        Snapshot freshWindow = massPolicy(retiredWindow, true, true, Action.DELETE_MESSAGES, false);
+        check(reserve(slot, owner, 803, freshWindow.revision, massEntry(PEER, MAX_HISTORY + 2, Action.DELETE_MESSAGES,
+                joint, Status.PENDING, 4513)), "retired pending windows cannot block a new one");
+        UserConfig.accounts[slot] = new UserConfig(owner + 1, 804);
+        Snapshot other = reload(slot, owner + 1, 804);
+        check(!other.massSpamActive() && !other.settings.massSpamDetectionEnabled && other.receipt(PEER, 9) == null,
+                "slot reuse does not leak setting or receipts");
+        ConnectionsManager.now = NOW;
+    }
+
+    public static void main(String[] args) throws Exception {
         keywordInput();
+        massRules();
         UserConfig.accounts[0] = new UserConfig(OWNER, 100L);
         UserConfig.accounts[29] = new UserConfig(OTHER_OWNER, 500L);
         WegramLocal.settings(SECTION, OWNER).edit().putString("receipts", args[0].replace("TIMESTAMP", String.valueOf(NOW))).commit();
@@ -450,6 +609,23 @@ public final class ProtectionStoreHarness {
 """
 
 
+def check_mass_ui(main):
+    source = (main / "java/org/telegram/ui/WegramPrivateChatProtectionActivity.java").read_text(encoding="utf-8")
+    settings = source.split("private void fillSettings(", 1)[1].split("private void fillAllowlist(", 1)[0]
+    assert re.findall(r"WegramSettingsRows\.toggle\((\w+),", settings) == ["ENABLE", "MASS_SPAM"]
+    assert settings.index("action(MESSAGE_RULES,") < settings.index("toggle(MASS_SPAM,") < settings.index("action(ACTION,")
+    assert settings.count("action(ACTION,") == 1
+    expected = set(re.findall(r"R\.string\.(WgProtection\w+)", source))
+    for locale in ("values", "values-zh", "values-zh-rCN", "values-zh-rTW"):
+        resource = ET.parse(main / "res" / locale / "wegram_private_chat_protection.xml")
+        labels = {item.attrib["name"]: item.text for item in resource.findall("string")}
+        assert all(labels.get(key) for key in expected), locale
+        if locale in ("values-zh", "values-zh-rCN"):
+            assert labels["WgProtectionMassSpam"] == "群发广告识别"
+        if locale == "values":
+            assert labels["WgProtectionMassSpam"] == "Mass Spam Detection"
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--jdk", type=Path, required=True)
@@ -458,6 +634,7 @@ def main():
     args = parser.parse_args()
     root = Path(__file__).resolve().parents[2]
     messenger = root / "TMessagesProj/src/main/java/org/telegram/messenger"
+    check_mass_ui(root / "TMessagesProj/src/main")
     store = messenger / "WegramPrivateChatProtectionStore.java"
     persistence = messenger / "WegramKeywordPersistence.java"
     keyword_input = messenger / "WegramKeywordInput.java"

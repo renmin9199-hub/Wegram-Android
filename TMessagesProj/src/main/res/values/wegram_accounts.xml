@@ -8,4 +8,6 @@
     <string name="WgAccountSlotLimit">You can sign in to up to 30 accounts.</string>
     <string name="WgBackgroundConnectionLimit">Up to 10 accounts can have background connections enabled. Please disable the background connection for another account first.</string>
     <string name="WgBackgroundConnectionSaveError">Could not save the background connection setting. Please try again.</string>
+    <string name="WgNativeNotificationServiceInfo">Keeps a notification visible to help Wegram receive messages in the background. If off, Android may pause Wegram until you reopen it.</string>
+    <string name="WgNativeAccountConnectionInfo">Keeps this account connected in the background. If off, the account sleeps and syncs when you switch back.</string>
 </resources>

@@ -81,6 +81,9 @@ def main():
     dialog_id = block(message_object, "public static long getDialogId(TLRPC.Message message)")
     is_outgoing = block(message_object, "public static boolean isOut(TLRPC.Message message)")
     controller = read("messenger/MessagesController.java")
+    storage = read("messenger/MessagesStorage.java")
+    read_state = block(storage, "private void updateWegramUnrepliedReadState(")
+    assert "updateWegramUnrepliedReadState(did, -1, unread)" in block(storage, "public void setDialogUnread(")
     block_methods = "\n".join(block(controller, signature) for signature in (
         "public void blockPeer(long id)", "private WegramUnrepliedStore.Block unrepliedBlock(",
         "private void dismissUnrepliedBlock(", "void applyAcknowledgedPeerBlock(",
@@ -89,6 +92,10 @@ def main():
     inbox = body(controller, "else if (baseUpdate instanceof TL_update.TL_updateReadHistoryInbox)")
     assert "capturePage(currentAccount, date)" in controller
     assert "WegramUnreplied.onCallRead(login, dialog, maxPositiveId)" in block(controller, "public void markDialogAsRead(")
+    seed = block(storage, "private void seedWegramUnrepliedPage(")
+    assert "WegramUnreplied.connectedCall(owner, last, message)" in seed
+    assert "WegramUnrepliedStore.Event.suppressThrough(last, message.id)" in seed
+    assert "WegramUnreplied.connectedCall(owner, peer, prior)" in block(storage, "private TLRPC.Message readUnrepliedBeforeAutomation(")
     assert "unrepliedPage.accept(resetDialogsPinned.dialogs" in controller
     assert "unrepliedPage.accept(resetDialogsAll.dialogs" in controller
     assert "unrepliedPage.accept(dialogsRes.dialogs" in controller
@@ -116,6 +123,7 @@ def main():
               .replace("/* PRODUCTION_OBSERVE */", observe).replace("/* PRODUCTION_CLASSIFIER */", classifier)
               .replace("/* PRODUCTION_MESSAGE_ID */", dialog_id + "\n" + is_outgoing)
               .replace("/* PRODUCTION_INBOX */", inbox)
+              .replace("/* PRODUCTION_READ_STATE */", read_state)
               .replace("/* PRODUCTION_BLOCK_METHODS */", block_methods).replace("/* PRODUCTION_SESSION */", session)
               .replace("/* PRODUCTION_RESUME */", resumption).replace("/* PRODUCTION_CHANGED */", change)
               .replace("/* PRODUCTION_NATIVE_RELOAD */", native_reload)

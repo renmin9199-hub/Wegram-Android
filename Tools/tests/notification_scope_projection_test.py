@@ -21,6 +21,12 @@ def make_harness(controller):
     show_update = controller.index('private void showOrUpdateNotification(boolean notifyAboutLast)')
     show_update_end = controller.index('        try {\n            getConnectionsManager().resumeNetworkMaybe();', show_update)
     methods = [
+        *(line.strip() for line in controller.splitlines() if line.strip().startswith((
+            'private static final String WEGRAM_NEWS_FOLLOWING_CHANNEL =',
+            'private static final String SUMMARY_TAG_PREFIX =',
+            'private static final String DIALOG_TAG_PREFIX ='))),
+        extract_block(controller, 'private static String wegramNewsFollowingNotificationPrefix('),
+        extract_block(controller, 'private static void cancelPostedNotifications('),
         extract_block(controller, 'public void hideNotifications()'),
         extract_block(controller, 'public void showNotifications()'),
         extract_block(controller, 'private void dismissNotification()'),
@@ -54,10 +60,23 @@ def make_harness(controller):
         check(!excluded.canShowNotificationPopup(excludedSession), "excluded account could open a native popup");
 
         selected.popupMessages.add(96);
+        selected.pushMessages.add(96);
         excluded.popupMessages.add(97);
         excluded.pushMessages.add(97);
         excluded.pushMessagesDict.add(97);
         int popupUpdates = NotificationCenter.updates;
+        // Simulate surviving system posts after all in-memory IDs and slot 29's controller were lost.
+        var kept = List.of(new StatusBarNotification("chelp_dialog_9", 7),
+                new StatusBarNotification("chelp_summary_9", 10),
+                new StatusBarNotification("wegram_news_following_9_12_34_56", 7),
+                new StatusBarNotification(null, 7), new StatusBarNotification("call", 7),
+                new StatusBarNotification("chelp_dialog_29_other", 7),
+                new StatusBarNotification("chelp_dialog_30", 7));
+        notificationManager.active.addAll(kept);
+        notificationManager.active.add(new StatusBarNotification("chelp_dialog_0", 7));
+        notificationManager.active.add(new StatusBarNotification("chelp_dialog_29", 7));
+        notificationManager.active.add(new StatusBarNotification("chelp_summary_29", 30));
+        notificationManager.active.add(new StatusBarNotification("wegram_news_following_0_12_34_56", 7));
         refreshAccountNotificationScope();
         check(selected.popupMessages.equals(List.of(96)), "scope refresh changed selected account popup content");
         check(excluded.popupMessages.isEmpty(), "scope refresh left the old popup projection visible");
@@ -65,7 +84,8 @@ def make_harness(controller):
         check(NotificationCenter.updates == popupUpdates + 1, "popup refresh missed one consolidated UI update");
         check(accounts.size() == 2, "scope refresh created unrelated slots");
         while (!queuedTasks.isEmpty()) queuedTasks.remove(0).run();
-        check(!excluded.newsVisible, "excluded account left news visible");
+        check(notificationManager.active.equals(kept), "cold slots, exact tags or service notification isolation");
+        check(notificationManager.scans == 1 && accounts.size() == 2, "scope sweep woke dormant slots or scanned twice");
         excluded.updateBadge();
         selected.updateBadge();
         selected.updateBadge();
@@ -73,6 +93,15 @@ def make_harness(controller):
         check(NotificationBadge.writes.equals(List.of(1, 2, 1)), "launcher badge must be shared across controllers");
 
         AccountNotificationScope.allAccounts = true;
+        cancelPostedNotifications(-1);
+        check(notificationManager.active.equals(kept) && notificationManager.scans == 1, "all accounts lost posted notifications");
+        var neighbor = new StatusBarNotification("wegram_news_following_10_12_34_56", 7);
+        notificationManager.active.add(neighbor);
+        notificationManager.active.add(new StatusBarNotification("wegram_news_following_1_12_34_56", 7));
+        notificationManager.active.add(new StatusBarNotification("chelp_dialog_1", 7));
+        cancelPostedNotifications(1);
+        check(notificationManager.active.contains(neighbor) && notificationManager.active.containsAll(kept)
+                && notificationManager.active.size() == kept.size() + 1, "logout affected a neighboring slot");
         check(excluded.canShowNotificationPopup(excludedSession), "all-accounts mode blocked a valid login");
         excluded.config.session = "after-logout";
         check(!excluded.canShowNotificationPopup(excludedSession), "delayed popup from a previous login survived slot reuse");
@@ -98,12 +127,11 @@ public class NotificationScopeProjectionHarness {
     private final List<Boolean> displayed = new ArrayList<>();
     private final UserConfig config = new UserConfig();
     private final WearNotificationIds wearNotificationsIds = new WearNotificationIds();
-    private final NotificationManager notificationManager = new NotificationManager();
+    private static final NotificationManager notificationManager = new NotificationManager();
+    private static final NotificationManager systemNotificationManager = notificationManager;
     private static final List<Runnable> queuedTasks = new ArrayList<>();
     private static final DispatchQueue notificationsQueue = new DispatchQueue();
     private static int lastBadgeCount = -1;
-    private boolean newsVisible = true;
-    private void cancelWegramNewsFollowingNotifications() { newsVisible = false; }
     private int getTotalAllUnreadCount() { return currentAccount == 9 ? 1 : 2; }
     private static NotificationScopeProjectionHarness getInstanceIfCreated(int i) { return accounts.get(i); }
     private static class NotificationBadge {
@@ -118,7 +146,7 @@ public class NotificationScopeProjectionHarness {
     }
 
     private static class UserConfig {
-        static final int MAX_ACCOUNT_COUNT = 10;
+        static final int MAX_ACCOUNT_COUNT = 30;
         boolean active = true;
         String session = "initial";
         boolean isClientActivated() { return active; }
@@ -126,6 +154,7 @@ public class NotificationScopeProjectionHarness {
     private static class AccountNotificationScope {
         static int selectedAccount;
         static boolean allAccounts;
+        static boolean isAllAccounts() { return allAccounts; }
         static boolean allowsAccount(int account) { return allAccounts || account == selectedAccount; }
     }
     private static class NotificationAccountIdentity {
@@ -135,9 +164,19 @@ public class NotificationScopeProjectionHarness {
         long keyAt(int index) { return new ArrayList<>(keySet()).get(index); }
         int valueAt(int index) { return new ArrayList<>(values()).get(index); }
     }
+    private record StatusBarNotification(String tag, int id) {
+        String getTag() { return tag; }
+        int getId() { return id; }
+    }
     private static class NotificationManager {
+        int scans;
+        final List<StatusBarNotification> active = new ArrayList<>();
+        StatusBarNotification[] getActiveNotifications() { scans++; return active.toArray(StatusBarNotification[]::new); }
         final List<String> cancelled = new ArrayList<>();
-        void cancel(String tag, int id) { cancelled.add(tag + ":" + id); }
+        void cancel(String tag, int id) {
+            cancelled.add(tag + ":" + id);
+            active.remove(new StatusBarNotification(tag, id));
+        }
     }
     private static class NotificationCenter {
         static final int pushMessagesUpdated = 1;
@@ -198,6 +237,7 @@ public class NotificationScopeProjectionHarness {
         check(hidden.displayed.equals(List.of(false)), "inactive slot rendered a notification");
 
         NotificationScopeProjectionHarness empty = new NotificationScopeProjectionHarness(9);
+        notificationManager.cancelled.clear();
         empty.wearNotificationsIds.put(21L, 3);
         empty.openedInBubbleDialogs.add(21L);
         empty.showOrUpdateNotification(true);
